@@ -1,0 +1,125 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// PUSH and POP of every register (§3, §5): byte order, SP movement, POP F's mask, SP wrapping round
+// memory — and no flag moving except through POP F.
+
+import isa.sh.sysl.bitty8.isa.{Inst, StackReg}
+
+private stack_bench(t: *Bench, sp: u16, f: u8) = ready_regs(t, Regs(0x80, 0x01, 0xBEEF, 0x7F00, sp, ORIGIN, f))
+
+@test
+push_words_high_byte_first()
+    var t = blank()
+    val ps: [3]StackReg = [StackReg.D, StackReg.X, StackReg.Y]
+    // D is A:B = 0x8001; X 0xBEEF; Y 0x7F00.
+    val his: [3]u8 = [0x80, 0xBE, 0x7F]
+    val los: [3]u8 = [0x01, 0xEF, 0x00]
+
+    for i in 0..<3
+        for f in F_EDGES
+            stack_bench(&t, 0x8000, f)
+            t.m.write(0x7FFD, 0xEE)
+
+            var want = regs(&t.m)
+
+            exec(&t.m, Inst.Push(ps[i]))
+            want.sp = 0x7FFE
+            want.pc = ORIGIN + 1
+            assert_eq(regs(&t.m), want)
+            assert_eq(t.m.read(0x7FFE), los[i])
+            assert_eq(t.m.read(0x7FFF), his[i])
+            assert_eq(t.m.read(0x7FFD), 0xEE)
+
+@test
+push_f_is_one_byte_with_i()
+    var t = blank()
+
+    for f in F_EDGES
+        stack_bench(&t, 0x8000, f)
+
+        var want = regs(&t.m)
+
+        exec(&t.m, Inst.Push(StackReg.F))
+        want.sp = 0x7FFF
+        want.pc = ORIGIN + 1
+        assert_eq(regs(&t.m), want)
+        assert_eq(t.m.read(0x7FFF), f)
+
+@test
+pop_words_low_byte_first_touching_no_flag()
+    var t = blank()
+
+    for p in [StackReg.D, StackReg.X, StackReg.Y]
+        for f in F_EDGES
+            stack_bench(&t, 0x7FFE, f)
+            // 0x0000 would set Z and 0x8000 N if POP set flags: it must not.
+            t.m.write(0x7FFE, 0x00)
+            t.m.write(0x7FFF, 0x80)
+
+            var want = regs(&t.m)
+
+            exec(&t.m, Inst.Pop(p))
+            p match
+                D ->
+                    want.a = 0x80
+                    want.b = 0x00
+                X -> want.x = 0x8000
+                Y -> want.y = 0x8000
+                F -> ()
+            want.sp = 0x8000
+            want.pc = ORIGIN + 1
+            assert_eq(s"POP $p: ${regs(&t.m)}", s"POP $p: $want")
+
+@test
+pop_f_masks_bits_5_to_7()
+    var t = blank()
+    val bytes: [4]u8 = [0xFF, 0xE0, 0x15, 0x00]
+    val fs: [4]u8 = [0x1F, 0x00, 0x15, 0x00]
+
+    for i in 0..<4
+        stack_bench(&t, 0x7FFF, 0x0A)
+        t.m.write(0x7FFF, bytes[i])
+
+        var want = regs(&t.m)
+
+        exec(&t.m, Inst.Pop(StackReg.F))
+        want.f = fs[i]
+        want.sp = 0x8000
+        want.pc = ORIGIN + 1
+        assert_eq(regs(&t.m), want)
+
+@test
+push_and_pop_wrap_sp_round_memory()
+    var t = blank()
+
+    // From SP = 0x0000 a word lands at 0xFFFE (low) and 0xFFFF (high).
+    stack_bench(&t, 0x0000, 0)
+    exec(&t.m, Inst.Push(StackReg.X))
+    assert_eq(t.m.sp, 0xFFFE)
+    assert_eq(t.m.read(0xFFFE), 0xEF)
+    assert_eq(t.m.read(0xFFFF), 0xBE)
+    exec(&t.m, Inst.Pop(StackReg.Y))
+    assert_eq(t.m.y, 0xBEEF)
+    assert_eq(t.m.sp, 0x0000)
+
+    // From SP = 0x0001 the word straddles the top: low byte at 0xFFFF, high at 0x0000.
+    stack_bench(&t, 0x0001, 0)
+    exec(&t.m, Inst.Push(StackReg.D))
+    assert_eq(t.m.sp, 0xFFFF)
+    assert_eq(t.m.read(0xFFFF), 0x01)
+    assert_eq(t.m.read(0x0000), 0x80)
+    exec(&t.m, Inst.Pop(StackReg.X))
+    assert_eq(t.m.x, 0x8001)
+    assert_eq(t.m.sp, 0x0001)
+
+    // F alone: pushed to 0xFFFF from 0x0000, popped back to 0x0000.
+    stack_bench(&t, 0x0000, 0x13)
+    exec(&t.m, Inst.Push(StackReg.F))
+    assert_eq(t.m.sp, 0xFFFF)
+    assert_eq(t.m.read(0xFFFF), 0x13)
+    t.m.f = 0
+    exec(&t.m, Inst.Pop(StackReg.F))
+    assert_eq(t.m.f, 0x13)
+    assert_eq(t.m.sp, 0x0000)
+end push_and_pop_wrap_sp_round_memory

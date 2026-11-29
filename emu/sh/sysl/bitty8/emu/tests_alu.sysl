@@ -411,7 +411,7 @@ sixteen_bit_loads_set_n_from_bit_15()
     assert_eq(flags(&t.m), "Z")
 
 @test
-moves_set_flags_into_d_and_x_only()
+moves_into_d_x_and_y_set_flags()
     var t = blank()
 
     ready(&t, 0, 0, FLAG_V | FLAG_C)
@@ -430,11 +430,11 @@ moves_set_flags_into_d_and_x_only()
     assert_eq(t.m.x, 0xF000)
     assert_eq(flags(&t.m), "NC")
 
-    // `MOV Y, D` is not among §6's flag-setting moves.
-    t.m.f = FLAG_Z
+    // `MOV Y, D` sets N and Z like the other moves into D, X and Y.
+    t.m.f = FLAG_Z | FLAG_V
     exec(&t.m, MovPtrD(Y))
     assert_eq(t.m.y, 0xF000)
-    assert_eq(flags(&t.m), "Z")
+    assert_eq(flags(&t.m), "N")
 
     // `MOV X, SP` moves into X and sets N and Z; `MOV SP, X` writes SP and touches nothing.
     t.m.sp = 0

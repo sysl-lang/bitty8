@@ -1,0 +1,167 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// Every binary ALU instruction over all 256 × 256 operand pairs, and every unary one over all 256
+// values, each under the four F preloads of `F_SWEEP` (carry-in and Z-in at both values against
+// each other, and every other bit of F clear and set), against the reference model of
+// `tests_model.sysl`. Each case checks the result, the whole of F, the other data register, the
+// pointers and the PC advance.
+
+import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, UnaryOp}
+
+// What one executed case left.
+private struct Seen derives Eq, Display
+    r: u8
+    other: u8
+    f: u8
+    pc: u16
+    pointers: u16
+
+// The pointers are given distinct values and folded into one word that must come back unchanged.
+private val PX: u16 = 0x1357
+private val PY: u16 = 0x2468
+private val PSP: u16 = 0x7FF0
+
+private pointers(m: *Machine) -> u16 = m.x ^ (m.y << 1) ^ (m.sp << 2)
+
+private set_pair(m: *Machine, r: Reg, x: u8, other: u8)
+    if r == Reg.A
+        m.a = x
+        m.b = other
+    else
+        m.b = x
+        m.a = other
+
+// Runs the one-byte instruction at ORIGIN with r = `x`, the other register `other` and F = `f`.
+private run_case(m: *Machine, r: Reg, x: u8, other: u8, f: u8) -> Seen
+    set_pair(m, r, x, other)
+    m.f = f
+    m.pc = ORIGIN
+    assert_eq(m.step(), Ran)
+    Seen(m.reg(r), m.other(r), m.f, m.pc, pointers(m))
+
+// `op r, <other register>` over every operand pair and every F preload.
+private sweep8(op: Op8, r: Reg)
+    var t = blank()
+
+    setup(&t, [inst8(op, r, Src.Other)], [])
+    t.m.x = PX
+    t.m.y = PY
+    t.m.sp = PSP
+
+    val p = pointers(&t.m)
+
+    for x in 0..<256
+        for y in 0..<256
+            for f in F_SWEEP
+                val a = u8(x)
+                val b = u8(y)
+                val got = run_case(&t.m, r, a, b, f)
+                val e = ref8(op, a, b, f)
+                val want = Seen(if writes(op) then e.r else a, b, e.f, ORIGIN + 1, p)
+
+                if got != want then assert_eq(s"$op $r,$b with $r=$a F=$f: $got", s"$op $r,$b with $r=$a F=$f: $want")
+end sweep8
+
+// The unary `op r` over every value and every F preload.
+private sweep_unary(op: UnaryOp, r: Reg)
+    var t = blank()
+
+    setup(&t, [Inst.Unary(op, r)], [])
+    t.m.x = PX
+    t.m.y = PY
+    t.m.sp = PSP
+
+    val p = pointers(&t.m)
+
+    for x in 0..<256
+        for f in F_SWEEP
+            val a = u8(x)
+            val other = a ^ 0xA5
+            val got = run_case(&t.m, r, a, other, f)
+            val e = ref_unary(op, a, f)
+            val want = Seen(e.r, other, e.f, ORIGIN + 1, p)
+
+            if got != want then assert_eq(s"$op $r with $r=$a F=$f: $got", s"$op $r with $r=$a F=$f: $want")
+
+private sweep_unary_both(op: UnaryOp)
+    sweep_unary(op, Reg.A)
+    sweep_unary(op, Reg.B)
+
+@test
+add_a_exhaustive() = sweep8(ADD, Reg.A)
+
+@test
+add_b_exhaustive() = sweep8(ADD, Reg.B)
+
+@test
+adc_a_exhaustive() = sweep8(ADC, Reg.A)
+
+@test
+adc_b_exhaustive() = sweep8(ADC, Reg.B)
+
+@test
+sub_a_exhaustive() = sweep8(SUB, Reg.A)
+
+@test
+sub_b_exhaustive() = sweep8(SUB, Reg.B)
+
+@test
+sbc_a_exhaustive() = sweep8(SBC, Reg.A)
+
+@test
+sbc_b_exhaustive() = sweep8(SBC, Reg.B)
+
+@test
+and_a_exhaustive() = sweep8(AND, Reg.A)
+
+@test
+and_b_exhaustive() = sweep8(AND, Reg.B)
+
+@test
+or_a_exhaustive() = sweep8(OR, Reg.A)
+
+@test
+or_b_exhaustive() = sweep8(OR, Reg.B)
+
+@test
+xor_a_exhaustive() = sweep8(XOR, Reg.A)
+
+@test
+xor_b_exhaustive() = sweep8(XOR, Reg.B)
+
+@test
+cmp_a_exhaustive() = sweep8(CMP, Reg.A)
+
+@test
+cmp_b_exhaustive() = sweep8(CMP, Reg.B)
+
+@test
+inc_exhaustive() = sweep_unary_both(Inc)
+
+@test
+dec_exhaustive() = sweep_unary_both(Dec)
+
+@test
+not_exhaustive() = sweep_unary_both(Not)
+
+@test
+neg_exhaustive() = sweep_unary_both(Neg)
+
+@test
+clr_exhaustive() = sweep_unary_both(Clr)
+
+@test
+shl_exhaustive() = sweep_unary_both(Shl)
+
+@test
+shr_exhaustive() = sweep_unary_both(Shr)
+
+@test
+sar_exhaustive() = sweep_unary_both(Sar)
+
+@test
+rol_exhaustive() = sweep_unary_both(Rol)
+
+@test
+ror_exhaustive() = sweep_unary_both(Ror)

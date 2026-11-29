@@ -247,7 +247,7 @@ impl Machine
         self.set_flag(FLAG_N, r & 0x80 != 0)
         self.set_flag(FLAG_Z, r == 0)
 
-    // N from bit 15 and Z from a 16-bit result, V cleared — `LD` into D, X or Y and `MOV` into D or X.
+    // N from bit 15 and Z from a 16-bit result, V cleared — `LD` into D, X or Y and `MOV` into D, X or Y.
     nz16(*self, v: u16)
         self.set_flag(FLAG_N, v & 0x8000 != 0)
         self.set_flag(FLAG_Z, v == 0)
@@ -417,10 +417,8 @@ impl Machine
                 SP -> self.sp = nn
             StMem16(m, p) -> self.write16(self.addr16(m), self.word_mem(p))
             MovPtrD(p) ->
-                // `MOV X, D` sets N and Z (§6, "MOV into D, X"); `MOV Y, D` touches no flag.
                 self.set_ptr(p, self.d())
-
-                if p == Ptr.X then self.nz16(self.x)
+                self.nz16(self.d())
             MovDPtr(p) ->
                 self.set_d(self.ptr(p))
                 self.nz16(self.d())
