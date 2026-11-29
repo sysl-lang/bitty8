@@ -1,0 +1,111 @@
+module sh.sysl.bitty8.obj
+
+import sysl.buf.{Buf, buf}
+
+// The `.b8o` object model (`docs/object-format.md` § Object file).
+//
+// **An object is three tables and the section contents**, and the string table of the file is not
+// one of them: names are held as strings here, and `write` builds the table (each distinct name
+// once) while `read` resolves every offset through it. So a reader and a writer agree on an object
+// when they agree on its names, and two writers never disagree about where a name was put.
+
+// What a section holds (§ Object file, "Section kinds"). The order is the kind byte: 0 to 3.
+enum SectionKind derives Display
+    Text
+    Rodata
+    Data
+    Bss
+
+// The kind byte for `k`.
+kind_code(k: SectionKind) -> u8 = k match
+    Text -> 0
+    Rodata -> 1
+    Data -> 2
+    Bss -> 3
+
+// The kind for a kind byte, if it is one.
+kind_of(code: u8) -> Option[SectionKind] = code match
+    0 -> Some(Text)
+    1 -> Some(Rodata)
+    2 -> Some(Data)
+    3 -> Some(Bss)
+    _ -> None
+
+// The kind a `.section name, kind` directive names: `text`, `rodata`, `data` or `bss`.
+kind_named(name: string) -> Option[SectionKind] =
+    if name == "text" then Some(Text)
+    elif name == "rodata" then Some(Rodata)
+    elif name == "data" then Some(Data)
+    elif name == "bss" then Some(Bss)
+    else None
+
+// One section. `bytes` is the contents and `size` its length, except in a `bss` section, which has
+// a size and no contents (the file stores none).
+struct Section
+    name: string
+    kind: SectionKind
+    size: u16
+    bytes: Buf[u8]
+
+// The section index of a symbol that no section defines: an import.
+val UNDEFINED: u8 = 0xFF
+
+// The section index of a symbol whose value is a number rather than a place.
+val ABSOLUTE: u8 = 0xFE
+
+// One symbol. `section` is an index into the object's sections, `UNDEFINED` or `ABSOLUTE`; `value`
+// is the offset within the section (or the number, for an absolute one).
+struct Symbol
+    name: string
+    section: u8
+    global: bool
+    value: u16
+
+// How a relocation patches its bytes (§ Relocation types). S is the symbol's final address, A the
+// addend, P the final address of the patched byte.
+enum RelocKind derives Display
+    // S + A, two bytes little-endian.
+    Abs16
+    // (S + A) & 0xFF, one byte.
+    Lo8
+    // (S + A) >> 8, one byte.
+    Hi8
+    // S + A − (P + 1), one byte that must fit −128…127.
+    Rel8
+end RelocKind
+
+// The type byte for `k`: 1 to 4.
+reloc_code(k: RelocKind) -> u8 = k match
+    Abs16 -> 1
+    Lo8 -> 2
+    Hi8 -> 3
+    Rel8 -> 4
+
+// The kind for a type byte, if it is one.
+reloc_of(code: u8) -> Option[RelocKind] = code match
+    1 -> Some(Abs16)
+    2 -> Some(Lo8)
+    3 -> Some(Hi8)
+    4 -> Some(Rel8)
+    _ -> None
+
+// How many bytes a relocation of kind `k` patches.
+reloc_width(k: RelocKind) -> usize = if k == Abs16 then 2 else 1
+
+// One relocation: in section `section`, the byte(s) at `offset` are patched with symbol number
+// `symbol` plus `addend`, as `kind` says.
+struct Reloc
+    section: u8
+    kind: RelocKind
+    offset: u16
+    symbol: u16
+    addend: i16
+
+// A whole object.
+struct Object
+    sections: Buf[Section]
+    symbols: Buf[Symbol]
+    relocs: Buf[Reloc]
+
+// An object with nothing in it.
+object() -> Object = Object(buf(), buf(), buf())

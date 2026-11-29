@@ -1,0 +1,464 @@
+module sh.sysl.bitty8.asm
+
+import sysl.buf.{Buf, buf}
+import sysl.container.{Map, map}
+import sysl.text.{to_lower, to_upper}
+import sh.sysl.parsing.{Diagnostic, Report, Span, Spanned, TokenStream, error, nearest_name, pratt}
+import obj.sh.sysl.bitty8.obj.{SectionKind, kind_named}
+
+// Tokens to statements.
+//
+// **A line is read once, into a statement that holds its operands as expression trees**, and the two
+// passes after it walk the statements rather than the text. An expression is a node in one arena
+// (`Parser.nodes`) and is named by its index; nothing is evaluated here, because a label used above
+// its definition has no value until the first pass has walked past it.
+//
+// **A local label is resolved to its scope here**: `.loop` after `copy:` is the name `copy.loop`
+// wherever it is written, so the passes never see a bare local name and two functions' `.loop`s are
+// two symbols.
+//
+// **A line with an error in it becomes no statement.** Its diagnostic is reported, the rest of the
+// line is skipped, and the passes never meet a half-read instruction — so one mistake is one message.
+
+// An expression node. Children are indices into the same arena.
+enum Node
+    Num(v: long)
+    // A symbol. `name` is the name as the passes know it (a local label already qualified), `shown`
+    // as it was written, and `scope` the global label a local one was read under.
+    Name(name: string, shown: string, local: bool, scope: string)
+    Neg(a: usize)
+    Not(a: usize)
+    // A binary operator: one of `+ - * / % & | ^`, or `<` for `<<` and `>` for `>>`.
+    Bin(op: u8, a: usize, b: usize)
+    Lo(a: usize)
+    Hi(a: usize)
+    // A missing or unreadable operand, already reported.
+    Bad
+end Node
+
+// One instruction operand, by its syntax. Which ones an instruction takes is `forms.sysl`'s business.
+enum Operand
+    // A register name, upper-cased, with a `Name` node of the same text for an instruction that
+    // takes a symbol there instead (`JMP b` jumps to a label called `b`).
+    Reg(name: string, e: usize)
+    // `#e`.
+    Imm(e: usize)
+    // `[e]`.
+    Abs(e: usize)
+    // `[X]`, `[Y]`, `[SP]` with no offset, or `[X+e]`, `[Y-e]`, `[SP+e]` with one. `base` is `X`,
+    // `Y` or `SP`.
+    Ind(base: string, off: Option[usize])
+    // A bare expression: a branch or jump target, a data item.
+    Value(e: usize)
+end Operand
+
+// One statement.
+enum Stmt
+    // `name:` or `.name:`; the name qualified.
+    Label(name: string)
+    // An instruction: the mnemonic upper-cased, and its operands.
+    Op(mn: string, ops: Buf[Spanned[Operand]])
+    // `.byte` (one byte per item) or `.word` (two).
+    Data(wide: bool, items: Buf[Spanned[usize]])
+    // `.ascii` / `.asciz`: the bytes, NULs already appended.
+    Bytes(bytes: Buf[u8])
+    // `.space e`.
+    Space(e: usize)
+    // `.text` and its kind, or `.section name, kind`.
+    Switch(name: string, kind: SectionKind)
+    // `.global name`, one statement per name.
+    Global(name: string)
+end Stmt
+
+// A constant from `name .equ e`.
+struct Equ
+    e: usize
+    span: Span
+
+// The parser's state, which is also the token stream the Pratt loop reads.
+struct Parser
+    toks: Buf[Spanned[Tok]]
+    at: usize
+    nodes: Buf[Spanned[Node]]
+    stmts: Buf[Spanned[Stmt]]
+    equs: Map[string, Equ]
+    // The `.equ` names in the order they were defined.
+    equ_order: Buf[string]
+    report: Report
+    // The last global label, which a local label is read under.
+    scope: string
+    // Whether the line being read has reported an error.
+    bad: bool
+
+    peek(self) -> Tok = self.toks[self.at].value
+
+    peek_at(self, n: usize) -> Tok =
+        if self.at + n < self.toks.len() then self.toks[self.at + n].value else Newline
+
+    here(self) -> Span = self.toks[self.at].span
+
+    // The span of the last token taken.
+    previous(self) -> Span = self.toks[if self.at == 0 then 0 else self.at - 1].span
+
+    bump(*self)
+        if self.at + 1 < self.toks.len() then self.at += 1
+
+    fail(*self, d: Diagnostic)
+        if !self.bad then self.report.add(d)
+
+        self.bad = true
+    end fail
+
+    // Take the mark `c`, or report that it was wanted.
+    expect(*self, c: u8, why: string) -> bool
+        if is_mark(self.peek(), c) then
+            self.bump()
+            return true
+
+        self.fail(error(self.here(), s"expected ${why}, found ${describe(self.peek())}"))
+        false
+    end expect
+
+    node(*self, n: Node, span: Span) -> usize
+        self.nodes.push(Spanned(n, span))
+        self.nodes.len() - 1
+    end node
+
+    span_of(self, e: usize) -> Span = self.nodes[e].span
+end Parser
+
+impl TokenStream for Parser
+    type Token = Spanned[Tok]
+
+    look(self) -> Option[Spanned[Tok]] = if self.at < self.toks.len() then Some(self.toks[self.at]) else None
+
+    take(*self) -> Option[Spanned[Tok]]
+        if self.at >= self.toks.len() then return None
+
+        val t = self.toks[self.at]
+
+        self.at += 1
+        Some(t)
+    end take
+
+// The binding power of a unary operator: above every binary one.
+private val unary_bp: u16 = 70
+
+// How strongly a binary operator pulls its left operand; 0 for anything that is not one. C's order:
+// `* / %`, then `+ -`, then the shifts, then `&`, `^`, `|`.
+private binary_bp(t: Spanned[Tok]) -> u16 = t.value match
+    Mark(c) ->
+        if c == u8('*') || c == u8('/') || c == u8('%') then 60
+        elif c == u8('+') || c == u8('-') then 50
+        elif c == u8('&') then 30
+        elif c == u8('^') then 20
+        elif c == u8('|') then 10
+        else 0
+    Shl -> 40
+    Shr -> 40
+    _ -> 0
+
+// The operand after a prefix token.
+private prefix(t: Spanned[Tok], p: *Parser) -> usize
+    t.value match
+        Num(v) -> p.node(Node.Num(v), t.span)
+        Ident(name) ->
+            val upper = to_upper(name)
+
+            if (upper == "LO" || upper == "HI") && is_mark(p.peek(), u8('(')) then
+                p.bump()
+
+                val inner = expression(p)
+
+                p.expect(u8(')'), s"')' to close ${name}(")
+
+                val span = t.span.to(p.previous())
+
+                if upper == "LO" then p.node(Node.Lo(inner), span) else p.node(Node.Hi(inner), span)
+            else
+                p.node(Node.Name(name, name, false, ""), t.span)
+        Dot(name) -> p.node(Node.Name(s"${p.scope}.${name}", s".${name}", true, p.scope), t.span)
+        Mark(c) ->
+            if c == u8('(') then
+                val inner = expression(p)
+
+                p.expect(u8(')'), "')'")
+                inner
+            elif c == u8('-') || c == u8('~') || c == u8('+') then
+                val a = pratt(p, unary_bp, prefix, infix, binary_bp).unwrap_or(0)
+                val span = t.span.to(p.span_of(a))
+
+                if c == u8('-') then p.node(Node.Neg(a), span)
+                elif c == u8('~') then p.node(Node.Not(a), span)
+                else a
+            else
+                missing(t, p)
+        _ -> missing(t, p)
+end prefix
+
+// A token that cannot begin an expression: reported, and left for the line to deal with.
+private missing(t: Spanned[Tok], p: *Parser) -> usize
+    p.at -= 1
+    p.fail(error(t.span, s"expected a value, found ${describe(t.value)}"))
+    p.node(Node.Bad, t.span)
+end missing
+
+// The right operand of a binary operator, and the node for both.
+private infix(left: usize, t: Spanned[Tok], p: *Parser) -> usize
+    val right = pratt(p, binary_bp(t), prefix, infix, binary_bp).unwrap_or(left)
+    val op = t.value match
+        Mark(c) -> c
+        Shl -> u8('<')
+        _ -> u8('>')
+
+    p.node(Node.Bin(op, left, right), p.span_of(left).to(p.span_of(right)))
+end infix
+
+// One expression.
+expression(p: *Parser) -> usize = pratt(p, 0, prefix, infix, binary_bp).unwrap_or(0)
+
+// The register names a bare operand may be: the data registers, the 16-bit registers, and F.
+private is_register(upper: string) -> bool =
+    upper == "A" || upper == "B" || upper == "D" || upper == "X" || upper == "Y" || upper == "SP" || upper == "F"
+
+// One operand.
+private operand(p: *Parser) -> Spanned[Operand]
+    val start = p.here()
+    val t = p.peek()
+
+    val o = if is_mark(t, u8('#')) then
+        p.bump()
+        Operand.Imm(expression(p))
+    elif is_mark(t, u8('[')) then
+        p.bump()
+
+        // `[X…`, `[Y…`, `[SP…` is a pointer access when the register stands alone or is followed by
+        // its offset's sign; anything else in brackets is an absolute address, `[table+1]`.
+        val base = p.peek() match
+            Ident(name) -> to_upper(name)
+            _ -> ""
+        val next = p.peek_at(1)
+        val pointer = (base == "X" || base == "Y" || base == "SP") &&
+            (is_mark(next, u8(']')) || is_mark(next, u8('+')) || is_mark(next, u8('-')))
+
+        val inner = if pointer then
+            p.bump()
+
+            if is_mark(p.peek(), u8(']')) then
+                Operand.Ind(base, None)
+            else
+                // The sign is read as part of the offset, so `[X-3+1]` is X − 2.
+                Operand.Ind(base, Some(expression(p)))
+        else
+            Operand.Abs(expression(p))
+
+        p.expect(u8(']'), "']' to close the memory operand")
+        inner
+    else
+        t match
+            Ident(name) ->
+                val upper = to_upper(name)
+                val next = p.peek_at(1)
+
+                if is_register(upper) && (is_mark(next, u8(',')) || next == Newline) then
+                    p.bump()
+                    Operand.Reg(upper, p.node(Node.Name(name, name, false, ""), start))
+                else
+                    Operand.Value(expression(p))
+            _ -> Operand.Value(expression(p))
+
+    Spanned(o, start.to(p.previous()))
+end operand
+
+// The directives, for the "did you mean" note.
+private directive_names() -> Buf[string]
+    var names: Buf[string] = buf()
+
+    for d in ["text", "rodata", "data", "bss", "section", "global", "byte", "word", "ascii", "asciz", "space", "equ"]
+        names.push(d)
+
+    names
+end directive_names
+
+private push(p: *Parser, s: Stmt, span: Span)
+    if !p.bad then p.stmts.push(Spanned(s, span))
+
+// One line, up to and including its `Newline`.
+private line(p: *Parser)
+    p.bad = false
+
+    // Labels, any number of them, each `name:` or `.name:`.
+    loop
+        if !is_mark(p.peek_at(1), u8(':')) then break
+
+        val span = p.here()
+
+        p.peek() match
+            Ident(name) ->
+                p.scope = name
+                push(p, Stmt.Label(name), span)
+            Dot(name) -> push(p, Stmt.Label(s"${p.scope}.${name}"), span)
+            _ -> break
+
+        p.bump()
+        p.bump()
+
+    val head = p.here()
+
+    p.peek() match
+        Newline -> ()
+        Ident(name) ->
+            p.bump()
+
+            val is_equ = p.peek() match
+                Dot(d) -> to_upper(d) == "EQU"
+                _ -> false
+
+            if is_equ then
+                p.bump()
+                equ(p, name, head)
+            else
+                instruction(p, to_upper(name), head)
+        Dot(name) ->
+            p.bump()
+            directive(p, name, head)
+        other -> p.fail(error(head, s"expected a label, an instruction or a directive, found ${describe(other)}"))
+
+    if p.peek() != Newline then
+        p.fail(error(p.here(), s"unexpected ${describe(p.peek())} after the end of the statement"))
+
+        while p.peek() != Newline
+            p.bump()
+
+    p.at += 1
+end line
+
+private equ(p: *Parser, name: string, head: Span)
+    val e = expression(p)
+
+    if p.bad then return
+
+    p.equs.get(name) match
+        Some(_) -> p.fail(error(head, s"'${name}' is defined twice"))
+        None ->
+            p.equs.put(name, Equ(e, head))
+            p.equ_order.push(name)
+end equ
+
+private instruction(p: *Parser, mn: string, head: Span)
+    var ops: Buf[Spanned[Operand]] = buf()
+
+    if p.peek() != Newline then
+        loop
+            ops.push(operand(p))
+
+            if !is_mark(p.peek(), u8(',')) then break
+
+            p.bump()
+
+    push(p, Stmt.Op(mn, ops), head)
+end instruction
+
+// A comma-separated list of expressions, for `.byte` and `.word`.
+private items(p: *Parser) -> Buf[Spanned[usize]]
+    var out: Buf[Spanned[usize]] = buf()
+
+    loop
+        val e = expression(p)
+
+        out.push(Spanned(e, p.span_of(e)))
+
+        if !is_mark(p.peek(), u8(',')) then break
+
+        p.bump()
+
+    out
+end items
+
+private directive(p: *Parser, written: string, head: Span)
+    val name = to_upper(written)
+
+    if name == "TEXT" then push(p, Stmt.Switch(".text", SectionKind.Text), head)
+    elif name == "RODATA" then push(p, Stmt.Switch(".rodata", SectionKind.Rodata), head)
+    elif name == "DATA" then push(p, Stmt.Switch(".data", SectionKind.Data), head)
+    elif name == "BSS" then push(p, Stmt.Switch(".bss", SectionKind.Bss), head)
+    elif name == "SECTION" then
+        val section = p.peek() match
+            Ident(n) -> n
+            Dot(n) -> s".${n}"
+            other ->
+                p.fail(error(p.here(), s"expected the section's name, found ${describe(other)}"))
+                return
+
+        p.bump()
+
+        if !p.expect(u8(','), "',' and the section's kind: text, rodata, data or bss") then return
+
+        val kind_span = p.here()
+        val kind = p.peek() match
+            Ident(k) -> kind_named(k)
+            _ -> None
+
+        kind match
+            Some(k) ->
+                p.bump()
+                push(p, Stmt.Switch(section, k), head)
+            None -> p.fail(error(kind_span, s"expected a section kind — text, rodata, data or bss — found ${describe(p.peek())}"))
+    elif name == "GLOBAL" || name == "GLOBL" then
+        loop
+            val span = p.here()
+
+            p.peek() match
+                Ident(n) -> push(p, Stmt.Global(n), span)
+                Dot(n) -> p.fail(error(span, s"'.${n}' is a local label, and a local label cannot be exported"))
+                other -> p.fail(error(span, s"expected a name to export, found ${describe(other)}"))
+
+            if p.bad then return
+
+            p.bump()
+
+            if !is_mark(p.peek(), u8(',')) then break
+
+            p.bump()
+    elif name == "BYTE" then push(p, Stmt.Data(false, items(p)), head)
+    elif name == "WORD" then push(p, Stmt.Data(true, items(p)), head)
+    elif name == "ASCII" || name == "ASCIZ" then
+        var bytes: Buf[u8] = buf()
+
+        loop
+            p.peek() match
+                Str(text) ->
+                    bytes.extend(text.bytes)
+
+                    if name == "ASCIZ" then bytes.push(0)
+                other ->
+                    p.fail(error(p.here(), s"expected a string, found ${describe(other)}"))
+                    return
+
+            p.bump()
+
+            if !is_mark(p.peek(), u8(',')) then break
+
+            p.bump()
+
+        push(p, Stmt.Bytes(bytes), head)
+    elif name == "SPACE" then push(p, Stmt.Space(expression(p)), head)
+    elif name == "EQU" then
+        p.fail(error(head, "'.equ' is written after the name it defines: 'name .equ value'"))
+    else
+        val d = error(head, s"unknown directive '.${written}'")
+
+        p.fail(nearest_name(to_lower(written), directive_names()) match
+            Some(n) -> d.with_note(s"the nearest directive is '.${n}'")
+            None -> d)
+end directive
+
+// Every statement of a token stream, with the `.equ` table and everything reported.
+parse(toks: Buf[Spanned[Tok]], report: Report) -> Parser
+    var p = Parser(toks, 0, buf(), buf(), map(), buf(), report, "", false)
+
+    while p.at < p.toks.len()
+        line(&p)
+
+    p
+end parse

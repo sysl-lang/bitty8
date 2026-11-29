@@ -1,0 +1,438 @@
+module sh.sysl.bitty8.asm
+@tests
+
+import isa.sh.sysl.bitty8.isa.{decode, format}
+import obj.sh.sysl.bitty8.obj.{ABSOLUTE, Object, RelocKind, SectionKind, UNDEFINED, read, write}
+
+// The assembler against the instruction set and the examples of `docs/bitty8.md`, and its objects.
+
+// -- every opcode ---------------------------------------------------------------------------------
+
+// `format(decode(b))` assembles back to `b`, for every opcode under several operand bytes — so every
+// form `format` prints is one the assembler reads, and the two agree on every encoding.
+@test
+asm_every_opcode_assembles_back_from_its_text()
+    val operands: [4][2]u8 = [[0x34, 0x12], [0x80, 0x7F], [0xFF, 0x00], [0x00, 0x80]]
+
+    for k in 0..<256
+        for j in 0..<4
+            val bytes: []u8 = [u8(k), operands[j][0], operands[j][1]]
+            val d = decode(bytes, 0) match
+                Ok(d) -> d
+                Err(e) -> panic(s"refused: $e")
+            val text = format(d.inst)
+
+            assert_eq(s"${text}: ${text_hex(s"        ${text}\n")}", s"${text}: ${hex(bytes[0..<d.len])}")
+end asm_every_opcode_assembles_back_from_its_text
+
+// -- the examples of bitty8.md §9, byte for byte against §8 ---------------------------------------
+
+@test
+asm_example_block_copy()
+    val text = """
+        copy:   LD   A, [X]
+                ST   [Y], A
+                INC  X
+                INC  Y
+                DEC  B
+                JNZ  copy
+                RET
+        """
+
+    // LD A,[X] 03; ST [Y],A 14; INC X B8; INC Y B9; DEC B A9; JNZ from 7 back to 0 is -7; RET F4.
+    assert_eq(text_hex(text), "03 14 B8 B9 A9 E2 F9 F4")
+end asm_example_block_copy
+
+@test
+asm_example_table_lookup()
+    val text = """
+        table   .equ 0x1234
+                LD   X, #table
+                CLR  A          ; D = zero-extended B
+                ADD  X, D
+                LD   A, [X]
+        """
+
+    assert_eq(text_hex(text), "CD 34 12 10 F7 03")
+end asm_example_table_lookup
+
+@test
+asm_example_jump_table()
+    val text = """
+        handlers .equ 0x2000
+                CLR  A
+                SHL  B          ; D = B × 2, carry into A
+                ROL  A
+                LD   X, #handlers
+                ADD  X, D
+                LD   X, [X+0]
+                JMP  X
+        """
+
+    assert_eq(text_hex(text), "10 AC A6 CD 00 20 F7 C5 00 F2")
+end asm_example_jump_table
+
+@test
+asm_example_32_bit_add()
+    val text = """
+        a       .equ 0x0300
+        b       .equ 0x0304
+        c       .equ 0x0308
+                LD   D, [a]
+                ADD  B, [b]      ; low byte
+                ADC  A, [b+1]
+                ST   [c], D
+                LD   D, [a+2]
+                ADC  B, [b+2]
+                ADC  A, [b+3]
+                ST   [c+2], D
+        """
+
+    assert_eq(text_hex(text),
+        "C0 00 03 2A 04 03 32 05 03 D0 08 03 C0 02 03 3A 06 03 32 07 03 D0 0A 03")
+end asm_example_32_bit_add
+
+@test
+asm_example_c_function()
+    val text = """
+        ; caller
+                LD   D, #4
+                PUSH D          ; b
+                LD   D, #3
+                PUSH D          ; a
+                CALL add
+                ADD  SP, #4     ; drop arguments
+
+        ; callee: [SP+0..1] = return address
+        add:    LD   D, [SP+2]  ; a
+                ADD  B, [SP+4]  ; + b, low byte
+                ADC  A, [SP+5]  ; high byte
+                RET
+        """
+    val o = assembled(text)
+
+    assert_eq(hex(o.sections[0].bytes.view()),
+        "CC 04 00 B0 CC 03 00 B0 F1 00 00 FB 04 00 C3 02 2F 04 37 05 F4")
+
+    // `add` is in this section, but where the section goes is the linker's: CALL takes an ABS16.
+    assert_eq(o.relocs.len(), 1)
+    assert_eq(o.relocs[0].kind, RelocKind.Abs16)
+    assert_eq(o.relocs[0].offset, 9)
+    assert_eq(o.symbols[usize(o.relocs[0].symbol)].name, "add")
+    assert_eq(o.symbols[usize(o.relocs[0].symbol)].value, 14)
+    assert_eq(o.relocs[0].addend, 0)
+end asm_example_c_function
+
+@test
+asm_example_linked_list_walk()
+    val text = """
+        walk:   LD   X, [X+2]   ; sets Z when the pointer is null
+                JNZ  walk
+        """
+
+    assert_eq(text_hex(text), "C5 02 E2 FC")
+end asm_example_linked_list_walk
+
+// -- labels ---------------------------------------------------------------------------------------
+
+@test
+asm_forward_and_backward_labels()
+    val text = """
+        back:   NOP
+                JR   fwd
+                NOP
+        fwd:    JR   back
+                JMP  fwd
+        """
+    val o = assembled(text)
+
+    // JR fwd from 3 to 4 is +1; JR back from 6 to 0 is -6.
+    assert_eq(hex(o.sections[0].bytes.view()), "BF E0 01 BF E0 FA F0 00 00")
+    assert_eq(o.relocs.len(), 1)
+    assert_eq(o.symbols[usize(o.relocs[0].symbol)].name, "fwd")
+end asm_forward_and_backward_labels
+
+@test
+asm_local_labels_are_scoped_to_their_function()
+    val text = """
+        f:      LD   B, #3
+        .loop:  DEC  B
+                JNZ  .loop
+                RET
+        g:      LD   B, #2
+        .loop:  DEC  B
+                JNZ  .loop
+                JR   .done
+                NOP
+        .done:  RET
+        """
+    val o = assembled(text)
+
+    assert_eq(hex(o.sections[0].bytes.view()), "09 03 A9 E2 FD F4 09 02 A9 E2 FD E0 01 BF F4")
+
+    var found = 0
+
+    for i in 0..<o.symbols.len()
+        val y = o.symbols[i]
+
+        if y.name == "f.loop" then
+            assert_eq(y.value, 2)
+            assert(!y.global)
+            found += 1
+        elif y.name == "g.loop" then
+            assert_eq(y.value, 8)
+            found += 1
+
+    assert_eq(found, 2)
+end asm_local_labels_are_scoped_to_their_function
+
+@test
+asm_undefined_local_label_is_refused()
+    assert_refused("f:  JNZ .nope\n", "undefined local label '.nope' in 'f'")
+
+    // Defined in another function is still undefined in this one.
+    assert_refused("f:\n.x: NOP\ng:  JR .x\n", "undefined local label '.x' in 'g'")
+    assert_refused("    JR .x\n", "no global label comes before it")
+end asm_undefined_local_label_is_refused
+
+@test
+asm_a_label_defined_twice_is_refused()
+    assert_refused("a: NOP\na: NOP\n", "'a' is defined twice")
+    assert_refused("k .equ 1\nk: NOP\n", "'k' is defined twice")
+    assert_refused("k .equ 1\nk .equ 2\n", "'k' is defined twice")
+end asm_a_label_defined_twice_is_refused
+
+@test
+asm_several_labels_on_one_line()
+    val o = assembled("a: b: NOP\n")
+
+    assert_eq(o.symbols.len(), 2)
+    assert_eq(o.symbols[1].value, 0)
+end asm_several_labels_on_one_line
+
+// -- relocations ----------------------------------------------------------------------------------
+
+// Relocation `i` of `o` is in `section`, of `kind`, at `offset`, against `name` plus `addend`.
+private assert_reloc(o: Object, i: usize, section: u8, kind: RelocKind, offset: u16, name: string, addend: i16)
+    val r = o.relocs[i]
+
+    assert_eq(r.section, section)
+    assert_eq(r.kind, kind)
+    assert_eq(r.offset, offset)
+    assert_eq(o.symbols[usize(r.symbol)].name, name)
+    assert_eq(r.addend, addend)
+end assert_reloc
+
+@test
+asm_every_relocation_kind_appears_in_an_object()
+    val text = """
+                .global main
+        main:   JMP  ext
+                LD   B, #lo(msg)
+                LD   A, #hi(msg+1)
+                JNZ  ext
+                JR   init
+                .rodata
+        msg:    .word main+2
+                .byte lo(main), hi(ext)
+                .section .init, text
+        init:   RET
+        """
+    val o = assembled(text)
+
+    assert_eq(o.sections.len(), 3)
+    assert_eq(o.sections[0].name, ".text")
+    assert_eq(o.sections[1].kind, SectionKind.Rodata)
+    assert_eq(o.sections[2].name, ".init")
+    assert_eq(hex(o.sections[0].bytes.view()), "F0 00 00 09 00 01 00 E2 00 E0 00")
+    assert_eq(hex(o.sections[1].bytes.view()), "00 00 00 00")
+
+    assert_eq(o.relocs.len(), 8)
+    assert_reloc(o, 0, 0, RelocKind.Abs16, 1, "ext", 0)
+    assert_reloc(o, 1, 0, RelocKind.Lo8, 4, "msg", 0)
+    assert_reloc(o, 2, 0, RelocKind.Hi8, 6, "msg", 1)
+    assert_reloc(o, 3, 0, RelocKind.Rel8, 8, "ext", 0)
+    assert_reloc(o, 4, 0, RelocKind.Rel8, 10, "init", 0)
+    assert_reloc(o, 5, 1, RelocKind.Abs16, 0, "main", 2)
+    assert_reloc(o, 6, 1, RelocKind.Lo8, 2, "main", 0)
+    assert_reloc(o, 7, 1, RelocKind.Hi8, 3, "ext", 0)
+
+    for i in 0..<o.symbols.len()
+        val y = o.symbols[i]
+
+        if y.name == "main" then assert(y.global)
+
+        if y.name == "msg" then assert(!y.global)
+
+        if y.name == "ext" then
+            assert_eq(y.section, UNDEFINED)
+            assert(y.global)
+
+    // And the object survives its own file format.
+    val back = read(write(o).view()) match
+        Ok(b) -> b
+        Err(e) -> panic(e.message)
+
+    assert_eq(back.relocs.len(), 8)
+    assert_eq(back.symbols.len(), o.symbols.len())
+end asm_every_relocation_kind_appears_in_an_object
+
+@test
+asm_a_branch_out_of_range_is_refused_naming_its_line()
+    val far = "top:    .space 127\n        JR top\n"
+
+    assert_refused(far, "'top' is -129 bytes")
+    assert_eq(first_error_line(far), 2)
+    assert_refused(far, "use JMP")
+
+    // One byte nearer reaches.
+    assert_eq(text_hex("top: .space 126\n JR top\n").len, 128 * 3 - 1)
+
+    // Forward, 127 reaches and 128 does not.
+    assert_eq(text_hex(" JR end\n .space 127\nend:\n").len, 129 * 3 - 1)
+    assert_refused(" JR end\n .space 128\nend:\n", "'end' is 128 bytes")
+
+    // A numeric offset has the same range.
+    assert_refused(" JR 128\n", "does not fit")
+    assert_refused(" JNZ -129\n", "does not fit")
+end asm_a_branch_out_of_range_is_refused_naming_its_line
+
+@test
+asm_a_global_constant_is_an_absolute_symbol()
+    val o = assembled("    .global k\nk .equ 0x1234\n")
+
+    assert_eq(o.symbols.len(), 1)
+    assert_eq(o.symbols[0].section, ABSOLUTE)
+    assert_eq(o.symbols[0].value, 0x1234)
+    assert_refused("    .global k\nk .equ k2\n", "an exported .equ must be a constant")
+end asm_a_global_constant_is_an_absolute_symbol
+
+@test
+asm_label_difference_in_one_section_is_a_constant()
+    val o = assembled("start: NOP\n NOP\nend:\n .byte end-start\n .word end - start + 0x100\n")
+
+    assert_eq(hex(o.sections[0].bytes.view()), "BF BF 02 02 01")
+    assert_eq(o.relocs.len(), 0)
+    assert_refused("a: NOP\n .data\nb: .byte b-a\n", "not known until they are linked")
+end asm_label_difference_in_one_section_is_a_constant
+
+// -- refusals -------------------------------------------------------------------------------------
+
+@test
+asm_a_mode_an_instruction_lacks_is_refused_with_the_reason()
+    assert_refused(" ST A, #1\n", "there is no ST to a register or an immediate")
+    assert_refused(" SUB A, #1\n", "SUB has no immediate form")
+    assert_refused(" SUB A, #1\n", "ADD A, #-n")
+    assert_refused(" SBC B, #1\n", "SBC has no immediate form")
+    assert_refused(" ST [X], #1\n", "ST stores a register")
+    assert_refused(" LD SP, [X+0]\n", "SP has no memory load")
+    assert_refused(" ST [X+0], SP\n", "SP has no memory store")
+    assert_refused(" LD D, [X]\n", "[X+0]")
+    assert_refused(" LD A, A\n", "has no encoding")
+    assert_refused(" LD A, X\n", "X is not an 8-bit source")
+    assert_refused(" LD A, 5\n", "write #n for a constant")
+    assert_refused(" LD D, X\n", "MOV D, X")
+    assert_refused(" ADC X, #1\n", "ADC works on A or B")
+    assert_refused(" ADD SP, X\n", "ADD SP takes only a constant")
+    assert_refused(" INC SP\n", "INC steps A, B, X or Y")
+    assert_refused(" PUSH A\n", "PUSH takes D, X, Y or F")
+    assert_refused(" MOV Y, SP\n", "MOV moves")
+    assert_refused(" JMP [0x1234]\n", "JMP takes an address")
+    assert_refused(" JR #3\n", "JR takes a label or an offset")
+    assert_refused(" NOP A\n", "NOP takes 0 operands, and 1 operand is given")
+    assert_refused(" LD A\n", "LD takes 2 operands")
+end asm_a_mode_an_instruction_lacks_is_refused_with_the_reason
+
+@test
+asm_every_error_is_collected()
+    val got = refusals(" ST A, #1\n SUB A, #1\n FOO\n LD A, #300\n")
+
+    assert_eq(got.len(), 4)
+    assert_refused(" FOOP A\n", "unknown instruction 'FOOP'")
+    assert_refused(" .byt 1\n", "unknown directive '.byt'")
+end asm_every_error_is_collected
+
+@test
+asm_value_ranges()
+    assert_eq(text_hex(" LD A, #-128\n LD A, #255\n"), "01 80 01 FF")
+    assert_refused(" LD A, #256\n", "does not fit a byte")
+    assert_refused(" LD A, #-129\n", "does not fit a byte")
+    assert_eq(text_hex(" LD D, #-32768\n LD D, #65535\n"), "CC 00 80 CC FF FF")
+    assert_refused(" LD D, #65536\n", "does not fit 16 bits")
+    assert_refused(" LD D, #-32769\n", "does not fit 16 bits")
+    assert_eq(text_hex(" ADD SP, #-4\n ADD A, #-5\n"), "FB FC FF 21 FB")
+    assert_refused(" LD A, [X+128]\n", "an offset is −128…127")
+    assert_eq(text_hex(" LD A, [X-128]\n LD A, [Y+127]\n"), "05 80 06 7F")
+    assert_refused(" .byte 256\n", "does not fit a byte")
+    assert_refused(" .word 65536\n", "does not fit 16 bits")
+    assert_refused(" LD A, #label\nlabel:\n", "take lo(label) or hi(label)")
+    assert_refused(" LD D, #lo(label)\nlabel:\n", "lo() gives one byte")
+end asm_value_ranges
+
+@test
+asm_a_constant_defined_in_terms_of_itself_is_refused()
+    assert_refused("a .equ b\nb .equ a+1\n .byte a\n", "defined in terms of itself")
+end asm_a_constant_defined_in_terms_of_itself_is_refused
+
+@test
+asm_bss_holds_no_contents()
+    val o = assembled(" .bss\nbuf: .space 300\nend: .space 2\n")
+
+    assert_eq(o.sections[0].kind, SectionKind.Bss)
+    assert_eq(o.sections[0].size, 302)
+    assert_eq(o.sections[0].bytes.len(), 0)
+    assert_eq(o.symbols[1].value, 300)
+    assert_refused(" .bss\n .byte 1\n", "holds no contents")
+    assert_refused(" .bss\n NOP\n", "holds no contents")
+    assert_refused(" .section .x, data\n .section .x, text\n", "was opened as Data")
+    assert_refused(" .section .x, code\n", "expected a section kind")
+end asm_bss_holds_no_contents
+
+@test
+asm_space_takes_a_constant()
+    assert_eq(text_hex("n .equ 2\n .space n+1\n NOP\n"), "00 00 00 BF")
+    assert_eq(text_hex(" .space m\n NOP\nm .equ 1\n"), "00 BF")
+    assert_refused("x: .space x\n", "must be a constant")
+    assert_refused(" .space -1\n", "a .space count is 0…65535")
+end asm_space_takes_a_constant
+
+// -- syntax ---------------------------------------------------------------------------------------
+
+@test
+asm_expressions_follow_c_precedence()
+    val text = """
+                .byte 1+2*3, 0b101, 'A', -1, ~0 & 0xFF, (1+2)*3, 1<<4, 0x100>>4
+                .byte 7%4, 9/2, 6^3, 4|1, 1|2&3, 2+3<<1, 10-4-3, lo(0x1234), hi(0x1234), hi(-2)
+                .byte '\\n', ';'   ; a quoted ';' is not a comment
+        """
+
+    assert_eq(text_hex(text), "07 05 41 FF FF 09 10 10 03 04 05 05 03 0A 03 34 12 FF 0A 3B")
+    assert_refused(" .byte 1/0\n", "division by zero")
+    assert_refused(" .byte 1 +\n", "expected a value, found the end of the line")
+    assert_refused(" .byte (1\n", "expected ')'")
+    assert_refused(" .byte 12ab\n", "is not a number")
+end asm_expressions_follow_c_precedence
+
+@test
+asm_mnemonics_and_registers_are_case_insensitive()
+    assert_eq(text_hex(" ld a, #1\n Ld X, [sp+2]\n push f\n"), text_hex(" LD A, #1\n LD X, [SP+2]\n PUSH F\n"))
+    assert_eq(text_hex("l: jlo l\n jhs l\n"), text_hex("l: JC l\n JNC l\n"))
+    assert_eq(text_hex("x: .text\n .TEXT\n"), "")
+
+    // Symbols are not: `Foo` and `foo` are two labels.
+    assert_eq(assembled("Foo: NOP\nfoo: NOP\n").symbols.len(), 2)
+end asm_mnemonics_and_registers_are_case_insensitive
+
+@test
+asm_strings()
+    assert_eq(text_hex(" .ascii \"hi\", \"\\n\"\n .asciz \"ok\"\n"), "68 69 0A 6F 6B 00")
+    assert_refused(" .ascii \"open\n NOP\n", "not a string")
+    assert_refused(" .ascii 5\n", "expected a string")
+end asm_strings
+
+@test
+asm_a_symbol_named_like_a_register_in_brackets_or_a_branch()
+    // `[b]` is the label `b`, `JNZ a` a branch to `a`: a register name is a register only where one
+    // can stand.
+    assert_eq(text_hex("a: JNZ a\nb .equ 0x10\n LD A, [b]\n"), "E2 FE 02 10 00")
+end asm_a_symbol_named_like_a_register_in_brackets_or_a_branch

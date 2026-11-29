@@ -1,0 +1,28 @@
+// The Bitty8 assembler, `b8as`: assembly text to a relocatable object (`.b8o`). The syntax is
+// `docs/asm.md`; the object is `docs/object-format.md`. Module `sh.sysl.bitty8.asm` is the assembler
+// itself, and `main.sysl` the command around it:
+//
+//     sysl build -p asm -o b8as
+//     b8as in.s -o out.b8o
+//
+// Every instruction is built as an `isa` value and encoded by `isa.encode`, so the opcode map is
+// read from the one place it is written.
+
+package {
+  name    = "asm"
+  version = "0.1.0"
+  sysl    = "0.14.2"
+}
+
+dependencies {
+  isa { workspace = true }
+  obj { workspace = true }
+  // The scanner, the literal readers, the Pratt loop for expressions, spans and diagnostics.
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.14.2" }
+}
+
+// **`os`** to read the source and write the object; **`heap`** for the tables and the contents.
+requires {
+  os   = true
+  heap = true
+}

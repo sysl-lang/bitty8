@@ -7,13 +7,18 @@
 //   form, and `decode`, `encode`, `format` and `length` over it. It is the one source of truth the
 //   assembler, the disassembler and the emulator all read, so the opcode map in `docs/bitty8.md` §8
 //   is written down exactly once.
+// - **`obj/`**, the library `obj` (module `sh.sysl.bitty8.obj`): the `.b8o` relocatable object —
+//   sections, symbols, relocations — with its binary writer and reader (`docs/object-format.md`).
+// - **`asm/`**, the assembler `b8as` (package `asm`, module `sh.sysl.bitty8.asm`): assembly text to
+//   a `.b8o`, building each instruction as an `isa` value and encoding it with `isa.encode`
+//   (`docs/asm.md`).
 //
-// The assembler (`asm/`), the emulator (`emu/`) and the C compiler (`cc/`) join this list as they
-// are written, each depending on `isa` with `isa { workspace = true }`.
+// The emulator (`emu/`) and the C compiler (`cc/`) join this list as they are written, each
+// depending on `isa` with `isa { workspace = true }`.
 //
 //     sysl test .
 //
 // The specification is `docs/bitty8.md`; the C ABI, the object format, the runtime helpers and the C
 // library are the other pages in `docs/`.
 
-workspace = ["isa"]
+workspace = ["isa", "obj", "asm"]
