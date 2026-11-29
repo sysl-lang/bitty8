@@ -6,7 +6,7 @@ b8as in.s [-o out.b8o]
 
 Assembles one file to a relocatable object (`object-format.md`). Without `-o` the object goes beside
 the source with `.b8o` in place of `.s`. Every diagnostic is printed (file, line, column, the line
-and a caret); any error means exit status 1 and no object. Build it with `sysl build -p b8as`, which writes `b8as/b8as`.
+and a caret); any error means exit status 1 and no object. `sysl build .` writes it as `asm/b8as`.
 
 ## Lines
 

@@ -12,24 +12,21 @@
 //   binary writer and reader (`docs/object-format.md`).
 // - **`asm/`**, the library `asm` (module `sh.sysl.bitty8.asm`): the assembler — assembly text to a
 //   `.b8o`, building each instruction as an `isa` value and encoding it with `isa.encode`
-//   (`docs/asm.md`).
+//   (`docs/asm.md`). Its command is `bin/b8as.sysl`: `b8as in.s [-o out.b8o]`.
 // - **`emu/`**, the library `emu` (module `sh.sysl.bitty8.emu`): the machine — registers, 64 KB of
 //   memory, the IRQ line — executing `isa`'s instructions a step at a time, with the ABI's system
-//   calls served by the emulator in hosted mode.
-// - **`b8emu/`**, the program `b8emu` over `emu`: `b8emu prog.bin [--base 0xNNNN] [--trace]
-//   [--max-steps N]`.
-// - **`b8as/`**, the program `b8as` over `asm`: `b8as in.s [-o out.b8o]`.
+//   calls served by the emulator in hosted mode. Its command is `bin/b8emu.sysl`: `b8emu prog.bin
+//   [--base 0xNNNN] [--trace] [--max-steps N]`.
 // - **`ld/`**, the library `ld` (module `sh.sysl.bitty8.ld`): the linker — objects and archives to a
 //   memory image, a map file and a symbol file, placed by a memory map (`docs/object-format.md`
-//   § Linking). Its tests assemble their inputs with `asm`.
-// - **`b8ld/`**, the program `b8ld` over `ld`: `b8ld [-T map] [-o prog.bin] [--base] input…`.
+//   § Linking). Its tests assemble their inputs with `asm`. Its command is `bin/b8ld.sysl`:
+//   `b8ld [-T map] [-o prog.bin] [--base] input…`.
 // - **`ar/`**, the library `ar` (module `sh.sysl.bitty8.ar`): what the archiver decides — member
 //   names, what an archive may hold, what is listed and extracted; the archive itself is `obj`'s.
-// - **`b8ar/`**, the program `b8ar` over `ar`: `b8ar c|t|x lib.b8a [file…]`.
+//   Its command is `bin/b8ar.sysl`: `b8ar c|t|x lib.b8a [file…]`.
 // - **`objdump/`**, the library `objdump` (module `sh.sysl.bitty8.objdump`): an object's sections,
 //   symbols and relocations as text, its `text` sections disassembled with `isa.format`; an
-//   archive's index and members.
-// - **`b8objdump/`**, the program `b8objdump` over `objdump`: `b8objdump file.b8o|lib.b8a`.
+//   archive's index and members. Its command is `bin/b8objdump.sysl`: `b8objdump file.b8o|lib.b8a`.
 // - **`e2e/`**, the library `e2e` (module `sh.sysl.bitty8.e2e`): the whole toolchain in-process —
 //   `run_program` assembles, archives, links and runs hosted — over the programs in `tests/asm/`.
 // - **`rtcheck/`**, the library `rtcheck` (module `sh.sysl.bitty8.rtcheck`): the runtime under `rt/`
@@ -41,12 +38,12 @@
 //   writes the tree back as fully parenthesised C (`docs/cc.md`). Its tests check the preprocessor
 //   against `clang -E` and the printed programs against `clang -fsyntax-only`.
 //
-// A tool is a library and a program over it, because a program cannot be depended on (its `main` is
-// the anonymous root module, which a library may not have) and the linker's tests need the assembler.
+// A tool is a library with its command in `bin/`, so the library stays something other members can
+// depend on (the linker's tests need the assembler). `sysl build .` builds every command.
 //
 //     sysl test .
 //
 // The specification is `docs/bitty8.md`; the C ABI, the object format, the runtime helpers and the C
 // library are the other pages in `docs/`.
 
-workspace = ["isa", "obj", "asm", "emu", "b8emu", "b8as", "ld", "b8ld", "ar", "b8ar", "objdump", "b8objdump", "e2e", "rtcheck", "cc"]
+workspace = ["isa", "obj", "asm", "emu", "ld", "ar", "objdump", "e2e", "rtcheck", "cc"]

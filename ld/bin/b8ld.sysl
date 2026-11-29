@@ -11,7 +11,7 @@
 
 import sysl.buf.{Buf, buf}
 import sysl.fs.{IoError, read_bytes, read_text, write_bytes, write_text}
-import ld.sh.sysl.bitty8.ld.{ArchiveInput, Input, ObjectInput, default_map, hex4, image_bytes, link, map_text, parse_map, sym_text}
+import sh.sysl.bitty8.ld.{ArchiveInput, Input, ObjectInput, default_map, hex4, image_bytes, link, map_text, parse_map, sym_text}
 import obj.sh.sysl.bitty8.obj.{read, read_archive}
 
 private val usage = "usage: b8ld [-T <map>] [-o <prog.bin>] [--base] <input.b8o|input.b8a>…"

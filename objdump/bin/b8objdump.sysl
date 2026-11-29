@@ -3,7 +3,7 @@
 // status 1 when the file cannot be read or is neither.
 
 import sysl.fs.read_bytes
-import objdump.sh.sysl.bitty8.objdump.dump_bytes
+import sh.sysl.bitty8.objdump.dump_bytes
 
 private val usage = "usage: b8objdump <file.b8o|lib.b8a>"
 

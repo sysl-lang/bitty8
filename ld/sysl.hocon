@@ -1,11 +1,11 @@
 // The Bitty8 linker as a library: objects (`.b8o`) and archives (`.b8a`) to a memory image, a map
 // file and a symbol file, as `docs/object-format.md` § Linking has it. Module `sh.sysl.bitty8.ld`;
-// the command `b8ld` is the `b8ld/` member over it.
+// the command `b8ld` is `bin/b8ld.sysl`.
 
 package {
   name    = "ld"
   version = "0.1.0"
-  sysl    = "0.14.3"
+  sysl    = "0.14.4"
 }
 
 dependencies {
@@ -18,7 +18,8 @@ dev_dependencies {
   parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
 }
 
-// **`heap`** for the tables and the image.
+// **`os`** for `b8ld` to read the inputs and write the outputs; **`heap`** for the tables and the image.
 requires {
+  os   = true
   heap = true
 }

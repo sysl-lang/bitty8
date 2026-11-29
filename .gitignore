@@ -8,9 +8,11 @@ isa/isa
 ld/ld
 obj/obj
 objdump/objdump
-b8as/b8as
-b8emu/b8emu
-b8ld/b8ld
-b8ar/b8ar
-b8objdump/b8objdump
+asm/b8as
+emu/b8emu
+ld/b8ld
+ar/b8ar
+objdump/b8objdump
+rtcheck/rtcheck
+cc/cc
 .gate.log

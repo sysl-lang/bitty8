@@ -1,19 +1,20 @@
 // What the Bitty8 archiver decides, as a library: the name each object is stored under, what an
 // archive may hold, what `t` lists and what `x` takes (`docs/object-format.md` § Archive; the archive
-// model and its writer and reader are `obj`'s). Module `sh.sysl.bitty8.ar`; the command `b8ar` is the
-// `b8ar/` member over it.
+// model and its writer and reader are `obj`'s). Module `sh.sysl.bitty8.ar`; the command `b8ar` is
+// `bin/b8ar.sysl`.
 
 package {
   name    = "ar"
   version = "0.1.0"
-  sysl    = "0.14.3"
+  sysl    = "0.14.4"
 }
 
 dependencies {
   obj { workspace = true }
 }
 
-// **`heap`** for the members.
+// **`os`** for `b8ar` to read and write the files; **`heap`** for the members.
 requires {
+  os   = true
   heap = true
 }

@@ -24,12 +24,11 @@ A sysl workspace of several projects:
 | --- | --- |
 | `isa/` | the opcode table, encodings, modes and flags — the one source of truth for everything below |
 | `obj/` | the `.b8o` object and `.b8a` archive formats, written and read |
-| `asm/` | the assembler library; `b8as/` is its command, `b8as in.s [-o out.b8o]` |
-| `ld/` | the linker library; `b8ld/` is its command, `b8ld [-T map] [-o prog.bin] [--base] input…` |
-| `ar/` | the archiver library; `b8ar/` is its command, `b8ar c\|t\|x lib.b8a [file…]` |
-| `emu/` | the emulator library, which also runs the test corpus |
-| `b8emu/` | `b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]`: runs an image hosted and exits with its status |
-| `objdump/` | the object dumper library; `b8objdump/` is its command, `b8objdump file.b8o\|lib.b8a` |
+| `asm/` | the assembler library; `bin/b8as.sysl` is its command, `b8as in.s [-o out.b8o]` |
+| `ld/` | the linker library; `bin/b8ld.sysl` is its command, `b8ld [-T map] [-o prog.bin] [--base] input…` |
+| `ar/` | the archiver library; `bin/b8ar.sysl` is its command, `b8ar c\|t\|x lib.b8a [file…]` |
+| `emu/` | the emulator library; `bin/b8emu.sysl` is its command, `b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]`, which runs an image hosted and exits with its status |
+| `objdump/` | the object dumper library; `bin/b8objdump.sysl` is its command, `b8objdump file.b8o\|lib.b8a` |
 | `e2e/` | the whole toolchain in-process, from assembly source to a checked run, over `tests/asm/` |
 | `cc/` | the C compiler; so far its front end — lexer, preprocessor, parser to a syntax tree with spans and diagnostics, and a printer back to C (`docs/cc.md`) |
 | `rt/` | the runtime in assembly: `crt0` and the compiler's helpers, built into `libb8rt.b8a` (`docs/runtime.md`) |
@@ -42,7 +41,7 @@ The parsers are written on [`parsing`](https://github.com/sysl-lang/parsing).
 
 ## Running a program
 
-`sysl build .` builds every command (`b8as/b8as`, `b8ld/b8ld`, `b8emu/b8emu`, …). Then, from
+`sysl build .` builds every command beside its library (`asm/b8as`, `ld/b8ld`, `emu/b8emu`, …). Then, from
 `tests/asm/`, a program in two objects goes from source to running output in four commands:
 
 ```

@@ -1,12 +1,12 @@
 // What `b8objdump` prints, as a library: an object's sections, symbols and relocations, and the
 // disassembly of its `text` sections with `isa.format`, relocated operands marked with their symbols;
-// an archive's index and each member. Module `sh.sysl.bitty8.objdump`; the command is the
-// `b8objdump/` member over it.
+// an archive's index and each member. Module `sh.sysl.bitty8.objdump`; the command is
+// `bin/b8objdump.sysl`.
 
 package {
   name    = "objdump"
   version = "0.1.0"
-  sysl    = "0.14.3"
+  sysl    = "0.14.4"
 }
 
 dependencies {
@@ -20,7 +20,8 @@ dev_dependencies {
   parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
 }
 
-// **`heap`** for the text.
+// **`os`** for `b8objdump` to read the file; **`heap`** for the text.
 requires {
+  os   = true
   heap = true
 }

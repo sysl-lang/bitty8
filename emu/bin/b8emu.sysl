@@ -3,7 +3,7 @@
 //
 //     b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]
 
-import emu.sh.sysl.bitty8.emu.run_cli
+import sh.sysl.bitty8.emu.run_cli
 import sysl.io.stdin
 
 main(args: []string)
