@@ -1,0 +1,104 @@
+module sh.sysl.bitty8.isa
+
+// Instructions to bytes (`docs/bitty8.md` §8). Total: `Inst` admits only encodable instructions.
+
+// An encoded instruction: its first `len` bytes, 1 to 3, are the instruction; the rest are 0.
+struct Encoded derives Eq, Display
+    bytes: [3]u8
+    len: usize
+
+private one(op: u8) -> Encoded = Encoded([op, 0, 0], 1)
+
+private two(op: u8, b: u8) -> Encoded = Encoded([op, b, 0], 2)
+
+// A three-byte instruction whose operand is a word, stored low byte first.
+private three(op: u8, nn: u16) -> Encoded = Encoded([op, u8.wrap(nn), u8.wrap(nn >> 8)], 3)
+
+// Bit 3 of an 8-bit opcode: 0 for A, 8 for B.
+private reg_bit(r: Reg) -> u8 = if r == A then 0 else 8
+
+private offset(o: i8) -> u8 = u8.wrap(o)
+
+// `base` (row and register bit) with memory mode `m` (2–7) and its operand bytes.
+private with_mem8(base: u8, m: Mem8) -> Encoded = m match
+    Abs(nn) -> three(base | 2, nn)
+    IndX -> one(base | 3)
+    IndY -> one(base | 4)
+    IdxX(o) -> two(base | 5, offset(o))
+    IdxY(o) -> two(base | 6, offset(o))
+    Stk(o) -> two(base | 7, offset(o))
+end with_mem8
+
+private with_src(base: u8, s: Src) -> Encoded = s match
+    Other -> one(base)
+    Imm(n) -> two(base | 1, n)
+    Mem(m) -> with_mem8(base, m)
+
+private with_reg_mem(base: u8, s: RegMem) -> Encoded = s match
+    Other -> one(base)
+    Mem(m) -> with_mem8(base, m)
+
+// `base` (row and register field) with 16-bit memory mode `M` and its operand bytes.
+private with_mem16(base: u8, m: Mem16) -> Encoded = m match
+    Abs(nn) -> three(base, nn)
+    IdxX(o) -> two(base | 1, offset(o))
+    IdxY(o) -> two(base | 2, offset(o))
+    Stk(o) -> two(base | 3, offset(o))
+
+// The row of an `AluOp`.
+private alu_row(op: AluOp) -> u8 = op match
+    Add -> 0x20
+    Adc -> 0x30
+    And -> 0x60
+    Or -> 0x70
+    Xor -> 0x80
+    Cmp -> 0x90
+end alu_row
+
+private unary(op: UnaryOp, r: Reg) -> u8 = op match
+    Clr -> 0x10 | reg_bit(r)
+    Sar -> 0x11 | reg_bit(r)
+    _ -> 0xA0 | reg_bit(r) | u8(int(op))
+
+// 0 for X, 1 for Y.
+private ptr_bit(p: Ptr) -> u8 = if p == X then 0 else 1
+
+// The 1 to 3 bytes of `i`.
+encode(i: Inst) -> Encoded = i match
+    Ld(r, s) -> with_src(reg_bit(r), s)
+    St(dst, r) -> with_mem8(0x10 | reg_bit(r), dst)
+    Alu(op, r, s) -> with_src(alu_row(op) | reg_bit(r), s)
+    Sub(r, s) -> with_reg_mem(0x40 | reg_bit(r), s)
+    Sbc(r, s) -> with_reg_mem(0x50 | reg_bit(r), s)
+    Unary(op, r) -> one(unary(op, r))
+    Exg -> one(0xBE)
+    Push(p) -> one(0xB0 | u8(int(p)))
+    Pop(p) -> one(0xB4 | u8(int(p)))
+    IncPtr(p) -> one(0xB8 | ptr_bit(p))
+    DecPtr(p) -> one(0xBA | ptr_bit(p))
+    MovSpX -> one(0xBC)
+    MovXSp -> one(0xBD)
+    Nop -> one(0xBF)
+    LdMem16(p, s) -> with_mem16(0xC0 | (u8(int(p)) << 2), s)
+    LdImm16(p, nn) -> three(0xCC | u8(int(p)), nn)
+    StMem16(dst, p) -> with_mem16(0xD0 | (u8(int(p)) << 2), dst)
+    MovPtrD(p) -> one(0xDC | ptr_bit(p))
+    MovDPtr(p) -> one(0xDE | ptr_bit(p))
+    AddPtrPtr(p, q) -> one((if p == X then 0x41 else 0x51) | (ptr_bit(q) << 3))
+    AddPtrD(p) -> one(0xF7 + ptr_bit(p))
+    AddImm16(p, nn) -> three(0xF9 + u8(int(p)), nn)
+    Jr(o) -> two(0xE0, offset(o))
+    Branch(c, o) -> two(0xE1 + u8(int(c)), offset(o))
+    Hlt -> one(0xEF)
+    Jmp(nn) -> three(0xF0, nn)
+    Call(nn) -> three(0xF1, nn)
+    JmpX -> one(0xF2)
+    CallX -> one(0xF3)
+    Ret -> one(0xF4)
+    Reti -> one(0xF5)
+    Trap -> one(0xF6)
+    Clc -> one(0xFC)
+    Sec -> one(0xFD)
+    Ei -> one(0xFE)
+    Di -> one(0xFF)
+end encode

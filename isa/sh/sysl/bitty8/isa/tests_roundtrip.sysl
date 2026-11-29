@@ -1,0 +1,93 @@
+module sh.sysl.bitty8.isa
+@tests
+
+// Encoding against decoding, both ways round.
+
+// The decode of `bytes` from 0, which the caller knows succeeds.
+private must_decode(bytes: []const u8) -> Decoded = decode(bytes, 0) match
+    Ok(d) -> d
+    Err(e) -> panic(s"refused: $e")
+
+// `encode(decode(b)) == b` for every opcode, under several operand bytes — so no two opcodes decode
+// to one instruction, and an operand is carried through whole.
+@test
+every_opcode_encodes_back_to_its_bytes()
+    val operands: [4][2]u8 = [[0x34, 0x12], [0x00, 0x00], [0xFF, 0xFF], [0x80, 0x7F]]
+
+    for k in 0..<256
+        for j in 0..<4
+            val bytes: []u8 = [u8(k), operands[j][0], operands[j][1]]
+            val d = must_decode(bytes)
+            val e = encode(d.inst)
+
+            assert_eq(e.len, d.len)
+
+            for b in 0..<e.len
+                assert_eq(e.bytes[b], bytes[b])
+
+            for b in e.len..<3
+                assert_eq(e.bytes[b], 0)
+end every_opcode_encodes_back_to_its_bytes
+
+// One instruction of every form, with offsets at both ends of their range.
+private samples() -> []Inst = [
+    Ld(A, Other), Ld(B, Imm(0x2A)), Ld(A, Mem(Abs(0xBEEF))), Ld(B, Mem(IndX)), Ld(A, Mem(IndY)),
+    Ld(B, Mem(IdxX(-128))), Ld(A, Mem(IdxY(127))), Ld(B, Mem(Stk(0))),
+    St(Abs(0x0200), A), St(IndX, B), St(IndY, A), St(IdxX(5), B), St(IdxY(-1), A), St(Stk(4), B),
+    Alu(Add, B, Mem(IdxX(5))), Alu(Adc, A, Imm(0)), Alu(And, B, Other), Alu(Or, A, Mem(IndY)),
+    Alu(Xor, B, Mem(Abs(1))), Alu(Cmp, A, Mem(Stk(-2))),
+    Sub(A, Other), Sub(B, Mem(Stk(3))), Sbc(A, Mem(Abs(0xFFFF))), Sbc(B, Mem(IndX)),
+    Unary(Inc, A), Unary(Dec, B), Unary(Not, A), Unary(Neg, B), Unary(Shl, A), Unary(Shr, B),
+    Unary(Rol, A), Unary(Ror, B), Unary(Clr, A), Unary(Clr, B), Unary(Sar, A), Unary(Sar, B),
+    Exg, Push(D), Push(X), Push(Y), Push(F), Pop(D), Pop(X), Pop(Y), Pop(F),
+    IncPtr(X), IncPtr(Y), DecPtr(X), DecPtr(Y), MovSpX, MovXSp, Nop,
+    LdMem16(D, Abs(0x1234)), LdMem16(X, IdxX(0)), LdMem16(Y, IdxY(-7)), LdMem16(D, Stk(2)),
+    LdImm16(D, 0x1234), LdImm16(X, 0), LdImm16(Y, 0xFFFF), LdImm16(SP, 0xFF00),
+    StMem16(Abs(0x8000), X), StMem16(IdxX(1), Y), StMem16(IdxY(2), D), StMem16(Stk(-128), X),
+    MovPtrD(X), MovPtrD(Y), MovDPtr(X), MovDPtr(Y),
+    AddPtrPtr(X, X), AddPtrPtr(X, Y), AddPtrPtr(Y, X), AddPtrPtr(Y, Y), AddPtrD(X), AddPtrD(Y),
+    AddImm16(X, 0x0002), AddImm16(Y, 0xFFFE), AddImm16(SP, 0xFFFC),
+    Jr(-128),Branch(Z, 1), Branch(NZ, -3), Branch(C, 127), Branch(NC, 0), Branch(N, 2),
+    Branch(NN, 3), Branch(V, 4), Branch(NV, 5), Branch(LT, 6), Branch(GE, 7), Branch(GT, 8),
+    Branch(LE, 9), Branch(HI, 10), Branch(LS, -10),
+    Hlt, Jmp(0xC000), Call(0x0010), JmpX, CallX, Ret, Reti, Trap, Clc, Sec, Ei, Di,
+]
+
+@test
+every_form_decodes_back_to_itself()
+    val all = samples()
+
+    for k in 0..<all.len
+        val e = encode(all[k])
+        val d = must_decode(e.bytes[0..<e.len])
+
+        assert_eq(d, Decoded(all[k], e.len))
+end every_form_decodes_back_to_itself
+
+@test
+no_two_samples_share_an_opcode()
+    // No two samples share an opcode, so the list names no form twice by accident.
+    val all = samples()
+    var seen: [256]bool = [false; 256]
+
+    for k in 0..<all.len
+        val op = encode(all[k]).bytes[0]
+
+        assert(!seen[op], s"two samples encode to opcode $op")
+
+        seen[op] = true
+end no_two_samples_share_an_opcode
+
+@test
+encodings_spelled_out()
+    assert_eq(encode(Alu(Add, B, Mem(IdxX(5)))), Encoded([0x2D, 0x05, 0], 2))
+    assert_eq(encode(LdImm16(D, 0x1234)), Encoded([0xCC, 0x34, 0x12], 3))
+    assert_eq(encode(Branch(NZ, -3)), Encoded([0xE2, 0xFD, 0], 2))
+    assert_eq(encode(St(Abs(0x0200), B)), Encoded([0x1A, 0x00, 0x02], 3))
+    assert_eq(encode(StMem16(Stk(-1), Y)), Encoded([0xDB, 0xFF, 0], 2))
+    assert_eq(encode(AddPtrPtr(Y, X)), Encoded([0x51, 0, 0], 1))
+    assert_eq(encode(Unary(Sar, B)), Encoded([0x19, 0, 0], 1))
+    assert_eq(encode(Unary(Ror, A)), Encoded([0xA7, 0, 0], 1))
+    assert_eq(encode(Pop(F)), Encoded([0xB7, 0, 0], 1))
+    assert_eq(encode(AddImm16(SP, 0xFFFC)), Encoded([0xFB, 0xFC, 0xFF], 3))
+end encodings_spelled_out

@@ -1,0 +1,87 @@
+module sh.sysl.bitty8.isa
+@tests
+
+// Assembly text, in the convention `format.sysl` documents.
+
+@test
+eight_bit_forms_format()
+    assert_eq(format(Alu(Add, B, Mem(IdxX(5)))), "ADD B, [X+5]")
+    assert_eq(format(Alu(Add, A, Other)), "ADD A, B")
+    assert_eq(format(Alu(Add, B, Other)), "ADD B, A")
+    assert_eq(format(Ld(A, Other)), "LD A, B")
+    assert_eq(format(Alu(Add, A, Imm(0xFB))), "ADD A, #0xFB")
+    assert_eq(format(Alu(Cmp, B, Imm(7))), "CMP B, #0x07")
+    assert_eq(format(Ld(A, Mem(Abs(0x200)))), "LD A, [0x0200]")
+    assert_eq(format(Ld(B, Mem(IndX))), "LD B, [X]")
+    assert_eq(format(Alu(Xor, A, Mem(IndY))), "XOR A, [Y]")
+    assert_eq(format(Alu(Adc, A, Mem(Stk(5)))), "ADC A, [SP+5]")
+    assert_eq(format(Sub(B, Mem(IdxY(-3)))), "SUB B, [Y-3]")
+    assert_eq(format(Sbc(A, Other)), "SBC A, B")
+    assert_eq(format(St(IdxX(0), A)), "ST [X+0], A")
+    assert_eq(format(St(Abs(0xFFFF), B)), "ST [0xFFFF], B")
+    assert_eq(format(Unary(Clr, A)), "CLR A")
+    assert_eq(format(Unary(Sar, B)), "SAR B")
+    assert_eq(format(Unary(Shl, A)), "SHL A")
+    assert_eq(format(Exg), "EXG A, B")
+end eight_bit_forms_format
+
+@test
+sixteen_bit_forms_format()
+    assert_eq(format(LdImm16(D, 0x1234)), "LD D, #0x1234")
+    assert_eq(format(LdImm16(SP, 0xFF00)), "LD SP, #0xFF00")
+    assert_eq(format(LdMem16(X, IdxX(0))), "LD X, [X+0]")
+    assert_eq(format(LdMem16(D, Stk(2))), "LD D, [SP+2]")
+    assert_eq(format(StMem16(Abs(0x8000), Y)), "ST [0x8000], Y")
+    assert_eq(format(StMem16(IdxY(-128), D)), "ST [Y-128], D")
+    assert_eq(format(MovPtrD(X)), "MOV X, D")
+    assert_eq(format(MovDPtr(Y)), "MOV D, Y")
+    assert_eq(format(MovSpX), "MOV SP, X")
+    assert_eq(format(MovXSp), "MOV X, SP")
+    assert_eq(format(AddPtrPtr(X, X)), "ADD X, X")
+    assert_eq(format(AddPtrPtr(Y, X)), "ADD Y, X")
+    assert_eq(format(AddPtrD(Y)), "ADD Y, D")
+    assert_eq(format(AddImm16(SP, 0xFFFC)), "ADD SP, #0xFFFC")
+    assert_eq(format(IncPtr(X)), "INC X")
+    assert_eq(format(DecPtr(Y)), "DEC Y")
+    assert_eq(format(Push(F)), "PUSH F")
+    assert_eq(format(Pop(D)), "POP D")
+end sixteen_bit_forms_format
+
+@test
+control_flow_formats()
+    assert_eq(format(Branch(NZ, -3)), "JNZ -3")
+    assert_eq(format(Branch(C, 4)), "JC +4")
+    assert_eq(format(Branch(LS, 127)), "JLS +127")
+    assert_eq(format(Jr(0)), "JR +0")
+    assert_eq(format(Jr(-128)), "JR -128")
+    assert_eq(format(Jmp(0x8000)), "JMP 0x8000")
+    assert_eq(format(Call(0x10)), "CALL 0x0010")
+    assert_eq(format(JmpX), "JMP X")
+    assert_eq(format(CallX), "CALL X")
+    assert_eq(format(Hlt), "HLT")
+    assert_eq(format(Reti), "RETI")
+    assert_eq(format(Di), "DI")
+end control_flow_formats
+
+@test
+every_condition_has_its_mnemonic()
+    val names = ["JZ", "JNZ", "JC", "JNC", "JN", "JNN", "JV", "JNV", "JLT", "JGE", "JGT", "JLE", "JHI", "JLS"]
+
+    for k in 0..<14
+        val op = 0xE1 + u8(k)
+        val bytes: []u8 = [op, 0xFE]
+
+        decode(bytes, 0) match
+            Ok(d) -> assert_eq(format(d.inst), s"${names[k]} -2")
+            Err(e) -> panic(s"refused: $e")
+end every_condition_has_its_mnemonic
+
+@test
+every_opcode_formats_to_text()
+    for k in 0..<256
+        val bytes: []u8 = [u8(k), 0x34, 0x12]
+
+        decode(bytes, 0) match
+            Ok(d) -> assert(format(d.inst).len > 1)
+            Err(e) -> panic(s"refused: $e")
+end every_opcode_formats_to_text

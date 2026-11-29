@@ -1,0 +1,15 @@
+// The Bitty8 instruction set as data: registers, addressing modes, branch conditions, the
+// instruction value type, and decode / encode / format / length over it (`docs/bitty8.md` §2, §4,
+// §5, §8). Module `sh.sysl.bitty8.isa`.
+
+package {
+  name    = "isa"
+  version = "0.1.0"
+  sysl    = "0.14.2"
+}
+
+// **`heap`** for `format`, which builds the assembly text as a string. Decoding, encoding and the
+// length table allocate nothing.
+requires {
+  heap = true
+}

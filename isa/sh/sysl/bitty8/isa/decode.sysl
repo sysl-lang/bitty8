@@ -1,0 +1,226 @@
+module sh.sysl.bitty8.isa
+
+// Bytes to instructions (`docs/bitty8.md` §8).
+//
+// **Every one of the 256 opcodes is an instruction**, so the only way a decode can fail is to run out
+// of bytes before the instruction's last operand byte.
+
+// An instruction and how many bytes it took, 1 to 3.
+struct Decoded derives Eq, Display
+    inst: Inst
+    len: usize
+
+// Why `decode` refused.
+enum DecodeError derives Eq, Display
+    // The instruction starting at `at` is `need` bytes long and only `have` remain — 0 when `at` is at
+    // or past the end, so `need` is then 1, the opcode itself.
+    Truncated(at: usize, need: usize, have: usize)
+
+// The number of operand bytes 8-bit source mode `m` (0–7) takes (§4).
+private mode_bytes(m: u8) -> usize = m match
+    1 -> 1
+    2 -> 2
+    5 | 6 | 7 -> 1
+    _ -> 0
+
+// The length in bytes, 1 to 3, of the instruction whose opcode is `op`. Defined for every byte.
+length(op: u8) -> usize
+    val row = op >> 4
+    val low = op & 0x0F
+    val m = op & 0x07
+
+    if row <= 9 then
+        // `ST`'s m = 0 and 1 and `SUB`/`SBC`'s m = 1 are one-byte instructions in borrowed slots.
+        if row == 1 && m <= 1 then return 1
+        if (row == 4 || row == 5) && m == 1 then return 1
+
+        return 1 + mode_bytes(m)
+
+    row match
+        0xC | 0xD ->
+            if low >= 12 then
+                if row == 0xC then 3 else 1
+            elif low & 3 == 0 then
+                3
+            else
+                2
+        0xE -> if low == 0xF then 1 else 2
+        0xF ->
+            low match
+                0x0 | 0x1 | 0x9 | 0xA | 0xB -> 3
+                _ -> 1
+        _ -> 1
+end length
+
+// Decodes the instruction starting at `bytes[at]`, refusing with `Truncated` when the slice ends
+// before the instruction does.
+decode(bytes: []const u8, at: usize) -> Result[Decoded, DecodeError]
+    if at >= bytes.len then return Err(Truncated(at, 1, 0))
+
+    val op = bytes[at]
+    val n = length(op)
+    val have = bytes.len - at
+
+    if have < n then return Err(Truncated(at, n, have))
+
+    val b1 = if n > 1 then bytes[at + 1] else 0
+    val b2 = if n > 2 then bytes[at + 2] else 0
+
+    Ok(Decoded(instruction(op, b1, b2), n))
+end decode
+
+// The instruction for opcode `op` with operand bytes `b1` and `b2`, which are ignored where the
+// instruction is shorter. Total over every opcode.
+instruction(op: u8, b1: u8, b2: u8) -> Inst
+    val row = op >> 4
+    val low = op & 0x0F
+    val r: Reg = if low & 8 == 0 then A else B
+    val m = op & 7
+    val nn = u16(b1) | (u16(b2) << 8)
+    val o = i8.wrap(b1)
+
+    row match
+        0x0 -> Ld(r, src(m, b1, nn, o))
+        0x1 ->
+            m match
+                0 -> Unary(Clr, r)
+                1 -> Unary(Sar, r)
+                _ -> St(mem8(m, nn, o), r)
+        0x2 -> Alu(Add, r, src(m, b1, nn, o))
+        0x3 -> Alu(Adc, r, src(m, b1, nn, o))
+        0x4 ->
+            if m == 1 then AddPtrPtr(X, if r == A then X else Y)
+            else Sub(r, reg_mem(m, nn, o))
+        0x5 ->
+            if m == 1 then AddPtrPtr(Y, if r == A then X else Y)
+            else Sbc(r, reg_mem(m, nn, o))
+        0x6 -> Alu(And, r, src(m, b1, nn, o))
+        0x7 -> Alu(Or, r, src(m, b1, nn, o))
+        0x8 -> Alu(Xor, r, src(m, b1, nn, o))
+        0x9 -> Alu(Cmp, r, src(m, b1, nn, o))
+        0xA -> Unary(unary_op(m), r)
+        0xB -> row_b(low)
+        0xC ->
+            if low >= 12 then LdImm16(word(low & 3), nn)
+            else LdMem16(word_mem(low >> 2), mem16(low & 3, nn, o))
+        0xD ->
+            if low >= 12 then
+                low match
+                    0xC -> MovPtrD(X)
+                    0xD -> MovPtrD(Y)
+                    0xE -> MovDPtr(X)
+                    _ -> MovDPtr(Y)
+            else
+                StMem16(mem16(low & 3, nn, o), word_mem(low >> 2))
+        0xE ->
+            if low == 0 then Jr(o)
+            elif low == 0xF then Hlt
+            else Branch(cond(low - 1), o)
+        _ -> row_f(low, nn)
+end instruction
+
+// Source mode `m` with its operand: `b1` is an immediate's byte, `nn` an absolute address, `o` an
+// offset.
+private src(m: u8, b1: u8, nn: u16, o: i8) -> Src = m match
+    0 -> Other
+    1 -> Imm(b1)
+    _ -> Mem(mem8(m, nn, o))
+
+// Source mode `m` for `SUB`/`SBC`, whose m = 1 is never read here.
+private reg_mem(m: u8, nn: u16, o: i8) -> RegMem =
+    if m == 0 then Other else Mem(mem8(m, nn, o))
+
+// Memory mode `m`, 2–7.
+private mem8(m: u8, nn: u16, o: i8) -> Mem8 = m match
+    2 -> Abs(nn)
+    3 -> IndX
+    4 -> IndY
+    5 -> IdxX(o)
+    6 -> IdxY(o)
+    _ -> Stk(o)
+end mem8
+
+// 16-bit memory mode `M`, 0–3.
+private mem16(mm: u8, nn: u16, o: i8) -> Mem16 = mm match
+    0 -> Abs(nn)
+    1 -> IdxX(o)
+    2 -> IdxY(o)
+    _ -> Stk(o)
+
+private unary_op(k: u8) -> UnaryOp = k match
+    0 -> Inc
+    1 -> Dec
+    2 -> Not
+    3 -> Neg
+    4 -> Shl
+    5 -> Shr
+    6 -> Rol
+    _ -> Ror
+end unary_op
+
+private word(k: u8) -> Word = k match
+    0 -> D
+    1 -> X
+    2 -> Y
+    _ -> SP
+
+// Bits 3–2 of a row `C`/`D` memory opcode, 0–2 (3 is `CC`–`CF` / `DC`–`DF`, decoded apart).
+private word_mem(k: u8) -> WordMem = k match
+    0 -> D
+    1 -> X
+    _ -> Y
+
+private stack_reg(k: u8) -> StackReg = k match
+    0 -> D
+    1 -> X
+    2 -> Y
+    _ -> F
+
+private cond(k: u8) -> Cond = k match
+    0 -> Z
+    1 -> NZ
+    2 -> C
+    3 -> NC
+    4 -> N
+    5 -> NN
+    6 -> V
+    7 -> NV
+    8 -> LT
+    9 -> GE
+    10 -> GT
+    11 -> LE
+    12 -> HI
+    _ -> LS
+end cond
+
+private row_b(low: u8) -> Inst = low match
+    0x0 | 0x1 | 0x2 | 0x3 -> Push(stack_reg(low))
+    0x4 | 0x5 | 0x6 | 0x7 -> Pop(stack_reg(low - 4))
+    0x8 -> IncPtr(X)
+    0x9 -> IncPtr(Y)
+    0xA -> DecPtr(X)
+    0xB -> DecPtr(Y)
+    0xC -> MovSpX
+    0xD -> MovXSp
+    0xE -> Exg
+    _ -> Nop
+end row_b
+
+private row_f(low: u8, nn: u16) -> Inst = low match
+    0x0 -> Jmp(nn)
+    0x1 -> Call(nn)
+    0x2 -> JmpX
+    0x3 -> CallX
+    0x4 -> Ret
+    0x5 -> Reti
+    0x6 -> Trap
+    0x7 -> AddPtrD(X)
+    0x8 -> AddPtrD(Y)
+    0x9 -> AddImm16(X, nn)
+    0xA -> AddImm16(Y, nn)
+    0xB -> AddImm16(SP, nn)
+    0xC -> Clc
+    0xD -> Sec
+    0xE -> Ei
+    _ -> Di
+end row_f

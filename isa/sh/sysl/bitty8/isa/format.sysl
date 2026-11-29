@@ -1,0 +1,115 @@
+module sh.sysl.bitty8.isa
+
+// Instructions to assembly text in the syntax of `docs/bitty8.md`.
+//
+// **The convention for numbers:**
+//
+// - a mnemonic, one space, then the operands separated by `, ` — `ADD B, [X+5]`, `ST [0x0200], A`;
+// - an immediate or an address is upper-case hexadecimal with `0x`, two digits for a byte and four
+//   for a word, holding the encoded bits: `#0x2A`, `#0xFB` (which `ADD A, #-5` encodes),
+//   `LD D, #0x1234`, `[0x0200]`, `JMP 0x8000`;
+// - an offset is signed decimal and always carries its sign: `[X+5]`, `[Y-3]`, `[SP+0]`, and a
+//   branch's offset from the next instruction, `JNZ -3`, `JR +0`.
+//
+// A 16-bit access through X or Y always shows its offset, `[X+0]`, as §4 writes it; `[X]` is the
+// 8-bit mode m = 3. `C` and `NC` are written `JC` and `JNC`, not `JLO` and `JHS`.
+
+private byte_hex(n: u8) -> string = f"0x${n}%02X"
+
+private word_hex(nn: u16) -> string = f"0x${nn}%04X"
+
+private signed(o: i8) -> string = f"${o}%+d"
+
+private reg_text(r: Reg) -> string = if r == A then "A" else "B"
+
+// The register an `Other` source names: B for an instruction on A, A for one on B.
+private other_text(r: Reg) -> string = if r == A then "B" else "A"
+
+private mem8_text(m: Mem8) -> string = m match
+    Abs(nn) -> s"[${word_hex(nn)}]"
+    IndX -> "[X]"
+    IndY -> "[Y]"
+    IdxX(o) -> s"[X${signed(o)}]"
+    IdxY(o) -> s"[Y${signed(o)}]"
+    Stk(o) -> s"[SP${signed(o)}]"
+end mem8_text
+
+private src_text(r: Reg, s: Src) -> string = s match
+    Other -> other_text(r)
+    Imm(n) -> s"#${byte_hex(n)}"
+    Mem(m) -> mem8_text(m)
+
+private reg_mem_text(r: Reg, s: RegMem) -> string = s match
+    Other -> other_text(r)
+    Mem(m) -> mem8_text(m)
+
+private mem16_text(m: Mem16) -> string = m match
+    Abs(nn) -> s"[${word_hex(nn)}]"
+    IdxX(o) -> s"[X${signed(o)}]"
+    IdxY(o) -> s"[Y${signed(o)}]"
+    Stk(o) -> s"[SP${signed(o)}]"
+
+private alu_name(op: AluOp) -> string = op match
+    Add -> "ADD"
+    Adc -> "ADC"
+    And -> "AND"
+    Or -> "OR"
+    Xor -> "XOR"
+    Cmp -> "CMP"
+end alu_name
+
+private unary_name(op: UnaryOp) -> string = op match
+    Inc -> "INC"
+    Dec -> "DEC"
+    Not -> "NOT"
+    Neg -> "NEG"
+    Shl -> "SHL"
+    Shr -> "SHR"
+    Rol -> "ROL"
+    Ror -> "ROR"
+    Clr -> "CLR"
+    Sar -> "SAR"
+end unary_name
+
+// The branch mnemonic for `c`, `JZ` to `JLS`.
+cond_name(c: Cond) -> string = s"J${c}"
+
+// `i` as one line of assembly, with no label, no indentation and no comment.
+format(i: Inst) -> string = i match
+    Ld(r, s) -> s"LD ${reg_text(r)}, ${src_text(r, s)}"
+    St(dst, r) -> s"ST ${mem8_text(dst)}, ${reg_text(r)}"
+    Alu(op, r, s) -> s"${alu_name(op)} ${reg_text(r)}, ${src_text(r, s)}"
+    Sub(r, s) -> s"SUB ${reg_text(r)}, ${reg_mem_text(r, s)}"
+    Sbc(r, s) -> s"SBC ${reg_text(r)}, ${reg_mem_text(r, s)}"
+    Unary(op, r) -> s"${unary_name(op)} ${reg_text(r)}"
+    Exg -> "EXG A, B"
+    Push(p) -> s"PUSH $p"
+    Pop(p) -> s"POP $p"
+    IncPtr(p) -> s"INC $p"
+    DecPtr(p) -> s"DEC $p"
+    MovSpX -> "MOV SP, X"
+    MovXSp -> "MOV X, SP"
+    Nop -> "NOP"
+    LdMem16(p, s) -> s"LD $p, ${mem16_text(s)}"
+    LdImm16(p, nn) -> s"LD $p, #${word_hex(nn)}"
+    StMem16(dst, p) -> s"ST ${mem16_text(dst)}, $p"
+    MovPtrD(p) -> s"MOV $p, D"
+    MovDPtr(p) -> s"MOV D, $p"
+    AddPtrPtr(p, q) -> s"ADD $p, $q"
+    AddPtrD(p) -> s"ADD $p, D"
+    AddImm16(p, nn) -> s"ADD $p, #${word_hex(nn)}"
+    Jr(o) -> s"JR ${signed(o)}"
+    Branch(c, o) -> s"${cond_name(c)} ${signed(o)}"
+    Hlt -> "HLT"
+    Jmp(nn) -> s"JMP ${word_hex(nn)}"
+    Call(nn) -> s"CALL ${word_hex(nn)}"
+    JmpX -> "JMP X"
+    CallX -> "CALL X"
+    Ret -> "RET"
+    Reti -> "RETI"
+    Trap -> "TRAP"
+    Clc -> "CLC"
+    Sec -> "SEC"
+    Ei -> "EI"
+    Di -> "DI"
+end format

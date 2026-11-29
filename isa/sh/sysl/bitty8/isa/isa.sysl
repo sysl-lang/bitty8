@@ -1,0 +1,227 @@
+module sh.sysl.bitty8.isa
+
+// The Bitty8 instruction set as data (`docs/bitty8.md`).
+//
+// **Every instruction form in the opcode map (§8) is one variant of `Inst`, operands included**, and
+// the types are drawn so that only encodable instructions can be written: `ST` takes a `Mem8` (an
+// 8-bit memory mode, m = 2–7) because it has no register or immediate form, `SUB` and `SBC` take a
+// `RegMem` because they have no immediate, `LD p, M` takes a `WordMem` because SP has no 16-bit
+// memory load. So `encode` is total, `decode` is total over all 256 opcodes, and
+// `decode(encode(i)) == i` for every value of the type.
+//
+// The four functions over it are `decode` (bytes → instruction and length, `decode.sysl`), `encode`
+// (instruction → 1 to 3 bytes, `encode.sysl`), `format` (instruction → assembly text,
+// `format.sysl`) and `length` (an instruction's length from its first byte, `decode.sysl`).
+
+// An 8-bit data register (§2). A is the high byte of D, B the low byte.
+enum Reg derives Display
+    A
+    B
+
+// A 16-bit register that `LD p, #nn` loads (§5): D, X, Y or SP. Its order is the opcode's: `CC`–`CF`.
+enum Word derives Display
+    D
+    X
+    Y
+    SP
+
+// A 16-bit register with memory loads and stores, `LD p, M` / `ST M, p` (§5): D, X or Y. Its order is
+// the opcode's register field, bits 3–2 of `C0`–`CB` and `D0`–`DB`.
+enum WordMem derives Display
+    D
+    X
+    Y
+
+// A pointer register, X or Y (§2): the operand of `INC X`, `MOV X, D`, `ADD X, Y` and the like.
+enum Ptr derives Display
+    X
+    Y
+
+// A register `ADD p, #nn` adds a signed 16-bit constant to (§5): X, Y or SP, opcodes `F9`–`FB`.
+enum AddReg derives Display
+    X
+    Y
+    SP
+
+// A register `PUSH` and `POP` move (§5): D, X, Y or F, opcodes `B0`–`B3` and `B4`–`B7`.
+enum StackReg derives Display
+    D
+    X
+    Y
+    F
+
+// An 8-bit memory operand — source modes m = 2–7 (§4). These are exactly `ST`'s destinations.
+//
+// An offset `o` is signed 8-bit, −128 to +127, and an absolute address `nn` is a 16-bit word stored
+// low byte first.
+enum Mem8 derives Eq, Display
+    // m = 2, `[nn]`.
+    Abs(nn: u16)
+    // m = 3, `[X]`.
+    IndX
+    // m = 4, `[Y]`.
+    IndY
+    // m = 5, `[X+o]`.
+    IdxX(o: i8)
+    // m = 6, `[Y+o]`.
+    IdxY(o: i8)
+    // m = 7, `[SP+o]`.
+    Stk(o: i8)
+end Mem8
+
+// An 8-bit source operand: every one of the eight modes of §4.
+enum Src derives Eq, Display
+    // m = 0, the other data register: B for an instruction on A, A for one on B.
+    Other
+    // m = 1, `#n`.
+    Imm(n: u8)
+    // m = 2–7.
+    Mem(m: Mem8)
+end Src
+
+// An 8-bit source with no immediate — what `SUB` and `SBC` take, their m = 1 slots being reassigned
+// (§8).
+enum RegMem derives Eq, Display
+    // m = 0, the other data register.
+    Other
+    // m = 2–7.
+    Mem(m: Mem8)
+
+// A 16-bit memory operand, mode `M` (§4). `[X]` with no offset does not exist here: a 16-bit access
+// through X is `[X+0]`.
+enum Mem16 derives Eq, Display
+    // M = 0, `[nn]`.
+    Abs(nn: u16)
+    // M = 1, `[X+o]`.
+    IdxX(o: i8)
+    // M = 2, `[Y+o]`.
+    IdxY(o: i8)
+    // M = 3, `[SP+o]`.
+    Stk(o: i8)
+end Mem16
+
+// The 8-bit operations that take every source mode, immediate included. `SUB` and `SBC`, which take
+// no immediate, are `Inst.Sub` and `Inst.Sbc`.
+enum AluOp derives Display
+    Add
+    Adc
+    And
+    Or
+    Xor
+    Cmp
+end AluOp
+
+// The 8-bit unary operations (§5). The first eight are row `A` in this order (`A0`–`A7` on A,
+// `A8`–`AF` on B); `Clr` and `Sar` sit in `ST`'s reassigned slots `10`/`18` and `11`/`19`.
+enum UnaryOp derives Display
+    Inc
+    Dec
+    Not
+    Neg
+    Shl
+    Shr
+    Rol
+    Ror
+    Clr
+    Sar
+end UnaryOp
+
+// The fourteen branch conditions (§5), in opcode order: `E1` is `Z`, `EE` is `LS`. `C` and `NC` are
+// also written `LO` and `HS`; `format` writes `C` and `NC`.
+enum Cond derives Display
+    Z
+    NZ
+    C
+    NC
+    N
+    NN
+    V
+    NV
+    LT
+    GE
+    GT
+    LE
+    HI
+    LS
+end Cond
+
+// One Bitty8 instruction with its operands — every form of §8.
+//
+// Immediates and addresses hold their bits: `Imm(n)` is the byte as encoded and `nn` the word as
+// encoded, so `ADD A, #-5` is `Alu(Add, A, Imm(0xFB))` and `ADD SP, #-4` is `AddImm16(SP, 0xFFFC)`.
+// An offset `o` — an indexed mode's or a branch's — is signed, and a branch's is counted from the
+// next instruction.
+enum Inst derives Eq, Display
+    // `LD r, src` — `00`–`0F`.
+    Ld(r: Reg, src: Src)
+    // `ST dst, r` — `12`–`17`, `1A`–`1F`.
+    St(dst: Mem8, r: Reg)
+    // `ADD ADC AND OR XOR CMP r, src` — rows `2`, `3`, `6`–`9`.
+    Alu(op: AluOp, r: Reg, src: Src)
+    // `SUB r, src` — row `4` but `41`/`49`.
+    Sub(r: Reg, src: RegMem)
+    // `SBC r, src` — row `5` but `51`/`59`.
+    Sbc(r: Reg, src: RegMem)
+    // `INC DEC NOT NEG SHL SHR ROL ROR CLR SAR r` — row `A`, `10`/`18`, `11`/`19`.
+    Unary(op: UnaryOp, r: Reg)
+    // `EXG A, B` — `BE`.
+    Exg
+    // `PUSH p` — `B0`–`B3`.
+    Push(p: StackReg)
+    // `POP p` — `B4`–`B7`.
+    Pop(p: StackReg)
+    // `INC X` / `INC Y` — `B8`/`B9`.
+    IncPtr(p: Ptr)
+    // `DEC X` / `DEC Y` — `BA`/`BB`.
+    DecPtr(p: Ptr)
+    // `MOV SP, X` — `BC`.
+    MovSpX
+    // `MOV X, SP` — `BD`.
+    MovXSp
+    // `NOP` — `BF`.
+    Nop
+    // `LD p, M` — `C0`–`CB`.
+    LdMem16(p: WordMem, src: Mem16)
+    // `LD p, #nn` — `CC`–`CF`.
+    LdImm16(p: Word, nn: u16)
+    // `ST M, p` — `D0`–`DB`.
+    StMem16(dst: Mem16, p: WordMem)
+    // `MOV X, D` / `MOV Y, D` — `DC`/`DD`.
+    MovPtrD(p: Ptr)
+    // `MOV D, X` / `MOV D, Y` — `DE`/`DF`.
+    MovDPtr(p: Ptr)
+    // `ADD p, q` over pointers — `41` X,X, `49` X,Y, `51` Y,X, `59` Y,Y.
+    AddPtrPtr(p: Ptr, q: Ptr)
+    // `ADD X, D` / `ADD Y, D` — `F7`/`F8`.
+    AddPtrD(p: Ptr)
+    // `ADD p, #nn` — `F9`–`FB`.
+    AddImm16(p: AddReg, nn: u16)
+    // `JR o` — `E0`.
+    Jr(o: i8)
+    // `Jcc o` — `E1`–`EE`.
+    Branch(c: Cond, o: i8)
+    // `HLT` — `EF`.
+    Hlt
+    // `JMP nn` — `F0`.
+    Jmp(nn: u16)
+    // `CALL nn` — `F1`.
+    Call(nn: u16)
+    // `JMP X` — `F2`.
+    JmpX
+    // `CALL X` — `F3`.
+    CallX
+    // `RET` — `F4`.
+    Ret
+    // `RETI` — `F5`.
+    Reti
+    // `TRAP` — `F6`.
+    Trap
+    // `CLC` — `FC`.
+    Clc
+    // `SEC` — `FD`.
+    Sec
+    // `EI` — `FE`.
+    Ei
+    // `DI` — `FF`.
+    Di
+end Inst
