@@ -29,15 +29,35 @@ A sysl workspace of several projects:
 | `ar/` | the archiver library; `b8ar/` is its command, `b8ar c\|t\|x lib.b8a [file…]` |
 | `emu/` | the emulator library, which also runs the test corpus |
 | `b8emu/` | `b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]`: runs an image hosted and exits with its status |
+| `objdump/` | the object dumper library; `b8objdump/` is its command, `b8objdump file.b8o\|lib.b8a` |
+| `e2e/` | the whole toolchain in-process, from assembly source to a checked run, over `tests/asm/` |
 | `cc/` | the C compiler |
 | `docs/` | the ISA, the C ABI, the object format, the runtime helpers and the C library |
-| `tests/` | the C corpus, checked against host clang |
+| `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; the C corpus, checked against host clang |
 
 The parsers are written on [`parsing`](https://github.com/sysl-lang/parsing).
 
+## Running a program
+
+`sysl build .` builds every command (`b8as/b8as`, `b8ld/b8ld`, `b8emu/b8emu`, …). Then, from
+`tests/asm/`, a program in two objects goes from source to running output in four commands:
+
+```
+b8as main.s
+b8as lib.s
+b8ld -o prog.bin main.b8o lib.b8o
+b8emu prog.bin
+```
+
+`b8as` writes `main.b8o` and `lib.b8o`; `b8ld` links them under the default memory map into the 64 KB
+image `prog.bin`, with `prog.map` and `prog.sym` beside it; `b8emu` runs it hosted, so the program
+prints `linked` and `b8emu` exits with the program's status, 6. `b8objdump lib.b8o` shows what the
+assembler made.
+
 ## Status
 
-Specification and toolchain design are written. The assembler and emulator come first.
+The assembler, archiver, linker, emulator and object dumper run assembly programs end to end. The C
+compiler is next.
 
 ## License
 

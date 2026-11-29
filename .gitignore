@@ -1,8 +1,16 @@
 target/
 .sysl/
 asm/asm
+ar/ar
+e2e/e2e
+emu/emu
+isa/isa
+ld/ld
+obj/obj
+objdump/objdump
 b8as/b8as
 b8emu/b8emu
 b8ld/b8ld
 b8ar/b8ar
+b8objdump/b8objdump
 .gate.log

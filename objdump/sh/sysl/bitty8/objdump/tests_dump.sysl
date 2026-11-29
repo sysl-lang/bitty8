@@ -1,0 +1,140 @@
+module sh.sysl.bitty8.objdump
+@tests
+
+import sysl.buf.{Buf, buf}
+import asm.sh.sysl.bitty8.asm.assemble
+import obj.sh.sysl.bitty8.obj.{Member, Object, archive_of, write, write_archive}
+import sh.sysl.parsing.source_of
+
+// The object `text` assembles to; any assembler error fails the test.
+assembled(text: string) -> Object
+    val src = source_of("t.s", text)
+    val r = assemble(src)
+
+    if r.report.has_errors() then panic(s"refused:\n${r.report.render(src)}")
+
+    r.object
+end assembled
+
+// That `got` holds `want`, showing all of `got` when it does not.
+assert_holds(got: string, want: string)
+    if !got.contains(want) then panic(s"the dump does not hold:\n${want}\nThe dump was:\n${got}")
+
+// Every relocation kind, in two text sections and a rodata one.
+val every_kind = """
+            .global main
+    main:   JMP  ext
+            LD   B, #lo(msg)
+            LD   A, #hi(msg+1)
+            JNZ  ext
+            JR   init
+            .rodata
+    msg:    .word main+2
+            .byte lo(main), hi(ext)
+            .section .init, text
+    init:   RET
+    """
+
+@test
+odp_sections_are_listed_with_kind_and_size()
+    val d = dump(assembled(every_kind))
+
+    assert_holds(d, "sections\n  [0] .text  text  0x000B bytes\n  [1] .rodata  rodata  0x0004 bytes\n  [2] .init  text  0x0001 bytes\n")
+
+@test
+odp_symbols_show_binding_and_section()
+    val d = dump(assembled(every_kind))
+
+    assert_holds(d, "] main  global  .text  0x0000\n")
+    assert_holds(d, "] msg  local  .rodata  0x0000\n")
+    assert_holds(d, "] init  local  .init  0x0000\n")
+    assert_holds(d, "] ext  global  undefined\n")
+
+@test
+odp_relocations_name_place_kind_and_target()
+    val d = dump(assembled(every_kind))
+
+    assert_holds(d, "relocations\n" +
+        "  .text+0x0001  ABS16  ext\n" +
+        "  .text+0x0004  LO8  msg\n" +
+        "  .text+0x0006  HI8  msg+1\n" +
+        "  .text+0x0008  REL8  ext\n" +
+        "  .text+0x000A  REL8  init\n" +
+        "  .rodata+0x0000  ABS16  main+2\n" +
+        "  .rodata+0x0002  LO8  main\n" +
+        "  .rodata+0x0003  HI8  ext\n")
+
+@test
+odp_text_is_disassembled_with_relocated_operands_marked()
+    val d = dump(assembled(every_kind))
+
+    assert_holds(d, "\ndisassembly of .text\n" +
+        "  0000  F0 00 00  JMP 0x0000  <ext>\n" +
+        "  0003  09 00     LD B, #0x00  <lo(msg)>\n" +
+        "  0005  01 00     LD A, #0x00  <hi(msg+1)>\n" +
+        "  0007  E2 00     JNZ +0  <ext>\n" +
+        "  0009  E0 00     JR +0  <init>\n")
+    assert_holds(d, "\ndisassembly of .init\n  0000  ")
+    assert_holds(d, "RET\n")
+
+@test
+odp_only_text_sections_are_disassembled()
+    val d = dump(assembled(every_kind))
+
+    assert(!d.contains("disassembly of .rodata"))
+
+@test
+odp_an_operand_with_no_relocation_shows_its_value_and_no_mark()
+    val d = dump(assembled("    LD D, #0x1234\n    ADD B, [X-3]\n    JR -2\n"))
+
+    assert_holds(d, "  0000  ")
+    assert_holds(d, "LD D, #0x1234\n")
+    assert_holds(d, "ADD B, [X-3]\n")
+    assert_holds(d, "JR -2\n")
+    assert(!d.contains("<"))
+
+@test
+odp_a_negative_addend_is_written_with_its_sign()
+    val d = dump(assembled("    JMP ext-3\n"))
+
+    assert_holds(d, "  .text+0x0001  ABS16  ext-3\n")
+    assert_holds(d, "JMP 0x0000  <ext-3>\n")
+
+@test
+odp_an_instruction_cut_short_by_the_sections_end_is_bytes()
+    // 0xF0 is JMP, three bytes long; the section ends after its opcode.
+    val d = dump(assembled("    NOP\n    .byte 0xF0\n"))
+
+    assert_holds(d, "  0001  F0        .byte\n")
+
+@test
+odp_absolute_and_local_symbols_are_shown()
+    val d = dump(assembled("    .global K\nK .equ 5\ncopy:\n.loop: JR .loop\n"))
+
+    assert_holds(d, "] K  global  absolute  0x0005\n")
+    assert_holds(d, "] copy.loop  local  .text  0x0000\n")
+
+@test
+odp_an_object_dumps_the_same_from_its_bytes()
+    val o = assembled(every_kind)
+
+    assert_eq(dump_bytes(write(o).view()).unwrap(), dump(o))
+
+@test
+odp_an_archive_dumps_its_index_and_each_member()
+    var members: Buf[Member] = buf()
+
+    members.push(Member("a.b8o", write(assembled("    .global f\nf: RET\n"))))
+    members.push(Member("b.b8o", write(assembled("    .global g\ng: CALL f\n"))))
+
+    val d = dump_bytes(write_archive(archive_of(members).unwrap()).view()).unwrap()
+
+    assert_holds(d, "index\n  f  a.b8o\n  g  b.b8o\n")
+    assert_holds(d, "\nmember a.b8o\nsections\n")
+    assert_holds(d, "\nmember b.b8o\nsections\n")
+    assert_holds(d, "CALL 0x0000  <f>\n")
+
+@test
+odp_what_is_not_an_object_is_refused()
+    assert(dump_bytes([1, 2, 3, 4]).is_err())
+    assert(dump_bytes([u8('B'), u8('8'), u8('A')]).is_err())

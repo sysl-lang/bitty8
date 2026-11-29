@@ -26,6 +26,12 @@
 // - **`ar/`**, the library `ar` (module `sh.sysl.bitty8.ar`): what the archiver decides — member
 //   names, what an archive may hold, what is listed and extracted; the archive itself is `obj`'s.
 // - **`b8ar/`**, the program `b8ar` over `ar`: `b8ar c|t|x lib.b8a [file…]`.
+// - **`objdump/`**, the library `objdump` (module `sh.sysl.bitty8.objdump`): an object's sections,
+//   symbols and relocations as text, its `text` sections disassembled with `isa.format`; an
+//   archive's index and members.
+// - **`b8objdump/`**, the program `b8objdump` over `objdump`: `b8objdump file.b8o|lib.b8a`.
+// - **`e2e/`**, the library `e2e` (module `sh.sysl.bitty8.e2e`): the whole toolchain in-process —
+//   `run_program` assembles, archives, links and runs hosted — over the programs in `tests/asm/`.
 //
 // A tool is a library and a program over it, because a program cannot be depended on (its `main` is
 // the anonymous root module, which a library may not have) and the linker's tests need the assembler.
@@ -37,4 +43,4 @@
 // The specification is `docs/bitty8.md`; the C ABI, the object format, the runtime helpers and the C
 // library are the other pages in `docs/`.
 
-workspace = ["isa", "obj", "asm", "emu", "b8emu", "b8as", "ld", "b8ld", "ar", "b8ar", "e2e"]
+workspace = ["isa", "obj", "asm", "emu", "b8emu", "b8as", "ld", "b8ld", "ar", "b8ar", "objdump", "b8objdump", "e2e"]

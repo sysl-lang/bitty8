@@ -1,0 +1,27 @@
+// `b8objdump file.b8o|lib.b8a`: print an object's sections, symbols and relocations and disassemble
+// its `text` sections; for an archive, its symbol index and then each member the same way. Exit
+// status 1 when the file cannot be read or is neither.
+
+import sysl.fs.read_bytes
+import objdump.sh.sysl.bitty8.objdump.dump_bytes
+
+private val usage = "usage: b8objdump <file.b8o|lib.b8a>"
+
+private fail(message: string) -> never
+    eprints(s"b8objdump: ${message}\n")
+    exit(1)
+
+main(args: []string)
+    if args.len == 2 && (args[1] == "-h" || args[1] == "--help") then
+        print(usage)
+        exit(0)
+
+    if args.len != 2 then fail(usage)
+
+    val bytes = read_bytes(args[1]) match
+        Ok(b) -> b
+        Err(e) -> fail(s"cannot read '${args[1]}': ${e}")
+
+    dump_bytes(bytes.view()) match
+        Ok(text) -> prints(text)
+        Err(e) -> fail(s"${args[1]}: ${e}")

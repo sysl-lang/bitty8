@@ -1,0 +1,180 @@
+module sh.sysl.bitty8.objdump
+
+// An object (`.b8o`) as text: its sections, its symbols, its relocations, and the disassembly of every
+// `text` section with `isa.format`, each relocated operand marked with the symbol the linker will put
+// there.
+//
+//     sections
+//       [0] .text  text  0x000B bytes
+//     symbols
+//       [0] main  global  .text  0x0000
+//       [1] ext   global  undefined
+//     relocations
+//       .text+0x0001  ABS16  ext
+//
+//     disassembly of .text
+//       0000  F0 00 00  JMP 0x0000  <ext>
+//
+// The bytes a relocation patches hold zeros in the object, so a relocated operand's number is 0 plus
+// nothing; the mark after it says what it becomes: `<ext>`, `<msg+1>`, `<lo(msg)>`, `<hi(msg)>`.
+// Data placed in a `text` section (a TRAP's service byte) is disassembled as the instruction its
+// bytes spell, as any disassembler without the source must; a last instruction cut short by the
+// section's end is shown as `.byte`.
+
+import sysl.text.str_builder
+import isa.sh.sysl.bitty8.isa.{decode, format}
+import obj.sh.sysl.bitty8.obj.{ABSOLUTE, Archive, Object, Reloc, RelocKind, SectionKind, UNDEFINED, read,
+    read_archive, reloc_width}
+
+// A section kind as the assembler's `.section name, kind` spells it.
+kind_text(k: SectionKind) -> string = k match
+    Text -> "text"
+    Rodata -> "rodata"
+    Data -> "data"
+    Bss -> "bss"
+
+// A relocation kind as `object-format.md` names it.
+reloc_text(k: RelocKind) -> string = k match
+    Abs16 -> "ABS16"
+    Lo8 -> "LO8"
+    Hi8 -> "HI8"
+    Rel8 -> "REL8"
+
+// The section a symbol's section index names: a section's name, `undefined` or `absolute`.
+section_text(o: Object, index: u8) -> string =
+    if index == UNDEFINED then "undefined"
+    elif index == ABSOLUTE then "absolute"
+    elif usize(index) < o.sections.len() then o.sections[usize(index)].name
+    else f"section ${index}?"
+
+// `name+k` / `name-k` / `name` for symbol `r.symbol` plus the addend.
+target_text(o: Object, r: Reloc) -> string
+    val name = if usize(r.symbol) < o.symbols.len() then o.symbols[usize(r.symbol)].name else f"symbol ${r.symbol}?"
+
+    if r.addend > 0 then s"${name}+${r.addend}"
+    elif r.addend < 0 then s"${name}${r.addend}"
+    else name
+end target_text
+
+// What relocation `r` puts in the field, as the mark after an instruction shows it.
+mark_text(o: Object, r: Reloc) -> string = r.kind match
+    Lo8 -> s"lo(${target_text(o, r)})"
+    Hi8 -> s"hi(${target_text(o, r)})"
+    _ -> target_text(o, r)
+
+// The marks of every relocation in section `sec` patching a byte of `at ..< at + len`, each `<…>`.
+marks(o: Object, sec: usize, at: usize, len: usize) -> string
+    var s = str_builder()
+
+    for i in 0..<o.relocs.len()
+        val r = o.relocs[i]
+        val first = usize(r.offset)
+
+        if usize(r.section) == sec && first < at + len && first + reloc_width(r.kind) > at then
+            s.push(s"  <${mark_text(o, r)}>")
+
+    s.finish()
+end marks
+
+// `bytes[at ..< at + n]` as `F0 00 00`.
+private hex(bytes: []const u8, at: usize, n: usize) -> string
+    var s = str_builder()
+
+    for i in 0..<n
+        if i > 0 then s.push(" ")
+
+        s.push(f"${bytes[at + i]}%02X")
+
+    s.finish()
+end hex
+
+// The disassembly of section `sec`, one line per instruction: offset, bytes, text, marks.
+disassembly(o: Object, sec: usize) -> string
+    val bytes = o.sections[sec].bytes.view()
+    var s = str_builder()
+    var at: usize = 0
+
+    while at < bytes.len
+        decode(bytes, at) match
+            Ok(d) ->
+                s.push(f"  ${at}%04X  ${hex(bytes, at, d.len)}%-8s  ${format(d.inst)}${marks(o, sec, at, d.len)}\n")
+                at += d.len
+            Err(_) ->
+                val n = bytes.len - at
+
+                s.push(f"  ${at}%04X  ${hex(bytes, at, n)}%-8s  .byte${marks(o, sec, at, n)}\n")
+                at = bytes.len
+
+    s.finish()
+end disassembly
+
+// The whole dump of `o`.
+dump(o: Object) -> string
+    var s = str_builder()
+
+    s.push("sections\n")
+
+    for i in 0..<o.sections.len()
+        val c = o.sections[i]
+
+        s.push(f"  [${i}] ${c.name}  ${kind_text(c.kind)}  0x${c.size}%04X bytes\n")
+
+    s.push("symbols\n")
+
+    for i in 0..<o.symbols.len()
+        val y = o.symbols[i]
+        val binding = if y.global then "global" else "local"
+
+        if y.section == UNDEFINED then s.push(s"  [${i}] ${y.name}  ${binding}  undefined\n")
+        else s.push(f"  [${i}] ${y.name}  ${binding}  ${section_text(o, y.section)}  0x${y.value}%04X\n")
+
+    s.push("relocations\n")
+
+    for i in 0..<o.relocs.len()
+        val r = o.relocs[i]
+
+        s.push(f"  ${section_text(o, r.section)}+0x${r.offset}%04X  ${reloc_text(r.kind)}  ${target_text(o, r)}\n")
+
+    for i in 0..<o.sections.len()
+        if o.sections[i].kind == SectionKind.Text then
+            s.push(s"\ndisassembly of ${o.sections[i].name}\n")
+            s.push(disassembly(o, i))
+
+    s.finish()
+end dump
+
+// The dump of an archive: its symbol index, then each member under a `member NAME` line.
+dump_archive(a: Archive) -> Result[string, string]
+    var s = str_builder()
+
+    s.push("index\n")
+
+    for i in 0..<a.index.len()
+        val e = a.index[i]
+
+        s.push(s"  ${e.name}  ${a.members[usize(e.member)].name}\n")
+
+    for i in 0..<a.members.len()
+        val m = a.members[i]
+        val o = read(m.bytes.view()) match
+            Ok(o) -> o
+            Err(e) -> return Err(s"member '${m.name}': ${e.message}")
+
+        s.push(s"\nmember ${m.name}\n")
+        s.push(dump(o))
+
+    Ok(s.finish())
+end dump_archive
+
+// The dump of the bytes of a file: an archive when it begins with the magic `B8A`, an object
+// otherwise. What does not read is the reader's complaint.
+dump_bytes(bytes: []const u8) -> Result[string, string]
+    if bytes.len >= 3 && bytes[0] == u8('B') && bytes[1] == u8('8') && bytes[2] == u8('A') then
+        return read_archive(bytes) match
+            Ok(a) -> dump_archive(a)
+            Err(e) -> Err(e.message)
+
+    read(bytes) match
+        Ok(o) -> Ok(dump(o))
+        Err(e) -> Err(e.message)
+end dump_bytes
