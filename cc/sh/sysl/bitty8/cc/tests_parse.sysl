@@ -360,6 +360,25 @@ par_every_statement()
         """)
 end par_every_statement
 
+// Tags, members and labels are namespaces of their own, so a typedef name may be any of them.
+@test
+par_a_typedef_name_may_be_a_tag_or_a_member()
+    val printed = round_trip("typedef struct T T; struct T { T *next; T *T; }; int f(T *t) { return t->T == t->next; }")
+
+    assert_eq(printed, """
+        typedef struct T T;
+
+        struct T {
+            T *next;
+            T *T;
+        };
+
+        int f(T *t) {
+            return ((t->T) == (t->next));
+        }
+        """)
+end par_a_typedef_name_may_be_a_tag_or_a_member
+
 @test
 par_a_label_may_share_a_typedef_name()
     val printed = round_trip("typedef int T; void f(void) { goto T; T: ; }")

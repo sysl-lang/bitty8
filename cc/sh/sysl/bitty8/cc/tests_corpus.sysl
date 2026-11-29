@@ -1,0 +1,58 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.buf
+import sysl.text.from_utf8_lossy
+
+// The C programs under `tests/c/`: each parses with no diagnostic at all, its print is a fixed point,
+// and clang accepts both the program as written and the print.
+
+val b8types_h = from_utf8_lossy(embed("../../../../../tests/c/b8types.h"))
+val list_c = from_utf8_lossy(embed("../../../../../tests/c/list.c"))
+val strings_c = from_utf8_lossy(embed("../../../../../tests/c/strings.c"))
+val format_c = from_utf8_lossy(embed("../../../../../tests/c/format.c"))
+val state_c = from_utf8_lossy(embed("../../../../../tests/c/state.c"))
+
+// The checks above for the program `text`, named `name`, beside the header it includes.
+private assert_corpus(name: string, text: string)
+    var files = test_files()
+
+    files.add(name, text)
+    files.add("b8types.h", b8types_h)
+
+    clang_refusal_of(files, name) match
+        Some(why) -> panic(s"clang refused ${name} as written:\n${why}")
+        None -> ()
+
+    var reader = files.reader()
+    val r = parse_file(&reader, name, buf())
+
+    if !r.report.is_empty() then panic(s"${name} drew diagnostics:\n${r.rendered()}")
+
+    val printed = show_unit(r.unit)
+    val again = parse_text("p.c", printed)
+
+    if !again.report.is_empty() then panic(s"the print of ${name} drew diagnostics:\n${again.rendered()}\n${printed}")
+
+    assert_eq(show_unit(again.unit), printed)
+
+    clang_refusal(printed) match
+        Some(why) -> panic(s"clang refused the print of ${name}:\n${why}\n${printed}")
+        None -> ()
+end assert_corpus
+
+@test
+cor_linked_list()
+    assert_corpus("list.c", list_c)
+
+@test
+cor_string_functions()
+    assert_corpus("strings.c", strings_c)
+
+@test
+cor_formatter_with_a_char_pointer_va_list()
+    assert_corpus("format.c", format_c)
+
+@test
+cor_state_machine()
+    assert_corpus("state.c", state_c)

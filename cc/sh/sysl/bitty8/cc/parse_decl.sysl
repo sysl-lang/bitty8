@@ -209,7 +209,7 @@ private parse_record(p: *Parser) -> BaseType
     while !p.is("}") && !p.at_end()
         val m = p.at
 
-        if !starts_type_name(p, p.peek()) && !is_storage(p.peek()) then
+        if !starts_type_name(p, p.peek()) && !is_storage(p.peek()) && !p.is("inline") then
             p.fail(p.here(), s"expected a member declaration, found ${p.peek().shown()}")
             skip_member(p)
             continue
@@ -402,7 +402,7 @@ private parse_params(p: *Parser) -> (Buf[Param], bool, bool)
 
         val t = p.peek()
 
-        if !starts_type_name(p, t) && !is_storage(t) then
+        if !starts_type_name(p, t) && !is_storage(t) && !t.is("inline") then
             if t.kind == CKind.Ident then
                 p.fail(t.span, "old-style parameter lists are not supported: give each parameter a type")
             else

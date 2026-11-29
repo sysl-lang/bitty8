@@ -31,12 +31,12 @@ A sysl workspace of several projects:
 | `b8emu/` | `b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]`: runs an image hosted and exits with its status |
 | `objdump/` | the object dumper library; `b8objdump/` is its command, `b8objdump file.b8o\|lib.b8a` |
 | `e2e/` | the whole toolchain in-process, from assembly source to a checked run, over `tests/asm/` |
-| `cc/` | the C compiler |
+| `cc/` | the C compiler; so far its front end — lexer, preprocessor, parser to a syntax tree with spans and diagnostics, and a printer back to C (`docs/cc.md`) |
 | `rt/` | the runtime in assembly: `crt0` and the compiler's helpers, built into `libb8rt.b8a` (`docs/runtime.md`) |
 | `rtcheck/` | builds `libb8rt.b8a` from `rt/` in-process and runs every helper and `crt0` in the emulator against host arithmetic |
 | `libc/` | the C library, `libc.b8a`, built by `cc` (`docs/libc.md`) |
-| `docs/` | the ISA, the C ABI, the object format, the runtime helpers and the C library |
-| `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; the C corpus, checked against host clang |
+| `docs/` | the ISA, the C ABI, the object format, the runtime helpers, the C library and the C compiler |
+| `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; `tests/c/`, the C corpus, checked against host clang |
 
 The parsers are written on [`parsing`](https://github.com/sysl-lang/parsing).
 
@@ -60,7 +60,8 @@ assembler made.
 ## Status
 
 The assembler, archiver, linker, emulator and object dumper run assembly programs end to end. The C
-compiler is next.
+compiler reads C99 into a syntax tree — preprocessor included — and its type checker and code
+generator are next.
 
 ## License
 
