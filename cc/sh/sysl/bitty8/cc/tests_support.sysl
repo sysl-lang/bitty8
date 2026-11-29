@@ -13,6 +13,7 @@ import sysl.text.str_builder
 //
 //     clang -E -P -std=c99 -I <dir>/inc <dir>/<main>        (the preprocessor's oracle)
 //     clang -fsyntax-only -std=c99 -pedantic-errors -w <dir>/t.c   (the printer's oracle)
+//     clang -std=c99 -w -Wno-parentheses -o <dir>/t <dir>/t.c   (what an expression means)
 //
 // `-P` drops the line markers, so what comes back is tokens and white space alone, and the test
 // tokenises it with this package's own lexer before comparing. `-pedantic-errors` holds the printed
@@ -75,14 +76,40 @@ clang_refusal(text: string) -> Option[string]
     var files = test_files()
 
     files.add("t.c", text)
+    clang_refusal_of(files, "t.c")
+end clang_refusal
 
+// The same for `main` among `files`, with `inc/` as the one search directory.
+clang_refusal_of(files: TestFiles, main: string) -> Option[string]
     val dir = write_all(files)
-    val out = capture("clang", ["-fsyntax-only", "-std=c99", "-pedantic-errors", "-w", dir + "t.c"], stderr = true).unwrap()
+    val out = capture("clang", ["-fsyntax-only", "-std=c99", "-pedantic-errors", "-w", "-I", dir + "inc", dir + main],
+        stderr = true).unwrap()
 
     remove_dir_all(dir).unwrap()
 
     if out.status == Status.Exited(0) then None else Some(out.err.unwrap_or("") + out.text)
-end clang_refusal
+end clang_refusal_of
+
+// What the program `text` prints when clang compiles it as C99 and it runs; a refusal to compile
+// fails the test.
+clang_run(text: string) -> string
+    var files = test_files()
+
+    files.add("t.c", text)
+
+    val dir = write_all(files)
+    // `-Wno-parentheses`: `a < b < c` is an error by default in clang, and C99 says what it means.
+    val built = capture("clang", ["-std=c99", "-w", "-Wno-parentheses", "-o", dir + "t", dir + "t.c"], stderr = true).unwrap()
+
+    if built.status != Status.Exited(0) then
+        remove_dir_all(dir).unwrap()
+        panic(s"clang refused the program:\n${built.err.unwrap_or("")}")
+
+    val ran = capture(dir + "t", stderr = true).unwrap()
+
+    remove_dir_all(dir).unwrap()
+    ran.text
+end clang_run
 
 // The spellings of `toks` up to the end, one space apart.
 spell(toks: Buf[Token]) -> string

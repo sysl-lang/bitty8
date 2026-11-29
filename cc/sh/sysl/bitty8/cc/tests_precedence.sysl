@@ -1,0 +1,117 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.text.str_builder
+
+// Every pair of binary operators, `a op1 b op2 c`, printed with the parser's grouping — checked
+// against C99 §6.5's grammar written out here as its own table, and checked again by clang, which
+// compiles the original and the print side by side and compares their values.
+
+// C's binary operators, tightest first, one row per level of §6.5.
+private val levels: [12][]string = [["*", "/", "%"], ["+", "-"], ["<<", ">>"], ["<", ">", "<=", ">="], ["==", "!="],
+    ["&"], ["^"], ["|"], ["&&"], ["||"], ["=", "*=", "/=", "%=", "+=", "-=", "<<=", ">>=", "&=", "^=", "|="], [","]]
+
+// The row assignment is on, the one level that groups to the right.
+private val assignment_row: usize = 10
+
+private rank(op: string) -> usize
+    for i in 0..<12
+        for k in 0..<levels[i].len
+            if levels[i][k] == op then return i
+
+    panic(s"no operator ${op}")
+end rank
+
+private group(l: string, op: string, r: string) -> string = if op == "," then s"(${l}, ${r})" else s"(${l} ${op} ${r})"
+
+// How C groups `a op1 b op2 c`, in the printer's spelling.
+private expected(op1: string, op2: string) -> string
+    val r1 = rank(op1)
+    val r2 = rank(op2)
+    val left = r1 < r2 || (r1 == r2 && r1 != assignment_row)
+
+    if left then group(group("a", op1, "b"), op2, "c") else group("a", op1, group("b", op2, "c"))
+end expected
+
+private all_ops() -> Buf[string]
+    var out: Buf[string] = buf()
+
+    for i in 0..<12
+        for k in 0..<levels[i].len
+            out.push(levels[i][k])
+
+    out
+end all_ops
+
+@test
+pre_every_operator_pair_groups_as_the_standard_says()
+    val ops = all_ops()
+
+    for i in 0..<ops.len()
+        for k in 0..<ops.len()
+            val text = s"a ${ops[i]} b ${ops[k]} c"
+
+            assert_eq(s"${text} => ${expr_text(text)}", s"${text} => ${expected(ops[i], ops[k])}")
+end pre_every_operator_pair_groups_as_the_standard_says
+
+@test
+pre_every_operator_pair_means_what_clang_means()
+    val ops = all_ops()
+    var b = str_builder()
+
+    b.push("int printf(const char *, ...);\n")
+    b.push("static void check(long x, long y, const char *what) { if (x != y) printf(\"%s\\n\", what); }\n")
+    b.push("int main(void) {\n    long a = 7, b = 5, c = 3;\n")
+
+    for i in 0..<ops.len()
+        for k in 0..<ops.len()
+            if rank(ops[i]) == assignment_row || rank(ops[k]) == assignment_row then continue
+
+            val text = s"a ${ops[i]} b ${ops[k]} c"
+
+            b.push(s"    check((${text}), ${expr_text(text)}, \"${text}\");\n")
+
+    b.push("    printf(\"done\\n\");\n    return 0;\n}\n")
+    assert_eq(clang_run(b.finish()), "done\n")
+end pre_every_operator_pair_means_what_clang_means
+
+@test
+pre_prefix_operators_bind_tighter_than_every_binary_one()
+    val ops = all_ops()
+    val prefixes: []string = ["-", "!", "~", "*", "&", "++", "--", "sizeof "]
+
+    for i in 0..<ops.len()
+        for k in 0..<prefixes.len
+            val pre = prefixes[k]
+            val text = s"${pre}a ${ops[i]} b"
+            val shown = if pre == "sizeof " then "(sizeof a)" else s"(${pre}a)"
+
+            assert_eq(s"${text} => ${expr_text(text)}", s"${text} => ${group(shown, ops[i], "b")}")
+end pre_prefix_operators_bind_tighter_than_every_binary_one
+
+@test
+pre_postfix_operators_bind_tighter_than_prefix_ones()
+    assert_eq(expr_text("-a[0]"), "(-(a[0]))")
+    assert_eq(expr_text("!f(x)"), "(!(f(x)))")
+    assert_eq(expr_text("&s.f"), "(&(s.f))")
+    assert_eq(expr_text("*p->q"), "(*(p->q))")
+    assert_eq(expr_text("-x++"), "(-(x++))")
+    assert_eq(expr_text("sizeof s.f"), "(sizeof (s.f))")
+    assert_eq(expr_in("typedef int T;", "(T)a[0]"), "((T)(a[0]))")
+    assert_eq(expr_in("typedef int T;", "(T)a * b"), "(((T)a) * b)")
+end pre_postfix_operators_bind_tighter_than_prefix_ones
+
+@test
+pre_the_conditional_against_every_binary_operator()
+    val ops = all_ops()
+
+    for i in 0..<ops.len()
+        val op = ops[i]
+
+        if op == "," || rank(op) == assignment_row then continue
+
+        // A binary operator binds tighter than `?:` on either side of it.
+        assert_eq(expr_text(s"a ${op} b ? c : d ${op} e"), s"(${group("a", op, "b")} ? c : ${group("d", op, "e")})")
+        assert_eq(expr_text(s"a ? b ${op} c : d"), s"(a ? ${group("b", op, "c")} : d)")
+end pre_the_conditional_against_every_binary_operator

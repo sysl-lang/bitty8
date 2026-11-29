@@ -1,0 +1,141 @@
+module sh.sysl.bitty8.cc
+
+import sysl.buf.{Buf, buf}
+import sh.sysl.parsing.{Report, Span, error}
+
+// The parser's tokens, made from the preprocessor's (C99 translation phases 5 to 7).
+//
+// Here an identifier that is a keyword becomes a keyword, a pp-number becomes an integer constant
+// with its value or a floating constant, a character constant gets its value, adjacent string
+// literals become one with their escapes applied, and a digraph becomes the punctuator it spells.
+// What cannot become a token — a stray `@`, a malformed number — is reported here.
+
+enum CKind
+    Ident
+    Keyword
+    Int
+    // Lexed and kept, so the parser and the printer can carry it; the type checker refuses it.
+    Float
+    Char
+    Str
+    Punct
+    End
+end CKind
+
+// One token of C.
+struct CTok
+    kind: CKind
+    // An identifier's or keyword's name, a punctuator's spelling with any digraph replaced, a
+    // number's or character constant's spelling as written. Empty for a string.
+    text: string
+    span: Span
+    // An integer constant's value, or a character constant's.
+    value: u64
+    // A string literal's bytes, after concatenation and escapes; no terminating NUL.
+    bytes: Buf[u8]
+
+    is(self, p: string) -> bool = (self.kind == CKind.Punct || self.kind == CKind.Keyword) && self.text == p
+
+    // The token as a message quotes it.
+    shown(self) -> string = self.kind match
+        End -> "the end of the input"
+        Str -> "a string literal"
+        _ -> s"'${self.text}'"
+end CTok
+
+// The keywords of C99 (§6.4.1).
+private val keywords: []string = ["auto", "break", "case", "char", "const", "continue", "default", "do",
+    "double", "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register",
+    "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union",
+    "unsigned", "void", "volatile", "while", "_Bool", "_Complex", "_Imaginary"]
+
+is_keyword(name: string) -> bool
+    for i in 0..<keywords.len
+        if keywords[i] == name then return true
+
+    false
+end is_keyword
+
+private digraph(p: string) -> string = p match
+    "<:" -> "["
+    ":>" -> "]"
+    "<%" -> "{"
+    "%>" -> "}"
+    "%:" -> "#"
+    "%:%:" -> "##"
+    _ -> p
+
+private plain(kind: CKind, text: string, span: Span) -> CTok = CTok(kind, text, span, 0, buf())
+
+// The parser's tokens for preprocessed `toks`, ending in an `End`. What cannot be one is reported.
+convert(toks: Buf[Token], report: *Report) -> Buf[CTok]
+    var out: Buf[CTok] = buf()
+    var i = 0
+
+    while i < toks.len()
+        val t = toks[i]
+
+        t.kind match
+            Ident -> out.push(plain(if is_keyword(t.text) then CKind.Keyword else CKind.Ident, t.text, t.span))
+            Number ->
+                if is_float_spelling(t.text) then
+                    if !float_ok(t.text) then report.add(error(t.span, s"'${t.text}' is not a valid floating constant"))
+
+                    out.push(plain(CKind.Float, t.text, t.span))
+                else
+                    parse_int(t.text) match
+                        Ok(n) -> out.push(CTok(CKind.Int, t.text, t.span, n.value, buf()))
+                        Err(m) ->
+                            report.add(error(t.span, m))
+                            out.push(plain(CKind.Int, t.text, t.span))
+            Char ->
+                var v: u64 = 0
+
+                if t.text.starts_with("L") then
+                    report.add(error(t.span, "wide character constants are not supported"))
+                else
+                    decode_quoted(t.text) match
+                        Ok(b) ->
+                            if b.len() == 1 then
+                                v = u64(b[0])
+                            elif b.is_empty() then
+                                report.add(error(t.span, "a character constant cannot be empty"))
+                            else
+                                report.add(error(t.span, "a character constant holds exactly one character"))
+                        Err((m, at)) -> report.add(error(Span(t.span.start + at, t.span.start + at + 2), m))
+
+                out.push(CTok(CKind.Char, t.text, t.span, v, buf()))
+            Str ->
+                var bytes: Buf[u8] = buf()
+                var span = t.span
+
+                while i < toks.len() && toks[i].kind == Kind.Str
+                    val s = toks[i]
+
+                    span = span.to(s.span)
+
+                    if s.text.starts_with("L") then
+                        report.add(error(s.span, "wide string literals are not supported"))
+                    else
+                        decode_quoted(s.text) match
+                            Ok(b) ->
+                                for k in 0..<b.len()
+                                    bytes.push(b[k])
+                            Err((m, at)) -> report.add(error(Span(s.span.start + at, s.span.start + at + 2), m))
+
+                    i += 1
+
+                i -= 1
+                out.push(CTok(CKind.Str, "", span, 0, bytes))
+            Punct -> out.push(plain(CKind.Punct, digraph(t.text), t.span))
+            Other -> report.add(error(t.span, s"stray '${t.text}' in the program"))
+            Unterminated -> ()
+            End -> ()
+
+        i += 1
+
+    val end = if toks.is_empty() then Span(0, 0) else Span(toks[toks.len() - 1].span.end, toks[toks.len() - 1].span.end)
+
+    out.push(plain(CKind.End, "", end))
+    out
+end convert
