@@ -2,3 +2,6 @@ target/
 .sysl/
 asm/asm
 b8as
+b8ld
+b8ar
+.gate.log

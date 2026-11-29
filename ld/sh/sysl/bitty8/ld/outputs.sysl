@@ -1,0 +1,87 @@
+module sh.sysl.bitty8.ld
+
+import sysl.buf.{Buf, buf}
+import sysl.text.str_builder
+
+// The three outputs of a link (§ Outputs): the image, the map file and the symbol file.
+
+// The image file: all 64 KB, or with `base` only the stored range `low ..< high`, which is loaded at
+// `low` (the map file's `image` line says where).
+image_bytes(l: Linked, base: bool) -> Buf[u8]
+    var out: Buf[u8] = buf()
+
+    if base then out.extend(l.image.view()[usize(l.low)..<usize(l.high)]) else out.extend(l.image.view())
+
+    out
+end image_bytes
+
+// The map file: the image's range, each region's use, each output section with the input sections
+// in it, and each archive member pulled, for which symbol and on whose behalf.
+//
+//     image 0x0000 0x0123, 291 bytes
+//
+//     region ram 0x0000 0xFF00, 291 bytes used
+//
+//     .text 0x0000 0x0012 ram
+//       0x0000 0x000C a.b8o
+//       0x000C 0x0006 libc.b8a(puts.b8o)
+//     .data 0x0200 0x0004 ram load rom 0x8012
+//
+//     pulled libc.b8a(puts.b8o) for puts, used by a.b8o
+//
+// Every address and size is `0x` and four hex digits; a section line's second number is its size.
+map_text(l: Linked, m: MemoryMap) -> string
+    var s = str_builder()
+
+    s.push(s"image ${hex4(ulong(l.low))} ${hex4(ulong(l.high))}, ${l.high - l.low} bytes\n\n")
+
+    for i in 0..<l.regions.len()
+        val g = l.regions[i]
+
+        s.push(s"region ${g.name} ${hex4(ulong(g.start))} ${hex4(ulong(g.size))}, ${g.used} bytes used\n")
+
+    for i in 0..<l.groups.len()
+        val g = l.groups[i]
+        val place = m.places[g.place]
+
+        s.push(s"\n${g.name} ${hex4(ulong(g.run))} ${hex4(ulong(g.size))}")
+
+        place.at match
+            Some(_) -> s.push(" at\n")
+            None ->
+                s.push(s" ${m.regions[place.run].name}")
+
+                if place.load != place.run then
+                    s.push(s" load ${m.regions[place.load].name} ${hex4(ulong(g.load))}")
+
+                s.push("\n")
+
+        for j in 0..<g.members.len()
+            val p = g.members[j]
+            val sec = l.units[p.unit].object.sections[p.section]
+
+            s.push(s"  ${hex4(ulong(p.run))} ${hex4(ulong(p.size))} ${l.units[p.unit].name}")
+
+            if sec.name != g.name then s.push(s" ${sec.name}")
+
+            s.push("\n")
+
+    if l.pulls.len() > 0 then s.push("\n")
+
+    for i in 0..<l.pulls.len()
+        val p = l.pulls[i]
+
+        s.push(s"pulled ${p.member} for ${p.symbol}, used by ${p.needed_by}\n")
+
+    s.finish()
+end map_text
+
+// The symbol file: `XXXX name` per line, by address.
+sym_text(l: Linked) -> string
+    var s = str_builder()
+
+    for i in 0..<l.symbols.len()
+        s.push(f"${l.symbols[i].address}%04X ${l.symbols[i].name}\n")
+
+    s.finish()
+end sym_text

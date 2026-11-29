@@ -1,0 +1,106 @@
+module sh.sysl.bitty8.ar
+@tests
+
+import sysl.buf.{Buf, buf}
+import obj.sh.sysl.bitty8.obj.{Section, SectionKind, Symbol, object, read_archive, write, write_archive}
+
+// The archiver's choices: member names, what `c` refuses, what `t` prints, what `x` takes.
+
+private defining(name: string) -> Buf[u8]
+    var o = object()
+
+    o.sections.push(Section(".text", SectionKind.Text, 0, buf()))
+    o.symbols.push(Symbol(name, 0, true, 0))
+    write(o)
+end defining
+
+private files(names: []const string) -> Buf[string]
+    var b: Buf[string] = buf()
+
+    for i in 0..<names.len
+        b.push(names[i])
+
+    b
+end files
+
+@test
+bar_member_name_is_the_last_path_component()
+    assert_eq(member_name("build/lib/putc.b8o"), "putc.b8o")
+    assert_eq(member_name("putc.b8o"), "putc.b8o")
+
+@test
+bar_create_stores_files_in_order_under_their_names_and_indexes_them()
+    var contents: Buf[Buf[u8]] = buf()
+
+    contents.push(defining("putc"))
+    contents.push(defining("puts"))
+
+    val a = create(files(["out/putc.b8o", "puts.b8o"]), contents).unwrap()
+    val b = read_archive(write_archive(a).view()).unwrap()
+
+    assert_eq(listing(b), "putc.b8o\nputs.b8o\n")
+    assert_eq(b.index.len(), 2)
+    assert_eq(b.index[1].name, "puts")
+    assert_eq(b.index[1].member, 1)
+end bar_create_stores_files_in_order_under_their_names_and_indexes_them
+
+@test
+bar_create_refuses_two_files_with_one_name()
+    var contents: Buf[Buf[u8]] = buf()
+
+    contents.push(defining("a"))
+    contents.push(defining("b"))
+
+    create(files(["x/f.b8o", "y/f.b8o"]), contents) match
+        Ok(_) -> panic("accepted")
+        Err(e) -> assert(e.contains("'y/f.b8o' would be stored as 'f.b8o'"))
+
+@test
+bar_create_refuses_a_file_that_is_not_an_object()
+    var contents: Buf[Buf[u8]] = buf()
+    var junk: Buf[u8] = buf()
+
+    junk.extend("not an object".bytes)
+    contents.push(junk)
+
+    create(files(["notes.txt"]), contents) match
+        Ok(_) -> panic("accepted")
+        Err(e) -> assert(e.contains("member 'notes.txt'"))
+
+@test
+bar_create_refuses_a_member_of_65536_bytes()
+    var contents: Buf[Buf[u8]] = buf()
+    var big: Buf[u8] = buf()
+
+    for _ in 0..<65536
+        big.push(0)
+
+    contents.push(big)
+
+    create(files(["big.b8o"]), contents) match
+        Ok(_) -> panic("accepted")
+        Err(e) -> assert(e.contains("at most 65535"))
+
+@test
+bar_extract_takes_every_member_or_the_named_ones_in_archive_order()
+    var contents: Buf[Buf[u8]] = buf()
+
+    contents.push(defining("a"))
+    contents.push(defining("b"))
+    contents.push(defining("c"))
+
+    val a = create(files(["a.b8o", "b.b8o", "c.b8o"]), contents).unwrap()
+
+    assert_eq(chosen(a, buf()).unwrap().len(), 3)
+
+    val two = chosen(a, files(["c.b8o", "a.b8o"])).unwrap()
+
+    assert_eq(two.len(), 2)
+    assert_eq(two[0].name, "a.b8o")
+    assert_eq(two[1].name, "c.b8o")
+    assert_eq(two[1].bytes.len(), contents[2].len())
+
+    chosen(a, files(["d.b8o"])) match
+        Ok(_) -> panic("accepted")
+        Err(e) -> assert_eq(e, "no member 'd.b8o'")
+end bar_extract_takes_every_member_or_the_named_ones_in_archive_order

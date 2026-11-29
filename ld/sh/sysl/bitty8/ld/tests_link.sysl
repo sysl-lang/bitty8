@@ -1,0 +1,473 @@
+module sh.sysl.bitty8.ld
+@tests
+
+// The linker against `docs/object-format.md` § Linking: relocations, resolution, archives,
+// placement, the linker symbols and the outputs.
+
+// -- relocations ----------------------------------------------------------------------------------
+
+// A map whose RAM starts at 0x1200, so every address has a non-zero high byte.
+private val ram_1200 = "region ram 0x1200 0x1000\nplace .text ram\nplace .rodata ram\nplace .data ram\nplace .bss ram\n"
+
+private val far_near = """
+            .global far, near
+    near:   RET
+    far:    NOP
+    """
+
+// Every relocation type, from one object to labels in another: `b` first, so `near` is 0x1200 and
+// `far` 0x1201, and `a` follows at 0x1202.
+@test
+lnk_every_relocation_type_resolves_across_two_objects()
+    val a = """
+                .global start
+        start:  JMP  far             ; ABS16
+                LD   B, #lo(far)     ; LO8
+                LD   A, #hi(far)     ; HI8
+                JR   near            ; REL8, backwards
+                LD   X, #far-2       ; ABS16, negative addend
+                .word far+2          ; ABS16 in data, positive addend
+                LD   A, #hi(far+0xFF) ; HI8 with a carry into the high byte
+        """
+    val l = linked_with(map_of(ram_1200), [object_file("b.b8o", far_near), object_file("a.b8o", a)])
+
+    assert_eq(bytes_at(l, 0x1200, 2), "F4 BF")
+    // JMP F0; LD B,# 09; LD A,# 01; JR's byte at 0x120A: 0x1200 − 0x120B = −11; LD X,# CD; .word;
+    // LD A,# 01.
+    assert_eq(bytes_at(l, 0x1202, 16), "F0 01 12 09 01 01 12 E0 F5 CD FF 11 03 12 01 13")
+end lnk_every_relocation_type_resolves_across_two_objects
+
+// REL8 forwards, and to a label in another section of the same object (a local symbol).
+@test
+lnk_rel8_forwards_and_to_a_local_label_in_another_section()
+    val a = """
+                JR   far
+                LD   X, #msg
+                .rodata
+        msg:    .byte 7
+        """
+    val l = linked_with(map_of(ram_1200), [object_file("a.b8o", a), object_file("b.b8o", far_near)])
+
+    // a.text is 0x1200–0x1204, b.text 0x1205 (near) and 0x1206 (far), a.rodata after both at 0x1207.
+    // JR's byte is 0x1201: 0x1206 − 0x1202 = 4.
+    assert_eq(bytes_at(l, 0x1200, 5), "E0 04 CD 07 12")
+    assert_eq(bytes_at(l, 0x1207, 1), "07")
+
+// A branch of 127 and of −128 bytes links; one byte further either way is the error, naming the
+// object, the section and the offset of the patched byte within the section.
+private spaced(n: int) -> string = s"        .global target\n        .space ${n}\ntarget: RET\n"
+
+private val branch = "        JR   target\n"
+
+private val back = "        .global target\ntarget: RET\n"
+
+@test
+lnk_rel8_reaches_exactly_127_forward()
+    // JR at 0, its byte at 1: target − 2 = 127 puts target at 129, after 127 bytes of b.
+    val l = linked([object_file("a.b8o", branch), object_file("b.b8o", spaced(127))])
+
+    assert_eq(bytes_at(l, 0, 2), "E0 7F")
+
+@test
+lnk_rel8_out_of_range_forward_names_object_section_and_offset()
+    assert_link_refused([object_file("pre.b8o", "        NOP\n"), object_file("a.b8o", branch), object_file("b.b8o", spaced(128))],
+        "REL8 out of range in a.b8o, section '.text', offset 0x0001: the target 0x0083 is 128 bytes from 0x0003")
+
+@test
+lnk_rel8_reaches_exactly_128_back()
+    // b: target at 0 and 125 more bytes; a's JR at 126, its byte at 127: 0 − 128 = −128.
+    val b = s"${back}        .space 125\n"
+    val l = linked([object_file("b.b8o", b), object_file("a.b8o", branch)])
+
+    assert_eq(bytes_at(l, 126, 2), "E0 80")
+
+@test
+lnk_rel8_out_of_range_back()
+    val b = s"${back}        .space 126\n"
+
+    assert_link_refused([object_file("b.b8o", b), object_file("a.b8o", branch)], "REL8 out of range in a.b8o, section '.text', offset 0x0001: the target 0x0000 is -129 bytes")
+
+// -- resolution -----------------------------------------------------------------------------------
+
+@test
+lnk_undefined_symbol_names_every_object_using_it()
+    assert_link_refused([object_file("a.b8o", "        CALL missing\n"), object_file("b.b8o", "        JMP missing\n")],
+        "'missing' is undefined; it is used by a.b8o, b.b8o")
+
+@test
+lnk_duplicate_global_names_both_objects()
+    val f = "        .global f\nf:      RET\n"
+
+    assert_link_refused([object_file("a.b8o", f), object_file("b.b8o", f)], "'f' is defined as global twice: in a.b8o and in b.b8o")
+
+// Two objects may each have a local label of one name.
+@test
+lnk_locals_of_one_name_in_two_objects_do_not_clash()
+    val f = "loop:   JMP loop\n"
+    val l = linked([object_file("a.b8o", f), object_file("b.b8o", f)])
+
+    assert_eq(bytes_at(l, 0, 6), "F0 00 00 F0 03 00")
+
+@test
+lnk_an_object_may_not_define_a_linker_symbol()
+    assert_link_refused([object_file("a.b8o", "        .global __bss_end\n__bss_end: RET\n")], "'__bss_end' is defined in a.b8o and by the linker")
+
+// An exported constant is an absolute symbol: its value, wherever the importer is.
+@test
+lnk_absolute_symbol_resolves_to_its_value()
+    val k = "        .global LIMIT\nLIMIT   .equ 0x4321\n"
+    val l = linked([object_file("a.b8o", "        LD X, #LIMIT+1\n"), object_file("k.b8o", k)])
+
+    assert_eq(bytes_at(l, 0, 3), "CD 22 43")
+
+// -- archives -------------------------------------------------------------------------------------
+
+private val putc = "        .global putc\nputc:   RET\n"
+private val puts = "        .global puts\nputs:   CALL putc\n        RET\n"
+private val unused = "        .global unused\nunused: NOP\n"
+
+private libc() -> Input = archive_file("libc.b8a", ["putc.b8o", "puts.b8o", "unused.b8o"], [putc, puts, unused])
+
+// `puts` is pulled for main; `putc`, earlier in the archive, is pulled on the next sweep for `puts`;
+// `unused` is left out.
+@test
+lnk_archive_pulls_what_is_needed_and_what_that_needs_and_nothing_else()
+    val l = linked([object_file("main.b8o", "        CALL puts\n"), libc()])
+
+    assert_eq(l.units.len(), 3)
+    assert_eq(l.pulls.len(), 2)
+    assert_eq(l.pulls[0].member, "libc.b8a(puts.b8o)")
+    assert_eq(l.pulls[0].symbol, "puts")
+    assert_eq(l.pulls[0].needed_by, "main.b8o")
+    assert_eq(l.pulls[1].member, "libc.b8a(putc.b8o)")
+    assert_eq(l.pulls[1].symbol, "putc")
+    assert_eq(l.pulls[1].needed_by, "libc.b8a(puts.b8o)")
+    // main 0–2, puts 3–6, putc 7: members are placed in the order they were pulled.
+    assert_eq(bytes_at(l, 0, 8), "F1 03 00 F1 07 00 F4 F4")
+    assert_eq(sym_address(l, "putc"), 7)
+
+    for i in 0..<l.symbols.len()
+        assert(l.symbols[i].name != "unused")
+end lnk_archive_pulls_what_is_needed_and_what_that_needs_and_nothing_else
+
+@test
+lnk_archive_member_is_not_pulled_for_a_symbol_an_object_defines()
+    val l = linked([object_file("main.b8o", s"        CALL puts\n${putc}"), libc()])
+
+    assert_eq(l.pulls.len(), 1)
+    assert_eq(l.pulls[0].member, "libc.b8a(puts.b8o)")
+
+@test
+lnk_archive_with_nothing_needed_adds_nothing()
+    val l = linked([object_file("main.b8o", "        RET\n"), libc()])
+
+    assert_eq(l.units.len(), 1)
+    assert_eq(l.pulls.len(), 0)
+
+// Archives are searched once each, in order: a symbol a later archive's member needs is not found in
+// an earlier archive.
+@test
+lnk_an_earlier_archive_is_not_revisited()
+    val first = archive_file("first.b8a", ["putc.b8o"], [putc])
+    val second = archive_file("second.b8a", ["puts.b8o"], [puts])
+
+    assert_link_refused([object_file("main.b8o", "        CALL puts\n"), first, second], "'putc' is undefined; it is used by second.b8a(puts.b8o)")
+
+    // In the other order both resolve.
+    val l = linked([object_file("main.b8o", "        CALL puts\n"), second, first])
+
+    assert_eq(l.pulls.len(), 2)
+end lnk_an_earlier_archive_is_not_revisited
+
+// An archive named before the objects still sees every object's imports: objects load first.
+@test
+lnk_objects_load_before_any_archive_is_searched()
+    val l = linked([libc(), object_file("main.b8o", "        CALL puts\n")])
+
+    assert_eq(l.pulls.len(), 2)
+    assert_eq(l.units[0].name, "main.b8o")
+
+@test
+lnk_a_pulled_member_that_duplicates_a_global_is_an_error()
+    val both = "        .global puts, extra\nputs:   RET\nextra:  RET\n"
+    val l2 = archive_file("l.b8a", ["both.b8o"], [both])
+
+    assert_link_refused([object_file("main.b8o", "        CALL extra\nputs:   RET\n        .global puts\n"), l2],
+        "'puts' is defined as global twice: in main.b8o and in l.b8a(both.b8o)")
+
+// -- placement ------------------------------------------------------------------------------------
+
+// Within each output section, input order; the output sections in the map's order.
+@test
+lnk_sections_are_grouped_by_kind_in_input_order()
+    val a = "        NOP\n        .rodata\n        .byte 0xA1\n        .data\n        .byte 0xA2\n"
+    val b = "        RET\n        .rodata\n        .byte 0xB1\n        .data\n        .byte 0xB2\n"
+    val l = linked([object_file("a.b8o", a), object_file("b.b8o", b)])
+
+    assert_eq(bytes_at(l, 0, 6), "BF F4 A1 B1 A2 B2")
+    assert_eq(l.low, 0)
+    assert_eq(l.high, 6)
+
+// A section named by no `place` line goes with its kind.
+@test
+lnk_a_named_section_falls_back_to_its_kinds_placement()
+    val a = "        NOP\n        .section .text.more, text\n        RET\n        .rodata\n        .byte 1\n"
+    val l = linked([object_file("a.b8o", a)])
+
+    assert_eq(bytes_at(l, 0, 3), "BF F4 01")
+
+@test
+lnk_a_section_with_no_placement_is_an_error()
+    val m = map_of("region ram 0 0x100\nplace .text ram\n")
+
+    assert_link_refused_with(m, [object_file("a.b8o", "        NOP\n        .rodata\n        .byte 1\n")],
+        "section '.rodata' of a.b8o has no placement in the memory map")
+
+@test
+lnk_vectors_are_placed_at_0xfffa()
+    val a = """
+                .global reset
+        reset:  NOP
+        trap:   RET
+        irq:    RETI
+                .section .vectors, rodata
+                .word trap, reset, irq
+        """
+    val l = linked([object_file("a.b8o", a)])
+
+    assert_eq(bytes_at(l, 0xFFFA, 6), "01 00 00 00 02 00")
+    assert_eq(l.high, 0x10000)
+
+@test
+lnk_region_overflow_names_the_region_and_the_bytes_over()
+    val m = map_of("region ram 0 0x10\nplace .text ram\nplace .bss ram\n")
+
+    assert_link_refused_with(m, [object_file("a.b8o", "        .space 12\n        .bss\n        .space 8\n")],
+        "region 'ram' overflows by 4 bytes")
+
+@test
+lnk_a_region_filled_exactly_links()
+    val m = map_of("region ram 0 0x10\nplace .text ram\n")
+    val l = linked_with(m, [object_file("a.b8o", "        .space 16\n")])
+
+    assert_eq(l.regions[0].used, 16)
+
+@test
+lnk_a_fixed_placement_past_64k_is_an_error()
+    val m = map_of("region ram 0 0x100\nplace .text ram\nplace .vectors at 0xFFFC\n")
+
+    assert_link_refused_with(m, [object_file("a.b8o", "        .section .vectors, rodata\n        .word 1, 2, 3\n")],
+        "'.vectors' at 0xFFFC runs 2 bytes past the end of the 64 KB space")
+
+@test
+lnk_overlapping_placements_are_an_error()
+    val m = map_of("region ram 0 0x100\nplace .text ram\nplace .fixed at 0x0002\n")
+
+    assert_link_refused_with(m, [object_file("a.b8o", "        .space 4\n        .section .fixed, rodata\n        .byte 1\n")],
+        "'.text' (0x0000…0x0003) and '.fixed' (0x0002…0x0002) overlap")
+
+// -- .data and .bss, and the linker symbols -------------------------------------------------------
+
+private val rom_board = """
+    region rom 0x8000 0x7FFA
+    region ram 0x0000 0x8000
+    place  .text    rom
+    place  .rodata  rom
+    place  .data    ram load rom
+    place  .bss     ram
+    place  .vectors at 0xFFFA
+    symbol __stack_top = 0x8000
+    """
+
+private val crt0 = """
+            .global start
+    start:  LD   X, #__data_load
+            LD   Y, #__data_start
+            LD   D, #__data_size
+            LD   X, #msg
+            LD   SP, #__stack_top
+            .data
+    msg:    .byte 1, 2, 3
+            .bss
+    buf:    .space 10
+    """
+
+// `.data` runs in RAM at 0 and is stored in ROM after `.text`; `.bss` follows `.data` in RAM.
+@test
+lnk_data_loaded_in_rom_and_run_in_ram()
+    val l = linked_with(map_of(rom_board), [object_file("crt0.b8o", crt0)])
+
+    // .text is 15 bytes at 0x8000, so .data's stored copy is at 0x800F.
+    assert_eq(bytes_at(l, 0x8000, 15), "CD 0F 80 CE 00 00 CC 03 00 CD 00 00 CF 00 80")
+    assert_eq(bytes_at(l, 0x800F, 3), "01 02 03")
+    // Nothing is stored where .data runs.
+    assert_eq(bytes_at(l, 0, 3), "00 00 00")
+    assert_eq(sym_address(l, "msg"), 0)
+    assert_eq(sym_address(l, "__data_start"), 0)
+    assert_eq(sym_address(l, "__data_load"), 0x800F)
+    assert_eq(sym_address(l, "buf"), 3)
+    assert_eq(sym_address(l, "__bss_start"), 3)
+    assert_eq(sym_address(l, "__bss_end"), 13)
+    assert_eq(sym_address(l, "__heap_start"), 13)
+    assert_eq(sym_address(l, "__stack_top"), 0x8000)
+    assert_eq(l.low, 0x8000)
+    assert_eq(l.high, 0x8012)
+
+    val img = image_bytes(l, true)
+
+    assert_eq(img.len(), 0x12)
+    assert_eq(img[0], 0xCD)
+    assert_eq(image_bytes(l, false).len(), 0x10000)
+end lnk_data_loaded_in_rom_and_run_in_ram
+
+// Loaded in place, `__data_load` is `__data_start`, and `.bss` follows `.data`.
+@test
+lnk_data_in_place_and_bss_symbols_under_the_default_map()
+    val l = linked([object_file("crt0.b8o", crt0)])
+
+    // .text 0–14, .data 15–17, .bss 18–27.
+    assert_eq(bytes_at(l, 0, 3), "CD 0F 00")
+    assert_eq(bytes_at(l, 3, 3), "CE 0F 00")
+    assert_eq(bytes_at(l, 6, 3), "CC 03 00")
+    assert_eq(bytes_at(l, 12, 3), "CF 00 FF")
+    assert_eq(bytes_at(l, 15, 3), "01 02 03")
+    assert_eq(sym_address(l, "__data_load"), 15)
+    assert_eq(sym_address(l, "__bss_start"), 18)
+    assert_eq(sym_address(l, "__bss_end"), 28)
+    assert_eq(sym_address(l, "__heap_start"), 28)
+    // .bss stores nothing, so the image ends with .data.
+    assert_eq(l.high, 18)
+end lnk_data_in_place_and_bss_symbols_under_the_default_map
+
+// With no `.bss` in any input, `__bss_start` and `__bss_end` are both where it would have gone.
+@test
+lnk_empty_bss_bounds_meet()
+    val a = "        .word __bss_start, __bss_end, __heap_start\n"
+    val l = linked([object_file("a.b8o", a)])
+
+    assert_eq(bytes_at(l, 0, 6), "06 00 06 00 06 00")
+
+// A map that does not place `.data` defines no `__data_*`.
+@test
+lnk_data_symbols_need_a_data_placement()
+    val m = map_of("region ram 0 0x100\nplace .text ram\n")
+
+    assert_link_refused_with(m, [object_file("a.b8o", "        LD X, #__data_start\n")], "'__data_start' is undefined")
+
+// -- the outputs ----------------------------------------------------------------------------------
+
+@test
+lnk_map_file_lists_regions_sections_inputs_and_pulls()
+    val main = "        .global start\nstart:  CALL puts\n        .bss\n        .space 2\n"
+    val l = linked([object_file("main.b8o", main), libc()])
+
+    assert_eq(map_text(l, default_map()), "image 0x0000 0x0008, 8 bytes\n" +
+        "\n" +
+        "region ram 0x0000 0xFF00, 10 bytes used\n" +
+        "region io 0xFF00 0x00FA, 0 bytes used\n" +
+        "\n" +
+        ".text 0x0000 0x0008 ram\n" +
+        "  0x0000 0x0003 main.b8o\n" +
+        "  0x0003 0x0004 libc.b8a(puts.b8o)\n" +
+        "  0x0007 0x0001 libc.b8a(putc.b8o)\n" +
+        "\n" +
+        ".rodata 0x0008 0x0000 ram\n" +
+        "\n" +
+        ".data 0x0008 0x0000 ram\n" +
+        "\n" +
+        ".bss 0x0008 0x0002 ram\n" +
+        "  0x0008 0x0002 main.b8o\n" +
+        "\n" +
+        ".vectors 0xFFFA 0x0000 at\n" +
+        "\n" +
+        "pulled libc.b8a(puts.b8o) for puts, used by main.b8o\n" +
+        "pulled libc.b8a(putc.b8o) for putc, used by libc.b8a(puts.b8o)\n")
+end lnk_map_file_lists_regions_sections_inputs_and_pulls
+
+@test
+lnk_map_file_shows_a_load_region_and_a_named_input_section()
+    val l = linked_with(map_of(rom_board), [object_file("crt0.b8o", s"${crt0}\n        .section .text.x, text\n        NOP\n")])
+    val text = map_text(l, map_of(rom_board))
+
+    assert(text.contains(".data 0x0000 0x0003 ram load rom 0x8010\n"))
+    assert(text.contains("  0x800F 0x0001 crt0.b8o .text.x\n"))
+
+@test
+lnk_sym_file_lists_every_place_by_address()
+    val a = "        .global start\nstart:  NOP\nloop:   JMP loop\n.again: RET\n        .bss\nbuf:    .space 4\n"
+    val k = "        .global LIMIT\nLIMIT   .equ 0x4321\n"
+    val l = linked([object_file("a.b8o", a), object_file("k.b8o", k)])
+
+    // No LIMIT (a constant) and no __data_size (a size).
+    assert_eq(sym_text(l), "0000 start\n" +
+        "0001 loop\n" +
+        "0004 loop.again\n" +
+        "0005 __bss_start\n" +
+        "0005 __data_load\n" +
+        "0005 __data_start\n" +
+        "0005 buf\n" +
+        "0009 __bss_end\n" +
+        "0009 __heap_start\n" +
+        "FF00 __stack_top\n")
+end lnk_sym_file_lists_every_place_by_address
+
+// -- bitty8.md §9, linked -------------------------------------------------------------------------
+
+// The C-style function, caller and callee in two objects, placed at 0x1200: CALL reaches `add` at
+// its final address, and every other byte is the assembler's.
+@test
+lnk_example_c_function_linked_at_its_final_address()
+    val caller = """
+                LD   D, #4
+                PUSH D          ; b
+                LD   D, #3
+                PUSH D          ; a
+                CALL add
+                ADD  SP, #4     ; drop arguments
+        """
+    val callee = """
+                .global add
+        add:    LD   D, [SP+2]  ; a
+                ADD  B, [SP+4]  ; + b, low byte
+                ADC  A, [SP+5]  ; high byte
+                RET
+        """
+    val l = linked_with(map_of(ram_1200), [object_file("caller.b8o", caller), object_file("add.b8o", callee)])
+
+    assert_eq(bytes_at(l, 0x1200, 21), "CC 04 00 B0 CC 03 00 B0 F1 0E 12 FB 04 00 C3 02 2F 04 37 05 F4")
+    assert_eq(sym_address(l, "add"), 0x120E)
+end lnk_example_c_function_linked_at_its_final_address
+
+// The jump-table dispatch with its table in another object's `.rodata`, and the block copy it
+// dispatches to: `LD X, #handlers` and the table's `.word` both resolve.
+@test
+lnk_example_jump_table_linked_at_its_final_address()
+    val dispatch = """
+                CLR  A
+                SHL  B          ; D = B × 2, carry into A
+                ROL  A
+                LD   X, #handlers
+                ADD  X, D
+                LD   X, [X+0]
+                JMP  X
+        """
+    val table = """
+                .global copy
+        copy:   LD   A, [X]
+                ST   [Y], A
+                INC  X
+                INC  Y
+                DEC  B
+                JNZ  copy
+                RET
+                .rodata
+                .global handlers
+        handlers: .word copy, copy
+        """
+    val l = linked_with(map_of(ram_1200), [object_file("dispatch.b8o", dispatch), object_file("table.b8o", table)])
+
+    // dispatch 0x1200–0x1209, copy 0x120A–0x1211, handlers at 0x1212.
+    assert_eq(bytes_at(l, 0x1200, 10), "10 AC A6 CD 12 12 F7 C5 00 F2")
+    assert_eq(bytes_at(l, 0x120A, 8), "03 14 B8 B9 A9 E2 F9 F4")
+    assert_eq(bytes_at(l, 0x1212, 4), "0A 12 0A 12")
+end lnk_example_jump_table_linked_at_its_final_address

@@ -1,0 +1,97 @@
+module sh.sysl.bitty8.ld
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.text.str_builder
+import obj.sh.sysl.bitty8.obj.{Archive, Member, Object, archive_of, write}
+import b8as.sh.sysl.bitty8.asm.assemble
+import sh.sysl.parsing.source_of
+
+// What the linker tests share: inputs assembled from text by the assembler itself, links that must
+// succeed or fail, and bytes of the image as hex.
+
+// The object `text` assembles to; any assembler error fails the test.
+assembled(text: string) -> Object
+    val src = source_of("t.s", text)
+    val r = assemble(src)
+
+    if r.report.has_errors() then panic(s"refused:\n${r.report.render(src)}")
+
+    r.object
+end assembled
+
+// An object input named `name`, assembled from `text`.
+object_file(name: string, text: string) -> Input = ObjectInput(name, assembled(text))
+
+// An archive input named `name` whose members are `names[i]` assembled from `texts[i]`.
+archive_file(name: string, names: []const string, texts: []const string) -> Input
+    var members: Buf[Member] = buf()
+
+    for i in 0..<names.len
+        members.push(Member(names[i], write(assembled(texts[i]))))
+
+    ArchiveInput(name, archive_of(members).unwrap())
+end archive_file
+
+inputs(xs: []const Input) -> Buf[Input]
+    var b: Buf[Input] = buf()
+
+    for i in 0..<xs.len
+        b.push(xs[i])
+
+    b
+end inputs
+
+map_of(text: string) -> MemoryMap = parse_map(text).unwrap()
+
+// The link of `xs` under `m`; any error fails the test with all of them.
+linked_with(m: MemoryMap, xs: []const Input) -> Linked
+    link(inputs(xs), m) match
+        Ok(l) -> l
+        Err(es) ->
+            var s = str_builder()
+
+            for i in 0..<es.len()
+                s.push(s"\n  ${es[i]}")
+
+            panic(s"the link failed:${s.finish()}")
+end linked_with
+
+linked(xs: []const Input) -> Linked = linked_with(default_map(), xs)
+
+// That linking `xs` under `m` fails, with one error containing `want`.
+assert_link_refused_with(m: MemoryMap, xs: []const Input, want: string)
+    link(inputs(xs), m) match
+        Ok(_) -> panic(s"the link succeeded; expected an error mentioning '${want}'")
+        Err(es) ->
+            var all = str_builder()
+
+            for i in 0..<es.len()
+                if es[i].contains(want) then return
+
+                all.push(s"\n  ${es[i]}")
+
+            panic(s"no error mentions '${want}'; the errors were:${all.finish()}")
+end assert_link_refused_with
+
+assert_link_refused(xs: []const Input, want: string) = assert_link_refused_with(default_map(), xs, want)
+
+// `n` bytes of the image from `at`, as `03 14 B8`.
+bytes_at(l: Linked, at: usize, n: usize) -> string
+    var s = str_builder()
+
+    for i in 0..<n
+        if i > 0 then s.push(" ")
+
+        s.push(f"${l.image[at + i]}%02X")
+
+    s.finish()
+end bytes_at
+
+// The address the symbol file gives `name`.
+sym_address(l: Linked, name: string) -> u16
+    for i in 0..<l.symbols.len()
+        if l.symbols[i].name == name then return l.symbols[i].address
+
+    panic(s"no symbol '${name}' in the symbol file")
+end sym_address

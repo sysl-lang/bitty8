@@ -1,0 +1,30 @@
+// The Bitty8 linker, `b8ld`: objects (`.b8o`) and archives (`.b8a`) to a memory image, a map file
+// and a symbol file, as `docs/object-format.md` § Linking has it. Module `sh.sysl.bitty8.ld` is the
+// linker itself, and `main.sysl` the command around it:
+//
+//     sysl build -p b8ld        (writes ld/b8ld)
+//     b8ld [-T map] [-o prog.bin] [--base] a.b8o b.b8o lib.b8a …
+//
+// The package is named `b8ld` because `package.name` is what the executable is called.
+
+package {
+  name    = "b8ld"
+  version = "0.1.0"
+  sysl    = "0.14.2"
+}
+
+dependencies {
+  obj { workspace = true }
+}
+
+// The tests assemble their inputs with the assembler itself.
+dev_dependencies {
+  b8as { workspace = true }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.14.2" }
+}
+
+// **`os`** to read the inputs and write the outputs; **`heap`** for the tables and the image.
+requires {
+  os   = true
+  heap = true
+}

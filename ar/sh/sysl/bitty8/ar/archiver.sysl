@@ -1,0 +1,75 @@
+module sh.sysl.bitty8.ar
+
+import sysl.buf.{Buf, buf}
+import sysl.path.file_name
+import sysl.text.str_builder
+import obj.sh.sysl.bitty8.obj.{Archive, Member, archive_of}
+
+// What `b8ar` does, apart from reading and writing files.
+
+// The name a file is stored under: its last path component.
+member_name(file: string) -> string = file_name(file) match
+    Some(n) -> n
+    None -> file
+
+// The archive of the files `files` with contents `contents` (the same length), in that order, or why
+// it cannot be made: a member that is not an object, one of 65536 bytes or more, two files stored
+// under one name (extracting would keep only the last), or more than 65535 members.
+create(files: Buf[string], contents: Buf[Buf[u8]]) -> Result[Archive, string]
+    if files.len() > 0xFFFF then return Err(s"${files.len()} members; an archive holds at most 65535")
+
+    var members: Buf[Member] = buf()
+
+    for i in 0..<files.len()
+        val name = member_name(files[i])
+
+        if contents[i].len() > 0xFFFF then
+            return Err(s"'${files[i]}' is ${contents[i].len()} bytes; a member holds at most 65535")
+
+        for j in 0..<members.len()
+            if members[j].name == name then
+                return Err(s"'${files[i]}' would be stored as '${name}', which an earlier file already is")
+
+        members.push(Member(name, contents[i]))
+
+    archive_of(members) match
+        Ok(a) ->
+            if a.index.len() > 0xFFFF then return Err(s"${a.index.len()} global symbols; an index holds at most 65535")
+
+            Ok(a)
+        Err(e) -> Err(s"${e.message} (at byte ${e.at})")
+end create
+
+// The listing `b8ar t` prints: one member name per line, in order.
+listing(a: Archive) -> string
+    var s = str_builder()
+
+    for i in 0..<a.members.len()
+        s.push(s"${a.members[i].name}\n")
+
+    s.finish()
+end listing
+
+// The members `x` extracts: every member when `wanted` is empty, else the ones named, in archive
+// order. A name that no member has is an error.
+chosen(a: Archive, wanted: Buf[string]) -> Result[Buf[Member], string]
+    var out: Buf[Member] = buf()
+
+    for w in 0..<wanted.len()
+        var found = false
+
+        for i in 0..<a.members.len()
+            if a.members[i].name == wanted[w] then found = true
+
+        if !found then return Err(s"no member '${wanted[w]}'")
+
+    for i in 0..<a.members.len()
+        var take = wanted.len() == 0
+
+        for w in 0..<wanted.len()
+            if a.members[i].name == wanted[w] then take = true
+
+        if take then out.push(a.members[i])
+
+    Ok(out)
+end chosen

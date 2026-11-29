@@ -1,6 +1,8 @@
 // The Bitty8 relocatable object (`.b8o`): its model — sections, symbols, relocations — and the binary
-// writer and reader for it, exactly as `docs/object-format.md` lays the file out. Module
-// `sh.sysl.bitty8.obj`. The assembler writes these; the linker and `b8objdump` read them.
+// writer and reader for it, exactly as `docs/object-format.md` lays the file out; and the `.b8a`
+// archive of objects with its symbol index, written and read the same way. Module
+// `sh.sysl.bitty8.obj`. The assembler writes objects and `b8ar` archives; the linker and
+// `b8objdump` read them.
 
 package {
   name    = "obj"

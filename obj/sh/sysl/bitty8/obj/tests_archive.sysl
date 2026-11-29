@@ -1,0 +1,185 @@
+module sh.sysl.bitty8.obj
+@tests
+
+import sysl.buf.{Buf, buf}
+
+// The archive writer against its reader, the index `archive_of` builds, and files that are not
+// archives.
+
+private one_object(global: string, local: string, import_: string) -> Buf[u8]
+    var o = object()
+    var code: Buf[u8] = buf()
+
+    code.extend([0xE0, 0x00, 0x00])
+    o.sections.push(Section(".text", Text, 3, code))
+    o.symbols.push(Symbol(global, 0, true, 0))
+    o.symbols.push(Symbol(local, 0, false, 1))
+    o.symbols.push(Symbol(import_, UNDEFINED, true, 0))
+    o.relocs.push(Reloc(0, Abs16, 1, 2, 0))
+    write(o)
+end one_object
+
+private two_members() -> Archive
+    var members: Buf[Member] = buf()
+
+    members.push(Member("putc.b8o", one_object("putc", "putc.loop", "out")))
+    members.push(Member("puts.b8o", one_object("puts", "puts.loop", "putc")))
+    archive_of(members).unwrap()
+end two_members
+
+@test
+obj_archive_index_lists_each_members_globals_and_not_its_locals_or_imports()
+    val a = two_members()
+
+    assert_eq(a.index.len(), 2)
+    assert_eq(a.index[0].name, "putc")
+    assert_eq(a.index[0].member, 0)
+    assert_eq(a.index[1].name, "puts")
+    assert_eq(a.index[1].member, 1)
+
+@test
+obj_archive_index_includes_an_absolute_global()
+    var o = object()
+
+    o.symbols.push(Symbol("LIMIT", ABSOLUTE, true, 7))
+    o.symbols.push(Symbol("hidden", ABSOLUTE, false, 8))
+
+    var members: Buf[Member] = buf()
+
+    members.push(Member("k.b8o", write(o)))
+
+    val a = archive_of(members).unwrap()
+
+    assert_eq(a.index.len(), 1)
+    assert_eq(a.index[0].name, "LIMIT")
+
+@test
+obj_archive_round_trips_members_and_index()
+    val a = two_members()
+    val b = read_archive(write_archive(a).view()).unwrap()
+
+    assert_eq(b.members.len(), 2)
+    assert_eq(b.index.len(), 2)
+
+    for i in 0..<2
+        assert_eq(b.members[i].name, a.members[i].name)
+        assert_eq(b.members[i].bytes.len(), a.members[i].bytes.len())
+
+        for j in 0..<a.members[i].bytes.len()
+            assert_eq(b.members[i].bytes[j], a.members[i].bytes[j])
+
+        assert_eq(b.index[i].name, a.index[i].name)
+        assert_eq(b.index[i].member, a.index[i].member)
+
+    // Each member still reads as the object it was.
+    assert_eq(read(b.members[1].bytes.view()).unwrap().symbols[2].name, "putc")
+end obj_archive_round_trips_members_and_index
+
+// The header and the order of the parts, byte for byte: a member named like an index entry shares one
+// string.
+@test
+obj_archive_layout_is_header_index_members_strings()
+    var o = object()
+
+    o.symbols.push(Symbol("f", ABSOLUTE, true, 0))
+
+    val member = write(o)
+    var members: Buf[Member] = buf()
+
+    members.push(Member("f", member))
+
+    val bytes = write_archive(archive_of(members).unwrap())
+
+    assert_eq(bytes[0], u8('B'))
+    assert_eq(bytes[1], u8('8'))
+    assert_eq(bytes[2], u8('A'))
+    assert_eq(bytes[3], 1)
+    // One member, one index entry.
+    assert_eq(bytes[4], 1)
+    assert_eq(bytes[5], 0)
+    assert_eq(bytes[6], 1)
+    assert_eq(bytes[7], 0)
+    // The index entry: name at offset 0, member 0.
+    assert_eq(bytes[8], 0)
+    assert_eq(bytes[10], 0)
+    // The member: the same name offset, then its size.
+    assert_eq(bytes[12], 0)
+    assert_eq(usize(bytes[14]), member.len())
+    assert_eq(bytes[16], u8('B'))
+    // The string table: "f" and its NUL, once, last.
+    assert_eq(bytes.len(), 16 + member.len() + 2)
+    assert_eq(bytes[bytes.len() - 2], u8('f'))
+    assert_eq(bytes[bytes.len() - 1], 0)
+end obj_archive_layout_is_header_index_members_strings
+
+@test
+obj_archive_empty_round_trips()
+    val a = archive_of(buf()).unwrap()
+    val bytes = write_archive(a)
+
+    assert_eq(bytes.len(), 8)
+
+    val b = read_archive(bytes.view()).unwrap()
+
+    assert_eq(b.members.len(), 0)
+    assert_eq(b.index.len(), 0)
+
+@test
+obj_archive_of_refuses_a_member_that_is_not_an_object()
+    var members: Buf[Member] = buf()
+    var junk: Buf[u8] = buf()
+
+    junk.extend("hello".bytes)
+    members.push(Member("junk.txt", junk))
+
+    archive_of(members) match
+        Ok(_) -> panic("accepted")
+        Err(e) -> assert(e.message.contains("member 'junk.txt'"))
+
+private refusal(bytes: []const u8) -> string = read_archive(bytes) match
+    Ok(_) -> panic("accepted")
+    Err(e) -> e.message
+
+// `B8A` followed by `rest`.
+private ar(rest: []const u8) -> Buf[u8]
+    var b: Buf[u8] = buf()
+
+    b.extend("B8A".bytes)
+    b.extend(rest)
+    b
+end ar
+
+@test
+obj_archive_reader_refuses_a_wrong_magic_version_or_short_header()
+    var o: Buf[u8] = buf()
+
+    o.extend("B8O".bytes)
+    o.extend([1, 0, 0, 0, 0])
+    assert(refusal(o.view()).contains("does not begin with 'B8A'"))
+    assert(refusal(ar([2, 0, 0, 0, 0]).view()).contains("version 2"))
+    assert(refusal(ar([1, 0]).view()).contains("ends inside the header"))
+end obj_archive_reader_refuses_a_wrong_magic_version_or_short_header
+
+@test
+obj_archive_reader_refuses_truncated_parts()
+    // One index entry promised, none there.
+    assert(refusal(ar([1, 0, 0, 1, 0]).view()).contains("ends inside an index entry"))
+    // One member promised, its entry cut short.
+    assert(refusal(ar([1, 1, 0, 0, 0, 0]).view()).contains("ends inside a member entry"))
+    // A member of 5 bytes with 2 there.
+    assert(refusal(ar([1, 1, 0, 0, 0, 0, 0, 5, 0, u8('a'), u8('b')]).view()).contains("contents of member 0"))
+
+@test
+obj_archive_reader_refuses_an_index_entry_naming_no_member()
+    var bytes = write_archive(two_members())
+
+    // Index entry 1's member number is at byte 14.
+    bytes[14] = 9
+    assert(refusal(bytes.view()).contains("index entry 1 names member 9, and the archive has 2"))
+
+@test
+obj_archive_reader_refuses_a_name_past_the_table_or_without_a_nul()
+    // A member named at offset 4 of a 2-byte table.
+    assert(refusal(ar([1, 1, 0, 0, 0, 4, 0, 0, 0, u8('f'), 0]).view()).contains("past the end of the 2-byte string table"))
+    // A table whose last name has no NUL.
+    assert(refusal(ar([1, 1, 0, 0, 0, 0, 0, 0, 0, u8('f')]).view()).contains("has no NUL"))

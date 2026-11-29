@@ -1,0 +1,70 @@
+module sh.sysl.bitty8.ld
+@tests
+
+// The memory-map reader against § Memory map's syntax.
+
+private refused_at(text: string) -> MapError = parse_map(text) match
+    Ok(_) -> panic("accepted")
+    Err(e) -> e
+
+@test
+lmm_default_map_is_the_documented_one()
+    val m = default_map()
+
+    assert_eq(m.regions.len(), 2)
+    assert_eq(m.regions[0].name, "ram")
+    assert_eq(m.regions[0].start, 0)
+    assert_eq(m.regions[0].size, 0xFF00)
+    assert_eq(m.regions[1].name, "io")
+    assert_eq(m.regions[1].start, 0xFF00)
+    assert_eq(m.regions[1].size, 0xFA)
+    assert_eq(m.places.len(), 5)
+    assert_eq(m.places[0].section, ".text")
+    assert_eq(m.places[3].section, ".bss")
+    assert_eq(m.places[4].section, ".vectors")
+    assert_eq(m.places[4].at, Some(0xFFFA))
+    assert_eq(m.symbols.len(), 1)
+    assert_eq(m.symbols[0].name, "__stack_top")
+    assert_eq(m.symbols[0].value, 0xFF00)
+end lmm_default_map_is_the_documented_one
+
+@test
+lmm_load_region_comments_blanks_and_decimal()
+    val m = parse_map("; a ROM board\n\nregion rom 32768 0x100   ; ROM\nregion ram 0 256\nplace .data ram load rom\nplace .text rom\n")
+
+    assert_eq(m.regions[0].start, 0x8000)
+    assert_eq(m.places[0].run, 1)
+    assert_eq(m.places[0].load, 0)
+    assert_eq(m.places[0].at, None)
+    assert_eq(m.places[1].run, 0)
+    assert_eq(m.places[1].load, 0)
+end lmm_load_region_comments_blanks_and_decimal
+
+@test
+lmm_refuses_what_is_not_a_map()
+    assert_eq(refused_at("region ram 0 0x100\nbogus x\n"), MapError(2, "'bogus' is not a directive; the directives are region, place and symbol"))
+    assert_eq(refused_at("region ram 0\n").line, 1)
+    assert_eq(refused_at("region ram 0 0x1G\n").message, "'0x1G' is not a number")
+    assert_eq(refused_at("region ram 0x0 -4\n").message, "'-4' is not a number")
+    assert_eq(refused_at("place .text ram\n").message, "no region 'ram' is declared above")
+    assert_eq(refused_at("region ram 0 0x100\nplace .text ram load rom\n").message, "no region 'rom' is declared above")
+    assert_eq(refused_at("region ram 0 0x100\nplace .text ram rom\n").line, 2)
+    assert_eq(refused_at("place .v at\n").line, 1)
+    assert_eq(refused_at("place .v at 0x10000\n").message, "address '0x10000' is past the 64 KB space")
+    assert_eq(refused_at("symbol x 5\n").message, "a symbol is 'symbol NAME = VALUE'")
+    assert_eq(refused_at("symbol x = 0x10000\n").message, "'0x10000' does not fit a symbol's 16 bits")
+end lmm_refuses_what_is_not_a_map
+
+@test
+lmm_refuses_regions_that_overlap_repeat_or_leave_64k()
+    assert_eq(refused_at("region a 0 0x100\nregion b 0xFF 0x10\n"), MapError(2, "region 'b' overlaps region 'a'"))
+    assert_eq(refused_at("region a 0 0x100\nregion a 0x200 0x10\n").message, "region 'a' is declared twice")
+    assert_eq(refused_at("region a 0xFF00 0x101\n").message, "region 'a' ends at 0x10001, past the 64 KB space")
+    // Touching is not overlapping, and a region may end exactly at 64 KB.
+    assert_eq(parse_map("region a 0 0x100\nregion b 0x100 0xFF00\n").unwrap().regions.len(), 2)
+
+@test
+lmm_refuses_a_section_placed_twice_and_a_linker_symbol_or_a_symbol_twice()
+    assert_eq(refused_at("region a 0 1\nplace .text a\nplace .text at 5\n"), MapError(3, "section '.text' is placed twice"))
+    assert_eq(refused_at("symbol __bss_start = 0\n").message, "'__bss_start' is defined by the linker from the placements")
+    assert_eq(refused_at("symbol s = 0\nsymbol s = 1\n").message, "symbol 's' is defined twice")

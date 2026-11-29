@@ -21,12 +21,12 @@ struct ObjError derives Eq, Display
     at: usize
     message: string
 
-private push16(out: *Buf[u8], v: u16)
+private[obj] push16(out: *Buf[u8], v: u16)
     out.push(u8.wrap(v))
     out.push(u8.wrap(v >> 8))
 
 // The string table being built, each distinct name once.
-private struct Strings
+private[obj] struct Strings
     bytes: Buf[u8]
     seen: Map[string, u16]
 
@@ -122,7 +122,7 @@ private struct Reader
 end Reader
 
 // The name at `offset` in the string table `table`, which starts at file offset `base`.
-private name_at(table: []const u8, base: usize, offset: u16, what: string) -> Result[string, ObjError]
+private[obj] name_at(table: []const u8, base: usize, offset: u16, what: string) -> Result[string, ObjError]
     val start = usize(offset)
 
     if start >= table.len then

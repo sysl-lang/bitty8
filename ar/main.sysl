@@ -1,0 +1,79 @@
+// `b8ar c|t|x lib.b8a [file …]`: create, list or extract a Bitty8 archive.
+//
+// - `c lib.b8a a.b8o …` writes a new archive of the objects, each stored under its file name.
+// - `t lib.b8a` prints the member names, one per line.
+// - `x lib.b8a [member …]` writes every member (or the ones named) into the current directory.
+//
+// Errors go to stderr with exit status 1.
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{read_bytes, write_bytes}
+import sh.sysl.bitty8.ar.{chosen, create, listing}
+import obj.sh.sysl.bitty8.obj.{Archive, read_archive, write_archive}
+
+private val usage = "usage: b8ar c <lib.b8a> <file.b8o>… | b8ar t <lib.b8a> | b8ar x <lib.b8a> [member…]"
+
+private fail(message: string) -> never
+    eprints(s"b8ar: ${message}\n")
+    exit(1)
+
+private bytes_of(file: string) -> Buf[u8]
+    val b = read_bytes(file) match
+        Ok(b) -> b
+        Err(e) -> fail(s"cannot read '${file}': ${e}")
+    var out: Buf[u8] = buf()
+
+    out.extend(b)
+    out
+end bytes_of
+
+private opened(file: string) -> Archive = read_archive(bytes_of(file).view()) match
+    Ok(a) -> a
+    Err(e) -> fail(s"${file}: ${e.message} (at byte ${e.at})")
+
+private put(file: string, bytes: []const u8)
+    write_bytes(file, bytes) match
+        Ok(_) -> ()
+        Err(e) -> fail(s"cannot write '${file}': ${e}")
+
+main(args: []string)
+    if args.len == 2 && (args[1] == "-h" || args[1] == "--help") then
+        print(usage)
+        exit(0)
+
+    if args.len < 3 then fail(usage)
+
+    val command = args[1]
+    val lib = args[2]
+    var rest: Buf[string] = buf()
+
+    for i in 3..<args.len
+        rest.push(args[i])
+
+    if command == "c" then
+        if rest.len() == 0 then fail(s"'c' names no objects\n${usage}")
+
+        var contents: Buf[Buf[u8]] = buf()
+
+        for i in 0..<rest.len()
+            contents.push(bytes_of(rest[i]))
+
+        val a = create(rest, contents) match
+            Ok(a) -> a
+            Err(e) -> fail(e)
+
+        put(lib, write_archive(a).view())
+    elif command == "t" then
+        if rest.len() > 0 then fail(s"'t' takes only the archive\n${usage}")
+
+        prints(listing(opened(lib)))
+    elif command == "x" then
+        val members = chosen(opened(lib), rest) match
+            Ok(m) -> m
+            Err(e) -> fail(s"${lib}: ${e}")
+
+        for i in 0..<members.len()
+            put(members[i].name, members[i].bytes.view())
+    else
+        fail(s"unknown command '${command}'\n${usage}")
+end main
