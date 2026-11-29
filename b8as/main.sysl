@@ -3,7 +3,7 @@
 // status is 1 when any of them is an error, in which case no object is written.
 
 import sysl.fs.{read_bytes, write_bytes}
-import sh.sysl.bitty8.asm.assemble
+import asm.sh.sysl.bitty8.asm.assemble
 import obj.sh.sysl.bitty8.obj.write
 import sh.sysl.parsing.source
 

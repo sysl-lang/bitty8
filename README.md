@@ -23,7 +23,10 @@ A sysl workspace of several projects:
 | Directory | What it is |
 | --- | --- |
 | `isa/` | the opcode table, encodings, modes and flags — the one source of truth for everything below |
-| `asm/` | the assembler (`b8as`), archiver (`b8ar`), linker (`b8ld`) and object dumper (`b8objdump`) |
+| `obj/` | the `.b8o` object and `.b8a` archive formats, written and read |
+| `asm/` | the assembler library; `b8as/` is its command, `b8as in.s [-o out.b8o]` |
+| `ld/` | the linker library; `b8ld/` is its command, `b8ld [-T map] [-o prog.bin] [--base] input…` |
+| `ar/` | the archiver library; `b8ar/` is its command, `b8ar c\|t\|x lib.b8a [file…]` |
 | `emu/` | the emulator library, which also runs the test corpus |
 | `b8emu/` | `b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]`: runs an image hosted and exits with its status |
 | `cc/` | the C compiler |

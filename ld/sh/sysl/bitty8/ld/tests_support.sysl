@@ -4,7 +4,7 @@ module sh.sysl.bitty8.ld
 import sysl.buf.{Buf, buf}
 import sysl.text.str_builder
 import obj.sh.sysl.bitty8.obj.{Archive, Member, Object, archive_of, write}
-import b8as.sh.sysl.bitty8.asm.assemble
+import asm.sh.sysl.bitty8.asm.assemble
 import sh.sysl.parsing.source_of
 
 // What the linker tests share: inputs assembled from text by the assembler itself, links that must

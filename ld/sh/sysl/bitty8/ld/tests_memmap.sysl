@@ -30,7 +30,7 @@ end lmm_default_map_is_the_documented_one
 
 @test
 lmm_load_region_comments_blanks_and_decimal()
-    val m = parse_map("; a ROM board\n\nregion rom 32768 0x100   ; ROM\nregion ram 0 256\nplace .data ram load rom\nplace .text rom\n")
+    val m = parse_map("; a ROM board\n\nregion rom 32768 0x100   ; ROM\nregion ram 0 256\nplace .data ram load rom\nplace .text rom\n").unwrap()
 
     assert_eq(m.regions[0].start, 0x8000)
     assert_eq(m.places[0].run, 1)

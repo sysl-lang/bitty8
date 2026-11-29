@@ -8,7 +8,7 @@
 
 import sysl.buf.{Buf, buf}
 import sysl.fs.{read_bytes, write_bytes}
-import sh.sysl.bitty8.ar.{chosen, create, listing}
+import ar.sh.sysl.bitty8.ar.{chosen, create, listing}
 import obj.sh.sysl.bitty8.obj.{Archive, read_archive, write_archive}
 
 private val usage = "usage: b8ar c <lib.b8a> <file.b8o>… | b8ar t <lib.b8a> | b8ar x <lib.b8a> [member…]"

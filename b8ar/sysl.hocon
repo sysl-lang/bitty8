@@ -1,0 +1,25 @@
+// `b8ar`, the Bitty8 archiver's command line, over the `ar` library:
+//
+//     sysl build -p b8ar        (writes b8ar/b8ar)
+//     b8ar c lib.b8a a.b8o b.b8o …     create (replacing any file there)
+//     b8ar t lib.b8a                   list the members, one per line
+//     b8ar x lib.b8a [member …]        extract every member, or the ones named, into the current directory
+//
+// The package is named `b8ar` because `package.name` is what the executable is called.
+
+package {
+  name    = "b8ar"
+  version = "0.1.0"
+  sysl    = "0.14.2"
+}
+
+dependencies {
+  ar { workspace = true }
+  obj { workspace = true }
+}
+
+// **`os`** to read and write the files; **`heap`** for the members.
+requires {
+  os   = true
+  heap = true
+}

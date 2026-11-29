@@ -211,7 +211,7 @@ lnk_sections_are_grouped_by_kind_in_input_order()
 // A section named by no `place` line goes with its kind.
 @test
 lnk_a_named_section_falls_back_to_its_kinds_placement()
-    val a = "        NOP\n        .section .text.more, text\n        RET\n        .rodata\n        .byte 1\n"
+    val a = "        NOP\n        .section .init, text\n        RET\n        .rodata\n        .byte 1\n"
     val l = linked([object_file("a.b8o", a)])
 
     assert_eq(bytes_at(l, 0, 3), "BF F4 01")
@@ -386,11 +386,11 @@ end lnk_map_file_lists_regions_sections_inputs_and_pulls
 
 @test
 lnk_map_file_shows_a_load_region_and_a_named_input_section()
-    val l = linked_with(map_of(rom_board), [object_file("crt0.b8o", s"${crt0}\n        .section .text.x, text\n        NOP\n")])
+    val l = linked_with(map_of(rom_board), [object_file("crt0.b8o", s"${crt0}\n        .section .init, text\n        NOP\n")])
     val text = map_text(l, map_of(rom_board))
 
     assert(text.contains(".data 0x0000 0x0003 ram load rom 0x8010\n"))
-    assert(text.contains("  0x800F 0x0001 crt0.b8o .text.x\n"))
+    assert(text.contains("  0x800F 0x0001 crt0.b8o .init\n"))
 
 @test
 lnk_sym_file_lists_every_place_by_address()

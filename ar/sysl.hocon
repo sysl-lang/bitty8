@@ -1,17 +1,10 @@
-// The Bitty8 archiver, `b8ar`: bundles objects (`.b8o`) into a library (`.b8a`) with an index of
-// the global symbols each member defines, lists one, and takes members back out
-// (`docs/object-format.md` § Archive). Module `sh.sysl.bitty8.ar` is the archiver's logic, and
-// `main.sysl` the command around it:
-//
-//     sysl build -p b8ar        (writes ar/b8ar)
-//     b8ar c lib.b8a a.b8o b.b8o …     create (replacing any file there)
-//     b8ar t lib.b8a                   list the members, one per line
-//     b8ar x lib.b8a [member …]        extract every member, or the ones named, into the current directory
-//
-// The package is named `b8ar` because `package.name` is what the executable is called.
+// What the Bitty8 archiver decides, as a library: the name each object is stored under, what an
+// archive may hold, what `t` lists and what `x` takes (`docs/object-format.md` § Archive; the archive
+// model and its writer and reader are `obj`'s). Module `sh.sysl.bitty8.ar`; the command `b8ar` is the
+// `b8ar/` member over it.
 
 package {
-  name    = "b8ar"
+  name    = "ar"
   version = "0.1.0"
   sysl    = "0.14.2"
 }
@@ -20,8 +13,7 @@ dependencies {
   obj { workspace = true }
 }
 
-// **`os`** to read and write the files; **`heap`** for the members.
+// **`heap`** for the members.
 requires {
-  os   = true
   heap = true
 }

@@ -66,7 +66,12 @@ compiler avoids it by using `JMP` for calls to other functions and far jumps.
 | Header | magic `B8A` + version byte `1`; u16 member count; u16 index entry count |
 | Index | per global symbol: u16 name (string offset); u16 member number |
 | Members | per member: u16 name; u16 size; then `size` bytes (a whole `.b8o`) |
-| String table | NUL-terminated names |
+| String table | NUL-terminated names, running to the end of the file |
+
+- The index lists every global symbol a member defines (absolute ones included, imports not), in
+  member order and, within a member, in symbol-table order. Member numbers are 0-based.
+- A member is stored under its file name without the directory; `b8ar` refuses two files that
+  would be stored under one name, and a member of 65536 bytes or more.
 
 Library code is one function (or one tight group) per member, so a program links only what
 it uses.
@@ -79,6 +84,14 @@ it uses.
 3. Any symbol still undefined, or defined twice as global, is an error naming the objects.
 4. Place sections by the memory map (below), in input order within each kind.
 5. Define the linker symbols, apply relocations, and write the outputs.
+
+Objects load first wherever they sit among the archives. An archive is searched once, so a symbol
+that a later archive's member needs is not looked for in an earlier archive; name archives
+callers-first. Input order is the objects as named, then the members in the order they were
+pulled. An object may not define a linker symbol.
+
+`ABS16`, `LO8` and `HI8` take S + A modulo 0x10000 (`LD X, #table-1` with `table` at 0 is 0xFFFF).
+A `REL8` error's offset is that of the patched byte within its section.
 
 ### Memory map
 
@@ -101,7 +114,25 @@ A ROM-based board loads `.data` in ROM and runs it in RAM:
 place  .data   ram load rom
 ```
 
-`.vectors` holds three words: the TRAP, RESET and IRQ handlers (`bitty8.md` §3).
+`.vectors` holds three words: the TRAP, RESET and IRQ handlers (`bitty8.md` §3); an object writes
+them with `.section .vectors, rodata`.
+
+One directive per line, words separated by blanks, `;` to the end of a line a comment, numbers
+decimal or `0x` hex:
+
+| Directive | Meaning |
+| --- | --- |
+| `region NAME START SIZE` | SIZE bytes from START; inside 64 KB, overlapping no other region |
+| `place SECTION REGION` | SECTION runs and is stored in REGION, after what is already there |
+| `place SECTION REGION load LR` | runs in REGION, stored in LR (a `bss` section stores nothing) |
+| `place SECTION at ADDRESS` | runs and is stored from ADDRESS |
+| `symbol NAME = VALUE` | an absolute global symbol |
+
+A region is declared before a `place` names it, and a section is placed once. An input section goes
+to the `place` naming it, or else to the one naming its kind's section (`.text`, `.rodata`,
+`.data`, `.bss`); one that has neither is an error. Placements are made in the map's order. A region
+overflowing (naming the region and the bytes over), a fixed placement running past 0xFFFF, and two
+placements whose run ranges or stored copies meet are errors.
 
 ### Linker-defined symbols
 
@@ -113,6 +144,10 @@ place  .data   ram load rom
 | `__heap_start` | first free byte after `.bss` |
 | `__stack_top` | from the map; the initial SP |
 
+`__heap_start` is `__bss_end`. The `__bss_*` symbols and `__heap_start` exist when the map places
+`.bss`, the `__data_*` ones when it places `.data`; with no input section there, start and end meet
+where it would have gone.
+
 ### Outputs
 
 | File | Contents |
@@ -120,6 +155,16 @@ place  .data   ram load rom
 | `prog.bin` | the memory image: a 64 KB file, or the occupied range with its base address via `--base` |
 | `prog.map` | each section's address and size, each member pulled from each archive, and why |
 | `prog.sym` | `address name` per line, for the emulator's debugger and disassembler |
+
+`b8ld [-T map] [-o prog.bin] [--base] input…` writes `prog.map` and `prog.sym` beside the image (the
+`-o` name with `.bin` replaced). With `--base` the image is the bytes from the lowest to the highest
+stored address, and that base is printed on stdout (`base 0x8000`, for `b8emu --base`) and is the
+map's first line. In `prog.map` every address and size is `0x` and four hex digits: the image range,
+each region's use, each output section (address, size, region, and `load` region and address) with
+its input sections under it, then `pulled lib.b8a(m.b8o) for sym, used by x.b8o` per member.
+`prog.sym` is sorted by address then name, four hex digits and the name; it lists every symbol in a
+section (local ones under their qualified names) and the linker and map symbols, but not an object's
+absolute symbols or `__data_size`, which are numbers rather than places.
 
 ## Tools
 
