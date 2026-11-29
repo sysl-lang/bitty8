@@ -3,8 +3,7 @@ module sh.sysl.bitty8.cc
 import sysl.buf.{Buf, buf}
 import sysl.slices.contains
 import sysl.text.from_utf8_lossy
-import sh.sysl.parsing.{Report, Scanner, error, full_report, is_digit, is_ident_cont, is_ident_start, scanner,
-    source_of}
+import sh.sysl.parsing.{Report, Scanner, error, full_report, is_digit, is_ident_cont, is_ident_start, scanner}
 import sh.sysl.parsing.Span
 
 // C source text to preprocessing tokens (C99 §6.4).
@@ -83,7 +82,7 @@ end lex
 // The tokens of `text`, which is no file: every span is empty and nothing is reported. The
 // preprocessor re-reads the result of `##` with it, and the tests read `clang -E`'s output with it.
 lex_text(text: string) -> Buf[Token]
-    val f = SourceFile("", text, source_of("", text), text, 0, buf(), buf())
+    val f = SourceFile(text, text, 0, buf(), buf())
     var r = full_report()
 
     lex_with(text.bytes, f, &r)

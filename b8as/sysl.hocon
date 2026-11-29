@@ -8,13 +8,13 @@
 package {
   name    = "b8as"
   version = "0.1.0"
-  sysl    = "0.14.2"
+  sysl    = "0.14.3"
 }
 
 dependencies {
   asm { workspace = true }
   obj { workspace = true }
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.14.2" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
 }
 
 // **`os`** to read the source and write the object; **`heap`** for the tables and the contents.

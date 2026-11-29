@@ -8,14 +8,14 @@
 package {
   name    = "asm"
   version = "0.1.0"
-  sysl    = "0.14.2"
+  sysl    = "0.14.3"
 }
 
 dependencies {
   isa { workspace = true }
   obj { workspace = true }
   // The scanner, the literal readers, the Pratt loop for expressions, spans and diagnostics.
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.14.2" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
 }
 
 // **`heap`** for the tables and the contents.

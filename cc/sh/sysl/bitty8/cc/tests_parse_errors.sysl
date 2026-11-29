@@ -12,7 +12,7 @@ parse_diagnostics(text: string) -> Buf[string]
     var out: Buf[string] = buf()
 
     for i in 0..<r.report.len()
-        out.push(s"${r.sources.where(r.report.at(i).span)}: ${r.report.at(i).message}")
+        out.push(s"${r.sources.set.where(r.report.at(i).span.start)}: ${r.report.at(i).message}")
 
     out
 end parse_diagnostics
@@ -78,13 +78,23 @@ ped_structs_and_enums()
     assert_parse_error("enum e { A B };", "t.c:1:12: expected '}' to close the enum, found 'B'")
 end ped_structs_and_enums
 
+// A name declared as a typedef and as an ordinary identifier in the same scope (C99 §6.7p3); in an
+// inner scope the second hides the first, which `tests_parse` checks.
 @test
-ped_shadowing_a_typedef_name_is_refused()
-    assert_parse_error("typedef int T; void f(void) { int T; }", "t.c:1:35: 'T' is a typedef name here; redeclaring it as an ordinary identifier is not supported")
-    assert_parse_error("typedef int T; void f(int T);", "t.c:1:27: 'T' is a typedef name here; redeclaring it as an ordinary identifier is not supported")
-    assert_parse_error("typedef int T; enum { T };", "t.c:1:23: 'T' is a typedef name here; redeclaring it as an ordinary identifier is not supported")
-    assert_parse_error("typedef int T; int T(void) { return 0; }", "t.c:1:20: 'T' is a typedef name here; redeclaring it as an ordinary identifier is not supported")
-end ped_shadowing_a_typedef_name_is_refused
+ped_a_name_declared_as_both_kinds_in_one_scope()
+    assert_parse_error("typedef int T; enum { T };", "t.c:1:23: 'T' is already declared in this scope as a typedef name")
+    assert_parse_error("typedef int T; int T(void) { return 0; }", "t.c:1:20: 'T' is already declared in this scope as a typedef name")
+    assert_parse_error("int T; typedef int T;", "t.c:1:20: 'T' is already declared in this scope as an ordinary identifier")
+    assert_parse_error("void f(void) { typedef int T; int T; }", "t.c:1:35: 'T' is already declared in this scope as a typedef name")
+    assert_parse_error("void f(int T) { typedef int T; }", "t.c:1:29: 'T' is already declared in this scope as an ordinary identifier")
+end ped_a_name_declared_as_both_kinds_in_one_scope
+
+// A parameter hides a typedef for the rest of its parameter list, so a later parameter cannot use the
+// name as a type.
+@test
+ped_a_parameter_hides_a_typedef_in_the_rest_of_the_list()
+    assert_parse_error("typedef int T; void f(int T, T x);", "t.c:1:30: old-style parameter lists are not supported: give each parameter a type")
+end ped_a_parameter_hides_a_typedef_in_the_rest_of_the_list
 
 @test
 ped_a_typedef_name_used_after_its_block_is_an_ordinary_name()
@@ -244,3 +254,29 @@ ped_a_diagnostic_in_a_header_renders_against_the_header()
           |              ^
         """)
 end ped_a_diagnostic_in_a_header_renders_against_the_header
+
+// Diagnostics in two files come in the order the files were read, whatever order they were reported
+// in: the header's error is found first, and the main file was read first.
+@test
+ped_diagnostics_in_two_files_render_each_against_its_own()
+    var files = memory_files()
+
+    files.add("t.c", "#include \"h.h\"\nint ok;\nint x = ;\n")
+    files.add("h.h", "int broken = ;\n")
+
+    val r = parse_file(&files, "t.c", buf())
+
+    assert_eq(r.rendered(), """
+        error: expected an expression, found ';'
+         --> t.c:3:9
+          |
+        3 | int x = ;
+          |         ^
+
+        error: expected an expression, found ';'
+         --> h.h:1:14
+          |
+        1 | int broken = ;
+          |              ^
+        """)
+end ped_diagnostics_in_two_files_render_each_against_its_own

@@ -5,7 +5,7 @@
 package {
   name    = "isa"
   version = "0.1.0"
-  sysl    = "0.14.2"
+  sysl    = "0.14.3"
 }
 
 // **`heap`** for `format`, which builds the assembly text as a string. Decoding, encoding and the

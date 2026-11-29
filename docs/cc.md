@@ -8,7 +8,7 @@ after it.
 
 | File | What it does |
 | --- | --- |
-| `files.sysl` | `FileReader` (how `#include` reads a file; `MemoryFiles` for tests) and `Sources`, one offset space over every file read, which renders a diagnostic against the file it is in |
+| `files.sysl` | `FileReader` (how `#include` reads a file; `MemoryFiles` for tests) and `Sources`: `parsing`'s `SourceSet`, one offset space over every file read (rendered by `Report.render_in` against the file each diagnostic is in), beside each file's text with its line splices taken out, which the lexer reads |
 | `lex.sysl` | source text to preprocessing tokens; comments, line splices (undone before lexing, with every offset mapped back to the written text) |
 | `pp.sysl`, `pp_if.sysl` | the preprocessor, and the `#if` expression evaluator |
 | `literals.sysl`, `ctoken.sysl` | the values of constants, C's escapes, and preprocessing tokens to the parser's tokens |
@@ -40,7 +40,9 @@ text, and the tests hold clang to accepting it (`clang -fsyntax-only -std=c99 -p
 ## The accepted language
 
 C99, all of it, except what is listed below. In particular: declarators of any nesting, abstract
-declarators in casts, `sizeof` and compound literals, typedef names in their scope, struct, union and
+declarators in casts, `sizeof` and compound literals, typedef names in their scope and hidden by an
+inner object, parameter or enumerator of the same name (`typedef int T; void f(void) { int T; T * x;
+}` multiplies), struct, union and
 enum definitions and forward declarations, bit-fields, initializer lists nested and designated
 (`.f =`, `[i] =`, and chains of them), compound literals, function definitions and prototypes with
 `...`, array parameters with `static` and qualifiers, every statement, every operator. Floating
@@ -57,7 +59,6 @@ Each of these is a diagnostic, never a misreading.
 | `#line` | `'#line' is not supported` |
 | any other unknown directive (`#warning`, `# 33 "x.c"`) | `unknown preprocessing directive '#warning'` |
 | a trigraph | `trigraphs are not supported: '??='` |
-| redeclaring a visible typedef name as an ordinary identifier, `typedef int T; void f(void) { int T; }` | `'T' is a typedef name here; redeclaring it as an ordinary identifier is not supported` |
 | a variable-length array parameter `[*]` | `variable-length array declarators '[*]' are not supported` |
 | an old-style parameter list, `int f(a, b)` | `old-style parameter lists are not supported: give each parameter a type` |
 | an old-style definition, `int f() int a; { … }` | `old-style function definitions are not supported: declare the parameters in the parentheses` |

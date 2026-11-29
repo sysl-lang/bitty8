@@ -55,6 +55,14 @@ is_function_declarator(d: Decl) -> bool = d.kind match
     DArray(inner, _, _, _) -> if inner.kind is DName(_) then false else is_function_declarator(inner)
     DFunc(inner, _, _, _) -> if inner.kind is DName(_) then true else is_function_declarator(inner)
 
+// The parameters of the function `d` declares (`is_function_declarator(d)`): those of the `( … )`
+// applied to the name itself, not of a function type it returns a pointer to.
+function_params(d: Decl) -> Buf[Param] = d.kind match
+    DName(_) -> buf()
+    DPointer(_, inner) -> function_params(inner)
+    DArray(inner, _, _, _) -> function_params(inner)
+    DFunc(inner, params, _, _) -> if inner.kind is DName(_) then params else function_params(inner)
+
 // The specifiers at the cursor. `storage` says whether a storage class may be among them; `what`
 // names the construct for the message when one is not allowed.
 parse_specs(p: *Parser, storage: bool, what: string) -> Specs
@@ -278,7 +286,7 @@ private parse_enum(p: *Parser) -> BaseType
             break
 
         p.bump()
-        ordinary_name(p, t.text, t.span)
+        p.declare(t.text, NameKind.Ordinary, t.span)
 
         var value: Option[Expr] = None
 
@@ -293,13 +301,6 @@ private parse_enum(p: *Parser) -> BaseType
     p.expect("}", "to close the enum")
     EnumType(tag, Some(items))
 end parse_enum
-
-// `name`, being declared as something other than a typedef, checked against the typedef names in
-// scope.
-ordinary_name(p: *Parser, name: string, at: Span)
-    if name != "" && p.typedefs.has(name) then
-        p.fail(at, s"'${name}' is a typedef name here; redeclaring it as an ordinary identifier is not supported")
-end ordinary_name
 
 private parse_quals(p: *Parser) -> Quals
     var q = no_quals()
@@ -379,7 +380,9 @@ private nested_declarator(p: *Parser, naming: Naming) -> bool
 end nested_declarator
 
 // A parameter list, the cursor just past its `(`: the parameters, whether it ends in `...`, and
-// whether it is a prototype at all (`()` is not).
+// whether it is a prototype at all (`()` is not). The list is a region of its own (function
+// prototype scope, C99 §6.2.1p4), so a parameter hides a typedef for the rest of the list only; a
+// function body declares its parameters again in its own region.
 private parse_params(p: *Parser) -> (Buf[Param], bool, bool)
     var params: Buf[Param] = buf()
 
@@ -391,6 +394,8 @@ private parse_params(p: *Parser) -> (Buf[Param], bool, bool)
         return (params, false, true)
 
     var variadic = false
+
+    p.scope.open()
 
     loop
         if p.is("...") then
@@ -423,11 +428,12 @@ private parse_params(p: *Parser) -> (Buf[Param], bool, bool)
 
         val d = parse_declarator(p, Naming.Either)
 
-        ordinary_name(p, decl_name(d), d.span)
+        p.declare(decl_name(d), NameKind.Ordinary, d.span)
         params.push(Param(p.since(m), specs, d))
 
         if !p.accept(",") then break
 
+    p.scope.close()
     p.expect(")", "to close the parameter list")
     (params, variadic, true)
 end parse_params
@@ -517,9 +523,9 @@ external(p: *Parser, items: *Buf[External])
 
         if specs.storage == "typedef" then p.fail(specs.span, "a typedef cannot have a body")
 
-        ordinary_name(p, decl_name(d), d.span)
+        p.declare(decl_name(d), NameKind.Ordinary, d.span)
 
-        val body = parse_compound(p)
+        val body = parse_body(p, function_params(d))
 
         items.push(ExtFunc(FuncDef(p.since(m), specs, d, body)))
         return
@@ -554,7 +560,7 @@ private rest_of_declaration(p: *Parser, m: usize, specs: Specs, first: Decl) -> 
     loop
         val name = decl_name(d)
 
-        if specs.storage == "typedef" then p.typedefs.add(name) else ordinary_name(p, name, d.span)
+        p.declare(name, if specs.storage == "typedef" then NameKind.TypedefName else NameKind.Ordinary, d.span)
 
         var init: Option[Init] = None
 

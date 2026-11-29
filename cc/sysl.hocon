@@ -6,12 +6,13 @@
 package {
   name    = "cc"
   version = "0.1.0"
-  sysl    = "0.14.2"
+  sysl    = "0.14.3"
 }
 
 dependencies {
-  // The scanner, the Pratt loop for expressions, spans, the typedef scope and diagnostics.
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.14.2" }
+  // The scanner, the Pratt loop for expressions, spans, the scoped typedef kinds, the source set
+  // behind multi-file diagnostics, and diagnostics.
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
 }
 
 // **`heap`** for the token lists and the tree.

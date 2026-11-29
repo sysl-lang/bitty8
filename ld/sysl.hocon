@@ -5,7 +5,7 @@
 package {
   name    = "ld"
   version = "0.1.0"
-  sysl    = "0.14.2"
+  sysl    = "0.14.3"
 }
 
 dependencies {
@@ -15,7 +15,7 @@ dependencies {
 // The tests assemble their inputs with the assembler itself.
 dev_dependencies {
   asm { workspace = true }
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.14.2" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
 }
 
 // **`heap`** for the tables and the image.

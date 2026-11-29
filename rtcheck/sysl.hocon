@@ -6,7 +6,7 @@
 package {
   name    = "rtcheck"
   version = "0.1.0"
-  sysl    = "0.14.2"
+  sysl    = "0.14.3"
 }
 
 dependencies {
@@ -16,7 +16,7 @@ dependencies {
   emu { workspace = true }
   obj { workspace = true }
   // `source_of` and the assembler's report.
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.14.2" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
 }
 
 // **`heap`** for the objects, the image and the case tables.

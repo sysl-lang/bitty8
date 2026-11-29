@@ -10,7 +10,7 @@
 package {
   name    = "b8ar"
   version = "0.1.0"
-  sysl    = "0.14.2"
+  sysl    = "0.14.3"
 }
 
 dependencies {

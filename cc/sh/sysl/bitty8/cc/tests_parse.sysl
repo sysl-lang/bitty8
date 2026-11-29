@@ -3,7 +3,7 @@ module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
 import sysl.text.str_builder
-import sh.sysl.parsing.scoped_names
+import sh.sysl.parsing.scoped_kinds
 
 // The parser through the printer: what a construct prints as, that printing is a fixed point (print,
 // read back, print again, same text), and that clang accepts the print.
@@ -34,20 +34,20 @@ expr_in(prelude: string, text: string) -> string
     val pre = preprocess_text("e.c", text)
     var report = pre.report
     val toks = convert(pre.tokens, &report)
-    var p = Parser(toks, 0, report, scoped_names(), false)
+    var p = Parser(toks, 0, report, scoped_kinds(), false)
 
     for i in 0..<before.unit.items.len()
         before.unit.items[i] match
             ExtDecl(d) ->
                 if d.specs.storage == "typedef" then
                     for k in 0..<d.items.len()
-                        p.typedefs.add(decl_name(d.items[k].decl))
+                        val _ = p.scope.declare(decl_name(d.items[k].decl), NameKind.TypedefName)
             ExtFunc(_) -> ()
 
     val e = expression(&p)
 
     if !p.at_end() then panic(s"'${text}' did not read to its end, stopping at ${p.peek().shown()}")
-    if p.report.has_errors() then panic(s"refused '${text}':\n${pre.sources.render(p.report)}")
+    if p.report.has_errors() then panic(s"refused '${text}':\n${p.report.render_in(pre.sources.set)}")
 
     show_expr(e)
 end expr_in
@@ -386,6 +386,137 @@ par_a_label_may_share_a_typedef_name()
     assert(printed.contains("T:"))
 end par_a_label_may_share_a_typedef_name
 
+// An object declared in a block hides a typedef of the same name until the block ends (C99 §6.2.1p4):
+// `T * x` multiplies inside, a typedef in a block nested inside makes `T` a type again for that block
+// only, and after the function `T` is the file's type once more.
+@test
+par_an_inner_declaration_hides_a_typedef_name()
+    val text = """
+        typedef int T;
+        int x;
+        void f(void) {
+            int T = 2;
+            T * x;
+            { typedef char T; T * c; }
+            T * x;
+        }
+        T * y;
+        """
+
+    assert_eq(round_trip(text), """
+        typedef int T;
+
+        int x;
+
+        void f(void) {
+            int T = 2;
+            (T * x);
+            {
+                typedef char T;
+                T *c;
+            }
+            (T * x);
+        }
+
+        T *y;
+        """)
+end par_an_inner_declaration_hides_a_typedef_name
+
+// A parameter hides a typedef throughout its function's body, and in a prototype only to the end of
+// the parameter list.
+@test
+par_a_parameter_hides_a_typedef_name_in_the_body()
+    val text = """
+        typedef int T;
+        int x;
+        void g(int T);
+        T * z;
+        int f(int T) {
+            T * x;
+            return T;
+        }
+        T * y;
+        """
+
+    assert_eq(round_trip(text), """
+        typedef int T;
+
+        int x;
+
+        void g(int T);
+
+        T *z;
+
+        int f(int T) {
+            (T * x);
+            return T;
+        }
+
+        T *y;
+        """)
+end par_a_parameter_hides_a_typedef_name_in_the_body
+
+// An enumerator is an ordinary identifier, so one declared in a block hides a typedef there.
+@test
+par_an_enumerator_hides_a_typedef_name()
+    val text = """
+        typedef int T;
+        int x;
+        int f(void) {
+            enum { T = 3 };
+            T * x;
+            return T;
+        }
+        T * y;
+        """
+
+    assert_eq(round_trip(text), """
+        typedef int T;
+
+        int x;
+
+        int f(void) {
+            enum { T = 3 };
+            (T * x);
+            return T;
+        }
+
+        T *y;
+        """)
+end par_an_enumerator_hides_a_typedef_name
+
+// Members and labels are in name spaces of their own (C99 §6.2.3), so neither hides a typedef: after
+// a member named `T`, and after a label named `T`, `T * p` still declares.
+@test
+par_members_and_labels_do_not_hide_a_typedef_name()
+    val text = """
+        typedef int T;
+        struct s { int T; T * u; };
+        void f(void) {
+            T: ;
+            T * p;
+        }
+        T * y;
+        """
+
+    assert_eq(round_trip(text), """
+        typedef int T;
+
+        struct s {
+            int T;
+            T *u;
+        };
+
+        void f(void) {
+            T:
+            ;
+            T *p;
+        }
+
+        T *y;
+        """)
+end par_members_and_labels_do_not_hide_a_typedef_name
+
 @test
 par_function_definitions_and_prototypes()
     val text = """
@@ -424,19 +555,19 @@ par_nodes_carry_their_spans()
 
     r.unit.items[1] match
         ExtFunc(f) ->
-            assert_eq(r.sources.where(f.span), "t.c:2:1")
+            assert_eq(r.sources.set.where(f.span.start), "t.c:2:1")
 
             f.body.kind match
                 Compound(items) ->
                     items[0] match
                         BStmt(s) ->
-                            assert_eq(r.sources.where(s.span), "t.c:3:3")
+                            assert_eq(r.sources.set.where(s.span.start), "t.c:3:3")
 
                             s.kind match
                                 Return(v) ->
                                     val e = v.unwrap()
 
-                                    assert_eq(r.sources.where(e.span), "t.c:3:10")
+                                    assert_eq(r.sources.set.where(e.span.start), "t.c:3:10")
                                     assert_eq(e.span.end - e.span.start, 5)
                                 _ -> panic("not a return")
                         _ -> panic("not a statement")
@@ -452,6 +583,6 @@ par_a_span_inside_a_macro_is_the_macro_name()
         ExtDecl(d) ->
             val init = d.items[0].init.unwrap()
 
-            assert_eq(r.sources.where(init.span), "t.c:2:9")
+            assert_eq(r.sources.set.where(init.span.start), "t.c:2:9")
         ExtFunc(_) -> panic("not a declaration")
 end par_a_span_inside_a_macro_is_the_macro_name

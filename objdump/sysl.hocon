@@ -6,7 +6,7 @@
 package {
   name    = "objdump"
   version = "0.1.0"
-  sysl    = "0.14.2"
+  sysl    = "0.14.3"
 }
 
 dependencies {
@@ -17,7 +17,7 @@ dependencies {
 // The tests dump objects the assembler made.
 dev_dependencies {
   asm { workspace = true }
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.14.2" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
 }
 
 // **`heap`** for the text.

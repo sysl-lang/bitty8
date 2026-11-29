@@ -2,15 +2,17 @@ module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
 import sysl.text.{from_utf8_lossy, str_builder}
-import sh.sysl.parsing.{Diagnostic, Loc, Report, Source, Span, full_report, source_of}
+import sh.sysl.parsing.{SourceSet, Span, source_of, source_set}
 
 // Where source text comes from, and where a span points once it has come.
 //
 // **A translation unit is several files**, and a diagnostic in a header has to quote the header. So
 // every file read is given a range of one offset space, starting where the previous file's ended —
 // clang's source manager, in miniature — and a `Span` anywhere in the compiler is an ordinary span
-// over that space. `Sources` answers which file an offset is in and renders a report against each
-// file in turn.
+// over that space. That space is `parsing`'s `SourceSet`, which answers which file an offset is in
+// and where in it (`where`, `locate`), and against which `Report.render_in` quotes every diagnostic
+// from its own file. `Sources` adds what is C's own: the text each file was read as, with its line
+// splices taken out.
 //
 // **Line splicing is undone here, before the lexer sees the text.** A backslash at the end of a line
 // joins it to the next anywhere, even inside a token, so the lexer reads the spliced text and every
@@ -103,14 +105,10 @@ dir_of(path: string) -> string
     ""
 end dir_of
 
-// One file of a translation unit.
+// One file of a translation unit, as the lexer reads it.
 struct SourceFile
-    // The path it was read by, which is what `__FILE__` and a diagnostic name.
-    name: string
-    // The text as written, kept alive for `src` to borrow.
+    // The text as written, kept alive for the `SourceSet`'s `Source` to borrow.
     text: string
-    // The text as written, for rendering.
-    src: Source
     // The text with every backslash-newline taken out, which is what the lexer reads.
     spliced: string
     // Where this file's offsets begin in the shared space.
@@ -137,10 +135,11 @@ struct SourceFile
         Span(self.base + self.original(start), self.base + self.original(end))
 end SourceFile
 
-// Every file a translation unit read, in the order it was read.
+// Every file a translation unit read, in the order it was read: the shared offset space, and beside
+// each file at the same index the text the lexer reads.
 struct Sources
+    set: SourceSet
     files: Buf[SourceFile]
-    next: usize
 
     // A file added to the space; the answer is its index.
     add(*self, name: string, text: string) -> usize
@@ -175,65 +174,15 @@ struct Sources
 
         spliced.push(from_utf8_lossy(bytes[run..<bytes.len]))
 
-        val f = SourceFile(name, text, source_of(name, text), spliced.finish(), self.next, at, removed)
+        val i = self.set.add(source_of(name, text))
 
-        // One spare offset between files, so the end of one file is never the start of the next.
-        self.next += bytes.len + 1
-        self.files.push(f)
-        self.files.len() - 1
+        self.files.push(SourceFile(text, spliced.finish(), self.set.base(i), at, removed))
+        i
     end add
 
-    // The index of the file offset `o` of the shared space falls in.
-    file_at(self, o: usize) -> usize
-        var i = self.files.len()
-
-        while i > 0
-            i -= 1
-
-            if self.files[i].base <= o then return i
-
-        0
-    end file_at
-
-    // `name:line:col` of the start of `s`, which is what a test asserts a diagnostic's place with.
-    where(self, s: Span) -> string
-        if self.files.is_empty() then return s"?:${s.start}"
-
-        val f = self.files[self.file_at(s.start)]
-        val loc = f.src.locate(s.start - f.base)
-
-        s"${f.name}:${loc.line}:${loc.col}"
-    end where
-
-    // The line and column of the start of `s` in its own file.
-    locate(self, s: Span) -> Loc
-        val f = self.files[self.file_at(s.start)]
-
-        f.src.locate(s.start - f.base)
-    end locate
-
-    // Every diagnostic of `report`, each against the file it is in: the files in the order they were
-    // read, and within one file in the order of their places.
-    render(self, report: Report) -> string
-        var out = str_builder()
-
-        for k in 0..<self.files.len()
-            val f = self.files[k]
-            var mine = full_report()
-
-            for i in 0..<report.len()
-                val d = report.at(i)
-
-                if self.file_at(d.span.start) == k then
-                    val local = Span(d.span.start - f.base, d.span.end - f.base)
-
-                    mine.add(Diagnostic(d.severity, local, d.message, d.label, d.note))
-
-            if !mine.is_empty() then out.push(mine.render(f.src))
-
-        out.finish()
-    end render
+    // The path file `i` was read by, which is what `__FILE__` and a diagnostic name.
+    name(self, i: usize) -> string = self.set.at(i).name
 end Sources
 
 // An empty space of files.
-sources() -> Sources = Sources(buf(), 0)
+sources() -> Sources = Sources(source_set(), buf())

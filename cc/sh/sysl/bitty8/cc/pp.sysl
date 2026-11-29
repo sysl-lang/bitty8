@@ -185,7 +185,7 @@ impl Pp
                     "error" -> self.fail(name.span, s"#error${join_spelling(line, 1)}")
                     "pragma" ->
                         if line.len() >= 2 && line[1].is_ident("once") then
-                            self.once.push(normal_path(self.sources.files[fi].name))
+                            self.once.push(normal_path(self.sources.name(fi)))
                     "line" -> self.fail(name.span, "'#line' is not supported")
                     _ ->
                         val shown = if word == "" then name.text else word
@@ -326,7 +326,7 @@ impl Pp
             Some(old) ->
                 if !same_macro(old, m) then
                     self.report.add(error(id.span, s"'${id.text}' redefined with a different body")
-                        .with_note(s"its first definition is at ${self.sources.where(old.span)}"))
+                        .with_note(s"its first definition is at ${self.sources.set.where(old.span.start)}"))
             None -> ()
 
         self.macros.put(id.text, m)
@@ -417,7 +417,7 @@ impl Pp
         if path.starts_with("/") then
             tried.push(path)
         else
-            if quoted then tried.push(normal_path(dir_of(self.sources.files[fi].name) + path))
+            if quoted then tried.push(normal_path(dir_of(self.sources.name(fi)) + path))
 
             for k in 0..<self.dirs.len()
                 val d = self.dirs[k]
@@ -446,10 +446,10 @@ impl Pp
 
             // The cycle is the shortest one: from the nearest enclosing reading of this same file.
             for k in 0..<self.stack.len()
-                if normal_path(self.sources.files[self.stack[k]].name) == path then from = k
+                if normal_path(self.sources.name(self.stack[k])) == path then from = k
 
             for k in from..<self.stack.len()
-                chain.push(normal_path(self.sources.files[self.stack[k]].name))
+                chain.push(normal_path(self.sources.name(self.stack[k])))
                 chain.push(" -> ")
 
             if from < self.stack.len() then
@@ -484,13 +484,17 @@ impl Pp
                 continue
 
             if t.text == "__LINE__" then
-                val line = self.sources.locate(t.span).line
+                val line = self.sources.set.locate(t.span.start) match
+                    Some(loc) -> loc.line
+                    None -> 0
 
                 out.push(Token(Kind.Number, s"${line}", t.span, t.bol, t.space, t.hide))
                 continue
 
             if t.text == "__FILE__" then
-                val name = self.sources.files[self.sources.file_at(t.span.start)].name
+                val name = self.sources.set.index_of(t.span.start) match
+                    Some(i) -> self.sources.name(i)
+                    None -> ""
 
                 out.push(Token(Kind.Str, write_c_string(name.bytes), t.span, t.bol, t.space, t.hide))
                 continue
