@@ -1,0 +1,239 @@
+module sh.sysl.bitty8.cc
+
+import sysl.buf.{Buf, buf}
+import sysl.text.{from_utf8_lossy, str_builder}
+import sh.sysl.parsing.{Diagnostic, Loc, Report, Source, Span, full_report, source_of}
+
+// Where source text comes from, and where a span points once it has come.
+//
+// **A translation unit is several files**, and a diagnostic in a header has to quote the header. So
+// every file read is given a range of one offset space, starting where the previous file's ended —
+// clang's source manager, in miniature — and a `Span` anywhere in the compiler is an ordinary span
+// over that space. `Sources` answers which file an offset is in and renders a report against each
+// file in turn.
+//
+// **Line splicing is undone here, before the lexer sees the text.** A backslash at the end of a line
+// joins it to the next anywhere, even inside a token, so the lexer reads the spliced text and every
+// offset it makes is moved back to the original text by `original`, which is the text a diagnostic
+// quotes.
+
+// What the preprocessor reads `#include`d files through: a path to its text, or `None` where there is
+// no such file. A program reads the disk; a test hands over a table of in-memory files.
+trait FileReader
+    read(self, path: string) -> Option[string]
+
+// Files held in memory, by path.
+struct MemoryFiles
+    names: Buf[string]
+    texts: Buf[string]
+
+    // One more file, or a new text for one already held.
+    add(*self, name: string, text: string)
+        for i in 0..<self.names.len()
+            if self.names[i] == name then
+                self.texts[i] = text
+                return
+
+        self.names.push(name)
+        self.texts.push(text)
+    end add
+end MemoryFiles
+
+impl FileReader for MemoryFiles
+    read(self, path: string) -> Option[string]
+        val want = normal_path(path)
+
+        for i in 0..<self.names.len()
+            if normal_path(self.names[i]) == want then return Some(self.texts[i])
+
+        None
+    end read
+
+// An empty table of files.
+memory_files() -> MemoryFiles = MemoryFiles(buf(), buf())
+
+// `path` with every `./` step and every `dir/..` pair taken out, so `a/./b/../c.h` and `a/c.h` name one
+// file. A leading `..` that has nothing to cancel stays.
+normal_path(path: string) -> string
+    var parts: Buf[string] = buf()
+    val absolute = path.starts_with("/")
+    val bytes = path.bytes
+    var start = 0
+    var i = 0
+
+    loop
+        if i >= bytes.len || bytes[i] == u8('/') then
+            val part = from_utf8_lossy(bytes[start..<i])
+
+            if part == "" || part == "." then
+                ()
+            elif part == ".." && parts.len() > 0 && parts[parts.len() - 1] != ".." then
+                parts.pop()
+            else
+                parts.push(part)
+
+            if i >= bytes.len then break
+
+            start = i + 1
+
+        i += 1
+
+    var out = str_builder()
+
+    if absolute then out.push("/")
+
+    for k in 0..<parts.len()
+        if k > 0 then out.push("/")
+
+        out.push(parts[k])
+
+    out.finish()
+end normal_path
+
+// The directory part of `path`, with its trailing `/`, or `""` for a bare name.
+dir_of(path: string) -> string
+    val bytes = path.bytes
+    var i = bytes.len
+
+    while i > 0
+        if bytes[i - 1] == u8('/') then return from_utf8_lossy(bytes[0..<i])
+
+        i -= 1
+
+    ""
+end dir_of
+
+// One file of a translation unit.
+struct SourceFile
+    // The path it was read by, which is what `__FILE__` and a diagnostic name.
+    name: string
+    // The text as written, kept alive for `src` to borrow.
+    text: string
+    // The text as written, for rendering.
+    src: Source
+    // The text with every backslash-newline taken out, which is what the lexer reads.
+    spliced: string
+    // Where this file's offsets begin in the shared space.
+    base: usize
+    // For each splice taken out, its offset in `spliced` and how many bytes all the splices up to and
+    // including it removed.
+    splice_at: Buf[usize]
+    splice_removed: Buf[usize]
+
+    // The offset in the written text of offset `o` of the spliced text.
+    original(self, o: usize) -> usize
+        var removed = 0
+        var i = 0
+
+        while i < self.splice_at.len() && self.splice_at[i] <= o
+            removed = self.splice_removed[i]
+            i += 1
+
+        o + removed
+    end original
+
+    // A span of the shared space over spliced offsets `start..<end`.
+    span(self, start: usize, end: usize) -> Span =
+        Span(self.base + self.original(start), self.base + self.original(end))
+end SourceFile
+
+// Every file a translation unit read, in the order it was read.
+struct Sources
+    files: Buf[SourceFile]
+    next: usize
+
+    // A file added to the space; the answer is its index.
+    add(*self, name: string, text: string) -> usize
+        var spliced = str_builder()
+        var at: Buf[usize] = buf()
+        var removed: Buf[usize] = buf()
+        val bytes = text.bytes
+        var kept = 0
+        var total = 0
+        var i = 0
+        var run = 0
+
+        while i < bytes.len
+            if bytes[i] == u8('\\') && i + 1 < bytes.len && bytes[i + 1] == u8('\n') then
+                spliced.push(from_utf8_lossy(bytes[run..<i]))
+                kept += i - run
+                total += 2
+                at.push(kept)
+                removed.push(total)
+                i += 2
+                run = i
+            elif bytes[i] == u8('\\') && i + 2 < bytes.len && bytes[i + 1] == u8('\r') && bytes[i + 2] == u8('\n') then
+                spliced.push(from_utf8_lossy(bytes[run..<i]))
+                kept += i - run
+                total += 3
+                at.push(kept)
+                removed.push(total)
+                i += 3
+                run = i
+            else
+                i += 1
+
+        spliced.push(from_utf8_lossy(bytes[run..<bytes.len]))
+
+        val f = SourceFile(name, text, source_of(name, text), spliced.finish(), self.next, at, removed)
+
+        // One spare offset between files, so the end of one file is never the start of the next.
+        self.next += bytes.len + 1
+        self.files.push(f)
+        self.files.len() - 1
+    end add
+
+    // The index of the file offset `o` of the shared space falls in.
+    file_at(self, o: usize) -> usize
+        var i = self.files.len()
+
+        while i > 0
+            i -= 1
+
+            if self.files[i].base <= o then return i
+
+        0
+    end file_at
+
+    // `name:line:col` of the start of `s`, which is what a test asserts a diagnostic's place with.
+    where(self, s: Span) -> string
+        if self.files.is_empty() then return s"?:${s.start}"
+
+        val f = self.files[self.file_at(s.start)]
+        val loc = f.src.locate(s.start - f.base)
+
+        s"${f.name}:${loc.line}:${loc.col}"
+    end where
+
+    // The line and column of the start of `s` in its own file.
+    locate(self, s: Span) -> Loc
+        val f = self.files[self.file_at(s.start)]
+
+        f.src.locate(s.start - f.base)
+    end locate
+
+    // Every diagnostic of `report`, each against the file it is in: the files in the order they were
+    // read, and within one file in the order of their places.
+    render(self, report: Report) -> string
+        var out = str_builder()
+
+        for k in 0..<self.files.len()
+            val f = self.files[k]
+            var mine = full_report()
+
+            for i in 0..<report.len()
+                val d = report.at(i)
+
+                if self.file_at(d.span.start) == k then
+                    val local = Span(d.span.start - f.base, d.span.end - f.base)
+
+                    mine.add(Diagnostic(d.severity, local, d.message, d.label, d.note))
+
+            if !mine.is_empty() then out.push(mine.render(f.src))
+
+        out.finish()
+    end render
+end Sources
+
+// An empty space of files.
+sources() -> Sources = Sources(buf(), 0)

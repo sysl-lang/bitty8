@@ -1,0 +1,20 @@
+// The Bitty8 C compiler as a library. Module `sh.sysl.bitty8.cc`. What exists is the front end: the
+// lexer, the preprocessor and the parser, which turn C99 source into a syntax tree with a span on
+// every node and a report of every error, and the printer that writes the tree back out as C
+// (`docs/cc.md`). Types and code generation come after it.
+
+package {
+  name    = "cc"
+  version = "0.1.0"
+  sysl    = "0.14.2"
+}
+
+dependencies {
+  // The scanner, the Pratt loop for expressions, spans, the typedef scope and diagnostics.
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.14.2" }
+}
+
+// **`heap`** for the token lists and the tree.
+requires {
+  heap = true
+}

@@ -1,0 +1,252 @@
+module sh.sysl.bitty8.cc
+
+import sysl.buf.{Buf, buf}
+import sysl.text.from_utf8_lossy
+
+// The values of C's constants (C99 §6.4.4, §6.4.5), read from their spellings.
+//
+// **C's escapes are not the C family's set that `parsing.read_escape` reads**: `\x` takes every hex
+// digit that follows and makes one byte, an octal escape takes up to three digits, `\?` exists, and
+// `\e` and `\u{…}` do not. A string here is bytes rather than text, because `"\xff"` is one byte that
+// is not UTF-8. So the escapes are read here, by C's rules.
+
+// An integer constant: its value, and what its suffix says.
+struct IntConst
+    value: u64
+    // `u` or `U` was written.
+    unsigned: bool
+    // How many `l`s: 0, 1 (`l`) or 2 (`ll`).
+    longs: int
+    // The suffix as written.
+    suffix: string
+    // The base it was written in: 8, 10 or 16.
+    base: int
+end IntConst
+
+private val u64_max: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+// Whether pp-number `text` is a floating constant rather than an integer one: it has a `.`, a
+// decimal exponent, or a hexadecimal one.
+is_float_spelling(text: string) -> bool
+    val b = text.bytes
+    val hex = b.len > 1 && b[0] == u8('0') && (b[1] == u8('x') || b[1] == u8('X'))
+
+    for i in 0..<b.len
+        val c = b[i]
+
+        if c == u8('.') then return true
+        if !hex && (c == u8('e') || c == u8('E')) then return true
+        if hex && (c == u8('p') || c == u8('P')) then return true
+
+    false
+end is_float_spelling
+
+// The digit value of `c` in `base`, or `None`.
+private digit(c: u8, base: int) -> Option[u64]
+    var d: u64 = 99
+
+    if c >= u8('0') && c <= u8('9') then
+        d = u64(c - u8('0'))
+    elif c >= u8('a') && c <= u8('f') then
+        d = u64(c - u8('a')) + 10
+    elif c >= u8('A') && c <= u8('F') then
+        d = u64(c - u8('A')) + 10
+
+    if d < u64(base) then Some(d) else None
+end digit
+
+// An integer constant from its spelling, or the message saying why it is not one.
+parse_int(text: string) -> Result[IntConst, string]
+    val b = text.bytes
+    var i = 0
+    var base = 10
+
+    if b.len > 1 && b[0] == u8('0') && (b[1] == u8('x') || b[1] == u8('X')) then
+        base = 16
+        i = 2
+
+        if b.len == 2 || digit(b[2], 16).is_none() then return Err(s"'${text}' has no digits after its '0x'")
+    elif b[0] == u8('0') then
+        base = 8
+
+    var v: u64 = 0
+    var over = false
+
+    while i < b.len
+        val d = digit(b[i], if base == 8 then 10 else base) match
+            None -> break
+            Some(d) -> d
+
+        if base == 8 && d >= 8 then return Err(s"invalid digit '${from_utf8_lossy(b[i..<i + 1])}' in the octal constant '${text}'")
+
+        if v > (u64_max - d) / u64(base) then over = true
+
+        if !over then v = v * u64(base) + d
+
+        i += 1
+
+    val suffix = from_utf8_lossy(b[i..<b.len])
+    var unsigned = false
+    var longs = 0
+
+    suffix match
+        "" -> ()
+        "u" | "U" -> unsigned = true
+        "l" | "L" -> longs = 1
+        "ul" | "uL" | "Ul" | "UL" | "lu" | "lU" | "Lu" | "LU" ->
+            unsigned = true
+            longs = 1
+        "ll" | "LL" -> longs = 2
+        "ull" | "uLL" | "Ull" | "ULL" | "llu" | "llU" | "LLu" | "LLU" ->
+            unsigned = true
+            longs = 2
+        _ -> return Err(s"invalid suffix '${suffix}' on the integer constant '${text}'")
+
+    if over then return Err(s"the integer constant '${text}' is too large for any integer type")
+
+    Ok(IntConst(v, unsigned, longs, suffix, base))
+end parse_int
+
+// Whether `text`, already known to be a floating spelling, is a well-formed floating constant.
+float_ok(text: string) -> bool
+    val b = text.bytes
+    var i = 0
+    val hex = b.len > 1 && b[0] == u8('0') && (b[1] == u8('x') || b[1] == u8('X'))
+    val base = if hex then 16 else 10
+
+    if hex then i = 2
+
+    var digits = 0
+
+    while i < b.len && digit(b[i], base).is_some()
+        i += 1
+        digits += 1
+
+    if i < b.len && b[i] == u8('.') then
+        i += 1
+
+        while i < b.len && digit(b[i], base).is_some()
+            i += 1
+            digits += 1
+
+    if digits == 0 then return false
+
+    val e1 = if hex then u8('p') else u8('e')
+    val e2 = if hex then u8('P') else u8('E')
+
+    if i < b.len && (b[i] == e1 || b[i] == e2) then
+        i += 1
+
+        if i < b.len && (b[i] == u8('+') || b[i] == u8('-')) then i += 1
+
+        var exp = 0
+
+        while i < b.len && digit(b[i], 10).is_some()
+            i += 1
+            exp += 1
+
+        if exp == 0 then return false
+    elif hex then
+        return false
+
+    if i < b.len && (b[i] == u8('f') || b[i] == u8('F') || b[i] == u8('l') || b[i] == u8('L')) then i += 1
+
+    i == b.len
+end float_ok
+
+// The bytes between the quotes of a character constant or string literal spelled `text` (`L` and
+// quotes included), escapes applied, or the message and the offset into `text` of the escape at fault.
+decode_quoted(text: string) -> Result[Buf[u8], (string, usize)]
+    val b = text.bytes
+    var out: Buf[u8] = buf()
+    var i: usize = if b[0] == u8('L') then 2 else 1
+    val end = b.len - 1
+
+    while i < end
+        val c = b[i]
+
+        if c != u8('\\') then
+            out.push(c)
+            i += 1
+            continue
+
+        val at = i
+
+        i += 1
+
+        val e = b[i]
+
+        i += 1
+
+        if e == u8('n') then out.push(10)
+        elif e == u8('t') then out.push(9)
+        elif e == u8('r') then out.push(13)
+        elif e == u8('a') then out.push(7)
+        elif e == u8('b') then out.push(8)
+        elif e == u8('f') then out.push(12)
+        elif e == u8('v') then out.push(11)
+        elif e == u8('\\') || e == u8('\'') || e == u8('"') || e == u8('?') then out.push(e)
+        elif e >= u8('0') && e <= u8('7') then
+            var v = u32(e - u8('0'))
+            var n = 1
+
+            while n < 3 && i < end && b[i] >= u8('0') && b[i] <= u8('7')
+                v = v * 8 + u32(b[i] - u8('0'))
+                i += 1
+                n += 1
+
+            if v > 255 then return Err(("an octal escape above \\377 does not fit a byte", at))
+
+            out.push(u8(v))
+        elif e == u8('x') then
+            var v: u32 = 0
+            var n = 0
+
+            while i < end && digit(b[i], 16).is_some()
+                v = v * 16 + u32(digit(b[i], 16).unwrap())
+                i += 1
+                n += 1
+
+                if v > 255 then return Err(("a hex escape above \\xff does not fit a byte", at))
+
+            if n == 0 then return Err(("'\\x' has no hex digits after it", at))
+
+            out.push(u8(v))
+        else
+            return Err((s"unknown escape '\\${from_utf8_lossy(b[i - 1..<i])}'", at))
+
+    Ok(out)
+end decode_quoted
+
+// `bytes` as a C string literal, quotes included, that reads back as exactly these bytes. A byte
+// outside printable ASCII is a three-digit octal escape, which can never run into the next character
+// the way `\x` can.
+write_c_string(bytes: []const u8) -> string
+    var out: Buf[u8] = buf()
+
+    out.push(u8('"'))
+
+    for i in 0..<bytes.len
+        val c = bytes[i]
+
+        if c == u8('"') || c == u8('\\') then
+            out.push(u8('\\'))
+            out.push(c)
+        elif c == 10 then
+            out.push(u8('\\'))
+            out.push(u8('n'))
+        elif c == 9 then
+            out.push(u8('\\'))
+            out.push(u8('t'))
+        elif c < 32 || c >= 127 || c == u8('?') then
+            // `?` is escaped too, so that no `??x` trigraph is ever printed.
+            out.push(u8('\\'))
+            out.push(u8('0') + (c >> 6))
+            out.push(u8('0') + ((c >> 3) & 7))
+            out.push(u8('0') + (c & 7))
+        else
+            out.push(c)
+
+    out.push(u8('"'))
+    from_utf8_lossy(out.view())
+end write_c_string

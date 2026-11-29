@@ -1,0 +1,105 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{make_dir_all, remove_dir_all, temp_dir, write_text}
+import sysl.process.{Status, capture}
+import sysl.text.str_builder
+
+// What the tests share: the host's clang as the oracle, asked live.
+//
+// **Every clang call writes its inputs into a fresh temporary directory and removes it after**, so
+// tests running at once never share a file. The commands are exactly these:
+//
+//     clang -E -P -std=c99 -I <dir>/inc <dir>/<main>        (the preprocessor's oracle)
+//     clang -fsyntax-only -std=c99 -pedantic-errors -w <dir>/t.c   (the printer's oracle)
+//
+// `-P` drops the line markers, so what comes back is tokens and white space alone, and the test
+// tokenises it with this package's own lexer before comparing. `-pedantic-errors` holds the printed
+// C to the standard rather than to clang's extensions; `-w` silences the warnings that fully
+// parenthesised C draws (`if ((a == b))`), none of which is an error.
+
+// The files of a test, by path relative to the temporary directory.
+struct TestFiles
+    names: Buf[string]
+    texts: Buf[string]
+
+    add(*self, name: string, text: string)
+        self.names.push(name)
+        self.texts.push(text)
+
+    // The same files as a reader the preprocessor can use, each under `prefix`.
+    reader(self) -> MemoryFiles
+        var m = memory_files()
+
+        for i in 0..<self.names.len()
+            m.add(self.names[i], self.texts[i])
+
+        m
+    end reader
+end TestFiles
+
+test_files() -> TestFiles = TestFiles(buf(), buf())
+
+// The directory part of a relative `name`, or `""`.
+private parent(name: string) -> string = dir_of(name)
+
+// Writes `files` into a fresh temporary directory and answers it, with a trailing `/`.
+private write_all(files: TestFiles) -> string
+    val dir = temp_dir("b8cc").unwrap() + "/"
+
+    for i in 0..<files.names.len()
+        val p = parent(files.names[i])
+
+        if p != "" then make_dir_all(dir + p).unwrap()
+
+        write_text(dir + files.names[i], files.texts[i]).unwrap()
+
+    dir
+end write_all
+
+// What `clang -E -P` makes of `main` among `files`, with `inc/` as the one search directory.
+clang_preprocess(files: TestFiles, main: string) -> string
+    val dir = write_all(files)
+    val out = capture("clang", ["-E", "-P", "-std=c99", "-I", dir + "inc", dir + main], stderr = true).unwrap()
+
+    remove_dir_all(dir).unwrap()
+
+    if out.status != Status.Exited(0) then panic(s"clang -E refused ${main}:\n${out.err.unwrap_or("")}")
+
+    out.text
+end clang_preprocess
+
+// `None` when `clang -fsyntax-only` accepts `text` as C99, or its complaint.
+clang_refusal(text: string) -> Option[string]
+    var files = test_files()
+
+    files.add("t.c", text)
+
+    val dir = write_all(files)
+    val out = capture("clang", ["-fsyntax-only", "-std=c99", "-pedantic-errors", "-w", dir + "t.c"], stderr = true).unwrap()
+
+    remove_dir_all(dir).unwrap()
+
+    if out.status == Status.Exited(0) then None else Some(out.err.unwrap_or("") + out.text)
+end clang_refusal
+
+// The spellings of `toks` up to the end, one space apart.
+spell(toks: Buf[Token]) -> string
+    var b = str_builder()
+
+    for i in 0..<toks.len()
+        if toks[i].kind == Kind.End then break
+
+        if b.len > 0 then b.push(" ")
+
+        b.push(toks[i].text)
+
+    b.finish()
+end spell
+
+@test
+sup_clang_is_reachable_and_refuses_what_is_not_c()
+    assert_eq(clang_refusal("int main(void) { return 0; }\n"), None)
+    assert(clang_refusal("int main(void) { return 0 }\n").is_some())
+end sup_clang_is_reachable_and_refuses_what_is_not_c
