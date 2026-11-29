@@ -224,6 +224,31 @@ private assert_reloc(o: Object, i: usize, section: u8, kind: RelocKind, offset: 
 end assert_reloc
 
 @test
+asm_a_section_name_may_hold_inner_dots()
+    val text = """
+                NOP
+                .section .text.more, text
+        more:   RET
+                .section lib.init.early, rodata
+                .byte 7
+                .section .text.more, text
+                NOP
+        """
+    val o = assembled(text)
+
+    assert_eq(o.sections.len(), 3)
+    assert_eq(o.sections[1].name, ".text.more")
+    assert_eq(o.sections[1].kind, SectionKind.Text)
+    // Both pieces of `.text.more` went to the one section.
+    assert_eq(hex(o.sections[1].bytes.view()), text_hex("        RET\n        NOP\n"))
+    assert_eq(o.sections[2].name, "lib.init.early")
+    assert_eq(o.sections[2].kind, SectionKind.Rodata)
+
+@test
+asm_a_section_name_does_not_run_on_past_a_blank()
+    assert_refused("        .section .text .more, text\n", "',' and the section's kind")
+
+@test
 asm_every_relocation_kind_appears_in_an_object()
     val text = """
                 .global main

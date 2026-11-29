@@ -383,7 +383,7 @@ private directive(p: *Parser, written: string, head: Span)
     elif name == "DATA" then push(p, Stmt.Switch(".data", SectionKind.Data), head)
     elif name == "BSS" then push(p, Stmt.Switch(".bss", SectionKind.Bss), head)
     elif name == "SECTION" then
-        val section = p.peek() match
+        var section = p.peek() match
             Ident(n) -> n
             Dot(n) -> s".${n}"
             other ->
@@ -391,6 +391,16 @@ private directive(p: *Parser, written: string, head: Span)
                 return
 
         p.bump()
+
+        // `.text.more` reads as the tokens `.text` and `.more`: a `.name` written straight on, with
+        // no blank between, continues the section's name.
+        while p.here().start == p.previous().end
+            val more = p.peek() match
+                Dot(n) -> n
+                _ -> break
+
+            section = s"${section}.${more}"
+            p.bump()
 
         if !p.expect(u8(','), "',' and the section's kind: text, rodata, data or bss") then return
 
