@@ -1,0 +1,404 @@
+module sh.sysl.bitty8.asm
+
+import sysl.buf.{Buf, buf}
+import sysl.container.{Map, map}
+import isa.sh.sysl.bitty8.isa.encode
+import obj.sh.sysl.bitty8.obj.{ABSOLUTE, Object, Reloc, RelocKind, Section, SectionKind, Symbol, UNDEFINED, object}
+import sh.sysl.parsing.{Diagnostic, Report, Source, Span, Spanned, error, full_report}
+
+// Statements to an object, in two passes.
+//
+// **The first pass lays out**: it walks the statements in order, opening sections, giving each label
+// its section and offset, and learning each statement's length — an instruction's from its form
+// (`forms.sysl`), data's from its item count, `.space`'s from its constant. **The second emits**, one
+// section at a time: every operand is evaluated now that every label has a place, each instruction
+// is built and encoded, and each operand the assembler cannot finish becomes a relocation.
+//
+// **What the assembler finishes and what it leaves to the linker** (`docs/object-format.md`): a
+// constant is finished; a branch to a label in its own section is finished, and must reach; anything
+// else that names a label or an undefined symbol is a relocation — `ABS16` for a 16-bit field,
+// `LO8`/`HI8` for `lo()`/`hi()`, `REL8` for a branch out of its section. A label's absolute address is
+// never known here, since where its section goes is the linker's decision.
+
+// What an expression is worth: a constant, or a symbol plus a constant, or a byte of one.
+enum Value derives Eq
+    Abs(k: long)
+    Rel(sym: string, k: long)
+    Lo(sym: string, k: long)
+    Hi(sym: string, k: long)
+end Value
+
+// Where a label is: its section and its offset in it.
+struct Label
+    section: usize
+    offset: long
+
+// What evaluation reads: the expression arena, the constants, the labels the first pass has placed,
+// and whether this is the second pass, in which a name nothing defines is an import.
+struct Asm
+    nodes: Buf[Spanned[Node]]
+    equs: Map[string, Equ]
+    labels: Map[string, Label]
+    final: bool
+
+// How deep `.equ` constants may be defined in terms of one another before a cycle is assumed.
+private val max_depth: int = 64
+
+private byte_selected(span: Span) -> Diagnostic =
+    error(span, "lo() and hi() give a byte the linker fills in, and nothing can be computed with one")
+
+private op_text(op: u8) -> string =
+    if op == u8('<') then "<<" elif op == u8('>') then ">>" else s"${char(u32(op))}"
+
+private on_address(span: Span, op: u8) -> Diagnostic =
+    error(span, s"'${op_text(op)}' cannot be applied to an address: an address may only have a constant added or subtracted, or a label of its own section subtracted")
+
+// Two constants under a binary operator. The arithmetic wraps at 64 bits, as a constant this wide
+// is meaningless to a 16-bit machine anyway and is refused where it is used.
+private arith(op: u8, i: long, j: long, span: Span) -> Result[Value, Diagnostic]
+    if op == u8('+') then return Ok(Value.Abs(i +% j))
+    if op == u8('-') then return Ok(Value.Abs(i -% j))
+    if op == u8('*') then return Ok(Value.Abs(i *% j))
+    if op == u8('&') then return Ok(Value.Abs(i & j))
+    if op == u8('|') then return Ok(Value.Abs(i | j))
+    if op == u8('^') then return Ok(Value.Abs(i ^ j))
+
+    if op == u8('/') || op == u8('%') then
+        if j == 0 then return Err(error(span, "division by zero"))
+
+        if j == -1 then return Ok(Value.Abs(if op == u8('/') then 0 -% i else 0))
+
+        return Ok(Value.Abs(if op == u8('/') then i / j else i % j))
+
+    if j < 0 || j > 63 then return Err(error(span, s"a shift count is 0…63, and this one is ${j}"))
+
+    Ok(Value.Abs(if op == u8('<') then i << j else i >> j))
+end arith
+
+private binary(a: Asm, op: u8, x: Value, y: Value, span: Span) -> Result[Value, Diagnostic] = x match
+    Abs(i) ->
+        y match
+            Abs(j) -> arith(op, i, j, span)
+            Rel(s, k) -> if op == u8('+') then Ok(Value.Rel(s, i +% k)) else Err(on_address(span, op))
+            _ -> Err(byte_selected(span))
+    Rel(s, k) ->
+        y match
+            Abs(j) ->
+                if op == u8('+') then Ok(Value.Rel(s, k +% j))
+                elif op == u8('-') then Ok(Value.Rel(s, k -% j))
+                else Err(on_address(span, op))
+            Rel(t, m) ->
+                if op != u8('-') then return Err(on_address(span, op))
+
+                // Two labels of one section are a fixed distance apart; anything else is the linker's.
+                a.labels.get(s) match
+                    Some(ls) ->
+                        a.labels.get(t) match
+                            Some(lt) ->
+                                if ls.section == lt.section then
+                                    return Ok(Value.Abs((ls.offset +% k) -% (lt.offset +% m)))
+                            None -> ()
+                    None -> ()
+
+                Err(error(span, s"the distance from '${t}' to '${s}' is not known until they are linked"))
+            _ -> Err(byte_selected(span))
+    _ -> Err(byte_selected(span))
+end binary
+
+// The value of expression `e`.
+eval(a: Asm, e: usize, depth: int) -> Result[Value, Diagnostic]
+    val span = a.nodes[e].span
+
+    a.nodes[e].value match
+        Num(v) -> Ok(Value.Abs(v))
+        Name(name, shown, local, scope) ->
+            a.equs.get(name) match
+                Some(q) ->
+                    if depth >= max_depth then return Err(error(span, s"'${shown}' is defined in terms of itself"))
+
+                    return eval(a, q.e, depth + 1)
+                None -> ()
+
+            if a.labels.has(name) then return Ok(Value.Rel(name, 0))
+
+            if local then
+                return Err(error(span,
+                    if scope == "" then s"undefined local label '${shown}': no global label comes before it"
+                    else s"undefined local label '${shown}' in '${scope}'"))
+
+            if !a.final then return Err(error(span, s"'${shown}' is not a constant known at this point"))
+
+            // A name nothing in this file defines is an import, completed by the linker.
+            Ok(Value.Rel(name, 0))
+        Neg(x) ->
+            eval(a, x, depth)? match
+                Abs(k) -> Ok(Value.Abs(0 -% k))
+                _ -> Err(error(span, "an address cannot be negated"))
+        Not(x) ->
+            eval(a, x, depth)? match
+                Abs(k) -> Ok(Value.Abs(~k))
+                _ -> Err(error(span, "an address cannot be complemented"))
+        Lo(x) ->
+            eval(a, x, depth)? match
+                Abs(k) -> Ok(Value.Abs(k & 0xFF))
+                Rel(s, k) -> Ok(Value.Lo(s, k))
+                _ -> Err(byte_selected(span))
+        Hi(x) ->
+            eval(a, x, depth)? match
+                Abs(k) -> Ok(Value.Abs((k >> 8) & 0xFF))
+                Rel(s, k) -> Ok(Value.Hi(s, k))
+                _ -> Err(byte_selected(span))
+        Bin(op, x, y) ->
+            val l = eval(a, x, depth)?
+            val r = eval(a, y, depth)?
+
+            binary(a, op, l, r, span)
+        Bad -> Err(error(span, "not a value"))
+end eval
+
+// What `assemble` made: the object, and everything it had to say. The object is meaningful only
+// when the report holds no error.
+struct Assembly
+    object: Object
+    report: Report
+
+// A relocation waiting for its symbol's number.
+private struct Pending
+    section: usize
+    offset: long
+    fix: Fixup
+
+private val no_section: usize = 0xFFFF_FFFF
+
+private find(names: Buf[string], name: string) -> Option[usize]
+    for i in 0..<names.len()
+        if names[i] == name then return Some(i)
+
+    None
+end find
+
+private holds_contents(s: Stmt) -> bool = s match
+    Op(_, _) -> true
+    Data(_, _) -> true
+    Bytes(_) -> true
+    _ -> false
+
+private is_switch(s: Stmt) -> bool = s match
+    Switch(_, _) -> true
+    _ -> false
+
+// `src` assembled.
+assemble(src: Source) -> Assembly
+    var lexed = full_report()
+    val toks = lex(src, &lexed)
+    val p = parse(toks, lexed)
+    var report = p.report
+    var a = Asm(p.nodes, p.equs, map(), false)
+
+    // The sections, in the order they were first opened: the object's section numbers.
+    var names: Buf[string] = buf()
+    var kinds: Buf[SectionKind] = buf()
+    var sizes: Buf[long] = buf()
+    var heads: Buf[Span] = buf()
+
+    // Per statement: its section, its offset there, and whether the first pass accepted it.
+    var at_section: Buf[usize] = buf()
+    var at_offset: Buf[long] = buf()
+    var accepted: Buf[bool] = buf()
+
+    var label_order: Buf[string] = buf()
+    var globals: Buf[Spanned[string]] = buf()
+    var cur = no_section
+
+    for i in 0..<p.stmts.len()
+        val st = p.stmts[i]
+        var size: long = 0
+        var good = true
+
+        if cur == no_section && !is_switch(st.value) then
+            names.push(".text")
+            kinds.push(SectionKind.Text)
+            sizes.push(0)
+            heads.push(st.span)
+            cur = 0
+
+        st.value match
+            Switch(name, kind) ->
+                find(names, name) match
+                    Some(k) ->
+                        if kinds[k] != kind then
+                            report.add(error(st.span, s"section '${name}' was opened as ${kinds[k]}, and is opened here as ${kind}"))
+                            good = false
+                        else
+                            cur = k
+                    None ->
+                        names.push(name)
+                        kinds.push(kind)
+                        sizes.push(0)
+                        heads.push(st.span)
+                        cur = names.len() - 1
+            Label(name) ->
+                if a.labels.has(name) || a.equs.has(name) then
+                    report.add(error(st.span, s"'${name}' is defined twice"))
+                    good = false
+                else
+                    a.labels.put(name, Label(cur, sizes[cur]))
+                    label_order.push(name)
+            Op(mn, ops) ->
+                build(a, Ctx(cur, sizes[cur]), mn, st.span, ops) match
+                    Ok(f) -> size = long(encode(f.v).len)
+                    Err(d) ->
+                        report.add(d)
+                        good = false
+            Data(wide, items) -> size = long(items.len()) * (if wide then 2 else 1)
+            Bytes(bytes) -> size = long(bytes.len())
+            Space(e) ->
+                eval(a, e, 0) match
+                    Ok(Abs(k)) ->
+                        if k < 0 || k > 65535 then
+                            report.add(error(st.span, s"a .space count is 0…65535, and this one is ${k}"))
+                            good = false
+                        else
+                            size = k
+                    Ok(_) ->
+                        report.add(error(a.nodes[e].span, "a .space count must be a constant, not an address"))
+                        good = false
+                    Err(d) ->
+                        report.add(d)
+                        good = false
+            Global(name) -> globals.push(Spanned(name, st.span))
+
+        if good && cur != no_section && kinds[cur] == SectionKind.Bss && holds_contents(st.value) then
+            report.add(error(st.span, s"section '${names[cur]}' is bss and holds no contents: reserve its space with .space"))
+            good = false
+
+        if !good then size = 0
+
+        at_section.push(cur)
+        at_offset.push(if cur == no_section then 0 else sizes[cur])
+        accepted.push(good)
+
+        if cur != no_section then sizes[cur] = sizes[cur] + size
+
+    for k in 0..<names.len()
+        if sizes[k] > 65535 then
+            report.add(error(heads[k], s"section '${names[k]}' is ${sizes[k]} bytes, and a section holds at most 65535"))
+
+    a.final = true
+
+    var o = object()
+    var pending: Buf[Pending] = buf()
+
+    for k in 0..<names.len()
+        var bytes: Buf[u8] = buf()
+        val bss = kinds[k] == SectionKind.Bss
+
+        for i in 0..<p.stmts.len()
+            if at_section[i] != k || !accepted[i] then continue
+
+            val st = p.stmts[i]
+            val pc = at_offset[i]
+
+            // Whatever an earlier statement left short (`.space`, or one that was refused) is zeros.
+            if !bss then
+                while long(bytes.len()) < pc
+                    bytes.push(0)
+
+            st.value match
+                Op(mn, ops) ->
+                    build(a, Ctx(k, pc), mn, st.span, ops) match
+                        Ok(f) ->
+                            val enc = encode(f.v)
+
+                            for b in 0..<enc.len
+                                bytes.push(enc.bytes[b])
+
+                            f.fix match
+                                Some(x) -> pending.push(Pending(k, pc + 1, x))
+                                None -> ()
+                        Err(d) -> report.add(d)
+                Data(wide, items) ->
+                    for j in 0..<items.len()
+                        val item = items[j]
+                        val off = pc + long(j) * (if wide then 2 else 1)
+
+                        while long(bytes.len()) < off
+                            bytes.push(0)
+
+                        if wide then
+                            field16(a, item.value, item.span) match
+                                Ok(f) ->
+                                    bytes.push(u8.wrap(f.v))
+                                    bytes.push(u8.wrap(f.v >> 8))
+
+                                    f.fix match
+                                        Some(x) -> pending.push(Pending(k, off, x))
+                                        None -> ()
+                                Err(d) -> report.add(d)
+                        else
+                            field8(a, item.value, item.span) match
+                                Ok(f) ->
+                                    bytes.push(f.v)
+
+                                    f.fix match
+                                        Some(x) -> pending.push(Pending(k, off, x))
+                                        None -> ()
+                                Err(d) -> report.add(d)
+                Bytes(text) -> bytes.extend(text.view())
+                _ -> ()
+
+        if !bss then
+            while long(bytes.len()) < sizes[k]
+                bytes.push(0)
+
+        o.sections.push(Section(names[k], kinds[k], u16.wrap(sizes[k]), bytes))
+
+    // Symbols: every label, then every exported constant and exported import, then every name a
+    // relocation reaches that nothing defines.
+    var index: Map[string, u16] = map()
+    var exported: Map[string, bool] = map()
+
+    for g in 0..<globals.len()
+        exported.put(globals[g].value, true)
+
+    for n in 0..<label_order.len()
+        val name = label_order[n]
+        val l = a.labels.get(name).unwrap()
+
+        index.put(name, u16.wrap(o.symbols.len()))
+        o.symbols.push(Symbol(name, u8.wrap(l.section), exported.has(name), u16.wrap(l.offset)))
+
+    for g in 0..<globals.len()
+        val name = globals[g].value
+
+        if index.has(name) then continue
+
+        if a.equs.has(name) then
+            eval(a, a.equs.get(name).unwrap().e, 0) match
+                Ok(Abs(k)) ->
+                    if k < -32768 || k > 65535 then
+                        report.add(error(globals[g].span, s"'${name}' is ${k}, which does not fit a symbol's 16 bits"))
+                    else
+                        index.put(name, u16.wrap(o.symbols.len()))
+                        o.symbols.push(Symbol(name, ABSOLUTE, true, u16.wrap(k)))
+                Ok(_) -> report.add(error(globals[g].span, s"'${name}' is an address, and an exported .equ must be a constant"))
+                Err(d) -> report.add(d)
+        else
+            index.put(name, u16.wrap(o.symbols.len()))
+            o.symbols.push(Symbol(name, UNDEFINED, true, 0))
+
+    for r in 0..<pending.len()
+        val x = pending[r]
+        val sym = index.get(x.fix.sym) match
+            Some(n) -> n
+            None ->
+                val n = u16.wrap(o.symbols.len())
+
+                index.put(x.fix.sym, n)
+                o.symbols.push(Symbol(x.fix.sym, UNDEFINED, true, 0))
+                n
+
+        o.relocs.push(Reloc(u8.wrap(x.section), x.fix.kind, u16.wrap(x.offset), sym, i16.wrap(x.fix.addend)))
+
+    Assembly(o, report)
+end assemble

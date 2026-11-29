@@ -1,3 +1,5 @@
 target/
 .sysl/
+asm/asm
+b8as
 b8emu/b8emu

@@ -37,6 +37,13 @@ An expression that refers to a symbol outside the current section becomes a relo
 
 Section kinds: 0 `text`, 1 `rodata`, 2 `data`, 3 `bss`.
 
+- Section and symbol indices are 0-based. An object holds at most 253 sections, since `0xFE` and
+  `0xFF` are the absolute and undefined markers.
+- Every label is in the symbol table. A local label `.name` is stored with binding 0 under its
+  qualified name `func.name`; an import is an undefined global. A relocation's symbol may be local.
+- A field a relocation patches holds zeros in the file; the addend lives only in the relocation.
+- An exported `.equ` is an absolute symbol (section `0xFE`, value = the constant).
+
 ### Relocation types
 
 S = symbol's final address, A = addend, P = final address of the patched byte.

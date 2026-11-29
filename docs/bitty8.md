@@ -183,7 +183,7 @@ One maskable IRQ, one software TRAP, and a HLT that can wake without servicing.
 
 ## 8. Opcode map
 
-All 256 opcodes sit on one page with no prefixes, and every one is assigned; 204 of them follow the op-nibble / register-mode-nibble rule.
+All 256 opcodes sit on one page with no prefixes, and every one is assigned. 192 follow a field rule (rows 0–9 less the 8 reassigned slots, row A, `C0–CB`, `D0–DB`); the other 64 are assigned individually.
 
 ### Structure
 
@@ -249,7 +249,7 @@ Example: `0x2D` = `0010 1101` = ADD, B, mode 5 → `ADD B, [X+o]`.
 | Defined opcodes | 256 | 151 |
 | Mnemonics | 50 | 56 |
 | Addressing modes | 8 (8-bit) + 4 (16-bit) | 13 |
-| Decode | 204 opcodes by one nibble rule; 52 individual | per-instruction subsets of modes, with gaps |
+| Decode | 192 opcodes by a field rule; 64 individual | per-instruction subsets of modes, with gaps |
 | Longest instruction | 3 bytes | 3 bytes |
 | Data / pointer registers | A, B; X, Y (16-bit) | A; X, Y (8-bit) |
 

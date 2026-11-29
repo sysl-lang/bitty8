@@ -1,0 +1,521 @@
+module sh.sysl.bitty8.asm
+
+import sysl.buf.{Buf, buf}
+import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Cond, Inst, Mem16, Mem8, Ptr, Reg, RegMem, Src, StackReg, UnaryOp,
+    Word, WordMem}
+import obj.sh.sysl.bitty8.obj.RelocKind
+import sh.sysl.parsing.{Diagnostic, Span, Spanned, counted, error, nearest_name}
+
+// A mnemonic and its operands to an `isa.Inst`.
+//
+// **Only the operand syntax is decided here; the opcode is `isa.encode`'s.** Each instruction's
+// operands are checked against the forms `docs/bitty8.md` §5 gives it and turned into the `Inst`
+// variant for that form — `isa`'s types admit only encodable instructions, so a form that does not
+// exist (`ST A, #1`, `SUB A, #1`, `LD SP, [X+0]`) has no value to build and is refused here, with the
+// reason.
+//
+// **The first pass builds with every value read as 0** (`Asm.final` false): the length of an
+// instruction is fixed by its form, never by its operands' values, so the first pass learns each
+// instruction's length by encoding that stand-in. The second builds the real one.
+
+// A field the linker fills in: `kind` of symbol `sym` plus `addend`.
+struct Fixup
+    kind: RelocKind
+    sym: string
+    addend: long
+
+// A value, and the relocation that completes it if one does.
+struct Fixed[T]
+    v: T
+    fix: Option[Fixup]
+
+private plain[T](v: T) -> Fixed[T] = Fixed(v, None)
+
+// Where an instruction is being assembled: its section and its offset in that section.
+struct Ctx
+    section: usize
+    pc: long
+
+// What a mnemonic names, before its operands are read.
+private enum Mn
+    Ld
+    St
+    Alu(op: AluOp)
+    Sub
+    Sbc
+    Inc
+    Dec
+    Unary(op: UnaryOp)
+    Exg
+    Push
+    Pop
+    Mov
+    Bare(i: Inst)
+    Jr
+    Branch(c: Cond)
+    Jmp
+    Call
+end Mn
+
+// Every mnemonic, upper case, for the "nearest" note.
+private val mnemonics: []const string = ["LD", "ST", "ADD", "ADC", "AND", "OR", "XOR", "CMP", "SUB", "SBC",
+    "INC", "DEC", "NOT", "NEG", "SHL", "SHR", "ROL", "ROR", "CLR", "SAR", "EXG", "PUSH", "POP", "MOV", "NOP",
+    "HLT", "RET", "RETI", "TRAP", "CLC", "SEC", "EI", "DI", "JR", "JZ", "JNZ", "JC", "JNC", "JLO", "JHS", "JN",
+    "JNN", "JV", "JNV", "JLT", "JGE", "JGT", "JLE", "JHI", "JLS", "JMP", "CALL"]
+
+private mnemonic(mn: string) -> Option[Mn] =
+    if mn == "LD" then Some(Mn.Ld)
+    elif mn == "ST" then Some(Mn.St)
+    elif mn == "ADD" then Some(Mn.Alu(AluOp.Add))
+    elif mn == "ADC" then Some(Mn.Alu(AluOp.Adc))
+    elif mn == "AND" then Some(Mn.Alu(AluOp.And))
+    elif mn == "OR" then Some(Mn.Alu(AluOp.Or))
+    elif mn == "XOR" then Some(Mn.Alu(AluOp.Xor))
+    elif mn == "CMP" then Some(Mn.Alu(AluOp.Cmp))
+    elif mn == "SUB" then Some(Mn.Sub)
+    elif mn == "SBC" then Some(Mn.Sbc)
+    elif mn == "INC" then Some(Mn.Inc)
+    elif mn == "DEC" then Some(Mn.Dec)
+    elif mn == "NOT" then Some(Mn.Unary(UnaryOp.Not))
+    elif mn == "NEG" then Some(Mn.Unary(UnaryOp.Neg))
+    elif mn == "SHL" then Some(Mn.Unary(UnaryOp.Shl))
+    elif mn == "SHR" then Some(Mn.Unary(UnaryOp.Shr))
+    elif mn == "ROL" then Some(Mn.Unary(UnaryOp.Rol))
+    elif mn == "ROR" then Some(Mn.Unary(UnaryOp.Ror))
+    elif mn == "CLR" then Some(Mn.Unary(UnaryOp.Clr))
+    elif mn == "SAR" then Some(Mn.Unary(UnaryOp.Sar))
+    elif mn == "EXG" then Some(Mn.Exg)
+    elif mn == "PUSH" then Some(Mn.Push)
+    elif mn == "POP" then Some(Mn.Pop)
+    elif mn == "MOV" then Some(Mn.Mov)
+    elif mn == "NOP" then Some(Mn.Bare(Inst.Nop))
+    elif mn == "HLT" then Some(Mn.Bare(Inst.Hlt))
+    elif mn == "RET" then Some(Mn.Bare(Inst.Ret))
+    elif mn == "RETI" then Some(Mn.Bare(Inst.Reti))
+    elif mn == "TRAP" then Some(Mn.Bare(Inst.Trap))
+    elif mn == "CLC" then Some(Mn.Bare(Inst.Clc))
+    elif mn == "SEC" then Some(Mn.Bare(Inst.Sec))
+    elif mn == "EI" then Some(Mn.Bare(Inst.Ei))
+    elif mn == "DI" then Some(Mn.Bare(Inst.Di))
+    elif mn == "JR" then Some(Mn.Jr)
+    elif mn == "JZ" then Some(Mn.Branch(Cond.Z))
+    elif mn == "JNZ" then Some(Mn.Branch(Cond.NZ))
+    elif mn == "JC" || mn == "JLO" then Some(Mn.Branch(Cond.C))
+    elif mn == "JNC" || mn == "JHS" then Some(Mn.Branch(Cond.NC))
+    elif mn == "JN" then Some(Mn.Branch(Cond.N))
+    elif mn == "JNN" then Some(Mn.Branch(Cond.NN))
+    elif mn == "JV" then Some(Mn.Branch(Cond.V))
+    elif mn == "JNV" then Some(Mn.Branch(Cond.NV))
+    elif mn == "JLT" then Some(Mn.Branch(Cond.LT))
+    elif mn == "JGE" then Some(Mn.Branch(Cond.GE))
+    elif mn == "JGT" then Some(Mn.Branch(Cond.GT))
+    elif mn == "JLE" then Some(Mn.Branch(Cond.LE))
+    elif mn == "JHI" then Some(Mn.Branch(Cond.HI))
+    elif mn == "JLS" then Some(Mn.Branch(Cond.LS))
+    elif mn == "JMP" then Some(Mn.Jmp)
+    elif mn == "CALL" then Some(Mn.Call)
+    else None
+
+private arity(m: Mn) -> usize = m match
+    Bare(_) -> 0
+    Inc -> 1
+    Dec -> 1
+    Unary(_) -> 1
+    Push -> 1
+    Pop -> 1
+    Jr -> 1
+    Branch(_) -> 1
+    Jmp -> 1
+    Call -> 1
+    _ -> 2
+end arity
+
+// -- operands -------------------------------------------------------------------------------------
+
+private reg_name(o: Spanned[Operand]) -> string = o.value match
+    Reg(name, _) -> name
+    _ -> ""
+
+private is_memory(o: Spanned[Operand]) -> bool = o.value match
+    Abs(_) -> true
+    Ind(_, _) -> true
+    _ -> false
+
+private reg8(name: string) -> Option[Reg] =
+    if name == "A" then Some(Reg.A) elif name == "B" then Some(Reg.B) else None
+
+private word_reg(name: string) -> Option[Word] =
+    if name == "D" then Some(Word.D)
+    elif name == "X" then Some(Word.X)
+    elif name == "Y" then Some(Word.Y)
+    elif name == "SP" then Some(Word.SP)
+    else None
+
+private word_mem(name: string) -> Option[WordMem] =
+    if name == "D" then Some(WordMem.D)
+    elif name == "X" then Some(WordMem.X)
+    elif name == "Y" then Some(WordMem.Y)
+    else None
+
+private ptr(name: string) -> Option[Ptr] =
+    if name == "X" then Some(Ptr.X) elif name == "Y" then Some(Ptr.Y) else None
+
+private stack_reg(name: string) -> Option[StackReg] =
+    if name == "D" then Some(StackReg.D)
+    elif name == "X" then Some(StackReg.X)
+    elif name == "Y" then Some(StackReg.Y)
+    elif name == "F" then Some(StackReg.F)
+    else None
+
+// An operand's value: the real one in the second pass, 0 in the first.
+private value(a: Asm, e: usize) -> Result[Value, Diagnostic] = if a.final then eval(a, e, 0) else Ok(Value.Abs(0))
+
+private fixup(kind: RelocKind, sym: string, k: long, span: Span) -> Result[Option[Fixup], Diagnostic] =
+    if k < -32768 || k > 32767 then
+        Err(error(span, s"the addend ${k} does not fit a relocation's 16 signed bits (−32768…32767)"))
+    else
+        Ok(Some(Fixup(kind, sym, k)))
+
+// An 8-bit field: a constant −128…255, or `lo()`/`hi()` of an address.
+field8(a: Asm, e: usize, span: Span) -> Result[Fixed[u8], Diagnostic] = value(a, e)? match
+    Abs(k) ->
+        if k < -128 || k > 255 then
+            Err(error(span, s"${k} does not fit a byte: an 8-bit value is −128…255"))
+        else
+            Ok(plain(u8.wrap(k)))
+    Lo(sym, k) -> Ok(Fixed(0, fixup(RelocKind.Lo8, sym, k, span)?))
+    Hi(sym, k) -> Ok(Fixed(0, fixup(RelocKind.Hi8, sym, k, span)?))
+    Rel(sym, _) -> Err(error(span, s"a byte cannot hold the address of '${sym}': take lo(${sym}) or hi(${sym})"))
+end field8
+
+// A 16-bit field: a constant −32768…65535, or an address.
+field16(a: Asm, e: usize, span: Span) -> Result[Fixed[u16], Diagnostic] = value(a, e)? match
+    Abs(k) ->
+        if k < -32768 || k > 65535 then
+            Err(error(span, s"${k} does not fit 16 bits: a 16-bit value is −32768…65535"))
+        else
+            Ok(plain(u16.wrap(k)))
+    Rel(sym, k) -> Ok(Fixed(0, fixup(RelocKind.Abs16, sym, k, span)?))
+    Lo(_, _) -> Err(error(span, "lo() gives one byte, and this operand is a 16-bit word"))
+    Hi(_, _) -> Err(error(span, "hi() gives one byte, and this operand is a 16-bit word"))
+end field16
+
+// An indexed mode's offset, a constant −128…127.
+private offset8(a: Asm, e: usize) -> Result[i8, Diagnostic]
+    val span = a.nodes[e].span
+
+    value(a, e)? match
+        Abs(k) ->
+            if k < -128 || k > 127 then
+                Err(error(span, s"the offset ${k} does not fit: an offset is −128…127"))
+            else
+                Ok(i8.wrap(k))
+        _ -> Err(error(span, "an offset must be a constant the assembler knows, not an address"))
+end offset8
+
+// A branch operand: a numeric offset from the next instruction, or a label. A label in the section
+// being assembled is resolved here and must be in reach; any other is left to the linker as `REL8`.
+private branch(a: Asm, ctx: Ctx, mn: string, o: Spanned[Operand]) -> Result[Fixed[i8], Diagnostic]
+    val e = o.value match
+        Value(e) -> e
+        Reg(_, e) -> e
+        _ -> return Err(error(o.span, s"${mn} takes a label or an offset from the next instruction, as 'JNZ loop' or 'JNZ -3'"))
+
+    value(a, e)? match
+        Abs(k) ->
+            if k < -128 || k > 127 then
+                Err(error(o.span, s"the branch offset ${k} does not fit: a branch reaches −128…127 from the next instruction"))
+            else
+                Ok(plain(i8.wrap(k)))
+        Rel(sym, k) ->
+            a.labels.get(sym) match
+                Some(l) ->
+                    if l.section == ctx.section then
+                        val d = l.offset + k - (ctx.pc + 2)
+
+                        return if d < -128 || d > 127 then
+                            Err(error(o.span, s"'${sym}' is ${d} bytes from the next instruction, and a branch reaches −128…127 — use JMP"))
+                        else
+                            Ok(plain(i8.wrap(d)))
+                None -> ()
+
+            Ok(Fixed(0, fixup(RelocKind.Rel8, sym, k, o.span)?))
+        _ -> Err(error(o.span, "a branch target is a label or an offset, and lo() or hi() is a byte"))
+end branch
+
+private mem8(a: Asm, o: Spanned[Operand]) -> Result[Fixed[Mem8], Diagnostic] = o.value match
+    Abs(e) ->
+        val f = field16(a, e, o.span)?
+
+        Ok(Fixed(Mem8.Abs(f.v), f.fix))
+    Ind(base, off) ->
+        off match
+            None -> Ok(plain(if base == "X" then Mem8.IndX elif base == "Y" then Mem8.IndY else Mem8.Stk(0)))
+            Some(e) ->
+                val k = offset8(a, e)?
+
+                Ok(plain(if base == "X" then Mem8.IdxX(k) elif base == "Y" then Mem8.IdxY(k) else Mem8.Stk(k)))
+    _ -> Err(error(o.span, "expected a memory operand: [nn], [X], [Y], [X+o], [Y+o] or [SP+o]"))
+end mem8
+
+private mem16(a: Asm, o: Spanned[Operand]) -> Result[Fixed[Mem16], Diagnostic] = o.value match
+    Abs(e) ->
+        val f = field16(a, e, o.span)?
+
+        Ok(Fixed(Mem16.Abs(f.v), f.fix))
+    Ind(base, off) ->
+        off match
+            None ->
+                if base == "SP" then
+                    Ok(plain(Mem16.Stk(0)))
+                else
+                    Err(error(o.span, s"a 16-bit access through ${base} writes its offset, [${base}+0]; [${base}] alone is the 8-bit mode (bitty8.md §4)"))
+            Some(e) ->
+                val k = offset8(a, e)?
+
+                Ok(plain(if base == "X" then Mem16.IdxX(k) elif base == "Y" then Mem16.IdxY(k) else Mem16.Stk(k)))
+    _ -> Err(error(o.span, "expected a memory operand: [nn], [X+o], [Y+o] or [SP+o]"))
+end mem16
+
+// An 8-bit source operand of an instruction on `r`.
+private src8(a: Asm, mn: string, r: Reg, o: Spanned[Operand]) -> Result[Fixed[Src], Diagnostic] = o.value match
+    Reg(name, _) ->
+        val own = if r == Reg.A then "A" else "B"
+        val other = if r == Reg.A then "B" else "A"
+
+        if name == other then
+            Ok(plain(Src.Other))
+        elif name == own then
+            Err(error(o.span, s"${mn} ${own}, ${own} has no encoding: an 8-bit register source is the other data register, ${other}"))
+        else
+            Err(error(o.span, s"${name} is not an 8-bit source: one is ${other}, #n, [nn], [X], [Y], [X+o], [Y+o] or [SP+o]"))
+    Imm(e) ->
+        val f = field8(a, e, o.span)?
+
+        Ok(Fixed(Src.Imm(f.v), f.fix))
+    Value(_) -> Err(error(o.span, "a bare value is not an 8-bit source: write #n for a constant or [n] for memory"))
+    _ ->
+        val m = mem8(a, o)?
+
+        Ok(Fixed(Src.Mem(m.v), m.fix))
+end src8
+
+// `ADD X|Y|SP, …`.
+private add16(a: Asm, ops: Buf[Spanned[Operand]]) -> Result[Fixed[Inst], Diagnostic]
+    val dst = reg_name(ops[0])
+
+    if dst == "SP" then
+        return ops[1].value match
+            Imm(e) ->
+                val f = field16(a, e, ops[1].span)?
+
+                Ok(Fixed(Inst.AddImm16(AddReg.SP, f.v), f.fix))
+            _ -> Err(error(ops[1].span, "ADD SP takes only a constant: ADD SP, #nn"))
+
+    val p = ptr(dst) match
+        Some(p) -> p
+        None -> return Err(error(ops[0].span, "ADD adds to A, B, X, Y or SP"))
+    val refused = error(ops[1].span, s"ADD ${dst} adds X, Y, D or a constant #nn")
+
+    ops[1].value match
+        Imm(e) ->
+            val f = field16(a, e, ops[1].span)?
+
+            Ok(Fixed(Inst.AddImm16(if p == Ptr.X then AddReg.X else AddReg.Y, f.v), f.fix))
+        Reg(name, _) ->
+            if name == "D" then
+                Ok(plain(Inst.AddPtrD(p)))
+            else
+                ptr(name) match
+                    Some(q) -> Ok(plain(Inst.AddPtrPtr(p, q)))
+                    None -> Err(refused)
+        _ -> Err(refused)
+end add16
+
+private unknown(mn: string, head: Span) -> Diagnostic
+    var names: Buf[string] = buf()
+
+    names.extend(mnemonics)
+
+    val d = error(head, s"unknown instruction '${mn}'")
+
+    nearest_name(mn, names) match
+        Some(n) -> d.with_note(s"the nearest instruction is ${n}")
+        None -> d
+end unknown
+
+// The instruction `mn` with operands `ops`, at `ctx`.
+build(a: Asm, ctx: Ctx, mn: string, head: Span, ops: Buf[Spanned[Operand]]) -> Result[Fixed[Inst], Diagnostic]
+    val m = mnemonic(mn) match
+        Some(m) -> m
+        None -> return Err(unknown(mn, head))
+    val n = ops.len()
+    val want = arity(m)
+
+    if n != want then
+        val where = if n > want then ops[want].span else head
+
+        return Err(error(where, s"${mn} takes ${counted(want, "operand")}, and ${counted(n, "operand")} ${if n == 1 then "is" else "are"} given"))
+
+    m match
+        Ld ->
+            val dst = reg_name(ops[0])
+
+            reg8(dst) match
+                Some(r) ->
+                    val s = src8(a, mn, r, ops[1])?
+
+                    return Ok(Fixed(Inst.Ld(r, s.v), s.fix))
+                None -> ()
+
+            val w = word_reg(dst) match
+                Some(w) -> w
+                None -> return Err(error(ops[0].span, "LD loads a register: its first operand is A, B, D, X, Y or SP"))
+
+            ops[1].value match
+                Imm(e) ->
+                    val f = field16(a, e, ops[1].span)?
+
+                    Ok(Fixed(Inst.LdImm16(w, f.v), f.fix))
+                Reg(name, _) -> Err(error(ops[1].span, s"a 16-bit register-to-register move is MOV, as MOV ${dst}, ${name}"))
+                Value(_) -> Err(error(ops[1].span, s"LD ${dst} takes #nn or a memory operand: write #n for a constant or [n] for memory"))
+                _ ->
+                    val wm = word_mem(dst) match
+                        Some(x) -> x
+                        None -> return Err(error(ops[0].span, "SP has no memory load: LD X, M then MOV SP, X"))
+                    val mm = mem16(a, ops[1])?
+
+                    Ok(Fixed(Inst.LdMem16(wm, mm.v), mm.fix))
+        St ->
+            if !is_memory(ops[0]) then
+                return Err(error(ops[0].span, "ST stores to memory: its first operand is [nn], [X], [Y], [X+o], [Y+o] or [SP+o], and there is no ST to a register or an immediate"))
+
+            val src = reg_name(ops[1])
+
+            reg8(src) match
+                Some(r) ->
+                    val m8 = mem8(a, ops[0])?
+
+                    return Ok(Fixed(Inst.St(m8.v, r), m8.fix))
+                None -> ()
+
+            word_mem(src) match
+                Some(w) ->
+                    val m16 = mem16(a, ops[0])?
+
+                    return Ok(Fixed(Inst.StMem16(m16.v, w), m16.fix))
+                None -> ()
+
+            if src == "SP" then
+                Err(error(ops[1].span, "SP has no memory store: MOV X, SP then ST M, X"))
+            else
+                Err(error(ops[1].span, "ST stores a register: its second operand is A, B, D, X or Y"))
+        Alu(op) ->
+            reg8(reg_name(ops[0])) match
+                Some(r) ->
+                    val s = src8(a, mn, r, ops[1])?
+
+                    Ok(Fixed(Inst.Alu(op, r, s.v), s.fix))
+                None ->
+                    if op == AluOp.Add then
+                        add16(a, ops)
+                    else
+                        Err(error(ops[0].span, s"${mn} works on A or B; 16-bit data arithmetic is done a byte at a time (bitty8.md §5)"))
+        Sub -> sub(a, mn, ops, true)
+        Sbc -> sub(a, mn, ops, false)
+        Inc ->
+            val name = reg_name(ops[0])
+
+            reg8(name) match
+                Some(r) -> Ok(plain(Inst.Unary(UnaryOp.Inc, r)))
+                None ->
+                    ptr(name) match
+                        Some(p) -> Ok(plain(Inst.IncPtr(p)))
+                        None -> Err(error(ops[0].span, "INC steps A, B, X or Y"))
+        Dec ->
+            val name = reg_name(ops[0])
+
+            reg8(name) match
+                Some(r) -> Ok(plain(Inst.Unary(UnaryOp.Dec, r)))
+                None ->
+                    ptr(name) match
+                        Some(p) -> Ok(plain(Inst.DecPtr(p)))
+                        None -> Err(error(ops[0].span, "DEC steps A, B, X or Y"))
+        Unary(op) ->
+            reg8(reg_name(ops[0])) match
+                Some(r) -> Ok(plain(Inst.Unary(op, r)))
+                None -> Err(error(ops[0].span, s"${mn} works on A or B"))
+        Exg ->
+            val pair = s"${reg_name(ops[0])},${reg_name(ops[1])}"
+
+            if pair == "A,B" || pair == "B,A" then Ok(plain(Inst.Exg)) else Err(error(head, "EXG swaps A and B: EXG A, B"))
+        Push ->
+            stack_reg(reg_name(ops[0])) match
+                Some(p) -> Ok(plain(Inst.Push(p)))
+                None -> Err(error(ops[0].span, "PUSH takes D, X, Y or F"))
+        Pop ->
+            stack_reg(reg_name(ops[0])) match
+                Some(p) -> Ok(plain(Inst.Pop(p)))
+                None -> Err(error(ops[0].span, "POP takes D, X, Y or F"))
+        Mov ->
+            val dst = reg_name(ops[0])
+            val src = reg_name(ops[1])
+
+            if dst == "SP" && src == "X" then
+                Ok(plain(Inst.MovSpX))
+            elif dst == "X" && src == "SP" then
+                Ok(plain(Inst.MovXSp))
+            elif src == "D" && ptr(dst).is_some() then
+                Ok(plain(Inst.MovPtrD(ptr(dst).unwrap())))
+            elif dst == "D" && ptr(src).is_some() then
+                Ok(plain(Inst.MovDPtr(ptr(src).unwrap())))
+            else
+                Err(error(head, "MOV moves between D and X or Y, and between SP and X: MOV X, D / MOV D, X / MOV SP, X / MOV X, SP"))
+        Bare(i) -> Ok(plain(i))
+        Jr ->
+            val b = branch(a, ctx, mn, ops[0])?
+
+            Ok(Fixed(Inst.Jr(b.v), b.fix))
+        Branch(c) ->
+            val b = branch(a, ctx, mn, ops[0])?
+
+            Ok(Fixed(Inst.Branch(c, b.v), b.fix))
+        Jmp -> jump(a, mn, ops[0], false)
+        Call -> jump(a, mn, ops[0], true)
+end build
+
+// `SUB` (`is_sub`) or `SBC`: every 8-bit mode but the immediate.
+private sub(a: Asm, mn: string, ops: Buf[Spanned[Operand]], is_sub: bool) -> Result[Fixed[Inst], Diagnostic]
+    val r = reg8(reg_name(ops[0])) match
+        Some(r) -> r
+        None -> return Err(error(ops[0].span, s"${mn} works on A or B; 16-bit data arithmetic is done a byte at a time (bitty8.md §5)"))
+
+    ops[1].value match
+        Imm(_) ->
+            return Err(error(ops[1].span,
+                if is_sub then
+                    "SUB has no immediate form: add the negated constant instead, as ADD A, #-n (bitty8.md §5)"
+                else
+                    "SBC has no immediate form: add the negated constant with ADC instead, as ADC A, #hi(-k) (bitty8.md §5)"))
+        _ -> ()
+
+    val s = src8(a, mn, r, ops[1])?
+    val rm = s.v match
+        Mem(m) -> RegMem.Mem(m)
+        _ -> RegMem.Other
+
+    Ok(Fixed(if is_sub then Inst.Sub(r, rm) else Inst.Sbc(r, rm), s.fix))
+end sub
+
+// `JMP` / `CALL` (`call`): through X, or to an address.
+private jump(a: Asm, mn: string, o: Spanned[Operand], call: bool) -> Result[Fixed[Inst], Diagnostic]
+    if reg_name(o) == "X" then return Ok(plain(if call then Inst.CallX else Inst.JmpX))
+
+    val e = o.value match
+        Value(e) -> e
+        Reg(_, e) -> e
+        _ -> return Err(error(o.span, s"${mn} takes an address, a label or X, as '${mn} target' or '${mn} X'"))
+    val f = field16(a, e, o.span)?
+
+    Ok(Fixed(if call then Inst.Call(f.v) else Inst.Jmp(f.v), f.fix))
+end jump
