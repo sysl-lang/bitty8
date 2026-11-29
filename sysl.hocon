@@ -37,4 +37,4 @@
 // The specification is `docs/bitty8.md`; the C ABI, the object format, the runtime helpers and the C
 // library are the other pages in `docs/`.
 
-workspace = ["isa", "obj", "asm", "emu", "b8emu", "b8as", "ld", "b8ld", "ar", "b8ar"]
+workspace = ["isa", "obj", "asm", "emu", "b8emu", "b8as", "ld", "b8ld", "ar", "b8ar", "e2e"]

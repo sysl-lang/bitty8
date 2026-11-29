@@ -1,0 +1,147 @@
+module sh.sysl.bitty8.e2e
+@tests
+
+// The programs under `tests/asm/`, each assembled, linked and run, its exit status and output checked
+// against what the program's header comment says it proves.
+
+import sysl.buf.{Buf, buf}
+import sysl.text.{from_utf8_lossy, str_builder}
+
+val block_copy_s = from_utf8_lossy(embed("../../../../../tests/asm/block_copy.s"))
+val table_lookup_s = from_utf8_lossy(embed("../../../../../tests/asm/table_lookup.s"))
+val jump_table_s = from_utf8_lossy(embed("../../../../../tests/asm/jump_table.s"))
+val add32_s = from_utf8_lossy(embed("../../../../../tests/asm/add32.s"))
+val c_function_s = from_utf8_lossy(embed("../../../../../tests/asm/c_function.s"))
+val list_walk_s = from_utf8_lossy(embed("../../../../../tests/asm/list_walk.s"))
+val hello_s = from_utf8_lossy(embed("../../../../../tests/asm/hello.s"))
+val main_s = from_utf8_lossy(embed("../../../../../tests/asm/main.s"))
+val lib_s = from_utf8_lossy(embed("../../../../../tests/asm/lib.s"))
+
+// The run of the one source `text`, named `name`; any failure fails the test, naming its stage.
+ran(name: string, text: string) -> Run = finished(run_sources([AsmFile(name, text)]))
+
+finished(r: Result[Run, Failure]) -> Run = r match
+    Ok(run) -> run
+    Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}")
+
+// `b` as `10 00 00 04`.
+hex(b: []const u8) -> string
+    var s = str_builder()
+
+    for i in 0..<b.len
+        if i > 0 then s.push(" ")
+
+        s.push(f"${b[i]}%02X")
+
+    s.finish()
+end hex
+
+files(xs: []const AsmFile) -> Buf[AsmFile]
+    var b: Buf[AsmFile] = buf()
+
+    for x in xs do b.push(x)
+
+    b
+
+@test
+e2e_block_copy_copies_and_sums_the_bytes()
+    val r = ran("block_copy.s", block_copy_s)
+
+    assert_eq(r.text(), "Bitty8!")
+    assert_eq(r.status, 0x65)
+    // 5 to the call, 6 × 7 + RET in `copy`, 6 to the sum loop, 4 × 7 in it, 3 to the exit.
+    assert_eq(r.steps, 85)
+
+@test
+e2e_table_lookup_reads_the_entries_it_is_asked_for()
+    val r = ran("table_lookup.s", table_lookup_s)
+
+    assert_eq(r.status, 0xA951)
+    assert_eq(r.text(), "")
+
+@test
+e2e_jump_table_runs_each_commands_handler()
+    val r = ran("jump_table.s", jump_table_s)
+
+    assert_eq(r.text(), "adc")
+    assert_eq(r.status, 102)
+
+@test
+e2e_add32_carries_through_every_byte()
+    val r = ran("add32.s", add32_s)
+
+    assert_eq(hex(r.output.view()), "10 00 00 04")
+    assert_eq(r.status, 0x0400)
+
+@test
+e2e_c_function_adds_its_stack_arguments()
+    val r = ran("c_function.s", c_function_s)
+
+    assert_eq(r.text(), "7")
+    assert_eq(r.status, 0x0217)
+
+@test
+e2e_list_walk_counts_and_sums_the_nodes()
+    val r = ran("list_walk.s", list_walk_s)
+
+    assert_eq(r.status, 0x0464)
+
+@test
+e2e_hello_prints_through_write_and_putchar()
+    val r = ran("hello.s", hello_s)
+
+    assert_eq(r.text(), "hello, world\nand hello by putchar\n")
+    assert_eq(r.status, 0)
+
+@test
+e2e_two_objects_link_and_call_across()
+    val r = finished(run_sources([AsmFile("main.s", main_s), AsmFile("lib.s", lib_s)]))
+
+    assert_eq(r.text(), "linked\n")
+    assert_eq(r.status, 6)
+
+@test
+e2e_the_order_of_the_objects_does_not_matter()
+    val r = finished(run_sources([AsmFile("lib.s", lib_s), AsmFile("main.s", main_s)]))
+
+    assert_eq(r.text(), "linked\n")
+    assert_eq(r.status, 6)
+
+@test
+e2e_the_library_is_pulled_from_an_archive()
+    val lib = Piece.Lib("libb8.b8a", files([AsmFile("lib.s", lib_s)]))
+    val r = finished(run_program([Piece.Obj(AsmFile("main.s", main_s)), lib]))
+
+    assert_eq(r.text(), "linked\n")
+    assert_eq(r.status, 6)
+
+// A member nothing needs is left in the archive: this one would fail the link if it were pulled,
+// since it names a symbol nothing defines.
+@test
+e2e_an_archive_member_nothing_needs_is_not_pulled()
+    val unused = AsmFile("unused.s", "        .global unused\nunused: CALL nowhere\n        RET\n")
+    val lib = Piece.Lib("libb8.b8a", files([unused, AsmFile("lib.s", lib_s)]))
+    val r = finished(run_program([Piece.Obj(AsmFile("main.s", main_s)), lib]))
+
+    assert_eq(r.status, 6)
+
+// The same member, needed, is pulled and the link fails on what it names.
+@test
+e2e_an_archive_member_that_is_needed_brings_its_imports()
+    val main = AsmFile("m.s", main_s + "        .text\n        CALL unused\n")
+    val unused = AsmFile("unused.s", "        .global unused\nunused: CALL nowhere\n        RET\n")
+    val lib = Piece.Lib("libb8.b8a", files([unused, AsmFile("lib.s", lib_s)]))
+
+    run_program([Piece.Obj(main), lib]) match
+        Ok(_) -> panic("the link succeeded")
+        Err(f) ->
+            assert_eq(f.stage, "link")
+            assert(f.message.contains("nowhere"))
+
+@test
+e2e_a_program_without_the_library_does_not_link()
+    run_sources([AsmFile("main.s", main_s)]) match
+        Ok(_) -> panic("the link succeeded")
+        Err(f) ->
+            assert_eq(f.stage, "link")
+            assert(f.message.contains("puts"))

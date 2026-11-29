@@ -1,0 +1,131 @@
+module sh.sysl.bitty8.e2e
+
+// A whole program run in-process: each source assembled, written to the bytes of its `.b8o` and read
+// back (a library's sources into the bytes of a `.b8a`), linked under the default memory map, and the
+// 64 KB image run by a hosted emulator until it exits. Every file format crosses its writer and its
+// reader on the way, as it would between the commands.
+
+import sysl.buf.{Buf, buf}
+import sysl.io.{bytes_reader, bytes_writer}
+import sysl.text.{from_utf8_lossy, str_builder}
+import asm.sh.sysl.bitty8.asm.assemble
+import ld.sh.sysl.bitty8.ld.{ArchiveInput, Input, ObjectInput, default_map, link}
+import emu.sh.sysl.bitty8.emu.{Event, machine}
+import obj.sh.sysl.bitty8.obj.{Member, Object, archive_of, read, read_archive, write, write_archive}
+import sh.sysl.parsing.source_of
+
+// The step limit a run is given unless it asks for another.
+val DEFAULT_STEPS: u64 = 1_000_000
+
+// One assembly source: the file name its diagnostics carry, and its text.
+struct AsmFile
+    name: string
+    text: string
+
+// One input of a run: a source assembled into an object, or sources assembled into the members of an
+// archive the linker pulls from.
+enum Piece
+    Obj(file: AsmFile)
+    Lib(name: string, members: Buf[AsmFile])
+
+// A finished run: the status the program exited with (all of D), what it wrote, and how many
+// instructions it executed, the TRAP that exited included.
+struct Run
+    status: u16
+    output: Buf[u8]
+    steps: u64
+
+impl Run
+    // The output as text.
+    text(self) -> string = from_utf8_lossy(self.output.view())
+
+// Why a run did not finish: the stage (`assemble main.s`, `archive lib.b8a`, `link`, `run`) and what
+// that stage said.
+struct Failure derives Eq, Display
+    stage: string
+    message: string
+
+// The object `f` assembles to, through the bytes of its `.b8o`.
+assembled(f: AsmFile) -> Result[Object, Failure]
+    val stage = s"assemble ${f.name}"
+    val src = source_of(f.name, f.text)
+    val r = assemble(src)
+
+    if r.report.has_errors() then return Err(Failure(stage, r.report.render(src)))
+
+    read(write(r.object).view()) match
+        Ok(o) -> Ok(o)
+        Err(e) -> Err(Failure(stage, s"the object does not read back: ${e}"))
+end assembled
+
+// The `.b8o` name of the source `name`: `lib.s` is `lib.b8o`.
+object_name(name: string) -> string = if name.ends_with(".s") then s"${name[0..<name.len - 2]}.b8o" else s"${name}.b8o"
+
+// The link input `p` is.
+input_of(p: Piece) -> Result[Input, Failure]
+    p match
+        Obj(f) -> Ok(ObjectInput(object_name(f.name), assembled(f)?))
+        Lib(name, files) ->
+            var members: Buf[Member] = buf()
+
+            for i in 0..<files.len()
+                members.push(Member(object_name(files[i].name), write(assembled(files[i])?)))
+
+            val stage = s"archive ${name}"
+            val a = archive_of(members) match
+                Ok(a) -> a
+                Err(e) -> return Err(Failure(stage, s"${e}"))
+
+            read_archive(write_archive(a).view()) match
+                Ok(back) -> Ok(ArchiveInput(name, back))
+                Err(e) -> Err(Failure(stage, s"the archive does not read back: ${e}"))
+end input_of
+
+// Assembles and links `pieces` under the default map and runs the image hosted for at most
+// `max_steps` instructions.
+run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS) -> Result[Run, Failure]
+    var inputs: Buf[Input] = buf()
+
+    for p in pieces do inputs.push(input_of(p)?)
+
+    val linked = link(inputs, default_map()) match
+        Ok(l) -> l
+        Err(es) ->
+            var all = str_builder()
+
+            for i in 0..<es.len()
+                if i > 0 then all.push("\n")
+
+                all.push(es[i])
+
+            return Err(Failure("link", all.finish()))
+
+    var out = bytes_writer()
+    var input = bytes_reader([])
+    var m = machine(&out, &input)
+
+    m.load(linked.image.view(), 0)
+    m.reset()
+
+    while m.instructions < max_steps
+        m.step() match
+            Event.Exited(status) ->
+                var bytes: Buf[u8] = buf()
+
+                bytes.extend(out.view())
+                return Ok(Run(status, bytes, m.instructions))
+            Event.Halted -> return Err(Failure("run", f"halted at PC 0x${m.pc}%04X with no interrupt source to wake it"))
+            Event.UnknownService(k, at) -> return Err(Failure("run", f"TRAP at 0x${at}%04X names service ${k}, which is not a system call"))
+            _ -> ()
+
+    Err(Failure("run", f"step limit ${max_steps} reached at PC 0x${m.pc}%04X"))
+end run_program
+
+// A run of the sources `files`, each an object of its own.
+run_sources(files: []const AsmFile, max_steps: u64 = DEFAULT_STEPS) -> Result[Run, Failure]
+    var pieces: Buf[Piece] = buf()
+
+    for f in files do pieces.push(Piece.Obj(f))
+
+    run_program(pieces.view(), max_steps)
+end run_sources

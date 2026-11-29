@@ -1,0 +1,66 @@
+module sh.sysl.bitty8.e2e
+@tests
+
+// `run_program` itself: each stage's failure comes back naming the stage, and the step limit holds.
+
+// The prologue and vectors every small program here shares, around `body`.
+program(body: string) -> string =
+    "        .global _start\n_start: LD SP, #__stack_top\n" + body +
+    "spurious: RETI\n        .section .vectors, rodata\n        .word spurious, _start, spurious\n"
+
+failure(r: Result[Run, Failure]) -> Failure = r match
+    Ok(run) -> panic(s"the run finished with status ${run.status}")
+    Err(f) -> f
+
+@test
+e2e_the_smallest_program_exits_with_d()
+    val r = run_sources([AsmFile("t.s", program("        LD D, #0x1234\n        TRAP\n        .byte 0\n"))])
+
+    r match
+        Ok(run) ->
+            assert_eq(run.status, 0x1234)
+            // LD SP, LD D, TRAP.
+            assert_eq(run.steps, 3)
+        Err(f) -> panic(s"${f}")
+
+@test
+e2e_an_assembler_error_names_the_assemble_stage_and_the_file()
+    val f = failure(run_sources([AsmFile("ok.s", program("        TRAP\n        .byte 0\n")), AsmFile("bad.s", "        LD Q, #1\n")]))
+
+    assert_eq(f.stage, "assemble bad.s")
+    assert(f.message.contains("bad.s"))
+
+@test
+e2e_an_assembler_error_in_an_archive_member_names_the_member()
+    val lib = Piece.Lib("l.b8a", files([AsmFile("m.s", "        JMP\n")]))
+    val f = failure(run_program([Piece.Obj(AsmFile("t.s", program("        TRAP\n        .byte 0\n"))), lib]))
+
+    assert_eq(f.stage, "assemble m.s")
+
+@test
+e2e_an_undefined_symbol_names_the_link_stage()
+    val f = failure(run_sources([AsmFile("t.s", program("        CALL missing\n"))]))
+
+    assert_eq(f.stage, "link")
+    assert(f.message.contains("missing"))
+
+@test
+e2e_a_program_that_never_exits_stops_at_the_step_limit()
+    val f = failure(run_sources([AsmFile("t.s", program("spin:   JR spin\n"))], 50))
+
+    assert_eq(f.stage, "run")
+    assert(f.message.contains("step limit 50"))
+
+@test
+e2e_a_trap_naming_no_system_call_names_the_run_stage()
+    val f = failure(run_sources([AsmFile("t.s", program("        TRAP\n        .byte 9\n"))]))
+
+    assert_eq(f.stage, "run")
+    assert(f.message.contains("service 9"))
+
+@test
+e2e_a_halt_with_nothing_to_wake_it_names_the_run_stage()
+    val f = failure(run_sources([AsmFile("t.s", program("        HLT\n"))]))
+
+    assert_eq(f.stage, "run")
+    assert(f.message.contains("halted"))
