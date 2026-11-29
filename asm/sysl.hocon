@@ -2,14 +2,16 @@
 // `docs/asm.md`; the object is `docs/object-format.md`. Module `sh.sysl.bitty8.asm` is the assembler
 // itself, and `main.sysl` the command around it:
 //
-//     sysl build -p asm -o b8as
+//     sysl build -p b8as        (writes asm/b8as)
 //     b8as in.s -o out.b8o
+//
+// The package is named `b8as` because `package.name` is what the executable is called.
 //
 // Every instruction is built as an `isa` value and encoded by `isa.encode`, so the opcode map is
 // read from the one place it is written.
 
 package {
-  name    = "asm"
+  name    = "b8as"
   version = "0.1.0"
   sysl    = "0.14.2"
 }
