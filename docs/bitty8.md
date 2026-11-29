@@ -158,7 +158,7 @@ Arithmetic sets all four flags; logic, loads and INC/DEC leave C alone so they c
 | `ADC SBC` | • | sticky | • | • |
 | `INC DEC` (8-bit) | • | • | • | – |
 | `AND OR XOR NOT` | • | • | 0 | – |
-| `LD` into A, B, D, X, Y; `MOV` into D, X | • | • | 0 | – |
+| `LD` into A, B, D, X, Y; `MOV` into D, X, Y | • | • | 0 | – |
 | `CLR` | 0 | 1 | 0 | – |
 | `SHL SHR SAR ROL ROR` | • | • | 0 | • |
 | `INC DEC` of X, Y | – | • | – | – |
@@ -170,6 +170,8 @@ Arithmetic sets all four flags; logic, loads and INC/DEC leave C alone so they c
 
 Sticky Z: Z ← Z AND (result = 0). A 16-bit compare `CMP B, …` / `SBC A, …` thus leaves Z set only when both bytes matched, so `JZ`/`JNZ` work on 16-bit equality. Start every chain with an instruction that sets Z normally (`ADD`, `SUB`, `CMP`).
 
+`NEG r` is 0 − r: C (borrow) is set unless r was 0, and V is set only when r was 0x80.
+
 ## 7. Interrupts, TRAP and HLT
 
 One maskable IRQ, one software TRAP, and a HLT that can wake without servicing.
@@ -178,7 +180,7 @@ One maskable IRQ, one software TRAP, and a HLT that can wake without servicing.
 - **TRAP** does the same through `0xFFFA`, regardless of I. The pushed PC is the instruction after the TRAP, so a handler can read a following byte as a service number.
 - **No reserved opcodes:** all 256 are defined, so there is no illegal-instruction case.
 - **RETI** pops F (restoring I with it), then PC.
-- **EI / DI** set and clear I. `EI` takes effect after the following instruction, so `EI / RETI` and `EI / HLT` cannot be interrupted in between.
+- **EI / DI** set and clear I at once (a `PUSH F` right after `EI` saves I = 1). The interrupt check is skipped for the one instruction after `EI`, so `EI / RETI` and `EI / HLT` cannot be interrupted in between.
 - **HLT** stops until the IRQ line is asserted. If I = 1 the interrupt is taken; if I = 0 execution simply continues after HLT. This allows interrupt-free polling waits.
 
 ## 8. Opcode map
