@@ -1,0 +1,325 @@
+module sh.sysl.bitty8.rtcheck
+
+// A helper run over a table of operand pairs in one emulator run per batch: a driver `main` walks
+// the table, calls the helper the way compiled code does, checks after each call that Y and SP came
+// back unchanged and that the I flag was left alone, and stores D and X in the entry. The host fills
+// the table, runs, and reads the results back.
+
+import sysl.buf.{Buf, buf}
+import sysl.text.str_builder
+import ld.sh.sysl.bitty8.ld.{Linked, default_map}
+import emu.sh.sysl.bitty8.emu.{Event, machine}
+import sysl.io.{bytes_reader, bytes_writer}
+
+// How a helper takes its operands.
+enum Kind
+    // The register convention: left operand in D, right in X; results in D and X.
+    Reg16
+    // Two `long`s pushed right to left; result in D (low word) and X (high word).
+    Long2
+    // A `long` and an `int` count pushed right to left; result in D and X.
+    LongShift
+
+// The bytes of one table entry: the operands, then D and X after the call.
+entry_size(k: Kind) -> u16 = if k == Kind.Reg16 then 8 else 12
+
+// Where in an entry D and X are stored.
+result_offset(k: Kind) -> u16 = if k == Kind.Reg16 then 4 else 8
+
+// Entries per batch; the table fills most of the 64 KB.
+batch_entries(k: Kind) -> usize = if k == Kind.Reg16 then 6000 else 4000
+
+// One call's operands: `a` and `b`, each 16 or 32 bits wide by the helper (a shift's count is `b`).
+struct Case
+    a: u32
+    b: u32
+
+// The driver program calling `helper` with the convention `k`.
+driver(helper: string, k: Kind) -> string
+    val size = entry_size(k)
+    val out = result_offset(k)
+    var s = str_builder()
+
+    s.push("        .global main, table, tend, ysave\n")
+    s.push("main:   PUSH Y\n")
+    s.push("        EI\n")
+    s.push("        LD   Y, #table\n")
+    s.push(".next:  MOV  D, Y\n")
+    s.push("        CMP  B, [tend]\n")
+    s.push("        SBC  A, [tend+1]\n")
+    s.push("        JNZ  .call\n")
+    s.push("        POP  Y\n")
+    s.push("        LD   D, #0\n")
+    s.push("        RET\n")
+    s.push(".call:  ST   [ysave], Y\n")
+    s.push("        MOV  X, SP\n")
+    s.push("        ST   [spsave], X\n")
+
+    k match
+        Reg16 ->
+            s.push("        LD   X, [Y+2]\n")
+            s.push("        LD   D, [Y+0]\n")
+            s.push(s"        CALL ${helper}\n")
+        Long2 ->
+            s.push("        LD   D, [Y+6]\n        PUSH D\n        LD   D, [Y+4]\n        PUSH D\n")
+            s.push("        LD   D, [Y+2]\n        PUSH D\n        LD   D, [Y+0]\n        PUSH D\n")
+            s.push(s"        CALL ${helper}\n")
+            s.push("        ADD  SP, #8\n")
+        LongShift ->
+            s.push("        LD   D, [Y+4]\n        PUSH D\n")
+            s.push("        LD   D, [Y+2]\n        PUSH D\n        LD   D, [Y+0]\n        PUSH D\n")
+            s.push(s"        CALL ${helper}\n")
+            s.push("        ADD  SP, #6\n")
+
+    s.push("        ST   [r_d], D\n")
+    s.push("        ST   [r_x], X\n")
+    s.push("        PUSH F\n")
+    s.push("        LD   A, [SP+0]\n")
+    s.push("        ADD  SP, #1\n")
+    s.push("        AND  A, #0x10\n")
+    s.push("        JZ   .bad_i\n")
+    s.push("        MOV  X, SP\n")
+    s.push("        MOV  D, X\n")
+    s.push("        CMP  B, [spsave]\n")
+    s.push("        SBC  A, [spsave+1]\n")
+    s.push("        JNZ  .bad_sp\n")
+    s.push("        MOV  D, Y\n")
+    s.push("        CMP  B, [ysave]\n")
+    s.push("        SBC  A, [ysave+1]\n")
+    s.push("        JNZ  .bad_y\n")
+    s.push("        LD   D, [r_d]\n")
+    s.push(s"        ST   [Y+${out}], D\n")
+    s.push("        LD   D, [r_x]\n")
+    s.push(s"        ST   [Y+${out + 2}], D\n")
+    s.push(s"        ADD  Y, #${size}\n")
+    s.push("        JMP  .next\n")
+    s.push(".bad_y: LD   D, #1\n        TRAP\n        .byte 0\n")
+    s.push(".bad_sp: LD  D, #2\n        TRAP\n        .byte 0\n")
+    s.push(".bad_i: LD   D, #3\n        TRAP\n        .byte 0\n")
+    s.push("        .data\n")
+    s.push("tend:   .word 0\n")
+    s.push("ysave:  .word 0\n")
+    s.push("spsave: .word 0\n")
+    s.push("r_d:    .word 0\n")
+    s.push("r_x:    .word 0\n")
+    s.push(s"table:  .space ${usize(size) * batch_entries(k)}\n")
+    s.finish()
+end driver
+
+// What each case of `cases` gave when passed to `helper` by convention `k`: X in the high 16 bits,
+// D in the low. A driver check failing panics naming the helper and the case.
+results(helper: string, k: Kind, cases: []const Case) -> Buf[u32]
+    val l = driver_link(helper, k)
+    val table = address_of(l, "table")
+    val tend = address_of(l, "tend")
+    val ysave = address_of(l, "ysave")
+    val size = entry_size(k)
+    val off = result_offset(k)
+    var got: Buf[u32] = buf()
+    var out = bytes_writer()
+    var input = bytes_reader([])
+    var m = machine(&out, &input)
+    var start: usize = 0
+
+    while start < cases.len
+        val n = if cases.len - start < batch_entries(k) then cases.len - start else batch_entries(k)
+
+        m.load(l.image.view(), 0)
+
+        for i in 0..<n
+            val c = cases[start + i]
+            val at = table + u16(i) * size
+
+            if k == Kind.Reg16
+                m.write16(at, u16.wrap(c.a))
+                m.write16(at + 2, u16.wrap(c.b))
+            else
+                m.write16(at, u16.wrap(c.a))
+                m.write16(at + 2, u16.wrap(c.a >> 16))
+                m.write16(at + 4, u16.wrap(c.b))
+                m.write16(at + 6, u16.wrap(c.b >> 16))
+
+        m.write16(tend, table + u16(n) * size)
+        m.reset()
+
+        val status = m.run(u64(n) * 4000 + 10_000) match
+            Event.Exited(st) -> st
+            e -> panic(f"${helper}: the driver stopped with ${e} at PC 0x${m.pc}%04X")
+
+        if status != 0
+            val i = usize((m.read16(ysave) - table) / size) + start
+            val what = if status == 1 then "Y" elif status == 2 then "SP" else "the I flag"
+
+            panic(f"${helper} did not preserve ${what} for a = 0x${cases[i].a}%X, b = 0x${cases[i].b}%X")
+
+        for i in 0..<n
+            val at = table + u16(i) * size + off
+
+            got.push(u32(m.read16(at)) | (u32(m.read16(at + 2)) << 16))
+
+        start += n
+
+    got
+end results
+
+// The driver for `helper` linked under the default map.
+driver_link(helper: string, k: Kind) -> Linked = linked(driver(helper, k), default_map())
+
+// A seeded xorshift generator, so a failing case is the same on every run.
+struct Rng
+    s: u64
+
+impl Rng
+    next(*self) -> u64
+        self.s ^= self.s << 13
+        self.s ^= self.s >> 7
+        self.s ^= self.s << 17
+        self.s
+
+    // A value of `bits` bits: half the time uniform, half the time cut to a random length so small
+    // and mid-sized operands are as common as large ones.
+    value(*self, bits: u32) -> u32
+        val r = self.next()
+        val full = if bits == 32 then 0xFFFF_FFFFu64 else (1u64 << u64(bits)) - 1
+        val v = (r >> 8) & full
+
+        if r & 1 == 0 then return u32(v)
+
+        val len = (r >> 1) % u64(bits + 1)
+
+        u32(v & ((1u64 << len) - 1))
+
+rng(seed: u64) -> Rng = Rng(seed)
+
+// The edge-dense operand set of width `bits`: 0 to 3, the byte and sign boundaries, every power of
+// two and the values either side of it, a few bit patterns, and the negation of each.
+edges(bits: u32) -> Buf[u32]
+    val mask = if bits == 32 then 0xFFFF_FFFFu64 else (1u64 << u64(bits)) - 1
+    var raw: Buf[u64] = buf()
+
+    for v in [0u64, 1, 2, 3, 0x7F, 0x80, 0x81, 0xFF, 0x100, 0x101, 0x7FFF, 0x8000, 0x8001, 0xFFFE, 0xFFFF, 0x5555, 0xAAAA, 0x1234]
+        raw.push(v)
+
+    if bits == 32
+        for v in [0x5555_5555u64, 0xAAAA_AAAA, 0x1234_5678, 0x7FFF_FFFF, 0x8000_0000, 0x8000_0001, 0xFFFF_FFFE, 0x0001_0000, 0x0000_FFFF, 0xFFFF_0000]
+            raw.push(v)
+
+    // Four either side at 16 bits, two at 32, where each pair costs a thousand instructions.
+    val span: u64 = if bits == 16 then 4 else 2
+
+    for k in 0..<u64(bits)
+        val p = 1u64 << k
+
+        for d in 0u64..<2 * span + 1
+            raw.push((p + d) -% span)
+
+    var out: Buf[u32] = buf()
+
+    for i in 0..<raw.len()
+        for v in [raw[i] & mask, (0 -% raw[i]) & mask]
+            var seen = false
+
+            for j in 0..<out.len()
+                if u64(out[j]) == v then seen = true
+
+            if !seen then out.push(u32(v))
+
+    out
+end edges
+
+// Every pair of `xs` × `ys`.
+pairs(xs: []const u32, ys: []const u32) -> Buf[Case]
+    var out: Buf[Case] = buf()
+
+    for x in xs
+        for y in ys do out.push(Case(x, y))
+
+    out
+
+// Every pair of 8-bit operands, unsigned (0 to 255) and, when `signed`, also sign-extended to
+// `bits` (−128 to 127).
+bytes_exhaustive(bits: u32, signed: bool) -> Buf[Case]
+    var out: Buf[Case] = buf()
+    val mask = if bits == 32 then 0xFFFF_FFFFu64 else (1u64 << u64(bits)) - 1
+
+    for a in 0u64..<256
+        for b in 0u64..<256 do out.push(Case(u32(a), u32(b)))
+
+    if signed
+        for a in 0u64..<256
+            for b in 0u64..<256
+                val sa = if a >= 128 then (a -% 256) & mask else a
+                val sb = if b >= 128 then (b -% 256) & mask else b
+
+                out.push(Case(u32(sa), u32(sb)))
+
+    out
+end bytes_exhaustive
+
+// `n` random pairs of `bits`-bit operands from `seed`.
+random_pairs(bits: u32, n: usize, seed: u64) -> Buf[Case]
+    var r = rng(seed)
+    var out: Buf[Case] = buf()
+
+    for _ in 0..<n do out.push(Case(r.value(bits), r.value(bits)))
+
+    out
+
+// `n` random shift cases from `seed`: a random `bits`-bit value by a count below the width plus 2,
+// one case in 16 by a random 16-bit count instead.
+random_shifts(bits: u32, n: usize, seed: u64) -> Buf[Case]
+    var r = rng(seed)
+    var out: Buf[Case] = buf()
+
+    for _ in 0..<n
+        val v = r.value(bits)
+        val k = r.next()
+        val count = if k & 15 == 0 then u32((k >> 8) & 0xFFFF) else u32((k >> 8) % u64(bits + 2))
+
+        out.push(Case(v, count))
+
+    out
+end random_shifts
+
+// Shift cases: each value of `xs` with every count from 0 to twice the width, and the counts past
+// it that test the unsigned reading of the count (255, 256, 0x7FFF, 0x8000, 0xFFFF).
+shift_cases(xs: []const u32, bits: u32) -> Buf[Case]
+    var out: Buf[Case] = buf()
+
+    for x in xs
+        for n in 0..<(2 * bits + 1) do out.push(Case(x, n))
+
+        for n in [255u32, 256, 0x7FFF, 0x8000, 0xFFFF] do out.push(Case(x, n))
+
+    out
+end shift_cases
+
+// The cases appended: `a` then `b`.
+joined(a: Buf[Case], b: Buf[Case]) -> Buf[Case]
+    var out: Buf[Case] = buf()
+
+    out.extend(a.view())
+    out.extend(b.view())
+    out
+
+// Runs `cases` through `helper` and compares each result, under `mask`, with `oracle(helper, case)`;
+// any mismatch panics listing the first few. Answers how many cases ran.
+check(helper: string, k: Kind, cases: []const Case) -> usize
+    val got = results(helper, k, cases)
+    val mask = result_mask(helper)
+    var bad = str_builder()
+    var misses: usize = 0
+
+    for i in 0..<cases.len
+        val want = oracle(helper, cases[i]) & mask
+
+        if got[i] & mask != want
+            if misses < 8 then
+                bad.push(f"\n  a = 0x${cases[i].a}%X, b = 0x${cases[i].b}%X: got 0x${got[i] & mask}%08X, want 0x${want}%08X")
+
+            misses += 1
+
+    if misses > 0 then panic(s"${helper}: ${misses} of ${cases.len} cases wrong:${bad.finish()}")
+
+    cases.len
+end check

@@ -1,0 +1,157 @@
+module sh.sysl.bitty8.rtcheck
+
+// The runtime as the toolchain builds it: every source under `rt/` assembled and stored by the
+// archiver in `libb8rt.b8a`, each object and the archive crossing its writer and reader. Nothing
+// refers to `_start`, so `crt0` is not pulled from the archive: a program is linked as
+// `crt0.b8o prog.b8o libb8rt.b8a`, with `crt0.b8o` the archive's own member (`b8ar x`).
+
+import sysl.buf.{Buf, buf}
+import sysl.io.{bytes_reader, bytes_writer}
+import sysl.text.{from_utf8_lossy, str_builder}
+import asm.sh.sysl.bitty8.asm.assemble
+import ar.sh.sysl.bitty8.ar.create
+import ld.sh.sysl.bitty8.ld.{ArchiveInput, Input, Linked, MemoryMap, ObjectInput, link}
+import emu.sh.sysl.bitty8.emu.{Event, machine}
+import obj.sh.sysl.bitty8.obj.{Archive, Object, read, read_archive, write, write_archive}
+import sh.sysl.parsing.source_of
+
+val crt0_s = from_utf8_lossy(embed("../../../../../rt/crt0.s"))
+val trap_s = from_utf8_lossy(embed("../../../../../rt/trap.s"))
+val irq_s = from_utf8_lossy(embed("../../../../../rt/irq.s"))
+val mul16_s = from_utf8_lossy(embed("../../../../../rt/mul16.s"))
+val udiv16_s = from_utf8_lossy(embed("../../../../../rt/udiv16.s"))
+val div16_s = from_utf8_lossy(embed("../../../../../rt/div16.s"))
+val shift16_s = from_utf8_lossy(embed("../../../../../rt/shift16.s"))
+val mul32_s = from_utf8_lossy(embed("../../../../../rt/mul32.s"))
+val udiv32_s = from_utf8_lossy(embed("../../../../../rt/udiv32.s"))
+val div32_s = from_utf8_lossy(embed("../../../../../rt/div32.s"))
+val shift32_s = from_utf8_lossy(embed("../../../../../rt/shift32.s"))
+
+// One assembly source: its file name and its text.
+struct Source
+    name: string
+    text: string
+
+// The sources of `libb8rt.b8a`, in member order.
+library_sources() -> Buf[Source]
+    var b: Buf[Source] = buf()
+
+    b.push(Source("crt0.s", crt0_s))
+    b.push(Source("trap.s", trap_s))
+    b.push(Source("irq.s", irq_s))
+    b.push(Source("mul16.s", mul16_s))
+    b.push(Source("udiv16.s", udiv16_s))
+    b.push(Source("div16.s", div16_s))
+    b.push(Source("shift16.s", shift16_s))
+    b.push(Source("mul32.s", mul32_s))
+    b.push(Source("udiv32.s", udiv32_s))
+    b.push(Source("div32.s", div32_s))
+    b.push(Source("shift32.s", shift32_s))
+    b
+end library_sources
+
+// The object `text` assembles to, through the bytes of its `.b8o`; an assembler error panics with the
+// rendered report.
+assembled(name: string, text: string) -> Object
+    val src = source_of(name, text)
+    val r = assemble(src)
+
+    if r.report.has_errors() then panic(s"${name} does not assemble:\n${r.report.render(src)}")
+
+    read(write(r.object).view()) match
+        Ok(o) -> o
+        Err(e) -> panic(s"${name}: the object does not read back: ${e}")
+end assembled
+
+// `mul16.s` is stored as `mul16.b8o`.
+object_name(name: string) -> string = s"${name[0..<name.len - 2]}.b8o"
+
+// `libb8rt.b8a` as `b8ar c` builds it, read back from its bytes.
+library() -> Archive
+    val sources = library_sources()
+    var names: Buf[string] = buf()
+    var contents: Buf[Buf[u8]] = buf()
+
+    for i in 0..<sources.len()
+        names.push(object_name(sources[i].name))
+        contents.push(write(assembled(sources[i].name, sources[i].text)))
+
+    val a = create(names, contents) match
+        Ok(a) -> a
+        Err(e) -> panic(s"libb8rt.b8a: ${e}")
+
+    read_archive(write_archive(a).view()) match
+        Ok(back) -> back
+        Err(e) -> panic(s"libb8rt.b8a does not read back: ${e}")
+end library
+
+// The member `name` of `a`, read as an object.
+member_object(a: Archive, name: string) -> Object
+    for i in 0..<a.members.len()
+        if a.members[i].name == name
+            return read(a.members[i].bytes.view()) match
+                Ok(o) -> o
+                Err(e) -> panic(s"${name} in the archive does not read: ${e}")
+
+    panic(s"libb8rt.b8a has no member ${name}")
+
+// `program` linked as `crt0.b8o prog.b8o libb8rt.b8a` under the map `m`; a link error panics.
+linked(program: string, m: MemoryMap) -> Linked
+    val lib = library()
+    var inputs: Buf[Input] = buf()
+
+    inputs.push(ObjectInput("crt0.b8o", member_object(lib, "crt0.b8o")))
+    inputs.push(ObjectInput("prog.b8o", assembled("prog.s", program)))
+    inputs.push(ArchiveInput("libb8rt.b8a", lib))
+
+    link(inputs, m) match
+        Ok(l) -> l
+        Err(es) ->
+            var all = str_builder()
+
+            for i in 0..<es.len()
+                all.push("\n")
+                all.push(es[i])
+
+            panic(s"the link failed:${all.finish()}")
+end linked
+
+// Where the link put the symbol `name`.
+address_of(l: Linked, name: string) -> u16
+    for i in 0..<l.symbols.len()
+        if l.symbols[i].name == name then return l.symbols[i].address
+
+    panic(s"the link defines no symbol ${name}")
+
+// One memory write made after the image is loaded and before RESET.
+struct Poke
+    at: u16
+    value: u8
+
+// The end of a run: the exit status, how many instructions ran, and the 64 KB of memory then.
+struct Finished
+    status: u16
+    steps: u64
+    mem: Buf[u8]
+
+// The image of `l` loaded, `pokes` written over it, then run hosted from RESET until it exits;
+// anything but an exit within `max_steps` instructions panics.
+run_linked(l: Linked, pokes: []const Poke, max_steps: u64) -> Finished
+    var out = bytes_writer()
+    var input = bytes_reader([])
+    var m = machine(&out, &input)
+
+    m.load(l.image.view(), 0)
+
+    for p in pokes do m.write(p.at, p.value)
+
+    m.reset()
+
+    m.run(max_steps) match
+        Event.Exited(status) ->
+            var mem: Buf[u8] = buf()
+
+            mem.extend(m.mem.view())
+            Finished(status, m.instructions, mem)
+        e -> panic(f"the run stopped with ${e} at PC 0x${m.pc}%04X after ${m.instructions} instructions")
+end run_linked

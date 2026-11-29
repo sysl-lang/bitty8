@@ -19,8 +19,9 @@ Every function is its own archive member, so unused functions cost nothing.
 4. `CALL main` (no `argc`/`argv`).
 5. Pass `main`'s result to `exit`.
 
-`crt0` also supplies the `.vectors` section: RESET → `_start`, and default TRAP and IRQ handlers
-that halt. A program overrides the IRQ handler by defining `__irq`.
+`crt0` also supplies the `.vectors` section: RESET → `_start`, TRAP → `__trap` and IRQ → `__irq`,
+whose defaults in `libb8rt` halt. A program overrides either by defining it. Nothing refers to
+`_start`, so a link names `crt0.b8o` first as an object (`runtime.md` § Start-up).
 
 ## Headers and scope
 

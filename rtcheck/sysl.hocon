@@ -1,0 +1,25 @@
+// The runtime library checked by running it: the sources under the repository's `rt/` assembled,
+// all but `crt0.s` stored in `libb8rt.b8a` by the archiver, linked behind `crt0` with small driver
+// programs and run hosted by the emulator, every result compared with host arithmetic. Module
+// `sh.sysl.bitty8.rtcheck`.
+
+package {
+  name    = "rtcheck"
+  version = "0.1.0"
+  sysl    = "0.14.2"
+}
+
+dependencies {
+  asm { workspace = true }
+  ar  { workspace = true }
+  ld  { workspace = true }
+  emu { workspace = true }
+  obj { workspace = true }
+  // `source_of` and the assembler's report.
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.14.2" }
+}
+
+// **`heap`** for the objects, the image and the case tables.
+requires {
+  heap = true
+}

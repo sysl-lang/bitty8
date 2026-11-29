@@ -1,0 +1,74 @@
+module sh.sysl.bitty8.rtcheck
+@tests
+
+// The 16-bit helpers over every pair of the edge set, every pair of 8-bit operands (unsigned, and
+// sign-extended too) and a million seeded random pairs each, compared with host arithmetic. The
+// driver also checks every call left Y, SP and the I flag as they were.
+
+import sysl.buf.{Buf, buf}
+
+val RANDOM_16: usize = 1_000_000
+
+// The full sweep for a two-operand 16-bit helper; answers the number of cases.
+sweep16(helper: string, seed: u64) -> usize
+    val e = edges(16)
+    var cases = pairs(e.view(), e.view())
+
+    cases.extend(bytes_exhaustive(16, true).view())
+    cases.extend(random_pairs(16, RANDOM_16, seed).view())
+    check(helper, Kind.Reg16, cases.view())
+
+// The full sweep for a 16-bit shift: every edge value by every count to 32 and the large counts,
+// every 8-bit value by every 8-bit count, and random values by random counts.
+sweep_shift16(helper: string, seed: u64) -> usize
+    val e = edges(16)
+    var cases = shift_cases(e.view(), 16)
+
+    cases.extend(bytes_exhaustive(16, false).view())
+    cases.extend(random_shifts(16, RANDOM_16, seed).view())
+    check(helper, Kind.Reg16, cases.view())
+
+@test
+rt_the_16_bit_edge_set_holds_the_boundaries()
+    val e = edges(16)
+
+    assert(e.len() >= 200)
+
+    for v in [0u32, 1, 2, 0x7F, 0x80, 0xFF, 0x100, 0x7FFF, 0x8000, 0x8001, 0xFFFE, 0xFFFF, 0x3FFF, 0x4001, 0xFFFD]
+        var found = false
+
+        for x in e do found = found || x == v
+
+        assert(found)
+
+@test
+rt_mul16_matches_host_multiplication()
+    sweep16("__mul16", 0x6D756C31)
+
+@test
+rt_udiv16_matches_host_quotient_and_remainder()
+    sweep16("__udiv16", 0x75646976)
+
+@test
+rt_umod16_matches_host_remainder()
+    sweep16("__umod16", 0x756D6F64)
+
+@test
+rt_div16_matches_c_signed_quotient_and_remainder()
+    sweep16("__div16", 0x64697631)
+
+@test
+rt_mod16_matches_c_signed_remainder()
+    sweep16("__mod16", 0x6D6F6431)
+
+@test
+rt_shl16_matches_host_left_shift()
+    sweep_shift16("__shl16", 0x73686C31)
+
+@test
+rt_shr16_matches_host_logical_right_shift()
+    sweep_shift16("__shr16", 0x73687231)
+
+@test
+rt_sar16_matches_host_arithmetic_right_shift()
+    sweep_shift16("__sar16", 0x73617231)

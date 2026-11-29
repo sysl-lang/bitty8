@@ -1,0 +1,79 @@
+module sh.sysl.bitty8.rtcheck
+
+// What each helper must answer (`docs/runtime.md`), computed with host arithmetic: X in the high 16
+// bits, D in the low. Division follows C (the quotient truncated toward zero, the remainder taking
+// the dividend's sign); a zero divisor gives quotient all ones (−1) and remainder = dividend; the
+// most negative value divided by −1 gives itself with remainder 0; a shift count is unsigned, and one
+// of the width or more gives 0, or a copy of the sign in every bit for an arithmetic shift.
+
+// The bits of a result the helper defines: D alone for a 16-bit helper with one result.
+result_mask(helper: string) -> u32 =
+    if helper == "__udiv16" || helper == "__div16" || helper.ends_with("32") then 0xFFFF_FFFF else 0xFFFF
+
+// `v`'s low `bits` bits read as two's complement.
+signed(v: u32, bits: u32) -> i64 =
+    if bits == 32 then i64(i32.wrap(v)) else i64(i16.wrap(u16.wrap(v)))
+
+// The quotient and remainder of `a` by `b`, `bits` wide, unsigned or signed.
+divmod(a: u32, b: u32, bits: u32, is_signed: bool) -> (u64, u64)
+    val mask = if bits == 32 then 0xFFFF_FFFFu64 else 0xFFFFu64
+
+    if b == 0 then return (mask, u64(a))
+
+    if !is_signed then return (u64(a / b), u64(a % b))
+
+    val sa = signed(a, bits)
+    val sb = signed(b, bits)
+
+    (u64.wrap(sa / sb) & mask, u64.wrap(sa % sb) & mask)
+end divmod
+
+// A shift of `a` by `n`, `bits` wide: left, logical right or arithmetic right.
+shifted(a: u32, n: u32, bits: u32, dir: u8) -> u64
+    val mask = if bits == 32 then 0xFFFF_FFFFu64 else 0xFFFFu64
+    val sa = signed(a, bits)
+
+    if n >= bits
+        if dir == u8('a') && sa < 0 then return mask
+
+        return 0
+
+    dir match
+        u8('l') -> (u64(a) << u64(n)) & mask
+        u8('r') -> u64(a) >> u64(n)
+        _ -> u64.wrap(sa >> i64(n)) & mask
+end shifted
+
+// What `helper` answers for `c`.
+oracle(helper: string, c: Case) -> u32
+    val wide = helper.ends_with("32")
+    val bits: u32 = if wide then 32 else 16
+    val mask = if wide then 0xFFFF_FFFFu64 else 0xFFFFu64
+    val a = c.a
+    val b = c.b
+
+    val r: u64 = if helper == "__mul16" || helper == "__mul32"
+        (u64(a) * u64(b)) & mask
+    elif helper == "__udiv16" || helper == "__div16"
+        val (q, m) = divmod(a, b, 16, helper == "__div16")
+
+        q | (m << 16)
+    elif helper == "__umod16" || helper == "__mod16" || helper == "__umod32" || helper == "__mod32"
+        val (_, m) = divmod(a, b, bits, helper.starts_with("__mod"))
+
+        m
+    elif helper == "__udiv32" || helper == "__div32"
+        val (q, _) = divmod(a, b, 32, helper == "__div32")
+
+        q
+    elif helper.starts_with("__shl")
+        shifted(a, b, bits, u8('l'))
+    elif helper.starts_with("__shr")
+        shifted(a, b, bits, u8('r'))
+    elif helper.starts_with("__sar")
+        shifted(a, b, bits, u8('a'))
+    else
+        panic(s"no oracle for ${helper}")
+
+    u32(r)
+end oracle

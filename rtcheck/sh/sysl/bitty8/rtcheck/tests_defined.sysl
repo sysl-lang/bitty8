@@ -1,0 +1,111 @@
+module sh.sysl.bitty8.rtcheck
+@tests
+
+// The behaviour `docs/runtime.md` defines, checked against values written out by hand rather than
+// against the host oracle, so an oracle sharing a helper's mistake cannot hide it: C truncating
+// division, a zero divisor, the most negative value divided by −1, and shift counts of the width
+// or more. Each result is X in the high 16 bits, D in the low.
+
+import sysl.buf.{Buf, buf}
+
+// What `helper` returned for each of `cases`, by convention `k`, masked to what it defines.
+got(helper: string, k: Kind, cases: []const Case) -> Buf[u32]
+    val r = results(helper, k, cases)
+    var out: Buf[u32] = buf()
+
+    for v in r do out.push(v & result_mask(helper))
+
+    out
+
+// `helper` gave exactly `want` for `cases`, and so does the oracle.
+expect(helper: string, k: Kind, cases: []const Case, want: []const u32)
+    val g = got(helper, k, cases)
+
+    for i in 0..<cases.len
+        assert_eq(g[i], want[i])
+        assert_eq(oracle(helper, cases[i]) & result_mask(helper), want[i])
+
+@test
+rt_udiv16_by_zero_gives_all_ones_and_the_dividend()
+    expect("__udiv16", Kind.Reg16, [Case(0, 0), Case(1, 0), Case(0x1234, 0), Case(0xFFFF, 0)],
+        [0x0000_FFFF, 0x0001_FFFF, 0x1234_FFFF, 0xFFFF_FFFF])
+    expect("__umod16", Kind.Reg16, [Case(0, 0), Case(0x8000, 0), Case(0xFFFF, 0)], [0, 0x8000, 0xFFFF])
+
+@test
+rt_div16_by_zero_gives_minus_one_and_the_dividend_whatever_its_sign()
+    expect("__div16", Kind.Reg16, [Case(0, 0), Case(7, 0), Case(0xFFF9, 0), Case(0x8000, 0), Case(0x7FFF, 0)],
+        [0x0000_FFFF, 0x0007_FFFF, 0xFFF9_FFFF, 0x8000_FFFF, 0x7FFF_FFFF])
+    expect("__mod16", Kind.Reg16, [Case(0xFFF9, 0), Case(0x8000, 0)], [0xFFF9, 0x8000])
+
+@test
+rt_div16_of_the_most_negative_by_minus_one_gives_itself_and_zero()
+    expect("__div16", Kind.Reg16, [Case(0x8000, 0xFFFF)], [0x0000_8000])
+    expect("__mod16", Kind.Reg16, [Case(0x8000, 0xFFFF)], [0])
+
+@test
+rt_div16_truncates_toward_zero_and_the_remainder_takes_the_dividends_sign()
+    // 7/2 = 3 r 1; -7/2 = -3 r -1; 7/-2 = -3 r 1; -7/-2 = 3 r -1; -1/-32768 = 0 r -1; -32768/2 = -16384 r 0.
+    expect("__div16", Kind.Reg16,
+        [Case(7, 2), Case(0xFFF9, 2), Case(7, 0xFFFE), Case(0xFFF9, 0xFFFE), Case(0xFFFF, 0x8000), Case(0x8000, 2)],
+        [0x0001_0003, 0xFFFF_FFFD, 0x0001_FFFD, 0xFFFF_0003, 0xFFFF_0000, 0x0000_C000])
+
+@test
+rt_shifts16_by_the_width_or_more_give_zero_or_the_sign()
+    val big = [Case(0x8001, 16), Case(0x8001, 17), Case(0x8001, 255), Case(0x8001, 256), Case(0x8001, 0xFFFF), Case(0x7FFF, 16), Case(0x7FFF, 0x8000)]
+
+    expect("__shl16", Kind.Reg16, big, [0, 0, 0, 0, 0, 0, 0])
+    expect("__shr16", Kind.Reg16, big, [0, 0, 0, 0, 0, 0, 0])
+    expect("__sar16", Kind.Reg16, big, [0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0, 0])
+
+@test
+rt_shifts16_by_15_keep_one_bit()
+    expect("__shl16", Kind.Reg16, [Case(0x8001, 15), Case(0x8001, 8), Case(0x8001, 0)], [0x8000, 0x0100, 0x8001])
+    expect("__shr16", Kind.Reg16, [Case(0x8001, 15), Case(0x8001, 8), Case(0x8001, 0)], [0x0001, 0x0080, 0x8001])
+    expect("__sar16", Kind.Reg16, [Case(0x8001, 15), Case(0x8001, 8), Case(0x4001, 15)], [0xFFFF, 0xFF80, 0x0000])
+
+@test
+rt_udiv32_by_zero_gives_all_ones_and_the_dividend()
+    val zero = [Case(0, 0), Case(5, 0), Case(0x1234_5678, 0), Case(0xFFFF_FFFF, 0)]
+
+    expect("__udiv32", Kind.Long2, zero, [0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF])
+    expect("__umod32", Kind.Long2, zero, [0, 5, 0x1234_5678, 0xFFFF_FFFF])
+
+@test
+rt_div32_by_zero_gives_minus_one_and_the_dividend_whatever_its_sign()
+    val zero = [Case(0, 0), Case(5, 0), Case(0xFFFF_FFFB, 0), Case(0x8000_0000, 0)]
+
+    expect("__div32", Kind.Long2, zero, [0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF])
+    expect("__mod32", Kind.Long2, zero, [0, 5, 0xFFFF_FFFB, 0x8000_0000])
+
+@test
+rt_div32_of_the_most_negative_by_minus_one_gives_itself_and_zero()
+    expect("__div32", Kind.Long2, [Case(0x8000_0000, 0xFFFF_FFFF)], [0x8000_0000])
+    expect("__mod32", Kind.Long2, [Case(0x8000_0000, 0xFFFF_FFFF)], [0])
+
+@test
+rt_div32_truncates_toward_zero_and_the_remainder_takes_the_dividends_sign()
+    // -7/2 = -3 r -1; 7/-2 = -3 r 1; -7/-2 = 3 r -1; -100000/7 = -14285 r -5.
+    val cases = [Case(0xFFFF_FFF9, 2), Case(7, 0xFFFF_FFFE), Case(0xFFFF_FFF9, 0xFFFF_FFFE), Case(0xFFFE_7960, 7)]
+
+    expect("__div32", Kind.Long2, cases, [0xFFFF_FFFD, 0xFFFF_FFFD, 3, 0xFFFF_C833])
+    expect("__mod32", Kind.Long2, cases, [0xFFFF_FFFF, 1, 0xFFFF_FFFF, 0xFFFF_FFFB])
+
+@test
+rt_mul32_keeps_the_low_32_bits()
+    // 0x10000 * 0x10000 = 2^32 -> 0; 0xFFFFFFFF * 0xFFFFFFFF -> 1; 100000 * 100000 = 0x2540BE400 -> 0x540BE400.
+    expect("__mul32", Kind.Long2, [Case(0x1_0000, 0x1_0000), Case(0xFFFF_FFFF, 0xFFFF_FFFF), Case(100_000, 100_000)],
+        [0, 1, 0x540B_E400])
+
+@test
+rt_shifts32_by_the_width_or_more_give_zero_or_the_sign()
+    val big = [Case(0x8000_0001, 32), Case(0x8000_0001, 33), Case(0x8000_0001, 0xFFFF), Case(0x7FFF_FFFF, 32), Case(0x7FFF_FFFF, 256)]
+
+    expect("__shl32", Kind.LongShift, big, [0, 0, 0, 0, 0])
+    expect("__shr32", Kind.LongShift, big, [0, 0, 0, 0, 0])
+    expect("__sar32", Kind.LongShift, big, [0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF, 0, 0])
+
+@test
+rt_shifts32_by_31_keep_one_bit()
+    expect("__shl32", Kind.LongShift, [Case(0x8000_0001, 31), Case(0x8000_0001, 24), Case(0x8000_0001, 0)], [0x8000_0000, 0x0100_0000, 0x8000_0001])
+    expect("__shr32", Kind.LongShift, [Case(0x8000_0001, 31), Case(0x8000_0001, 17)], [1, 0x4000])
+    expect("__sar32", Kind.LongShift, [Case(0x8000_0001, 31), Case(0x8000_0001, 17), Case(0x4000_0001, 31)], [0xFFFF_FFFF, 0xFFFF_C000, 0])

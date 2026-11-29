@@ -32,6 +32,9 @@ A sysl workspace of several projects:
 | `objdump/` | the object dumper library; `b8objdump/` is its command, `b8objdump file.b8o\|lib.b8a` |
 | `e2e/` | the whole toolchain in-process, from assembly source to a checked run, over `tests/asm/` |
 | `cc/` | the C compiler |
+| `rt/` | the runtime in assembly: `crt0` and the compiler's helpers, built into `libb8rt.b8a` (`docs/runtime.md`) |
+| `rtcheck/` | builds `libb8rt.b8a` from `rt/` in-process and runs every helper and `crt0` in the emulator against host arithmetic |
+| `libc/` | the C library, `libc.b8a`, built by `cc` (`docs/libc.md`) |
 | `docs/` | the ISA, the C ABI, the object format, the runtime helpers and the C library |
 | `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; the C corpus, checked against host clang |
 

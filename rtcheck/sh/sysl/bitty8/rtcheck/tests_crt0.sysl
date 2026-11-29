@@ -1,0 +1,200 @@
+module sh.sysl.bitty8.rtcheck
+@tests
+
+// crt0: SP from `__stack_top`, `.bss` zeroed, `.data` copied from where it is stored when that is
+// not where it runs, main's D the exit status, and the vectors it installs. Memory the program
+// should find zeroed is filled with 0xA5 before RESET, so a zeroing that did not happen shows.
+
+import sysl.buf.{Buf, buf}
+import sysl.text.str_builder
+import sysl.io.{bytes_reader, bytes_writer}
+import ld.sh.sysl.bitty8.ld.{Linked, MemoryMap, default_map, parse_map}
+import emu.sh.sysl.bitty8.emu.{Event, machine}
+
+// A board's map: code, constants and the stored `.data` in ROM, `.data` and `.bss` run in RAM.
+val rom_map_text = "region rom 0x0000 0x4000\nregion ram 0x4000 0xBF00\nplace .text rom\nplace .rodata rom\nplace .data ram load rom\nplace .bss ram\nplace .vectors at 0xFFFA\nsymbol __stack_top = 0xFF00\n"
+
+rom_map() -> MemoryMap = parse_map(rom_map_text).unwrap()
+
+// Pokes filling `from ..< to` with 0xA5.
+garbage(from: u16, to: u16) -> Buf[Poke]
+    var out: Buf[Poke] = buf()
+    var at = from
+
+    while at < to
+        out.push(Poke(at, 0xA5))
+        at += 1
+
+    out
+
+// A program whose `main` returns `status` and whose `.data` holds `data_bytes` bytes of the pattern
+// i * 7 + 3 and whose `.bss` holds `bss_bytes` bytes.
+program(status: u16, data_bytes: usize, bss_bytes: usize) -> string
+    var s = str_builder()
+
+    s.push("        .global main\n")
+    s.push(s"main:   LD   D, #${status}\n        RET\n")
+
+    if data_bytes > 0
+        s.push("        .data\nstored:\n")
+
+        for i in 0..<data_bytes do s.push(s"        .byte ${(i * 7 + 3) % 256}\n")
+
+    if bss_bytes > 0 then s.push(s"        .bss\nzeroed: .space ${bss_bytes}\n")
+
+    s.finish()
+end program
+
+// Runs `program(...)` under `m` with `.bss` and the 16 bytes after it, and the place `.data` runs
+// when it is stored elsewhere, filled with garbage first; checks `.bss` is all zero, the garbage
+// after it untouched, and `.data` holds its pattern where it runs. Answers the run.
+crt0_run(m: MemoryMap, status: u16, data_bytes: usize, bss_bytes: usize) -> Finished
+    val l = linked(program(status, data_bytes, bss_bytes), m)
+    val bss_start = address_of(l, "__bss_start")
+    val bss_end = address_of(l, "__bss_end")
+    val data_start = address_of(l, "__data_start")
+    val data_load = address_of(l, "__data_load")
+    var pokes = garbage(bss_start, bss_end + 16)
+
+    if data_load != data_start then pokes.extend(garbage(data_start, data_start + u16(data_bytes)).view())
+
+    val f = run_linked(l, pokes.view(), 1_000_000)
+
+    assert_eq(f.status, status)
+
+    for at in usize(bss_start)..<usize(bss_end) do assert_eq(f.mem[at], 0)
+
+    for at in usize(bss_end)..<usize(bss_end) + 16 do assert_eq(f.mem[at], 0xA5)
+
+    for i in 0..<data_bytes do assert_eq(f.mem[usize(data_start) + i], u8((i * 7 + 3) % 256))
+
+    f
+end crt0_run
+
+@test
+rt_crt0_zeroes_bss_and_leaves_data_in_place()
+    val f = crt0_run(default_map(), 0x1234, 40, 20)
+
+    assert_eq(f.status, 0x1234)
+
+@test
+rt_crt0_zeroes_a_bss_longer_than_256_bytes()
+    crt0_run(default_map(), 7, 3, 300)
+
+@test
+rt_crt0_with_no_bss_and_no_data()
+    crt0_run(default_map(), 0, 0, 0)
+    crt0_run(rom_map(), 0, 0, 0)
+
+@test
+rt_crt0_copies_data_from_rom_to_ram()
+    val l = linked(program(9, 40, 20), rom_map())
+
+    assert(address_of(l, "__data_load") < 0x4000)
+    assert_eq(address_of(l, "__data_start"), 0x4000)
+    crt0_run(rom_map(), 9, 40, 20)
+
+@test
+rt_crt0_copies_data_longer_than_256_bytes()
+    // 300 bytes: the byte count's high byte is counted down too.
+    crt0_run(rom_map(), 0xBEEF, 300, 260)
+
+@test
+rt_crt0_copies_exactly_one_byte()
+    crt0_run(rom_map(), 1, 1, 1)
+
+@test
+rt_main_returning_becomes_the_exit_status()
+    for st in [0u16, 1, 0x00FF, 0x0100, 0x8000, 0xFFFF]
+        assert_eq(run_linked(linked(program(st, 0, 0), default_map()), [], 1000).status, st)
+
+@test
+rt_crt0_sets_sp_from_stack_top_before_main()
+    // main returns SP: __stack_top less the return address CALL pushed.
+    val p = "        .global main\nmain:   MOV  X, SP\n        MOV  D, X\n        RET\n"
+
+    assert_eq(run_linked(linked(p, default_map()), [], 1000).status, 0xFEFE)
+
+@test
+rt_crt0_installs_reset_and_the_default_trap_and_irq_handlers()
+    val l = linked(program(0, 0, 0), default_map())
+    val word = (at: usize) -> u16(l.image[at]) | (u16(l.image[at + 1]) << 8)
+
+    assert_eq(word(0xFFFA), address_of(l, "__trap"))
+    assert_eq(word(0xFFFC), address_of(l, "_start"))
+    assert_eq(word(0xFFFE), address_of(l, "__irq"))
+
+    val names = pulled_members(l)
+
+    assert(names.contains("trap.b8o"))
+    assert(names.contains("irq.b8o"))
+    // crt0 came in as an object, not from the archive, and a program needing no helper pulls none.
+    assert(!names.contains("crt0.b8o"))
+    assert(!names.contains("mul16.b8o"))
+
+// The members the link pulled from the archive, each followed by a space.
+pulled_members(l: Linked) -> string
+    var pulled = str_builder()
+
+    for i in 0..<l.pulls.len() do pulled.push(s"${l.pulls[i].member} ")
+
+    pulled.finish()
+
+@test
+rt_a_program_defining_its_own_irq_handler_does_not_pull_the_default()
+    val p = "        .global main, __irq\nmain:   LD   D, #0\n        RET\n__irq:  RETI\n"
+    val l = linked(p, default_map())
+    val names = pulled_members(l)
+
+    assert(!names.contains("irq.b8o"))
+    assert(names.contains("trap.b8o"))
+    assert_eq(u16(l.image[0xFFFE]) | (u16(l.image[0xFFFF]) << 8), address_of(l, "__irq"))
+
+@test
+rt_a_program_defining_its_own_trap_handler_does_not_pull_the_default()
+    val p = "        .global main, __trap\nmain:   LD   D, #0\n        RET\n__trap: RETI\n"
+    val names = pulled_members(linked(p, default_map()))
+
+    assert(!names.contains("trap.b8o"))
+    assert(names.contains("irq.b8o"))
+
+@test
+rt_the_default_irq_handler_halts_with_interrupts_off()
+    // main enables interrupts; the host raises the IRQ line before the first instruction runs.
+    val l = linked("        .global main\nmain:   EI\n        NOP\n        LD   D, #0\n        RET\n", default_map())
+    var out = bytes_writer()
+    var input = bytes_reader([])
+    var m = machine(&out, &input)
+
+    m.load(l.image.view(), 0)
+    m.reset()
+    m.irq = true
+    // While the line is held, HLT with I clear falls through and the handler spins in its loop.
+    m.run(200)
+    m.irq = false
+    assert_eq(m.run(10_000), Event.Halted)
+    assert(m.pc >= address_of(l, "__irq"))
+    assert(m.pc < address_of(l, "__irq") + 4)
+    assert(!m.flag(0x10))
+
+@test
+rt_a_helper_call_pulls_its_member_only()
+    val p = "        .global main\nmain:   LD   D, #6\n        LD   X, #7\n        CALL __mul16\n        RET\n"
+    val l = linked(p, default_map())
+    var pulled = str_builder()
+
+    for i in 0..<l.pulls.len() do pulled.push(s"${l.pulls[i].member} ")
+
+    val names = pulled.finish()
+
+    assert(names.contains("mul16.b8o"))
+    assert(!names.contains("udiv16.b8o"))
+    assert_eq(run_linked(l, [], 1000).status, 42)
+
+@test
+rt_div16_pulls_udiv16_with_it()
+    val p = "        .global main\nmain:   LD   D, #-42\n        LD   X, #5\n        CALL __mod16\n        RET\n"
+    val l = linked(p, default_map())
+
+    // -42 % 5 = -2.
+    assert_eq(run_linked(l, [], 10_000).status, 0xFFFE)

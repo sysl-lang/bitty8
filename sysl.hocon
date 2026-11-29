@@ -32,6 +32,9 @@
 // - **`b8objdump/`**, the program `b8objdump` over `objdump`: `b8objdump file.b8o|lib.b8a`.
 // - **`e2e/`**, the library `e2e` (module `sh.sysl.bitty8.e2e`): the whole toolchain in-process —
 //   `run_program` assembles, archives, links and runs hosted — over the programs in `tests/asm/`.
+// - **`rtcheck/`**, the library `rtcheck` (module `sh.sysl.bitty8.rtcheck`): the runtime under `rt/`
+//   (`crt0` and the helpers of `libb8rt.b8a`, `docs/runtime.md`) linked with driver programs and run
+//   hosted, every helper result checked against host arithmetic.
 //
 // A tool is a library and a program over it, because a program cannot be depended on (its `main` is
 // the anonymous root module, which a library may not have) and the linker's tests need the assembler.
@@ -43,4 +46,4 @@
 // The specification is `docs/bitty8.md`; the C ABI, the object format, the runtime helpers and the C
 // library are the other pages in `docs/`.
 
-workspace = ["isa", "obj", "asm", "emu", "b8emu", "b8as", "ld", "b8ld", "ar", "b8ar", "objdump", "b8objdump", "e2e"]
+workspace = ["isa", "obj", "asm", "emu", "b8emu", "b8as", "ld", "b8ld", "ar", "b8ar", "objdump", "b8objdump", "e2e", "rtcheck"]
