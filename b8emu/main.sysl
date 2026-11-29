@@ -1,0 +1,14 @@
+// b8emu: the Bitty8 emulator. Runs a flat image hosted until the program calls `exit`, and exits
+// with the program's status.
+//
+//     b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]
+
+import emu.sh.sysl.bitty8.emu.run_cli
+import sysl.io.stdin
+
+main(args: []string)
+    var input = stdin()
+    val code = run_cli(args, stdout(), stderr(), &input)
+
+    flush()
+    exit(code)

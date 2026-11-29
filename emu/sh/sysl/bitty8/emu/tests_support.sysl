@@ -1,0 +1,127 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// What every test file builds programs with: a hosted machine over captured output, and programs
+// assembled from `isa`'s `Inst` values with `encode`.
+
+import isa.sh.sysl.bitty8.isa.{Inst, encode}
+import sysl.buf.{Buf, buf}
+import sysl.io.{BytesReader, BytesWriter, bytes_reader, bytes_writer}
+import sysl.text.from_utf8_lossy
+
+// Where test programs start; the RESET vector points here.
+val ORIGIN: u16 = 0x0200
+
+// The stack's top in test programs.
+val STACK: u16 = 0x8000
+
+// Appends `i`, encoded by `isa`, to `code`.
+emit(code: *Buf[u8], i: Inst)
+    val e = encode(i)
+
+    for k in 0..<e.len do code.push(e.bytes[k])
+
+// The bytes of `prog`.
+assemble(prog: []const Inst) -> Buf[u8]
+    var code: Buf[u8] = buf()
+
+    for i in prog do emit(&code, i)
+
+    code
+
+// A test bench: a machine with its output captured and its input given.
+struct Bench
+    out: BytesWriter
+    input: BytesReader
+    m: Machine
+
+var no_input: BytesReader = bytes_reader([])
+
+// A bench that has not been set up.
+blank() -> Bench = Bench(bytes_writer(), bytes_reader([]), machine(stdout(), &no_input))
+
+// A hosted machine over captured output and `input`, with `code` at `ORIGIN`, the RESET vector
+// pointing there, reset, and SP at `STACK`. `bench` must stay where it is while the machine runs,
+// since the machine holds pointers into it.
+setup_bytes(bench: *Bench, code: []const u8, input: []const u8)
+    bench.out = bytes_writer()
+    bench.input = bytes_reader(input)
+    bench.m = machine(&bench.out, &bench.input)
+    bench.m.write16(RESET_VECTOR, ORIGIN)
+    assert(bench.m.load(code, ORIGIN))
+    bench.m.reset()
+    bench.m.sp = STACK
+
+setup(bench: *Bench, prog: []const Inst, input: []const u8) = setup_bytes(bench, assemble(prog).view(), input)
+
+// Writes `i` at PC and executes it, which must just run.
+exec(m: *Machine, i: Inst)
+    val e = encode(i)
+
+    for k in 0..<e.len do m.write(m.pc +% u16(k), e.bytes[k])
+
+    assert_eq(m.step(), Ran)
+
+// Steps `n` instructions, each of which must just run.
+steps(m: *Machine, n: int)
+    for _ in 0..<n do assert_eq(m.step(), Ran)
+
+// The set flags among N, Z, V, C, in that order: "NV", "ZC", "" for none.
+flags(m: *Machine) -> string
+    var s = ""
+
+    if m.flag(FLAG_N) then s = s + "N"
+    if m.flag(FLAG_Z) then s = s + "Z"
+    if m.flag(FLAG_V) then s = s + "V"
+    if m.flag(FLAG_C) then s = s + "C"
+
+    s
+
+// The captured output as text.
+output(bench: *Bench) -> string = from_utf8_lossy(bench.out.view())
+
+@test
+reset_loads_pc_from_the_vector()
+    var t = blank()
+
+    t.m.f = FLAG_I
+    t.m.halted = true
+    setup(&t, [Nop], [])
+    assert_eq(t.m.pc, ORIGIN)
+    assert(!t.m.flag(FLAG_I))
+    assert(!t.m.halted)
+
+@test
+reset_clears_i_and_leaves_the_other_flags()
+    var t = blank()
+
+    setup(&t, [], [])
+    t.m.f = FLAG_I | FLAG_C | FLAG_N
+    t.m.halted = true
+    t.m.reset()
+    assert_eq(t.m.f, FLAG_C | FLAG_N)
+    assert(!t.m.halted)
+    assert_eq(t.m.pc, ORIGIN)
+
+@test
+memory_words_are_little_endian_and_wrap()
+    var t = blank()
+
+    setup(&t, [], [])
+    t.m.write16(0x1000, 0xBEEF)
+    assert_eq(t.m.read(0x1000), 0xEF)
+    assert_eq(t.m.read(0x1001), 0xBE)
+    t.m.write16(0xFFFF, 0x1234)
+    assert_eq(t.m.read(0xFFFF), 0x34)
+    assert_eq(t.m.read(0x0000), 0x12)
+    assert_eq(t.m.read16(0xFFFF), 0x1234)
+
+@test
+load_refuses_an_image_past_the_top()
+    var t = blank()
+    val two: [2]u8 = [1, 2]
+
+    setup(&t, [], [])
+    assert(t.m.load(two[..], 0xFFFE))
+    assert(!t.m.load(two[..], 0xFFFF))
+    assert_eq(t.m.read(0xFFFF), 2)

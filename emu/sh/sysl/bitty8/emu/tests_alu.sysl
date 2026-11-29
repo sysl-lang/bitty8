@@ -1,0 +1,499 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// The 8-bit and 16-bit data instructions: each result and every flag against `docs/bitty8.md` §6.
+
+import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, RegMem, Mem8, Mem16, AluOp, UnaryOp, Word, WordMem, Ptr}
+
+// A set-up machine with A, B and F as given.
+private ready(t: *Bench, a: u8, b: u8, f: u8)
+    setup(t, [], [])
+    t.m.a = a
+    t.m.b = b
+    t.m.f = f
+
+@test
+add_carry_and_overflow_at_the_edges()
+    var t = blank()
+
+    ready(&t, 0x7F, 0, 0)
+    exec(&t.m, Alu(Add, A, Imm(1)))
+    assert_eq(t.m.a, 0x80)
+    assert_eq(flags(&t.m), "NV")
+
+    ready(&t, 0xFF, 0, 0)
+    exec(&t.m, Alu(Add, A, Imm(1)))
+    assert_eq(t.m.a, 0)
+    assert_eq(flags(&t.m), "ZC")
+
+    ready(&t, 0x80, 0x80, 0)
+    exec(&t.m, Alu(Add, A, Other))
+    assert_eq(t.m.a, 0)
+    assert_eq(flags(&t.m), "ZVC")
+
+    // ADD ignores an incoming carry and clears every flag a plain result does not set.
+    ready(&t, 0x01, 0x02, FLAG_C | FLAG_Z | FLAG_V | FLAG_N)
+    exec(&t.m, Alu(Add, B, Other))
+    assert_eq(t.m.b, 0x03)
+    assert_eq(flags(&t.m), "")
+
+    // `ADD A, #-5` subtracts 5, with C meaning carry.
+    ready(&t, 7, 0, 0)
+    exec(&t.m, Alu(Add, A, Imm(0xFB)))
+    assert_eq(t.m.a, 2)
+    assert_eq(flags(&t.m), "C")
+
+@test
+adc_adds_the_carry()
+    var t = blank()
+
+    ready(&t, 0x7F, 0, FLAG_C)
+    exec(&t.m, Alu(Adc, A, Imm(0)))
+    assert_eq(t.m.a, 0x80)
+    assert_eq(flags(&t.m), "NV")
+
+    ready(&t, 0xFF, 0, FLAG_C | FLAG_Z)
+    exec(&t.m, Alu(Adc, A, Imm(0)))
+    assert_eq(t.m.a, 0)
+    assert_eq(flags(&t.m), "ZC")
+
+    ready(&t, 0xFE, 0, FLAG_C)
+    exec(&t.m, Alu(Adc, A, Imm(1)))
+    assert_eq(t.m.a, 0)
+    // A zero byte does not set Z when Z was clear: sticky.
+    assert_eq(flags(&t.m), "C")
+
+@test
+adc_z_is_sticky_and_never_set_by_a_nonzero_byte()
+    var t = blank()
+
+    ready(&t, 0x10, 0, FLAG_Z)
+    exec(&t.m, Alu(Adc, A, Imm(1)))
+    assert_eq(t.m.a, 0x11)
+    assert_eq(flags(&t.m), "")
+
+    ready(&t, 0, 0, FLAG_Z)
+    exec(&t.m, Alu(Adc, A, Imm(0)))
+    assert_eq(flags(&t.m), "Z")
+
+    ready(&t, 0, 0, 0)
+    exec(&t.m, Alu(Adc, A, Imm(0)))
+    assert_eq(flags(&t.m), "")
+
+@test
+sixteen_bit_add_chain()
+    var t = blank()
+
+    // 0x12FF + 0x0001 = 0x1300 by ADD B / ADC A.
+    ready(&t, 0x12, 0xFF, 0)
+    exec(&t.m, Alu(Add, B, Imm(0x01)))
+    exec(&t.m, Alu(Adc, A, Imm(0x00)))
+    assert_eq(t.m.d(), 0x1300)
+    assert_eq(flags(&t.m), "")
+
+    // 0xFFFF + 0x0001 = 0 with carry out and Z for the whole word.
+    ready(&t, 0xFF, 0xFF, 0)
+    exec(&t.m, Alu(Add, B, Imm(0x01)))
+    exec(&t.m, Alu(Adc, A, Imm(0x00)))
+    assert_eq(t.m.d(), 0)
+    assert_eq(flags(&t.m), "ZC")
+
+@test
+sub_borrow_and_overflow()
+    var t = blank()
+
+    ready(&t, 5, 7, 0)
+    exec(&t.m, Sub(A, Other))
+    assert_eq(t.m.a, 0xFE)
+    assert_eq(flags(&t.m), "NC")
+
+    ready(&t, 0x80, 1, 0)
+    exec(&t.m, Sub(A, Other))
+    assert_eq(t.m.a, 0x7F)
+    assert_eq(flags(&t.m), "V")
+
+    ready(&t, 3, 3, FLAG_C)
+    exec(&t.m, Sub(B, Other))
+    assert_eq(t.m.b, 0)
+    assert_eq(flags(&t.m), "Z")
+
+    // 0x7F − 0xFF = 0x80: positive minus negative overflows, and borrows.
+    ready(&t, 0x7F, 0xFF, 0)
+    exec(&t.m, Sub(A, Other))
+    assert_eq(t.m.a, 0x80)
+    assert_eq(flags(&t.m), "NVC")
+
+@test
+sbc_subtracts_the_borrow()
+    var t = blank()
+
+    ready(&t, 0, 0, FLAG_C | FLAG_Z)
+    exec(&t.m, Sbc(A, Other))
+    assert_eq(t.m.a, 0xFF)
+    assert_eq(flags(&t.m), "NC")
+
+    ready(&t, 5, 4, FLAG_C | FLAG_Z)
+    exec(&t.m, Sbc(A, Other))
+    assert_eq(t.m.a, 0)
+    assert_eq(flags(&t.m), "Z")
+
+    ready(&t, 5, 4, FLAG_C)
+    exec(&t.m, Sbc(A, Other))
+    assert_eq(t.m.a, 0)
+    assert_eq(flags(&t.m), "")
+
+    ready(&t, 0x80, 0, FLAG_C)
+    exec(&t.m, Sbc(A, Other))
+    assert_eq(t.m.a, 0x7F)
+    assert_eq(flags(&t.m), "V")
+
+@test
+cmp_sets_flags_and_keeps_the_register()
+    var t = blank()
+
+    ready(&t, 0x10, 0, 0)
+    exec(&t.m, Alu(Cmp, A, Imm(0x20)))
+    assert_eq(t.m.a, 0x10)
+    assert_eq(flags(&t.m), "NC")
+
+    ready(&t, 0x20, 0, 0)
+    exec(&t.m, Alu(Cmp, A, Imm(0x20)))
+    assert_eq(flags(&t.m), "Z")
+
+    ready(&t, 0x80, 0x01, 0)
+    exec(&t.m, Alu(Cmp, A, Other))
+    assert_eq(flags(&t.m), "V")
+
+    ready(&t, 0x30, 0x20, FLAG_C | FLAG_Z)
+    exec(&t.m, Alu(Cmp, B, Imm(0x20)))
+    assert_eq(t.m.b, 0x20)
+    assert_eq(flags(&t.m), "Z")
+
+// `CMP B, [nn]` / `SBC A, [nn+1]` against the word at 0x3000.
+private compare16(t: *Bench, d: u16, w: u16)
+    setup(t, [], [])
+    t.m.set_d(d)
+    t.m.write16(0x3000, w)
+    exec(&t.m, Alu(Cmp, B, Mem(Abs(0x3000))))
+    exec(&t.m, Sbc(A, Mem(Abs(0x3001))))
+
+@test
+sixteen_bit_compare_z_needs_both_bytes()
+    var t = blank()
+
+    compare16(&t, 0x1234, 0x1234)
+    assert_eq(flags(&t.m), "Z")
+    assert_eq(t.m.d(), 0x0034)
+
+    // Only the high byte matches: Z clear, though SBC's own byte is zero.
+    compare16(&t, 0x1235, 0x1234)
+    assert_eq(t.m.a, 0)
+    assert_eq(flags(&t.m), "")
+
+    // The high bytes match but the low compare borrows: not equal, and less.
+    compare16(&t, 0x1234, 0x1235)
+    assert(!t.m.flag(FLAG_Z))
+    assert(t.m.flag(FLAG_C))
+
+    // Only the low byte matches.
+    compare16(&t, 0x1234, 0x1334)
+    assert(!t.m.flag(FLAG_Z))
+    assert(t.m.flag(FLAG_C))
+
+    // Unsigned greater: no borrow.
+    compare16(&t, 0x1300, 0x12FF)
+    assert_eq(flags(&t.m), "")
+
+    // Signed: -1 (0xFFFF) against 1 is less, N != V.
+    compare16(&t, 0xFFFF, 0x0001)
+    assert(t.m.flag(FLAG_N) != t.m.flag(FLAG_V))
+    assert(!t.m.flag(FLAG_C))
+
+    // Signed: 0x8000 against 0x0001 overflows and is still less.
+    compare16(&t, 0x8000, 0x0001)
+    assert_eq(flags(&t.m), "V")
+
+@test
+inc_and_dec_leave_carry()
+    var t = blank()
+
+    ready(&t, 0x7F, 0, FLAG_C)
+    exec(&t.m, Unary(Inc, A))
+    assert_eq(t.m.a, 0x80)
+    assert_eq(flags(&t.m), "NVC")
+
+    ready(&t, 0xFF, 0, 0)
+    exec(&t.m, Unary(Inc, A))
+    assert_eq(t.m.a, 0)
+    assert_eq(flags(&t.m), "Z")
+
+    ready(&t, 0, 0x80, FLAG_C)
+    exec(&t.m, Unary(Dec, B))
+    assert_eq(t.m.b, 0x7F)
+    assert_eq(flags(&t.m), "VC")
+
+    ready(&t, 0, 0, 0)
+    exec(&t.m, Unary(Dec, A))
+    assert_eq(t.m.a, 0xFF)
+    assert_eq(flags(&t.m), "N")
+
+    ready(&t, 1, 0, FLAG_C)
+    exec(&t.m, Unary(Dec, A))
+    assert_eq(flags(&t.m), "ZC")
+
+@test
+not_neg_clr()
+    var t = blank()
+
+    ready(&t, 0x0F, 0, FLAG_V | FLAG_C)
+    exec(&t.m, Unary(Not, A))
+    assert_eq(t.m.a, 0xF0)
+    assert_eq(flags(&t.m), "NC")
+
+    ready(&t, 0xFF, 0, 0)
+    exec(&t.m, Unary(Not, A))
+    assert_eq(flags(&t.m), "Z")
+
+    // NEG of 0x80 is 0x80, overflowing, with a borrow.
+    ready(&t, 0x80, 0, 0)
+    exec(&t.m, Unary(Neg, A))
+    assert_eq(t.m.a, 0x80)
+    assert_eq(flags(&t.m), "NVC")
+
+    ready(&t, 0, 0, FLAG_C)
+    exec(&t.m, Unary(Neg, A))
+    assert_eq(t.m.a, 0)
+    assert_eq(flags(&t.m), "Z")
+
+    ready(&t, 0, 1, 0)
+    exec(&t.m, Unary(Neg, B))
+    assert_eq(t.m.b, 0xFF)
+    assert_eq(flags(&t.m), "NC")
+
+    ready(&t, 0x9C, 0, FLAG_N | FLAG_V | FLAG_C)
+    exec(&t.m, Unary(Clr, A))
+    assert_eq(t.m.a, 0)
+    assert_eq(flags(&t.m), "ZC")
+
+    ready(&t, 0, 0x9C, 0)
+    exec(&t.m, Unary(Clr, B))
+    assert_eq(t.m.b, 0)
+    assert_eq(flags(&t.m), "Z")
+
+@test
+shifts_and_rotates_go_through_carry()
+    var t = blank()
+
+    ready(&t, 0x81, 0, FLAG_V)
+    exec(&t.m, Unary(Shl, A))
+    assert_eq(t.m.a, 0x02)
+    assert_eq(flags(&t.m), "C")
+
+    ready(&t, 0x40, 0, FLAG_C)
+    exec(&t.m, Unary(Shl, A))
+    assert_eq(t.m.a, 0x80)
+    assert_eq(flags(&t.m), "N")
+
+    ready(&t, 0x81, 0, 0)
+    exec(&t.m, Unary(Shr, A))
+    assert_eq(t.m.a, 0x40)
+    assert_eq(flags(&t.m), "C")
+
+    ready(&t, 0x81, 0, 0)
+    exec(&t.m, Unary(Sar, A))
+    assert_eq(t.m.a, 0xC0)
+    assert_eq(flags(&t.m), "NC")
+
+    ready(&t, 0x02, 0, FLAG_C)
+    exec(&t.m, Unary(Sar, A))
+    assert_eq(t.m.a, 0x01)
+    assert_eq(flags(&t.m), "")
+
+    ready(&t, 0x80, 0, FLAG_C)
+    exec(&t.m, Unary(Rol, A))
+    assert_eq(t.m.a, 0x01)
+    assert_eq(flags(&t.m), "C")
+
+    ready(&t, 0x80, 0, 0)
+    exec(&t.m, Unary(Rol, A))
+    assert_eq(t.m.a, 0)
+    assert_eq(flags(&t.m), "ZC")
+
+    ready(&t, 0, 0x01, FLAG_C)
+    exec(&t.m, Unary(Ror, B))
+    assert_eq(t.m.b, 0x80)
+    assert_eq(flags(&t.m), "NC")
+
+    ready(&t, 0, 0x02, 0)
+    exec(&t.m, Unary(Ror, B))
+    assert_eq(t.m.b, 0x01)
+    assert_eq(flags(&t.m), "")
+
+    ready(&t, 0x01, 0, FLAG_V)
+    exec(&t.m, Unary(Shr, A))
+    assert_eq(t.m.a, 0)
+    assert_eq(flags(&t.m), "ZC")
+
+@test
+logic_clears_v_and_keeps_carry()
+    var t = blank()
+
+    ready(&t, 0xF0, 0, FLAG_C | FLAG_V)
+    exec(&t.m, Alu(And, A, Imm(0x0F)))
+    assert_eq(t.m.a, 0)
+    assert_eq(flags(&t.m), "ZC")
+
+    ready(&t, 0x70, 0x0F, FLAG_V)
+    exec(&t.m, Alu(Or, A, Imm(0x81)))
+    assert_eq(t.m.a, 0xF1)
+    assert_eq(flags(&t.m), "N")
+
+    ready(&t, 0x5A, 0x5A, FLAG_N)
+    exec(&t.m, Alu(Xor, B, Other))
+    assert_eq(t.m.b, 0)
+    assert_eq(flags(&t.m), "Z")
+
+@test
+eight_bit_loads_set_n_and_z_and_clear_v()
+    var t = blank()
+
+    ready(&t, 0, 0, FLAG_V | FLAG_C | FLAG_Z)
+    exec(&t.m, Ld(A, Imm(0x80)))
+    assert_eq(t.m.a, 0x80)
+    assert_eq(flags(&t.m), "NC")
+
+    exec(&t.m, Ld(B, Imm(0)))
+    assert_eq(flags(&t.m), "ZC")
+
+    // `LD A, B` is the register move.
+    t.m.b = 0x42
+    exec(&t.m, Ld(A, Other))
+    assert_eq(t.m.a, 0x42)
+    assert_eq(flags(&t.m), "C")
+
+@test
+sixteen_bit_loads_set_n_from_bit_15()
+    var t = blank()
+
+    ready(&t, 0, 0, FLAG_V | FLAG_C)
+    exec(&t.m, LdImm16(D, 0x8000))
+    assert_eq(t.m.a, 0x80)
+    assert_eq(t.m.b, 0x00)
+    assert_eq(flags(&t.m), "NC")
+
+    exec(&t.m, LdImm16(X, 0))
+    assert_eq(flags(&t.m), "ZC")
+
+    exec(&t.m, LdImm16(Y, 0x0100))
+    assert_eq(t.m.y, 0x0100)
+    assert_eq(flags(&t.m), "C")
+
+    // A low byte with its top bit set is not negative as a word.
+    exec(&t.m, LdImm16(D, 0x0080))
+    assert_eq(flags(&t.m), "C")
+
+    // `LD SP` touches nothing.
+    t.m.f = FLAG_N | FLAG_Z | FLAG_V
+    exec(&t.m, LdImm16(SP, 0x1234))
+    assert_eq(t.m.sp, 0x1234)
+    assert_eq(flags(&t.m), "NZV")
+
+    // `LD D, [nn]`: B from nn, A from nn+1, N from bit 15.
+    t.m.f = FLAG_V
+    t.m.write16(0x4000, 0x9ABC)
+    exec(&t.m, LdMem16(D, Abs(0x4000)))
+    assert_eq(t.m.b, 0xBC)
+    assert_eq(t.m.a, 0x9A)
+    assert_eq(flags(&t.m), "N")
+
+    t.m.write16(0x4002, 0)
+    exec(&t.m, LdMem16(Y, Abs(0x4002)))
+    assert_eq(flags(&t.m), "Z")
+
+@test
+moves_set_flags_into_d_and_x_only()
+    var t = blank()
+
+    ready(&t, 0, 0, FLAG_V | FLAG_C)
+    t.m.x = 0x8001
+    exec(&t.m, MovDPtr(X))
+    assert_eq(t.m.d(), 0x8001)
+    assert_eq(flags(&t.m), "NC")
+
+    t.m.y = 0
+    exec(&t.m, MovDPtr(Y))
+    assert_eq(t.m.d(), 0)
+    assert_eq(flags(&t.m), "ZC")
+
+    t.m.set_d(0xF000)
+    exec(&t.m, MovPtrD(X))
+    assert_eq(t.m.x, 0xF000)
+    assert_eq(flags(&t.m), "NC")
+
+    // `MOV Y, D` is not among §6's flag-setting moves.
+    t.m.f = FLAG_Z
+    exec(&t.m, MovPtrD(Y))
+    assert_eq(t.m.y, 0xF000)
+    assert_eq(flags(&t.m), "Z")
+
+    // `MOV X, SP` moves into X and sets N and Z; `MOV SP, X` writes SP and touches nothing.
+    t.m.sp = 0
+    t.m.f = 0
+    exec(&t.m, MovXSp)
+    assert_eq(t.m.x, 0)
+    assert_eq(flags(&t.m), "Z")
+
+    t.m.x = 0x9000
+    t.m.f = FLAG_Z
+    exec(&t.m, MovSpX)
+    assert_eq(t.m.sp, 0x9000)
+    assert_eq(flags(&t.m), "Z")
+
+@test
+pointer_inc_and_dec_set_z_only()
+    var t = blank()
+
+    ready(&t, 0, 0, FLAG_N | FLAG_V | FLAG_C)
+    t.m.x = 0xFFFF
+    exec(&t.m, IncPtr(X))
+    assert_eq(t.m.x, 0)
+    assert_eq(flags(&t.m), "NZVC")
+
+    exec(&t.m, DecPtr(X))
+    assert_eq(t.m.x, 0xFFFF)
+    assert_eq(flags(&t.m), "NVC")
+
+    t.m.f = 0
+    t.m.y = 1
+    exec(&t.m, DecPtr(Y))
+    assert_eq(t.m.y, 0)
+    assert_eq(flags(&t.m), "Z")
+
+    exec(&t.m, IncPtr(Y))
+    assert_eq(t.m.y, 1)
+    assert_eq(flags(&t.m), "")
+
+@test
+exg_clc_sec_and_stores_touch_no_other_flag()
+    var t = blank()
+
+    ready(&t, 0x12, 0x34, FLAG_N | FLAG_Z | FLAG_V)
+    exec(&t.m, Exg)
+    assert_eq(t.m.d(), 0x3412)
+    assert_eq(flags(&t.m), "NZV")
+
+    exec(&t.m, Sec)
+    assert_eq(flags(&t.m), "NZVC")
+
+    exec(&t.m, St(Abs(0x5000), A))
+    assert_eq(t.m.read(0x5000), 0x34)
+    exec(&t.m, StMem16(Abs(0x5002), D))
+    assert_eq(t.m.read16(0x5002), 0x3412)
+    assert_eq(flags(&t.m), "NZVC")
+
+    exec(&t.m, Clc)
+    assert_eq(flags(&t.m), "NZV")
+
+    exec(&t.m, Nop)
+    assert_eq(flags(&t.m), "NZV")
+    assert_eq(t.m.instructions, 6)

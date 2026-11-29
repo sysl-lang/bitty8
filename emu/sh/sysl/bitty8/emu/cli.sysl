@@ -1,0 +1,144 @@
+module sh.sysl.bitty8.emu
+
+// The `b8emu` command line: load a flat image, reset, run hosted until the program exits, and answer
+// the program's status. It is here rather than in the program so the suite can run it.
+//
+//     b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]
+//
+// Without `--base` the image is the whole 64 KB memory, vectors included. With it the image is
+// placed at that address, and when it does not reach the RESET vector the vector is pointed at the
+// base, so a bare code image runs from its first byte.
+
+import isa.sh.sysl.bitty8.isa.{format, instruction}
+import sysl.fs.read_bytes
+import sysl.io.Reader
+import sysl.text.parse_int_base
+
+val USAGE = "usage: b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]"
+
+// Exit statuses of the emulator itself, as opposed to the program's: a bad command line or image,
+// and a run that did not end by `exit`.
+val STATUS_USAGE = 2
+val STATUS_FAULT = 3
+
+// What the command line asked for.
+struct Options derives Eq, Display
+    file: string
+    base: Option[u16]
+    trace: bool
+    // The most steps to run; 0 for no limit.
+    max_steps: u64
+
+// A number written in decimal or, after `0x`, in hex.
+private number(s: string) -> Option[int]
+    val parsed = if s.starts_with("0x") || s.starts_with("0X") then parse_int_base(s[2..], 16) else parse_int_base(s, 10)
+
+    parsed match
+        Ok(n) -> Some(n)
+        Err(_) -> None
+
+// The options `args` (program name first) give, or what is wrong with them.
+parse_args(args: []string) -> Result[Options, string]
+    var opts = Options("", None, false, 0)
+    var have_file = false
+    var i = 1
+
+    while i < args.len
+        val a = args[i]
+
+        if a == "--trace"
+            opts.trace = true
+        elif a == "--base" || a == "--max-steps"
+            if i + 1 >= args.len then return Err(s"$a needs a value")
+
+            i += 1
+
+            val n = number(args[i]) match
+                Some(n) -> n
+                None -> return Err(s"$a: '${args[i]}' is not a number")
+
+            if a == "--base"
+                if n < 0 || n > 0xFFFF then return Err(s"--base: '${args[i]}' is not an address (0 to 0xFFFF)")
+
+                opts.base = Some(u16(n))
+            else
+                if n < 1 then return Err(s"--max-steps: '${args[i]}' is not a positive count")
+
+                opts.max_steps = u64(n)
+        elif a.starts_with("-")
+            return Err(s"unknown option '$a'")
+        elif have_file
+            return Err(s"more than one image: '${opts.file}' and '$a'")
+        else
+            opts.file = a
+            have_file = true
+
+        i += 1
+
+    if !have_file then return Err("no image given")
+
+    Ok(opts)
+end parse_args
+
+// The line `--trace` prints before each instruction: its address, its text, and the registers.
+trace_line(m: *Machine) -> string
+    val at = m.pc
+    val inst = instruction(m.read(at), m.read(at +% 1), m.read(at +% 2))
+
+    f"${at}%04X  ${format(inst)}%-14s A=${m.a}%02X B=${m.b}%02X X=${m.x}%04X Y=${m.y}%04X SP=${m.sp}%04X F=${m.f}%02X"
+
+// Runs `image` as `opts` says, the program writing to `out` and reading `input`, the emulator's own
+// complaints and the trace going to `err`. Answers the program's exit status (the low byte of D), or
+// `STATUS_USAGE` / `STATUS_FAULT`.
+run_image(image: []const u8, opts: Options, out: *Writer, err: *Writer, input: *Reader) -> int
+    var m = machine(out, input)
+
+    opts.base match
+        None ->
+            if image.len != 65536
+                err.write(s"b8emu: ${opts.file} is ${image.len} bytes; a flat image is 65536 bytes, or give --base\n".bytes)
+                return STATUS_USAGE
+
+            m.load(image, 0)
+        Some(base) ->
+            if !m.load(image, base)
+                err.write(f"b8emu: ${opts.file} is ${image.len} bytes, which does not fit at 0x${base}%04X\n".bytes)
+                return STATUS_USAGE
+
+            if usize(base) + image.len <= usize(RESET_VECTOR) then m.write16(RESET_VECTOR, base)
+
+    m.reset()
+
+    var n: u64 = 0
+
+    loop
+        if opts.max_steps > 0 && n >= opts.max_steps
+            err.write(f"b8emu: step limit ${opts.max_steps} reached at PC 0x${m.pc}%04X\n".bytes)
+            return STATUS_FAULT
+
+        if opts.trace && !m.halted then err.write(s"${trace_line(&m)}\n".bytes)
+
+        m.step() match
+            Exited(status) -> return int(status & 0xFF)
+            Halted ->
+                err.write(f"b8emu: halted at PC 0x${m.pc}%04X with no interrupt source to wake it\n".bytes)
+                return STATUS_FAULT
+            UnknownService(k, at) ->
+                err.write(f"b8emu: TRAP at 0x${at}%04X names service ${k}, which is not a system call\n".bytes)
+                return STATUS_FAULT
+            _ -> n += 1
+end run_image
+
+// The whole command line: `args` with the program name first. Answers the process's exit status.
+run_cli(args: []string, out: *Writer, err: *Writer, input: *Reader) -> int
+    val opts = parse_args(args) match
+        Ok(o) -> o
+        Err(msg) ->
+            err.write(s"b8emu: $msg\n$USAGE\n".bytes)
+            return STATUS_USAGE
+
+    read_bytes(opts.file) match
+        Ok(image) -> run_image(image, opts, out, err, input)
+        Err(e) ->
+            err.write(s"b8emu: cannot read ${opts.file}: $e\n".bytes)
+            STATUS_USAGE

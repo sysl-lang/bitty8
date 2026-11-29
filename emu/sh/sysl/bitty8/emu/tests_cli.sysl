@@ -1,0 +1,230 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// Whole programs, and the `b8emu` command line over them.
+
+import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, Mem8, AluOp, UnaryOp, Cond, Ptr, Word}
+import sysl.buf.{Buf, buf, buf_filled}
+import sysl.fs.{make_temp_dir, remove_dir_all, write_bytes}
+import sysl.io.{bytes_reader, bytes_writer}
+import sysl.text.{Search, from_utf8_lossy}
+
+// Sums 1..10 and exits with the sum:
+//
+//     CLR A / LD B, #10 / loop: ADD A, B / DEC B / JNZ loop / EXG / TRAP 0
+private sum_program() -> Buf[u8]
+    var code = assemble([Unary(Clr, A), Ld(B, Imm(10)), Alu(Add, A, Other), Unary(Dec, B), Branch(NZ, -4), Exg, Trap])
+
+    code.push(0)
+    code
+
+// Prints "Hi!\n" a byte at a time through `putchar`, then exits 0; assembled for `base`.
+private hello_program(base: u16) -> Buf[u8]
+    var code: Buf[u8] = buf()
+
+    emit(&code, LdImm16(X, base + 16))
+    // loop:
+    emit(&code, Ld(B, Mem(IndX)))
+    emit(&code, Branch(Z, 5))
+    emit(&code, Trap)
+    code.push(1)
+    emit(&code, IncPtr(X))
+    emit(&code, Jr(-8))
+    // done:
+    emit(&code, LdImm16(D, 0))
+    emit(&code, Trap)
+    code.push(0)
+    assert_eq(code.len(), 16)
+    code.extend("Hi!\n".bytes)
+    code.push(0)
+    code
+
+@test
+sum_of_one_to_ten_exits_55()
+    var t = blank()
+
+    setup_bytes(&t, sum_program().view(), [])
+    assert_eq(t.m.run(1000), Exited(55))
+    // CLR, LD, then ten rounds of ADD / DEC / JNZ, EXG, TRAP.
+    assert_eq(t.m.instructions, 2 + 30 + 2)
+
+@test
+hello_prints_through_putchar()
+    var t = blank()
+
+    setup_bytes(&t, hello_program(ORIGIN).view(), [])
+    assert_eq(t.m.run(1000), Exited(0))
+    assert_eq(output(&t), "Hi!\n")
+
+// Options for an image placed at `base`.
+private at_base(base: u16) -> Options = Options("prog.bin", Some(base), false, 0)
+
+// `run_image` over `image` with `opts`: its status, what the program wrote and what the emulator
+// said.
+private struct Outcome
+    status: int
+    out: string
+    err: string
+
+private run(image: []const u8, opts: Options) -> Outcome
+    var out = bytes_writer()
+    var err = bytes_writer()
+    var input = bytes_reader([])
+    val status = run_image(image, opts, &out, &err, &input)
+
+    Outcome(status, from_utf8_lossy(out.view()), from_utf8_lossy(err.view()))
+
+@test
+run_image_placed_at_a_base_runs_from_it()
+    val r = run(sum_program().view(), at_base(0x0200))
+
+    assert_eq(r.status, 55)
+    assert_eq(r.out, "")
+    assert_eq(r.err, "")
+
+    val h = run(hello_program(0x4000).view(), at_base(0x4000))
+
+    assert_eq(h.status, 0)
+    assert_eq(h.out, "Hi!\n")
+
+@test
+run_image_of_the_whole_memory_uses_its_reset_vector()
+    var image = buf_filled(65536, u8(0))
+    val code = sum_program()
+
+    for i in 0..<code.len() do image[0x1000 + i] = code[i]
+
+    image[0xFFFC] = 0x00
+    image[0xFFFD] = 0x10
+
+    val r = run(image.view(), Options("prog.bin", None, false, 0))
+
+    assert_eq(r.status, 55)
+
+@test
+a_base_image_reaching_the_vectors_keeps_its_own()
+    // 16 bytes at 0xFFF0: HLT, NOP, the sum program at 0xFFF2, and a RESET vector of its own pointing
+    // there. Were the vector pointed at the base instead, the run would halt.
+    var image: Buf[u8] = buf()
+
+    for _ in 0..<16 do image.push(0)
+
+    image[0] = 0xEF
+    image[1] = 0xBF
+
+    val code = sum_program()
+
+    for i in 0..<code.len() do image[2 + i] = code[i]
+
+    image[12] = 0xF2
+    image[13] = 0xFF
+
+    val r = run(image.view(), at_base(0xFFF0))
+
+    assert_eq(r.status, 55)
+
+@test
+exit_status_is_the_low_byte_of_d()
+    var code = assemble([LdImm16(D, 0x0101), Trap])
+
+    code.push(0)
+    assert_eq(run(code.view(), at_base(0x0200)).status, 1)
+
+    var minus = assemble([LdImm16(D, 0xFFFF), Trap])
+
+    minus.push(0)
+    assert_eq(run(minus.view(), at_base(0x0200)).status, 255)
+
+@test
+the_step_limit_is_a_fault_naming_the_pc()
+    val r = run(assemble([Nop, Jr(-3)]).view(), Options("prog.bin", Some(0x0200), false, 51))
+
+    assert_eq(r.status, STATUS_FAULT)
+    assert_eq(r.err, "b8emu: step limit 51 reached at PC 0x0201\n")
+
+@test
+halting_with_nothing_to_wake_it_is_a_fault()
+    val r = run(assemble([Nop, Hlt]).view(), at_base(0x0200))
+
+    assert_eq(r.status, STATUS_FAULT)
+    assert_eq(r.err, "b8emu: halted at PC 0x0202 with no interrupt source to wake it\n")
+
+@test
+an_unknown_service_is_a_fault()
+    var code = assemble([Trap])
+
+    code.push(7)
+
+    val r = run(code.view(), at_base(0x0200))
+
+    assert_eq(r.status, STATUS_FAULT)
+    assert_eq(r.err, "b8emu: TRAP at 0x0200 names service 7, which is not a system call\n")
+
+@test
+images_that_do_not_fit_are_refused()
+    val r = run(sum_program().view(), Options("prog.bin", None, false, 0))
+
+    assert_eq(r.status, STATUS_USAGE)
+    assert_eq(r.err, "b8emu: prog.bin is 10 bytes; a flat image is 65536 bytes, or give --base\n")
+
+    val s = run(sum_program().view(), at_base(0xFFF8))
+
+    assert_eq(s.status, STATUS_USAGE)
+    assert_eq(s.err, "b8emu: prog.bin is 10 bytes, which does not fit at 0xFFF8\n")
+
+@test
+trace_prints_each_instruction_with_the_registers()
+    val r = run(sum_program().view(), Options("prog.bin", Some(0x0200), true, 0))
+
+    assert_eq(r.status, 55)
+    assert(r.err.starts_with("0200  CLR A"))
+    assert(r.err.contains("\n0201  LD B, #0x0A"))
+    assert(r.err.contains("\n0203  ADD A, B       A=00 B=0A X=0000 Y=0000 SP=0000 F="))
+    assert(r.err.contains("\n0208  TRAP"))
+
+    var lines = 0
+
+    for b in r.err.bytes do if b == u8('\n') then lines += 1
+
+    assert_eq(lines, 34)
+
+@test
+parse_args_reads_every_option()
+    assert_eq(parse_args(["b8emu", "p.bin"]), Ok(Options("p.bin", None, false, 0)))
+    assert_eq(parse_args(["b8emu", "--trace", "p.bin", "--base", "0x0200", "--max-steps", "1000"]),
+        Ok(Options("p.bin", Some(0x0200), true, 1000)))
+    assert_eq(parse_args(["b8emu", "--base", "512", "p.bin"]), Ok(Options("p.bin", Some(512), false, 0)))
+    assert_eq(parse_args(["b8emu", "--base", "0XFFFF", "p.bin"]), Ok(Options("p.bin", Some(0xFFFF), false, 0)))
+
+@test
+parse_args_refuses_what_it_cannot_read()
+    assert_eq(parse_args(["b8emu"]), Err("no image given"))
+    assert_eq(parse_args(["b8emu", "a.bin", "b.bin"]), Err("more than one image: 'a.bin' and 'b.bin'"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--base"]), Err("--base needs a value"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--base", "0x10000"]), Err("--base: '0x10000' is not an address (0 to 0xFFFF)"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--base", "zz"]), Err("--base: 'zz' is not a number"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--max-steps", "0"]), Err("--max-steps: '0' is not a positive count"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--fast"]), Err("unknown option '--fast'"))
+
+@test
+run_cli_reads_the_file()
+    val dir = make_temp_dir("b8emu-test").unwrap()
+    val file = s"$dir/sum.bin"
+
+    write_bytes(file, sum_program().view()).unwrap()
+
+    var out = bytes_writer()
+    var err = bytes_writer()
+    var input = bytes_reader([])
+
+    assert_eq(run_cli(["b8emu", file, "--base", "0x0200"], &out, &err, &input), 55)
+    assert_eq(err.len(), 0)
+
+    assert_eq(run_cli(["b8emu", s"$dir/missing.bin", "--base", "0x0200"], &out, &err, &input), STATUS_USAGE)
+    assert(from_utf8_lossy(err.view()).starts_with(s"b8emu: cannot read $dir/missing.bin: "))
+
+    err.clear()
+    assert_eq(run_cli(["b8emu"], &out, &err, &input), STATUS_USAGE)
+    assert_eq(from_utf8_lossy(err.view()), s"b8emu: no image given\n$USAGE\n")
+
+    remove_dir_all(dir).unwrap()
