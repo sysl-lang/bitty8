@@ -1,0 +1,497 @@
+module sh.sysl.bitty8.emu
+
+// A Bitty8 machine (`docs/bitty8.md`): the registers of §2, the 64 KB memory and vectors of §3, the
+// instruction semantics of §5 with the flag effects of §6 exactly, and the interrupts, TRAP and HLT
+// of §7.
+//
+// **The machine executes `isa`'s `Inst` values and never re-derives an encoding**: each step reads
+// the opcode and two operand bytes at PC and asks `instruction` what they are.
+//
+// In **hosted mode** a TRAP is served by the emulator itself, not through the TRAP vector: the byte
+// after it names one of the ABI's system calls (`docs/abi.md` § "System calls"), PC skips it, and
+// every register and flag but the call's result is left as it was.
+
+import isa.sh.sysl.bitty8.isa.{Inst, Reg, Word, WordMem, Ptr, AddReg, StackReg, Mem8, Src, RegMem, Mem16,
+    AluOp, UnaryOp, Cond, instruction, length}
+import sysl.buf.{Buf, buf_filled}
+import sysl.io.Reader
+
+// The bits of F (§2). Bits 5–7 read as 0 and ignore writes.
+val FLAG_C: u8 = 0x01
+val FLAG_Z: u8 = 0x02
+val FLAG_V: u8 = 0x04
+val FLAG_N: u8 = 0x08
+val FLAG_I: u8 = 0x10
+val FLAG_MASK: u8 = 0x1F
+
+// The vectors (§3), each a little-endian word.
+val TRAP_VECTOR: u16 = 0xFFFA
+val RESET_VECTOR: u16 = 0xFFFC
+val IRQ_VECTOR: u16 = 0xFFFE
+
+// The ABI's system calls (`docs/abi.md`), the byte after a TRAP.
+val SERVICE_EXIT: u8 = 0
+val SERVICE_PUTCHAR: u8 = 1
+val SERVICE_GETCHAR: u8 = 2
+val SERVICE_WRITE: u8 = 3
+
+// What one `step` did.
+enum Event derives Eq, Display
+    // Executed one instruction.
+    Ran
+    // Entered an interrupt: pushed PC and F, cleared I, loaded PC from the IRQ vector.
+    Interrupted
+    // Waiting in HLT for the IRQ line; nothing executed.
+    Halted
+    // The program called hosted `exit` with D as its status.
+    Exited(status: u16)
+    // A hosted TRAP at `at` named service `n`, which the ABI does not define.
+    UnknownService(n: u8, at: u16)
+end Event
+
+// The machine. `a` is the high byte of D and `b` the low byte; D is not stored separately.
+struct Machine
+    a: u8
+    b: u8
+    x: u16
+    y: u16
+    sp: u16
+    pc: u16
+    f: u8
+
+    mem: Buf[u8]
+
+    // The IRQ line, level-sensitive: asserted while true, sampled between instructions.
+    irq: bool
+    // Stopped in HLT until the IRQ line is asserted.
+    halted: bool
+    // Set by EI: the boundary right after it samples no interrupt, so EI takes effect after the
+    // instruction that follows it.
+    shadow: bool
+    // TRAP serves the ABI's system calls itself rather than going through the TRAP vector.
+    hosted: bool
+
+    // Instructions executed, interrupt entries not counted.
+    instructions: u64
+    // Interrupt entries.
+    interrupts: u64
+
+    // Where hosted `putchar` and `write` send their bytes, and where `getchar` reads.
+    out: *Writer
+    input: *Reader
+end Machine
+
+// A hosted machine with zeroed memory and registers, writing to `out` and reading from `input`. Call
+// `reset` once the image is loaded.
+machine(out: *Writer, input: *Reader) -> Machine =
+    Machine(0, 0, 0, 0, 0, 0, 0, buf_filled(65536, u8(0)), false, false, false, true, 0, 0, out, input)
+
+// The sign extension of an 8-bit offset to a 16-bit addend.
+private widen(o: i8) -> u16 = u16.wrap(i16(o))
+
+impl Machine
+    // D, the A:B pair.
+    d(self) -> u16 = (u16(self.a) << 8) | u16(self.b)
+
+    set_d(*self, v: u16)
+        self.a = u8.wrap(v >> 8)
+        self.b = u8.wrap(v)
+
+    flag(self, bit: u8) -> bool = self.f & bit != 0
+
+    set_flag(*self, bit: u8, on: bool)
+        self.f = if on then self.f | bit else self.f & ~bit
+
+    read(self, at: u16) -> u8 = self.mem[usize(at)]
+
+    write(*self, at: u16, v: u8)
+        self.mem[usize(at)] = v
+
+    // A word, low byte first; the high byte's address wraps past 0xFFFF.
+    read16(self, at: u16) -> u16 = u16(self.read(at)) | (u16(self.read(at +% 1)) << 8)
+
+    write16(*self, at: u16, v: u16)
+        self.write(at, u8.wrap(v))
+        self.write(at +% 1, u8.wrap(v >> 8))
+
+    // Copies `image` into memory from `base`, refusing an image that would run past 0xFFFF.
+    load(*self, image: []const u8, base: u16) -> bool
+        if usize(base) + image.len > 65536 then return false
+
+        for i in 0..<image.len do self.mem[usize(base) + i] = image[i]
+
+        true
+
+    // Reset (§3): PC from the RESET vector, I clear, out of HLT. The other registers keep whatever
+    // they held, the spec leaving them undefined.
+    reset(*self)
+        self.pc = self.read16(RESET_VECTOR)
+        self.f &= ~FLAG_I
+        self.halted = false
+        self.shadow = false
+
+    // Push is decrement-then-write (§3).
+    push8(*self, v: u8)
+        self.sp -%= 1
+        self.write(self.sp, v)
+
+    pop8(*self) -> u8
+        val v = self.read(self.sp)
+
+        self.sp +%= 1
+        v
+
+    // A word is pushed high byte first, so it sits little-endian with `[SP+0]` its low byte.
+    push16(*self, v: u16)
+        self.push8(u8.wrap(v >> 8))
+        self.push8(u8.wrap(v))
+
+    pop16(*self) -> u16
+        val lo = self.pop8()
+        val hi = self.pop8()
+
+        (u16(hi) << 8) | u16(lo)
+
+    // Interrupt entry (§7): push PC, push F, clear I, PC from `vector`.
+    enter(*self, vector: u16)
+        self.push16(self.pc)
+        self.push8(self.f)
+        self.f &= ~FLAG_I
+        self.pc = self.read16(vector)
+
+    // One step: an interrupt entry, a wait in HLT, or one instruction.
+    //
+    // The IRQ line is sampled first, between instructions, when I is set — except at the boundary
+    // right after EI. In HLT nothing runs until the line is asserted; then the interrupt is taken if
+    // I is set and execution simply continues after HLT if it is not.
+    step(*self) -> Event
+        if self.halted
+            if !self.irq then return Halted
+
+            self.halted = false
+
+        if self.shadow
+            self.shadow = false
+        elif self.irq && self.flag(FLAG_I)
+            self.enter(IRQ_VECTOR)
+            self.interrupts += 1
+            return Interrupted
+
+        val at = self.pc
+        val op = self.read(at)
+        val inst = instruction(op, self.read(at +% 1), self.read(at +% 2))
+
+        self.pc = at +% u16(length(op))
+        self.instructions += 1
+        self.execute(inst, at)
+    end step
+
+    // Steps until something other than an executed instruction happens, or `limit` instructions have
+    // run; answers what stopped it (`Ran` when the limit did).
+    run(*self, limit: u64) -> Event
+        var n: u64 = 0
+
+        while n < limit
+            val e = self.step()
+
+            if e != Ran && e != Interrupted then return e
+
+            n += 1
+
+        Ran
+
+    // The 8-bit register `r`.
+    reg(self, r: Reg) -> u8 = if r == Reg.A then self.a else self.b
+
+    set_reg(*self, r: Reg, v: u8)
+        if r == Reg.A then self.a = v else self.b = v
+
+    // The register an `Other` source names: B for an instruction on A, A for one on B.
+    other(self, r: Reg) -> u8 = if r == Reg.A then self.b else self.a
+
+    addr8(self, m: Mem8) -> u16 = m match
+        Abs(nn) -> nn
+        IndX -> self.x
+        IndY -> self.y
+        IdxX(o) -> self.x +% widen(o)
+        IdxY(o) -> self.y +% widen(o)
+        Stk(o) -> self.sp +% widen(o)
+
+    addr16(self, m: Mem16) -> u16 = m match
+        Abs(nn) -> nn
+        IdxX(o) -> self.x +% widen(o)
+        IdxY(o) -> self.y +% widen(o)
+        Stk(o) -> self.sp +% widen(o)
+
+    src8(self, r: Reg, s: Src) -> u8 = s match
+        Other -> self.other(r)
+        Imm(n) -> n
+        Mem(m) -> self.read(self.addr8(m))
+
+    reg_mem8(self, r: Reg, s: RegMem) -> u8 = s match
+        Other -> self.other(r)
+        Mem(m) -> self.read(self.addr8(m))
+
+    word_mem(self, p: WordMem) -> u16 = p match
+        D -> self.d()
+        X -> self.x
+        Y -> self.y
+
+    ptr(self, p: Ptr) -> u16 = if p == Ptr.X then self.x else self.y
+
+    set_ptr(*self, p: Ptr, v: u16)
+        if p == Ptr.X then self.x = v else self.y = v
+
+    // N and Z from an 8-bit result.
+    nz8(*self, r: u8)
+        self.set_flag(FLAG_N, r & 0x80 != 0)
+        self.set_flag(FLAG_Z, r == 0)
+
+    // N from bit 15 and Z from a 16-bit result, V cleared — `LD` into D, X or Y and `MOV` into D, X or Y.
+    nz16(*self, v: u16)
+        self.set_flag(FLAG_N, v & 0x8000 != 0)
+        self.set_flag(FLAG_Z, v == 0)
+        self.set_flag(FLAG_V, false)
+
+    // `r + s + carry_in` with N, Z, V, C — Z sticky when `sticky` (ADC).
+    add8(*self, r: u8, s: u8, carry_in: u8, sticky: bool) -> u8
+        val sum = u16(r) + u16(s) + u16(carry_in)
+        val v = u8.wrap(sum)
+
+        self.set_flag(FLAG_N, v & 0x80 != 0)
+        self.set_flag(FLAG_Z, v == 0 && (!sticky || self.flag(FLAG_Z)))
+        self.set_flag(FLAG_V, (r ^ v) & (s ^ v) & 0x80 != 0)
+        self.set_flag(FLAG_C, sum > 0xFF)
+        v
+
+    // `r − s − borrow_in` with N, Z, V and C as the borrow — Z sticky when `sticky` (SBC).
+    sub8(*self, r: u8, s: u8, borrow_in: u8, sticky: bool) -> u8
+        val v = r -% s -% borrow_in
+
+        self.set_flag(FLAG_N, v & 0x80 != 0)
+        self.set_flag(FLAG_Z, v == 0 && (!sticky || self.flag(FLAG_Z)))
+        self.set_flag(FLAG_V, (r ^ s) & (r ^ v) & 0x80 != 0)
+        self.set_flag(FLAG_C, u16(r) < u16(s) + u16(borrow_in))
+        v
+
+    carry(self) -> u8 = self.f & FLAG_C
+
+    alu(*self, op: AluOp, r: Reg, s: u8)
+        val x = self.reg(r)
+
+        op match
+            Add -> self.set_reg(r, self.add8(x, s, 0, false))
+            Adc -> self.set_reg(r, self.add8(x, s, self.carry(), true))
+            Cmp -> self.sub8(x, s, 0, false)
+            And -> self.logic(r, x & s)
+            Or -> self.logic(r, x | s)
+            Xor -> self.logic(r, x ^ s)
+
+    // A logic result: N, Z, V cleared, C left alone.
+    logic(*self, r: Reg, v: u8)
+        self.set_reg(r, v)
+        self.nz8(v)
+        self.set_flag(FLAG_V, false)
+
+    // A shift or rotate result: N, Z, V cleared, C the bit shifted out.
+    shifted(*self, r: Reg, v: u8, out: bool)
+        self.logic(r, v)
+        self.set_flag(FLAG_C, out)
+
+    unary(*self, op: UnaryOp, r: Reg)
+        val x = self.reg(r)
+
+        op match
+            Inc ->
+                val v = x +% 1
+
+                self.set_reg(r, v)
+                self.nz8(v)
+                self.set_flag(FLAG_V, x == 0x7F)
+            Dec ->
+                val v = x -% 1
+
+                self.set_reg(r, v)
+                self.nz8(v)
+                self.set_flag(FLAG_V, x == 0x80)
+            Not -> self.logic(r, ~x)
+            Neg -> self.set_reg(r, self.sub8(0, x, 0, false))
+            Shl -> self.shifted(r, (x & 0x7F) << 1, x & 0x80 != 0)
+            Shr -> self.shifted(r, x >> 1, x & 1 != 0)
+            Sar -> self.shifted(r, (x >> 1) | (x & 0x80), x & 1 != 0)
+            Rol -> self.shifted(r, ((x & 0x7F) << 1) | self.carry(), x & 0x80 != 0)
+            Ror -> self.shifted(r, (x >> 1) | (self.carry() << 7), x & 1 != 0)
+            Clr ->
+                self.set_reg(r, 0)
+                self.set_flag(FLAG_N, false)
+                self.set_flag(FLAG_Z, true)
+                self.set_flag(FLAG_V, false)
+    end unary
+
+    taken(self, c: Cond) -> bool
+        val cf = self.flag(FLAG_C)
+        val zf = self.flag(FLAG_Z)
+        val nf = self.flag(FLAG_N)
+        val vf = self.flag(FLAG_V)
+
+        c match
+            Z -> zf
+            NZ -> !zf
+            C -> cf
+            NC -> !cf
+            N -> nf
+            NN -> !nf
+            V -> vf
+            NV -> !vf
+            LT -> nf != vf
+            GE -> nf == vf
+            GT -> !zf && nf == vf
+            LE -> zf || nf != vf
+            HI -> !cf && !zf
+            LS -> cf || zf
+    end taken
+
+    // Executes `inst`, which started at `at`; PC already holds the next instruction's address.
+    execute(*self, inst: Inst, at: u16) -> Event
+        inst match
+            Ld(r, s) ->
+                val v = self.src8(r, s)
+
+                self.set_reg(r, v)
+                self.nz8(v)
+                self.set_flag(FLAG_V, false)
+            St(m, r) -> self.write(self.addr8(m), self.reg(r))
+            Alu(op, r, s) -> self.alu(op, r, self.src8(r, s))
+            Sub(r, s) -> self.set_reg(r, self.sub8(self.reg(r), self.reg_mem8(r, s), 0, false))
+            Sbc(r, s) -> self.set_reg(r, self.sub8(self.reg(r), self.reg_mem8(r, s), self.carry(), true))
+            Unary(op, r) -> self.unary(op, r)
+            Exg ->
+                val t = self.a
+
+                self.a = self.b
+                self.b = t
+            Push(p) -> p match
+                D -> self.push16(self.d())
+                X -> self.push16(self.x)
+                Y -> self.push16(self.y)
+                F -> self.push8(self.f)
+            Pop(p) -> p match
+                D -> self.set_d(self.pop16())
+                X -> self.x = self.pop16()
+                Y -> self.y = self.pop16()
+                F -> self.f = self.pop8() & FLAG_MASK
+            IncPtr(p) ->
+                val v = self.ptr(p) +% 1
+
+                self.set_ptr(p, v)
+                self.set_flag(FLAG_Z, v == 0)
+            DecPtr(p) ->
+                val v = self.ptr(p) -% 1
+
+                self.set_ptr(p, v)
+                self.set_flag(FLAG_Z, v == 0)
+            MovSpX -> self.sp = self.x
+            MovXSp ->
+                self.x = self.sp
+                self.nz16(self.x)
+            Nop -> ()
+            LdMem16(p, m) ->
+                val v = self.read16(self.addr16(m))
+
+                p match
+                    D -> self.set_d(v)
+                    X -> self.x = v
+                    Y -> self.y = v
+
+                self.nz16(v)
+            LdImm16(p, nn) -> p match
+                D ->
+                    self.set_d(nn)
+                    self.nz16(nn)
+                X ->
+                    self.x = nn
+                    self.nz16(nn)
+                Y ->
+                    self.y = nn
+                    self.nz16(nn)
+                SP -> self.sp = nn
+            StMem16(m, p) -> self.write16(self.addr16(m), self.word_mem(p))
+            MovPtrD(p) ->
+                self.set_ptr(p, self.d())
+                self.nz16(self.d())
+            MovDPtr(p) ->
+                self.set_d(self.ptr(p))
+                self.nz16(self.d())
+            AddPtrPtr(p, q) -> self.set_ptr(p, self.ptr(p) +% self.ptr(q))
+            AddPtrD(p) -> self.set_ptr(p, self.ptr(p) +% self.d())
+            AddImm16(p, nn) -> p match
+                X -> self.x +%= nn
+                Y -> self.y +%= nn
+                SP -> self.sp +%= nn
+            Jr(o) -> self.pc +%= widen(o)
+            Branch(c, o) -> if self.taken(c) then self.pc +%= widen(o)
+            Hlt -> self.halted = true
+            Jmp(nn) -> self.pc = nn
+            Call(nn) ->
+                self.push16(self.pc)
+                self.pc = nn
+            JmpX -> self.pc = self.x
+            CallX ->
+                self.push16(self.pc)
+                self.pc = self.x
+            Ret -> self.pc = self.pop16()
+            Reti ->
+                self.f = self.pop8() & FLAG_MASK
+                self.pc = self.pop16()
+            Trap ->
+                if self.hosted then return self.service(at)
+
+                self.enter(TRAP_VECTOR)
+            Clc -> self.set_flag(FLAG_C, false)
+            Sec -> self.set_flag(FLAG_C, true)
+            Ei ->
+                self.f |= FLAG_I
+                self.shadow = true
+            Di -> self.f &= ~FLAG_I
+
+        Ran
+    end execute
+
+    // A hosted system call: the TRAP at `at`, its service byte at PC.
+    service(*self, at: u16) -> Event
+        val n = self.read(self.pc)
+
+        self.pc +%= 1
+
+        if n == SERVICE_EXIT
+            return Exited(self.d())
+        elif n == SERVICE_PUTCHAR
+            val one: [1]u8 = [self.b]
+
+            self.out.write(one[..])
+        elif n == SERVICE_GETCHAR
+            var one: [1]u8 = [0]
+
+            self.set_d(if self.input.read(one[..]).len == 0 then 0xFFFF else u16(one[0]))
+        elif n == SERVICE_WRITE
+            var chunk: [256]u8 = [0; 256]
+            var left = self.d()
+            var from = self.x
+
+            while left > 0
+                var k: usize = 0
+
+                while k < 256 && left > 0
+                    chunk[k] = self.read(from)
+                    from +%= 1
+                    left -= 1
+                    k += 1
+
+                self.out.write(chunk[0..<k])
+        else
+            self.pc = at
+            return UnknownService(n, at)
+
+        Ran
+    end service
+end Machine

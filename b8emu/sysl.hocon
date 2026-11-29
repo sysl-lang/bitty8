@@ -1,0 +1,20 @@
+// `b8emu`, the Bitty8 emulator's command line: loads a flat image, resets, and runs it hosted until
+// the program exits. Everything it does is `emu`'s `run_cli`; this member only names the binary.
+//
+//     b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]
+
+package {
+  name    = "b8emu"
+  version = "0.1.0"
+  sysl    = "0.14.2"
+}
+
+optimization = "2"
+
+requires {
+  heap = true
+}
+
+dependencies {
+  emu { workspace = true }
+}

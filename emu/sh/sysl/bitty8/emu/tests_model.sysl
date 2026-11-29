@@ -1,0 +1,192 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// An independent reference model of the 8-bit data instructions (`docs/bitty8.md` §5, §6), and the
+// register snapshot the per-instruction tests compare against.
+//
+// The model works in plain `int`s, never in the emulator's wrapping byte arithmetic or its flag
+// helpers: a sum or difference is computed exactly, C is "the unsigned result left 0–255", V is "the
+// signed result left −128–127", and only then is the byte taken.
+
+import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, RegMem, AluOp, UnaryOp}
+
+// The eight binary ALU instructions.
+enum Op8 derives Display
+    ADD
+    ADC
+    SUB
+    SBC
+    AND
+    OR
+    XOR
+    CMP
+end Op8
+
+// A result byte and the whole F it leaves.
+struct Out derives Eq, Display
+    r: u8
+    f: u8
+
+// F with every defined bit set, and the four preloads the sweeps use: every bit clear, every bit set,
+// and the two mixed ones that give carry-in and Z-in each value against the other.
+val F_ALL: u8 = 0x1F
+val F_SWEEP: [4]u8 = [0x00, 0x01, 0x1E, 0x1F]
+
+// The F preloads every single-case test runs under.
+val F_EDGES: [2]u8 = [0x00, 0x1F]
+
+private signed(v: u8) -> int = if v >= 128 then int(v) - 256 else int(v)
+
+// The low byte of an exact integer, negative ones included.
+private byte(v: int) -> u8 = u8(((v % 256) + 256) % 256)
+
+// `kept` (the bits of the old F the instruction leaves alone) with N, Z, V, C as given.
+private pack(kept: u8, n: bool, z: bool, v: bool, c: bool) -> u8 =
+    kept | (if n then 0x08 else 0) | (if z then 0x02 else 0) | (if v then 0x04 else 0) | (if c then 0x01 else 0)
+
+private carry_in(f: u8) -> int = if f & 0x01 != 0 then 1 else 0
+
+// An addition or subtraction computed exactly: `wide` unsigned, `swide` signed. C is a carry out of
+// 0–255 for an addition and a borrow below 0 for a subtraction; Z is sticky when `sticky`.
+private arith(f: u8, wide: int, swide: int, sticky: bool, borrow: bool) -> Out
+    val r = byte(wide)
+    val c = if borrow then wide < 0 else wide > 255
+    val z = r == 0 && (!sticky || f & 0x02 != 0)
+
+    Out(r, pack(f & 0x10, r >= 128, z, swide < -128 || swide > 127, c))
+
+// A logic-class result: N, Z from it, V cleared, C and I kept.
+private logical(f: u8, r: u8) -> Out = Out(r, pack(f & 0x11, r >= 128, r == 0, false, false))
+
+// The bitwise operations, bit by bit from the numbers rather than with the byte operators.
+private bitwise(a: u8, b: u8, which: Op8) -> u8
+    var r = 0
+    var weight = 1
+    var x = int(a)
+    var y = int(b)
+
+    for _ in 0..<8
+        val p = x % 2 == 1
+        val q = y % 2 == 1
+        val bit = which match
+            AND -> p && q
+            OR -> p || q
+            _ -> p != q
+
+        if bit then r += weight
+
+        weight *= 2
+        x /= 2
+        y /= 2
+
+    u8(r)
+end bitwise
+
+// What `op r, src` leaves with r = `a`, the operand `b` and F = `f`. For CMP `r` is the discarded
+// difference; `writes` says whether the register takes it.
+ref8(op: Op8, a: u8, b: u8, f: u8) -> Out = op match
+    ADD -> arith(f, int(a) + int(b), signed(a) + signed(b), false, false)
+    ADC -> arith(f, int(a) + int(b) + carry_in(f), signed(a) + signed(b) + carry_in(f), true, false)
+    SUB -> arith(f, int(a) - int(b), signed(a) - signed(b), false, true)
+    SBC -> arith(f, int(a) - int(b) - carry_in(f), signed(a) - signed(b) - carry_in(f), true, true)
+    CMP -> arith(f, int(a) - int(b), signed(a) - signed(b), false, true)
+    _ -> logical(f, bitwise(a, b, op))
+
+writes(op: Op8) -> bool = op match
+    CMP -> false
+    _ -> true
+
+// What the unary `op r` leaves with r = `a` and F = `f`.
+ref_unary(op: UnaryOp, a: u8, f: u8) -> Out
+    val x = int(a)
+    val cin = carry_in(f)
+    val keep_c = f & 0x11
+
+    op match
+        Inc ->
+            val r = byte(x + 1)
+
+            Out(r, pack(keep_c, r >= 128, r == 0, signed(a) + 1 > 127, false))
+        Dec ->
+            val r = byte(x - 1)
+
+            Out(r, pack(keep_c, r >= 128, r == 0, signed(a) - 1 < -128, false))
+        Not -> logical(f, byte(255 - x))
+        Neg -> arith(f, 0 - x, 0 - signed(a), false, true)
+        Clr -> Out(0, pack(keep_c, false, true, false, false))
+        Shl -> shifted(f, byte(x * 2), x >= 128)
+        Shr -> shifted(f, byte(x / 2), x % 2 == 1)
+        Sar -> shifted(f, byte(x / 2 + (if x >= 128 then 128 else 0)), x % 2 == 1)
+        Rol -> shifted(f, byte(x * 2 + cin), x >= 128)
+        Ror -> shifted(f, byte(x / 2 + cin * 128), x % 2 == 1)
+end ref_unary
+
+// A shift or rotate: N, Z from the result, V cleared, C the bit shifted out, I kept.
+private shifted(f: u8, r: u8, out: bool) -> Out = Out(r, pack(f & 0x10, r >= 128, r == 0, false, out))
+
+// The instruction `op r, s`. SUB and SBC have no immediate form.
+inst8(op: Op8, r: Reg, s: Src) -> Inst = op match
+    ADD -> Inst.Alu(AluOp.Add, r, s)
+    ADC -> Inst.Alu(AluOp.Adc, r, s)
+    AND -> Inst.Alu(AluOp.And, r, s)
+    OR -> Inst.Alu(AluOp.Or, r, s)
+    XOR -> Inst.Alu(AluOp.Xor, r, s)
+    CMP -> Inst.Alu(AluOp.Cmp, r, s)
+    SUB -> Inst.Sub(r, reg_mem(s))
+    SBC -> Inst.Sbc(r, reg_mem(s))
+
+private reg_mem(s: Src) -> RegMem = s match
+    Other -> RegMem.Other
+    Mem(m) -> RegMem.Mem(m)
+    Imm(_) -> panic("SUB and SBC have no immediate form")
+
+// Every register, PC and F: what an instruction may change, compared whole.
+struct Regs derives Eq, Display
+    a: u8
+    b: u8
+    x: u16
+    y: u16
+    sp: u16
+    pc: u16
+    f: u8
+end Regs
+
+regs(m: *Machine) -> Regs = Regs(m.a, m.b, m.x, m.y, m.sp, m.pc, m.f)
+
+// A machine set up with no program and these registers.
+ready_regs(t: *Bench, r: Regs)
+    setup(t, [], [])
+    t.m.a = r.a
+    t.m.b = r.b
+    t.m.x = r.x
+    t.m.y = r.y
+    t.m.sp = r.sp
+    t.m.pc = r.pc
+    t.m.f = r.f
+
+// The model checks itself on values worked by hand, so a sweep against it is not circular.
+@test
+reference_model_worked_examples()
+    assert_eq(ref8(ADD, 0x7F, 0x01, 0), Out(0x80, 0x0C))
+    assert_eq(ref8(ADD, 0xFF, 0x01, 0), Out(0x00, 0x03))
+    assert_eq(ref8(ADD, 0x80, 0x80, 0x10), Out(0x00, 0x17))
+    assert_eq(ref8(ADC, 0x00, 0x00, 0x01), Out(0x01, 0x00))
+    assert_eq(ref8(ADC, 0xFF, 0x00, 0x03), Out(0x00, 0x03))
+    assert_eq(ref8(ADC, 0xFF, 0x00, 0x01), Out(0x00, 0x01))
+    assert_eq(ref8(SUB, 0x00, 0x01, 0), Out(0xFF, 0x09))
+    assert_eq(ref8(SUB, 0x80, 0x01, 0), Out(0x7F, 0x04))
+    assert_eq(ref8(SBC, 0x05, 0x05, 0x01), Out(0xFF, 0x09))
+    assert_eq(ref8(SBC, 0x05, 0x04, 0x03), Out(0x00, 0x02))
+    assert_eq(ref8(CMP, 0x42, 0x42, 0x01), Out(0x00, 0x02))
+    assert_eq(ref8(AND, 0xF0, 0x3C, 0x1F), Out(0x30, 0x11))
+    assert_eq(ref8(OR, 0x80, 0x01, 0x00), Out(0x81, 0x08))
+    assert_eq(ref8(XOR, 0x5A, 0x5A, 0x05), Out(0x00, 0x03))
+    assert_eq(ref_unary(Neg, 0x00, 0x1F), Out(0x00, 0x12))
+    assert_eq(ref_unary(Neg, 0x80, 0x00), Out(0x80, 0x0D))
+    assert_eq(ref_unary(Neg, 0x01, 0x00), Out(0xFF, 0x09))
+    assert_eq(ref_unary(Inc, 0x7F, 0x01), Out(0x80, 0x0D))
+    assert_eq(ref_unary(Dec, 0x80, 0x00), Out(0x7F, 0x04))
+    assert_eq(ref_unary(Sar, 0x81, 0x00), Out(0xC0, 0x09))
+    assert_eq(ref_unary(Rol, 0x80, 0x01), Out(0x01, 0x01))
+    assert_eq(ref_unary(Ror, 0x01, 0x01), Out(0x80, 0x09))
+    assert_eq(ref_unary(Clr, 0x55, 0x1D), Out(0x00, 0x13))

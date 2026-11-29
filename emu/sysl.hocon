@@ -1,0 +1,19 @@
+// The Bitty8 emulator as a library: a machine (registers, 64 KB of memory, the IRQ line) that
+// executes `isa`'s instructions one step at a time, with the ABI's system calls served by the
+// emulator itself in hosted mode (`docs/bitty8.md` §2–§7, `docs/abi.md` § "System calls"). Module
+// `sh.sysl.bitty8.emu`. The `b8emu` program is the workspace member `b8emu/`.
+
+package {
+  name    = "emu"
+  version = "0.1.0"
+  sysl    = "0.14.2"
+}
+
+// **`heap`** for the memory image, the trace text and the command line's file read.
+requires {
+  heap = true
+}
+
+dependencies {
+  isa { workspace = true }
+}

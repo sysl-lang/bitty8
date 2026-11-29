@@ -1,0 +1,227 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// The control-flow instructions of §5: each of the 14 conditions against §5's table, both from the
+// flags directly and from what `CMP a, b` means for every a and b; the extreme offsets and target
+// wraparound; JMP, CALL, RET through an address and through X. None of them touches a flag.
+
+import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, AluOp, Cond}
+
+private val CONDS: [14]Cond = [Cond.Z, Cond.NZ, Cond.C, Cond.NC, Cond.N, Cond.NN, Cond.V, Cond.NV,
+    Cond.LT, Cond.GE, Cond.GT, Cond.LE, Cond.HI, Cond.LS]
+
+// §5's "Taken when" column, read from F.
+private by_flags(c: Cond, f: u8) -> bool
+    val cf = f & 0x01 != 0
+    val zf = f & 0x02 != 0
+    val vf = f & 0x04 != 0
+    val nf = f & 0x08 != 0
+
+    c match
+        Z -> zf
+        NZ -> !zf
+        C -> cf
+        NC -> !cf
+        N -> nf
+        NN -> !nf
+        V -> vf
+        NV -> !vf
+        LT -> nf != vf
+        GE -> nf == vf
+        GT -> !zf && nf == vf
+        LE -> zf || nf != vf
+        HI -> !cf && !zf
+        LS -> cf || zf
+end by_flags
+
+private as_signed(v: u8) -> int = if v >= 128 then int(v) - 256 else int(v)
+
+// §5's "Meaning" column after `CMP a, b`, from the numbers: unsigned and signed order, the sign of
+// the byte difference, and whether the signed difference leaves −128–127.
+private by_meaning(c: Cond, a: u8, b: u8) -> bool
+    val ua = int(a)
+    val ub = int(b)
+    val sa = as_signed(a)
+    val sb = as_signed(b)
+    val negative = (ua - ub + 256) % 256 >= 128
+    val overflow = sa - sb < -128 || sa - sb > 127
+
+    c match
+        Z -> ua == ub
+        NZ -> ua != ub
+        C -> ua < ub
+        NC -> ua >= ub
+        HI -> ua > ub
+        LS -> ua <= ub
+        LT -> sa < sb
+        GE -> sa >= sb
+        GT -> sa > sb
+        LE -> sa <= sb
+        N -> negative
+        NN -> !negative
+        V -> overflow
+        NV -> !overflow
+end by_meaning
+
+// Every condition under every combination of the flags, I and the undefined bits' absence included:
+// taken jumps by the offset from the next instruction, not taken falls through; F is untouched.
+@test
+every_condition_under_every_flag_combination()
+    var t = blank()
+
+    for c in CONDS
+        setup(&t, [Inst.Branch(c, 0x10)], [])
+
+        for f in 0..<32
+            t.m.pc = ORIGIN
+            t.m.f = u8(f)
+
+            var want = regs(&t.m)
+
+            assert_eq(t.m.step(), Ran)
+            want.pc = ORIGIN + 2 + (if by_flags(c, u8(f)) then 0x10 else 0)
+            assert_eq(s"J$c F=$f: ${regs(&t.m)}", s"J$c F=$f: $want")
+
+// `CMP A, B` then each branch, for every A and B: the signed boundary (0x7F against 0x80), the
+// unsigned one (0x00 against 0xFF), equality and every overflow case are all among them.
+@test
+every_condition_after_every_compare()
+    var t = blank()
+
+    for c in CONDS
+        setup(&t, [Inst.Alu(AluOp.Cmp, Reg.A, Src.Other), Inst.Branch(c, 0x10)], [])
+
+        for x in 0..<256
+            for y in 0..<256
+                t.m.pc = ORIGIN
+                t.m.a = u8(x)
+                t.m.b = u8(y)
+                assert_eq(t.m.step(), Ran)
+                assert_eq(t.m.step(), Ran)
+
+                val want = ORIGIN + 3 + (if by_meaning(c, u8(x), u8(y)) then 0x10 else 0)
+
+                if t.m.pc != want then assert_eq(s"CMP $x,$y J$c -> ${t.m.pc}", s"CMP $x,$y J$c -> $want")
+
+// One branching instruction at `at`, which must leave PC at `target` and nothing else changed.
+private branch_case(t: *Bench, at: u16, i: Inst, f: u8, target: u16)
+    setup(t, [], [])
+    t.m.pc = at
+    t.m.f = f
+
+    var want = regs(&t.m)
+
+    exec(&t.m, i)
+    want.pc = target
+    assert_eq(s"$i at $at: ${regs(&t.m)}", s"$i at $at: $want")
+
+@test
+relative_offsets_reach_both_extremes_and_wrap()
+    var t = blank()
+
+    for f in F_EDGES
+        val taken = if f == 0 then Inst.Branch(Cond.NZ, -128) else Inst.Branch(Cond.Z, -128)
+        val not_taken = if f == 0 then Inst.Branch(Cond.Z, 127) else Inst.Branch(Cond.NZ, 127)
+
+        branch_case(&t, 0x0200, Inst.Jr(-128), f, 0x0182)
+        branch_case(&t, 0x0200, Inst.Jr(127), f, 0x0281)
+        branch_case(&t, 0x0200, Inst.Jr(0), f, 0x0202)
+        branch_case(&t, 0x0200, taken, f, 0x0182)
+        branch_case(&t, 0x0200, not_taken, f, 0x0202)
+
+        // Past the top and below the bottom of memory.
+        branch_case(&t, 0xFFF0, Inst.Jr(127), f, 0x0071)
+        branch_case(&t, 0x0010, Inst.Jr(-128), f, 0xFF92)
+        branch_case(&t, 0x0010, taken, f, 0xFF92)
+        // The instruction itself straddling the top: its offset byte is at 0x0000.
+        branch_case(&t, 0xFFFF, Inst.Jr(1), f, 0x0002)
+        branch_case(&t, 0xFFFF, not_taken, f, 0x0001)
+
+@test
+jmp_goes_to_the_address()
+    var t = blank()
+
+    for f in F_EDGES
+        branch_case(&t, 0x0200, Inst.Jmp(0x1234), f, 0x1234)
+        branch_case(&t, 0x0200, Inst.Jmp(0x0000), f, 0x0000)
+        branch_case(&t, 0x0200, Inst.Jmp(0xFFFF), f, 0xFFFF)
+
+@test
+jmp_x_goes_to_x()
+    var t = blank()
+
+    for f in F_EDGES
+        for x in [u16(0x0000), u16(0x8001), u16(0xFFFF)]
+            setup(&t, [], [])
+            t.m.f = f
+            t.m.x = x
+
+            var want = regs(&t.m)
+
+            exec(&t.m, Inst.JmpX)
+            want.pc = x
+            assert_eq(regs(&t.m), want)
+
+// A call at `at` must push `ret` (low byte at the new SP) and go to `target`, F untouched.
+private call_case(t: *Bench, at: u16, i: Inst, f: u8, target: u16, ret: u16)
+    setup(t, [], [])
+    t.m.pc = at
+    t.m.f = f
+    t.m.x = 0x4567
+    t.m.write(STACK -% 3, 0xEE)
+
+    var want = regs(&t.m)
+
+    exec(&t.m, i)
+    want.pc = target
+    want.sp = STACK - 2
+    assert_eq(s"$i at $at: ${regs(&t.m)}", s"$i at $at: $want")
+    assert_eq(t.m.read16(STACK - 2), ret)
+    assert_eq(t.m.read(STACK -% 3), 0xEE)
+
+@test
+call_pushes_the_next_instruction()
+    var t = blank()
+
+    for f in F_EDGES
+        call_case(&t, 0x0200, Inst.Call(0x1234), f, 0x1234, 0x0203)
+        call_case(&t, 0x0200, Inst.CallX, f, 0x4567, 0x0201)
+        // The return address wraps when the call ends past the top.
+        call_case(&t, 0xFFFE, Inst.Call(0x1234), f, 0x1234, 0x0001)
+        call_case(&t, 0xFFFF, Inst.CallX, f, 0x4567, 0x0000)
+
+@test
+ret_pops_the_address()
+    var t = blank()
+
+    for f in F_EDGES
+        setup(&t, [], [])
+        t.m.f = f
+        t.m.sp = 0x7FFE
+        t.m.write16(0x7FFE, 0xABCD)
+
+        var want = regs(&t.m)
+
+        exec(&t.m, Inst.Ret)
+        want.pc = 0xABCD
+        want.sp = 0x8000
+        assert_eq(regs(&t.m), want)
+
+    // A pop from 0xFFFF takes its high byte from 0x0000.
+    setup(&t, [], [])
+    t.m.sp = 0xFFFF
+    t.m.write(0xFFFF, 0x34)
+    t.m.write(0x0000, 0x12)
+    exec(&t.m, Inst.Ret)
+    assert_eq(t.m.pc, 0x1234)
+    assert_eq(t.m.sp, 0x0001)
+
+@test
+call_then_ret_comes_back()
+    var t = blank()
+
+    setup(&t, [Inst.Call(0x0300)], [])
+    t.m.write(0x0300, 0xF4)
+    steps(&t.m, 2)
+    assert_eq(t.m.pc, ORIGIN + 3)
+    assert_eq(t.m.sp, STACK)

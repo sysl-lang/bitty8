@@ -1,0 +1,309 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// The IRQ, TRAP through its vector and hosted, RETI, EI's delay and HLT (`docs/bitty8.md` §7), and
+// the ABI's system calls (`docs/abi.md` § "System calls").
+
+import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, UnaryOp, StackReg, Word}
+import sysl.buf.{Buf, buf}
+
+// Where the interrupt handler sits in these tests: `INC A`, `RETI`.
+val HANDLER: u16 = 0x0300
+
+private with_handler(t: *Bench, prog: []const Inst)
+    setup(t, prog, [])
+    t.m.write16(IRQ_VECTOR, HANDLER)
+    t.m.write(HANDLER, 0xA0)
+    t.m.write(HANDLER + 1, 0xF5)
+
+@test
+irq_entry_pushes_pc_and_f_and_reti_restores_them()
+    var t = blank()
+
+    with_handler(&t, [Ei, Nop, Nop, Nop])
+    t.m.f = FLAG_C | FLAG_N
+    t.m.irq = true
+
+    steps(&t.m, 1)
+    // The boundary right after EI takes nothing.
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN + 2)
+
+    assert_eq(t.m.step(), Interrupted)
+    assert_eq(t.m.pc, HANDLER)
+    assert_eq(t.m.sp, STACK -% 3)
+    assert_eq(t.m.read(t.m.sp), FLAG_C | FLAG_N | FLAG_I)
+    assert_eq(t.m.read16(t.m.sp +% 1), ORIGIN + 2)
+    assert(!t.m.flag(FLAG_I))
+    assert_eq(t.m.interrupts, 1)
+
+    // I is clear in the handler, so the line still asserted takes nothing.
+    steps(&t.m, 1)
+    assert_eq(t.m.a, 1)
+    assert_eq(flags(&t.m), "C")
+
+    t.m.irq = false
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN + 2)
+    assert_eq(t.m.sp, STACK)
+    assert_eq(t.m.f, FLAG_C | FLAG_N | FLAG_I)
+
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN + 3)
+    assert_eq(t.m.instructions, 5)
+
+@test
+irq_waits_while_i_is_clear()
+    var t = blank()
+
+    with_handler(&t, [Nop, Nop, Di, Nop])
+    t.m.irq = true
+
+    steps(&t.m, 2)
+    assert_eq(t.m.pc, ORIGIN + 2)
+
+    // Setting I by hand (as POP F would) lets the next boundary take it; DI is never reached.
+    t.m.f = FLAG_I
+    assert_eq(t.m.step(), Interrupted)
+
+@test
+di_clears_i_at_once()
+    var t = blank()
+
+    with_handler(&t, [Di, Nop])
+    t.m.f = FLAG_I | FLAG_Z
+    steps(&t.m, 1)
+    assert_eq(t.m.f, FLAG_Z)
+
+    t.m.irq = true
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN + 2)
+
+@test
+ei_sets_i_in_f_at_once_and_delays_the_sampling()
+    var t = blank()
+
+    with_handler(&t, [Ei, Push(F), Nop])
+    t.m.irq = true
+
+    steps(&t.m, 2)
+    assert_eq(t.m.read(t.m.sp), FLAG_I)
+    assert_eq(t.m.step(), Interrupted)
+    assert_eq(t.m.read16(t.m.sp +% 1), ORIGIN + 2)
+
+@test
+ei_then_reti_is_not_interrupted_between()
+    var t = blank()
+
+    // A handler ending `EI / RETI` with the line still up returns before the next entry.
+    with_handler(&t, [Nop, Nop])
+    t.m.write(HANDLER, 0xFE)
+    t.m.f = FLAG_I
+    t.m.irq = true
+
+    assert_eq(t.m.step(), Interrupted)
+    steps(&t.m, 1)
+    // RETI runs, not a nested entry.
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN)
+    assert_eq(t.m.sp, STACK)
+    assert_eq(t.m.step(), Interrupted)
+
+@test
+hlt_with_i_clear_continues_when_the_line_rises()
+    var t = blank()
+
+    with_handler(&t, [Hlt, Ld(A, Imm(7)), Nop])
+
+    steps(&t.m, 1)
+    assert(t.m.halted)
+    assert_eq(t.m.step(), Halted)
+    assert_eq(t.m.step(), Halted)
+    assert_eq(t.m.pc, ORIGIN + 1)
+    assert_eq(t.m.instructions, 1)
+
+    t.m.irq = true
+    steps(&t.m, 1)
+    assert(!t.m.halted)
+    assert_eq(t.m.a, 7)
+    assert_eq(t.m.interrupts, 0)
+    assert_eq(t.m.sp, STACK)
+
+@test
+ei_hlt_takes_the_interrupt_after_hlt()
+    var t = blank()
+
+    with_handler(&t, [Ei, Hlt, Nop])
+    t.m.irq = true
+
+    steps(&t.m, 2)
+    assert(t.m.halted)
+    assert_eq(t.m.step(), Interrupted)
+    assert_eq(t.m.read16(t.m.sp +% 1), ORIGIN + 2)
+
+    steps(&t.m, 1)
+    t.m.irq = false
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN + 2)
+    assert(t.m.flag(FLAG_I))
+
+@test
+trap_through_the_vector_when_not_hosted()
+    var t = blank()
+    var code: Buf[u8] = buf()
+
+    emit(&code, Trap)
+    code.push(0x2A)
+    emit(&code, Nop)
+    setup_bytes(&t, code.view(), [])
+    t.m.hosted = false
+    t.m.write16(TRAP_VECTOR, 0x0400)
+    t.m.write(0x0400, 0xF5)
+    // TRAP goes regardless of I.
+    t.m.f = FLAG_Z
+
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, 0x0400)
+    assert_eq(t.m.read(t.m.sp), FLAG_Z)
+    // The pushed PC is the service byte's address, so a handler can read it.
+    val back = t.m.read16(t.m.sp +% 1)
+
+    assert_eq(back, ORIGIN + 1)
+    assert_eq(t.m.read(back), 0x2A)
+
+    t.m.f = FLAG_I
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN + 1)
+    assert_eq(t.m.f, FLAG_Z)
+    assert_eq(t.m.interrupts, 0)
+
+    // With I set, the entry clears it.
+    t.m.pc = ORIGIN
+    t.m.f = FLAG_I
+    steps(&t.m, 1)
+    assert_eq(t.m.read(t.m.sp), FLAG_I)
+    assert(!t.m.flag(FLAG_I))
+
+// A program of `prog` then `TRAP service`, set up hosted with `input`.
+private hosted(t: *Bench, prog: []const Inst, service: u8, input: []const u8)
+    var code = assemble(prog)
+
+    emit(&code, Trap)
+    code.push(service)
+    emit(&code, Nop)
+    setup_bytes(t, code.view(), input)
+
+@test
+hosted_exit_answers_d()
+    var t = blank()
+
+    hosted(&t, [LdImm16(D, 0x012C)], 0, [])
+    steps(&t.m, 1)
+    assert_eq(t.m.step(), Exited(0x012C))
+
+@test
+hosted_putchar_writes_b_and_preserves_everything()
+    var t = blank()
+
+    hosted(&t, [Ld(B, Imm(u8('H')))], 1, [])
+    steps(&t.m, 1)
+    t.m.a = 0x77
+    t.m.x = 0x1111
+    t.m.y = 0x2222
+    t.m.f = FLAG_N | FLAG_V | FLAG_I
+
+    steps(&t.m, 1)
+    assert_eq(output(&t), "H")
+    assert_eq(t.m.pc, ORIGIN + 4)
+    assert_eq(t.m.a, 0x77)
+    assert_eq(t.m.b, u8('H'))
+    assert_eq(t.m.x, 0x1111)
+    assert_eq(t.m.y, 0x2222)
+    assert_eq(t.m.sp, STACK)
+    assert_eq(t.m.f, FLAG_N | FLAG_V | FLAG_I)
+
+    // The NOP after the service byte is next.
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN + 5)
+
+@test
+hosted_write_sends_the_buffer()
+    var t = blank()
+    val text = "hello, bitty8\n"
+
+    hosted(&t, [LdImm16(X, 0x6000), LdImm16(D, u16(text.len))], 3, [])
+    assert(t.m.load(text.bytes, 0x6000))
+    t.m.f = 0
+
+    steps(&t.m, 3)
+    assert_eq(output(&t), text)
+    assert_eq(t.m.x, 0x6000)
+    assert_eq(t.m.d(), u16(text.len))
+    assert_eq(flags(&t.m), "")
+
+@test
+hosted_write_of_nothing_and_of_more_than_a_chunk()
+    var t = blank()
+
+    hosted(&t, [LdImm16(X, 0x6000), LdImm16(D, 0)], 3, [])
+    steps(&t.m, 3)
+    assert_eq(output(&t), "")
+
+    // 600 bytes, crossing the emulator's 256-byte chunks, wrapping past 0xFFFF.
+    hosted(&t, [LdImm16(X, 0xFF00), LdImm16(D, 600)], 3, [])
+
+    for i in 0..<600 do t.m.write(u16.wrap(0xFF00 + i), u8(u8('a') + u8(i % 26)))
+
+    steps(&t.m, 3)
+
+    val got = t.out.view()
+
+    assert_eq(got.len, 600)
+    assert_eq(got[0], u8('a'))
+    assert_eq(got[255], u8('a') + u8(255 % 26))
+    assert_eq(got[256], u8('a') + u8(256 % 26))
+    assert_eq(got[599], u8('a') + u8(599 % 26))
+
+@test
+hosted_getchar_reads_until_the_end()
+    var t = blank()
+
+    hosted(&t, [], 2, "hi".bytes)
+    t.m.f = FLAG_C
+
+    steps(&t.m, 1)
+    assert_eq(t.m.d(), u16(u8('h')))
+    assert_eq(flags(&t.m), "C")
+
+    t.m.pc = ORIGIN
+    steps(&t.m, 1)
+    assert_eq(t.m.d(), u16(u8('i')))
+
+    // −1 at the end of input, and again after.
+    t.m.pc = ORIGIN
+    steps(&t.m, 1)
+    assert_eq(t.m.d(), 0xFFFF)
+
+    t.m.pc = ORIGIN
+    steps(&t.m, 1)
+    assert_eq(t.m.d(), 0xFFFF)
+
+@test
+hosted_unknown_service_is_reported()
+    var t = blank()
+
+    hosted(&t, [Nop], 9, [])
+    steps(&t.m, 1)
+    assert_eq(t.m.step(), UnknownService(9, ORIGIN + 1))
+    assert_eq(t.m.pc, ORIGIN + 1)
+
+@test
+run_stops_at_exit_or_the_limit()
+    var t = blank()
+
+    hosted(&t, [Nop, Nop], 0, [])
+    t.m.set_d(5)
+    assert_eq(t.m.run(1), Ran)
+    assert_eq(t.m.pc, ORIGIN + 1)
+    assert_eq(t.m.run(100), Exited(5))
+    assert_eq(t.m.instructions, 3)

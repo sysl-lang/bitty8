@@ -1,0 +1,230 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// Every 8-bit instruction through every source or destination mode of §4: the right operand is
+// fetched (every other candidate location holds a decoy), the PC advances by the form's length, and
+// the result and whole F match the reference model with every other register untouched. Then the
+// extreme offsets and address wraparound of the indexed modes.
+
+import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, Mem8}
+
+// The pointers while a mode test runs.
+private val MX: u16 = 0x3000
+private val MY: u16 = 0x4000
+private val MS: u16 = 0x5000
+
+// Mode k of §4 (0 other register, 1 immediate, 2–7 memory) and, for a memory mode, the address it
+// names with the pointers above — worked by hand, not computed.
+private mem8(k: int) -> Mem8 = k match
+    2 -> Mem8.Abs(0x1234)
+    3 -> Mem8.IndX
+    4 -> Mem8.IndY
+    5 -> Mem8.IdxX(-128)
+    6 -> Mem8.IdxY(127)
+    _ -> Mem8.Stk(5)
+
+private address(k: int) -> u16 = k match
+    2 -> 0x1234
+    3 -> 0x3000
+    4 -> 0x4000
+    5 -> 0x2F80
+    6 -> 0x407F
+    _ -> 0x5005
+
+private length8(k: int) -> u16 = k match
+    0 -> 1
+    1 -> 2
+    2 -> 3
+    3 -> 1
+    4 -> 1
+    _ -> 2
+
+private src(k: int, v: u8) -> Src = k match
+    0 -> Src.Other
+    1 -> Src.Imm(v)
+    _ -> Src.Mem(mem8(k))
+
+private val REGS: [2]Reg = [Reg.A, Reg.B]
+
+// Register values against operands: zero, the signed and unsigned boundaries, and a mixed pattern.
+private val LHS: [6]u8 = [0x00, 0x7F, 0x80, 0xFF, 0x5A, 0x01]
+private val RHS: [6]u8 = [0x00, 0x01, 0xFF, 0x01, 0xA5, 0x80]
+
+// A machine with r = `rv`, the operand `v` where mode k reads it, and a decoy (`v ^ 0x5A`) in the
+// other register and on and around every other memory mode's address.
+private prepare(t: *Bench, r: Reg, k: int, rv: u8, v: u8, f: u8)
+    val decoy = v ^ 0x5A
+    val other = if k == 0 then v else decoy
+
+    ready_regs(t, Regs(if r == Reg.A then rv else other, if r == Reg.A then other else rv, MX, MY, MS, ORIGIN, f))
+
+    for j in 2..<8
+        t.m.write(address(j) -% 1, decoy)
+        t.m.write(address(j), decoy)
+        t.m.write(address(j) +% 1, decoy)
+
+    if k >= 2 then t.m.write(address(k), v)
+
+private set8(want: *Regs, r: Reg, v: u8)
+    if r == Reg.A then want.a = v else want.b = v
+
+// `op` on both registers through every mode it has.
+private across_modes(op: Op8)
+    var t = blank()
+
+    for k in 0..<8
+        if k == 1 && (op == SUB || op == SBC) then continue
+
+        for r in REGS
+            for i in 0..<LHS.len
+                for f in F_EDGES
+                    prepare(&t, r, k, LHS[i], RHS[i], f)
+
+                    var want = regs(&t.m)
+                    val e = ref8(op, LHS[i], RHS[i], f)
+
+                    exec(&t.m, inst8(op, r, src(k, RHS[i])))
+
+                    if writes(op) then set8(&want, r, e.r)
+
+                    want.f = e.f
+                    want.pc = ORIGIN + length8(k)
+                    assert_eq(s"$op $r mode $k: ${regs(&t.m)}", s"$op $r mode $k: $want")
+end across_modes
+
+@test
+add_every_mode() = across_modes(ADD)
+
+@test
+adc_every_mode() = across_modes(ADC)
+
+@test
+sub_every_mode() = across_modes(SUB)
+
+@test
+sbc_every_mode() = across_modes(SBC)
+
+@test
+and_every_mode() = across_modes(AND)
+
+@test
+or_every_mode() = across_modes(OR)
+
+@test
+xor_every_mode() = across_modes(XOR)
+
+@test
+cmp_every_mode() = across_modes(CMP)
+
+// LD r, src: r takes the operand, N and Z from it, V cleared, C and I kept.
+@test
+ld_every_mode_both_registers()
+    var t = blank()
+    val values: [5]u8 = [0x00, 0x01, 0x7F, 0x80, 0xFF]
+
+    for k in 0..<8
+        for r in REGS
+            for v in values
+                for f in F_EDGES
+                    prepare(&t, r, k, 0x33, v, f)
+
+                    var want = regs(&t.m)
+
+                    exec(&t.m, Inst.Ld(r, src(k, v)))
+                    set8(&want, r, v)
+                    want.f = (f & 0x11) | (if v >= 0x80 then 0x08 else 0) | (if v == 0 then 0x02 else 0)
+                    want.pc = ORIGIN + length8(k)
+                    assert_eq(s"LD $r mode $k: ${regs(&t.m)}", s"LD $r mode $k: $want")
+
+// ST dst, r: the byte lands at the mode's address only; no register or flag changes.
+@test
+st_every_mode_both_registers()
+    var t = blank()
+    val values: [3]u8 = [0x00, 0x80, 0xFF]
+
+    for k in 2..<8
+        for r in REGS
+            for v in values
+                for f in F_EDGES
+                    prepare(&t, r, k, v, 0x11, f)
+
+                    var want = regs(&t.m)
+                    val decoy = u8(0x11) ^ 0x5A
+
+                    exec(&t.m, Inst.St(mem8(k), r))
+                    want.pc = ORIGIN + length8(k)
+                    assert_eq(regs(&t.m), want)
+                    assert_eq(t.m.read(address(k)), v)
+                    assert_eq(t.m.read(address(k) -% 1), decoy)
+                    assert_eq(t.m.read(address(k) +% 1), decoy)
+
+// An indexed access at the given pointer value and offset, which must reach `at`.
+private struct Indexed
+    which: int
+    base: u16
+    o: i8
+    at: u16
+
+private indexed_mode(c: Indexed) -> Mem8 = c.which match
+    0 -> Mem8.IdxX(c.o)
+    1 -> Mem8.IdxY(c.o)
+    _ -> Mem8.Stk(c.o)
+
+private place_base(m: *Machine, c: Indexed)
+    m.x = if c.which == 0 then c.base else 0x6000
+    m.y = if c.which == 1 then c.base else 0x6100
+    m.sp = if c.which == 2 then c.base else 0x6200
+
+// −128 and +127 from the middle of memory, past 0xFFFF and below 0x0000, for X, Y and SP.
+private indexed_cases() -> [12]Indexed
+    var cs: [12]Indexed = [Indexed(0, 0, 0, 0); 12]
+
+    for w in 0..<3
+        cs[w * 4] = Indexed(w, 0x1000, -128, 0x0F80)
+        cs[w * 4 + 1] = Indexed(w, 0x1000, 127, 0x107F)
+        cs[w * 4 + 2] = Indexed(w, 0xFFF0, 127, 0x006F)
+        cs[w * 4 + 3] = Indexed(w, 0x0010, -128, 0xFF90)
+
+    cs
+
+@test
+indexed_offsets_reach_both_extremes_and_wrap()
+    var t = blank()
+
+    for c in indexed_cases()
+        for f in F_EDGES
+            setup(&t, [], [])
+            place_base(&t.m, c)
+            t.m.f = f
+            t.m.write(c.at, 0x80)
+            t.m.write(c.at -% 1, 0x01)
+            t.m.write(c.at +% 1, 0x01)
+
+            var want = regs(&t.m)
+
+            exec(&t.m, Inst.Ld(Reg.A, Src.Mem(indexed_mode(c))))
+            want.a = 0x80
+            want.f = (f & 0x11) | 0x08
+            want.pc = ORIGIN + 2
+            assert_eq(s"LD A ${c.which} ${c.base} ${c.o}: ${regs(&t.m)}", s"LD A ${c.which} ${c.base} ${c.o}: $want")
+
+            t.m.b = 0x3C
+            exec(&t.m, Inst.St(indexed_mode(c), Reg.B))
+            assert_eq(t.m.read(c.at), 0x3C)
+            assert_eq(t.m.read(c.at -% 1), 0x01)
+            assert_eq(t.m.read(c.at +% 1), 0x01)
+            assert_eq(t.m.f, want.f)
+
+@test
+absolute_byte_access_at_both_ends_of_memory()
+    var t = blank()
+
+    for at in [u16(0x0000), u16(0xFFFF)]
+        setup(&t, [], [])
+        t.m.write(at, 0x7F)
+        exec(&t.m, Inst.Ld(Reg.B, Src.Mem(Mem8.Abs(at))))
+        assert_eq(t.m.b, 0x7F)
+        t.m.a = 0xC3
+        exec(&t.m, Inst.St(Mem8.Abs(at), Reg.A))
+        assert_eq(t.m.read(at), 0xC3)
+        assert_eq(t.m.read(at -% 1), 0)

@@ -1,0 +1,229 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// TRAP, RETI, the IRQ entry, EI, DI and HLT of §7, and the one-byte housekeeping instructions CLC,
+// SEC, NOP and EXG — each checked against every register and the whole of F.
+
+import isa.sh.sysl.bitty8.isa.{Inst, StackReg}
+
+private val HANDLER: u16 = 0x0900
+
+private system_bench(t: *Bench, prog: []const Inst, f: u8)
+    setup(t, prog, [])
+    t.m.a = 0x12
+    t.m.b = 0x34
+    t.m.x = 0x5678
+    t.m.y = 0x9ABC
+    t.m.f = f
+    t.m.write16(TRAP_VECTOR, HANDLER)
+    t.m.write16(IRQ_VECTOR, HANDLER + 0x10)
+
+// Not hosted, TRAP pushes the next instruction's address then F, clears I, and enters through the
+// TRAP vector whether I is set or not.
+@test
+trap_enters_through_the_vector_whatever_i()
+    var t = blank()
+    val fs: [4]u8 = [0x00, 0x1F, 0x10, 0x0F]
+
+    for f in fs
+        system_bench(&t, [Inst.Trap], f)
+        t.m.hosted = false
+
+        var want = regs(&t.m)
+
+        assert_eq(t.m.step(), Ran)
+        want.pc = HANDLER
+        want.sp = STACK - 3
+        want.f = f & 0x0F
+        assert_eq(regs(&t.m), want)
+        assert_eq(t.m.read(STACK - 3), f)
+        assert_eq(t.m.read16(STACK - 2), ORIGIN + 1)
+
+// Hosted, a known service skips its byte and leaves every register and flag as it was.
+@test
+hosted_trap_skips_the_service_byte()
+    var t = blank()
+
+    for f in F_EDGES
+        system_bench(&t, [Inst.Trap], f)
+        t.m.write(ORIGIN + 1, SERVICE_PUTCHAR)
+
+        var want = regs(&t.m)
+
+        assert_eq(t.m.step(), Ran)
+        want.pc = ORIGIN + 2
+        assert_eq(regs(&t.m), want)
+        assert_eq(output(&t), "4")
+
+// An unknown service is reported with PC left on the TRAP and nothing else changed.
+@test
+hosted_unknown_service_changes_nothing()
+    var t = blank()
+
+    for f in F_EDGES
+        system_bench(&t, [Inst.Trap], f)
+        t.m.write(ORIGIN + 1, 0x77)
+
+        val want = regs(&t.m)
+
+        assert_eq(t.m.step(), UnknownService(0x77, ORIGIN))
+        assert_eq(regs(&t.m), want)
+
+// RETI pops F (I included, bits 5–7 dropped), then PC.
+@test
+reti_restores_f_with_i_then_pc()
+    var t = blank()
+    val bytes: [4]u8 = [0xFF, 0x00, 0xF0, 0x0B]
+    val fs: [4]u8 = [0x1F, 0x00, 0x10, 0x0B]
+
+    for i in 0..<4
+        system_bench(&t, [Inst.Reti], 0x15)
+        t.m.sp = 0x7FFD
+        t.m.write(0x7FFD, bytes[i])
+        t.m.write16(0x7FFE, 0x4321)
+
+        var want = regs(&t.m)
+
+        assert_eq(t.m.step(), Ran)
+        want.f = fs[i]
+        want.sp = 0x8000
+        want.pc = 0x4321
+        assert_eq(regs(&t.m), want)
+
+// An asserted line with I set: PC pushed, then F, I cleared and nothing else, PC from the IRQ
+// vector; no instruction runs.
+@test
+irq_entry_pushes_pc_then_f_and_clears_only_i()
+    var t = blank()
+
+    for f in [u8(0x10), u8(0x1F)]
+        system_bench(&t, [Inst.Nop], f)
+        t.m.irq = true
+
+        var want = regs(&t.m)
+
+        assert_eq(t.m.step(), Interrupted)
+        want.pc = HANDLER + 0x10
+        want.sp = STACK - 3
+        want.f = f & 0x0F
+        assert_eq(regs(&t.m), want)
+        assert_eq(t.m.read(STACK - 3), f)
+        assert_eq(t.m.read16(STACK - 2), ORIGIN)
+        assert_eq(t.m.instructions, 0)
+        assert_eq(t.m.interrupts, 1)
+
+    // With I clear the line is ignored and the instruction runs.
+    system_bench(&t, [Inst.Nop], 0x0F)
+    t.m.irq = true
+    assert_eq(t.m.step(), Ran)
+    assert_eq(t.m.pc, ORIGIN + 1)
+
+// EI sets I at once — a PUSH F right after it saves I = 1 — but the boundary after EI samples no
+// interrupt, so the PUSH runs before the pending interrupt is taken.
+@test
+ei_sets_i_at_once_and_delays_one_instruction()
+    var t = blank()
+
+    for f in [u8(0x00), u8(0x0F)]
+        system_bench(&t, [Inst.Ei, Inst.Push(StackReg.F), Inst.Nop], f)
+        t.m.irq = true
+
+        var want = regs(&t.m)
+
+        assert_eq(t.m.step(), Ran)
+        want.f = f | 0x10
+        want.pc = ORIGIN + 1
+        assert_eq(regs(&t.m), want)
+
+        assert_eq(t.m.step(), Ran)
+        assert_eq(t.m.read(STACK - 1), f | 0x10)
+        assert_eq(t.m.pc, ORIGIN + 2)
+
+        assert_eq(t.m.step(), Interrupted)
+        assert_eq(t.m.read16(STACK - 3), ORIGIN + 2)
+
+// DI clears I at once: an asserted line is ignored from the very next boundary.
+@test
+di_clears_i_and_nothing_else()
+    var t = blank()
+
+    for f in [u8(0x10), u8(0x1F)]
+        system_bench(&t, [Inst.Di, Inst.Nop], f)
+
+        var want = regs(&t.m)
+
+        assert_eq(t.m.step(), Ran)
+        want.f = f & 0x0F
+        want.pc = ORIGIN + 1
+        assert_eq(regs(&t.m), want)
+
+        t.m.irq = true
+        assert_eq(t.m.step(), Ran)
+        assert_eq(t.m.pc, ORIGIN + 2)
+
+// HLT with I clear waits for the line and then simply continues after itself.
+@test
+hlt_with_i_clear_continues()
+    var t = blank()
+
+    for f in [u8(0x00), u8(0x0F)]
+        system_bench(&t, [Inst.Hlt, Inst.Nop], f)
+
+        var want = regs(&t.m)
+
+        assert_eq(t.m.step(), Ran)
+        want.pc = ORIGIN + 1
+        assert_eq(regs(&t.m), want)
+        assert_eq(t.m.step(), Halted)
+        assert_eq(t.m.step(), Halted)
+        assert_eq(regs(&t.m), want)
+
+        t.m.irq = true
+        assert_eq(t.m.step(), Ran)
+        want.pc = ORIGIN + 2
+        assert_eq(regs(&t.m), want)
+
+// HLT with I set takes the interrupt, returning to the instruction after HLT.
+@test
+hlt_with_i_set_takes_the_interrupt()
+    var t = blank()
+
+    for f in [u8(0x10), u8(0x1F)]
+        system_bench(&t, [Inst.Hlt, Inst.Nop], f)
+        assert_eq(t.m.step(), Ran)
+        assert_eq(t.m.step(), Halted)
+        assert_eq(t.m.f, f)
+
+        t.m.irq = true
+        assert_eq(t.m.step(), Interrupted)
+        assert_eq(t.m.pc, HANDLER + 0x10)
+        assert_eq(t.m.read16(STACK - 2), ORIGIN + 1)
+        assert_eq(t.m.f, f & 0x0F)
+
+// A one-byte instruction that may change only F (to `f_after`) and A, B (to `a`, `b`).
+private one_byte(t: *Bench, i: Inst, f: u8, f_after: u8, a: u8, b: u8)
+    system_bench(t, [i], f)
+
+    var want = regs(&t.m)
+
+    assert_eq(t.m.step(), Ran)
+    want.pc = ORIGIN + 1
+    want.f = f_after
+    want.a = a
+    want.b = b
+    assert_eq(s"$i F=$f: ${regs(&t.m)}", s"$i F=$f: $want")
+
+@test
+clc_sec_nop_exg()
+    var t = blank()
+
+    for f in F_EDGES
+        one_byte(&t, Inst.Clc, f, f & 0x1E, 0x12, 0x34)
+        one_byte(&t, Inst.Sec, f, f | 0x01, 0x12, 0x34)
+        one_byte(&t, Inst.Nop, f, f, 0x12, 0x34)
+        one_byte(&t, Inst.Exg, f, f, 0x34, 0x12)
+
+    // EXG twice is the identity.
+    system_bench(&t, [Inst.Exg, Inst.Exg], 0)
+    steps(&t.m, 2)
+    assert_eq(t.m.d(), 0x1234)

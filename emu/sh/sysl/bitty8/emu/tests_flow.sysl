@@ -1,0 +1,268 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// The stack, calls, jumps, the fourteen branch conditions and the address arithmetic
+// (`docs/bitty8.md` §3, §5).
+
+import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, AluOp, StackReg, Ptr, AddReg, Cond, Word, WordMem, Mem16}
+
+@test
+push_writes_the_high_byte_first()
+    var t = blank()
+
+    setup(&t, [], [])
+    t.m.x = 0xABCD
+    exec(&t.m, Push(X))
+    assert_eq(t.m.sp, STACK -% 2)
+    // `[SP+0]` is XL and `[SP+1]` XH.
+    assert_eq(t.m.read(t.m.sp), 0xCD)
+    assert_eq(t.m.read(t.m.sp +% 1), 0xAB)
+
+    exec(&t.m, LdMem16(X, Stk(0)))
+    assert_eq(t.m.x, 0xABCD)
+
+    // D pushes A then B, so B is at `[SP+0]`.
+    t.m.a = 0x12
+    t.m.b = 0x34
+    exec(&t.m, Push(D))
+    assert_eq(t.m.read(t.m.sp), 0x34)
+    assert_eq(t.m.read(t.m.sp +% 1), 0x12)
+
+    exec(&t.m, Pop(Y))
+    assert_eq(t.m.y, 0x1234)
+    exec(&t.m, Pop(D))
+    assert_eq(t.m.d(), 0xABCD)
+    assert_eq(t.m.sp, STACK)
+
+@test
+push_and_pop_touch_no_flag_but_pop_f()
+    var t = blank()
+
+    setup(&t, [], [])
+    t.m.f = FLAG_N | FLAG_C | FLAG_I
+    t.m.y = 0
+    exec(&t.m, Push(F))
+    assert_eq(t.m.sp, STACK -% 1)
+    assert_eq(t.m.read(t.m.sp), FLAG_N | FLAG_C | FLAG_I)
+
+    exec(&t.m, Push(Y))
+    exec(&t.m, Pop(X))
+    assert_eq(t.m.x, 0)
+    assert_eq(t.m.f, FLAG_N | FLAG_C | FLAG_I)
+
+    t.m.f = 0
+    exec(&t.m, Pop(F))
+    assert_eq(t.m.f, FLAG_N | FLAG_C | FLAG_I)
+
+    // Bits 5–7 of F read as 0.
+    t.m.write(t.m.sp -% 1, 0xFF)
+    t.m.sp -%= 1
+    exec(&t.m, Pop(F))
+    assert_eq(t.m.f, FLAG_MASK)
+
+@test
+call_and_ret()
+    var t = blank()
+
+    // 0200 CALL 0x0300 / 0203 NOP ... 0300 RET
+    setup(&t, [Call(0x0300), Nop], [])
+    t.m.write(0x0300, 0xF4)
+    t.m.f = FLAG_Z
+
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, 0x0300)
+    assert_eq(t.m.sp, STACK -% 2)
+    assert_eq(t.m.read16(t.m.sp), 0x0203)
+
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, 0x0203)
+    assert_eq(t.m.sp, STACK)
+    assert_eq(flags(&t.m), "Z")
+
+@test
+jump_and_call_through_x()
+    var t = blank()
+
+    setup(&t, [LdImm16(X, 0x0400), CallX], [])
+    t.m.write(0x0400, 0xF0)
+    t.m.write16(0x0401, 0x0500)
+    t.m.write(0x0500, 0xF4)
+
+    steps(&t.m, 2)
+    assert_eq(t.m.pc, 0x0400)
+    assert_eq(t.m.read16(t.m.sp), 0x0204)
+
+    // JMP 0x0500, then RET back after CALL X.
+    steps(&t.m, 2)
+    assert_eq(t.m.pc, 0x0204)
+
+    t.m.x = 0x0777
+    exec(&t.m, JmpX)
+    assert_eq(t.m.pc, 0x0777)
+    assert_eq(t.m.sp, STACK)
+
+@test
+jr_counts_from_the_next_instruction()
+    var t = blank()
+
+    setup(&t, [], [])
+    exec(&t.m, Jr(-2))
+    assert_eq(t.m.pc, ORIGIN)
+
+    exec(&t.m, Jr(127))
+    assert_eq(t.m.pc, ORIGIN + 2 + 127)
+
+    t.m.pc = 0x0300
+    exec(&t.m, Jr(-128))
+    assert_eq(t.m.pc, 0x0302 - 128)
+
+// Whether `Jcc +16` at ORIGIN is taken with F as given.
+private branch_taken(c: Cond, f: u8) -> bool
+    var t = blank()
+
+    setup(&t, [], [])
+    t.m.f = f
+    exec(&t.m, Branch(c, 16))
+    assert(t.m.pc == ORIGIN + 18 || t.m.pc == ORIGIN + 2)
+    assert_eq(t.m.f, f)
+    t.m.pc == ORIGIN + 18
+
+@test
+every_condition_taken_and_not_taken()
+    val c = FLAG_C
+    val z = FLAG_Z
+    val n = FLAG_N
+    val v = FLAG_V
+
+    assert(branch_taken(Z, z))
+    assert(!branch_taken(Z, 0))
+    assert(branch_taken(NZ, c | n | v))
+    assert(!branch_taken(NZ, z))
+    assert(branch_taken(C, c))
+    assert(!branch_taken(C, z | n | v))
+    assert(branch_taken(NC, z))
+    assert(!branch_taken(NC, c))
+    assert(branch_taken(N, n))
+    assert(!branch_taken(N, c | z | v))
+    assert(branch_taken(NN, v))
+    assert(!branch_taken(NN, n))
+    assert(branch_taken(V, v))
+    assert(!branch_taken(V, n))
+    assert(branch_taken(NV, n))
+    assert(!branch_taken(NV, v))
+
+    assert(branch_taken(LT, n))
+    assert(branch_taken(LT, v))
+    assert(!branch_taken(LT, n | v))
+    assert(!branch_taken(LT, z))
+    assert(branch_taken(GE, 0))
+    assert(branch_taken(GE, n | v))
+    assert(!branch_taken(GE, n))
+    assert(!branch_taken(GE, v))
+
+    assert(branch_taken(GT, 0))
+    assert(branch_taken(GT, n | v))
+    assert(!branch_taken(GT, z))
+    assert(!branch_taken(GT, n))
+    assert(branch_taken(LE, z))
+    assert(branch_taken(LE, v))
+    assert(!branch_taken(LE, n | v))
+    assert(!branch_taken(LE, 0))
+
+    assert(branch_taken(HI, 0))
+    assert(branch_taken(HI, n | v))
+    assert(!branch_taken(HI, c))
+    assert(!branch_taken(HI, z))
+    assert(branch_taken(LS, c))
+    assert(branch_taken(LS, z))
+    assert(!branch_taken(LS, n | v))
+
+// `CMP A, B` with A and B as given, then which of the comparison branches would be taken.
+private after_cmp(a: u8, b: u8, c: Cond) -> bool
+    var t = blank()
+
+    setup(&t, [], [])
+    t.m.a = a
+    t.m.b = b
+    exec(&t.m, Alu(Cmp, A, Other))
+    t.m.taken(c)
+
+@test
+compare_branches_signed_and_unsigned()
+    // 0x80 against 0x01: unsigned 128 > 1, signed −128 < 1.
+    assert(after_cmp(0x80, 0x01, HI))
+    assert(after_cmp(0x80, 0x01, NC))
+    assert(!after_cmp(0x80, 0x01, C))
+    assert(!after_cmp(0x80, 0x01, LS))
+    assert(after_cmp(0x80, 0x01, LT))
+    assert(after_cmp(0x80, 0x01, LE))
+    assert(!after_cmp(0x80, 0x01, GT))
+    assert(!after_cmp(0x80, 0x01, GE))
+
+    // 0x01 against 0x80: unsigned less, signed greater.
+    assert(after_cmp(0x01, 0x80, C))
+    assert(after_cmp(0x01, 0x80, LS))
+    assert(!after_cmp(0x01, 0x80, HI))
+    assert(after_cmp(0x01, 0x80, GT))
+    assert(after_cmp(0x01, 0x80, GE))
+    assert(!after_cmp(0x01, 0x80, LT))
+
+    // Equal.
+    assert(after_cmp(0x42, 0x42, Z))
+    assert(after_cmp(0x42, 0x42, LS))
+    assert(after_cmp(0x42, 0x42, LE))
+    assert(after_cmp(0x42, 0x42, GE))
+    assert(after_cmp(0x42, 0x42, NC))
+    assert(!after_cmp(0x42, 0x42, NZ))
+    assert(!after_cmp(0x42, 0x42, HI))
+    assert(!after_cmp(0x42, 0x42, GT))
+    assert(!after_cmp(0x42, 0x42, LT))
+    assert(!after_cmp(0x42, 0x42, C))
+
+    // −1 against −2, both negative.
+    assert(after_cmp(0xFF, 0xFE, GT))
+    assert(after_cmp(0xFF, 0xFE, HI))
+    assert(after_cmp(0xFE, 0xFF, LT))
+    assert(after_cmp(0xFE, 0xFF, C))
+
+@test
+pointer_arithmetic_sets_no_flag()
+    var t = blank()
+
+    setup(&t, [], [])
+    t.m.f = FLAG_Z | FLAG_C
+    t.m.x = 0x1234
+    t.m.y = 0x0100
+
+    exec(&t.m, AddPtrPtr(X, X))
+    assert_eq(t.m.x, 0x2468)
+    exec(&t.m, AddPtrPtr(X, Y))
+    assert_eq(t.m.x, 0x2568)
+    exec(&t.m, AddPtrPtr(Y, X))
+    assert_eq(t.m.y, 0x2668)
+    exec(&t.m, AddPtrPtr(Y, Y))
+    assert_eq(t.m.y, 0x4CD0)
+
+    t.m.set_d(0xFFFF)
+    exec(&t.m, AddPtrD(X))
+    assert_eq(t.m.x, 0x2567)
+    exec(&t.m, AddPtrD(Y))
+    assert_eq(t.m.y, 0x4CCF)
+
+    exec(&t.m, AddImm16(SP, 0xFFFC))
+    assert_eq(t.m.sp, STACK - 4)
+    exec(&t.m, AddImm16(SP, 4))
+    assert_eq(t.m.sp, STACK)
+    exec(&t.m, AddImm16(X, 0xE000))
+    assert_eq(t.m.x, 0x0567)
+    exec(&t.m, AddImm16(Y, 0x0001))
+    assert_eq(t.m.y, 0x4CD0)
+
+    assert_eq(flags(&t.m), "ZC")
+
+    // A sum that wraps to zero still sets nothing.
+    t.m.f = 0
+    t.m.x = 0x8000
+    exec(&t.m, AddPtrPtr(X, X))
+    assert_eq(t.m.x, 0)
+    assert_eq(flags(&t.m), "")

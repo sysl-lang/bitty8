@@ -10,20 +10,31 @@
 // - **`obj/`**, the library `obj` (module `sh.sysl.bitty8.obj`): the `.b8o` relocatable object —
 //   sections, symbols, relocations — and the `.b8a` archive with its symbol index, each with its
 //   binary writer and reader (`docs/object-format.md`).
-// - **`asm/`**, the assembler `b8as` (package `asm`, module `sh.sysl.bitty8.asm`): assembly text to
-//   a `.b8o`, building each instruction as an `isa` value and encoding it with `isa.encode`
+// - **`asm/`**, the library `asm` (module `sh.sysl.bitty8.asm`): the assembler — assembly text to a
+//   `.b8o`, building each instruction as an `isa` value and encoding it with `isa.encode`
 //   (`docs/asm.md`).
-// - **`ld/`**, the linker `b8ld` (module `sh.sysl.bitty8.ld`): objects and archives to a memory
-//   image, a map file and a symbol file, placed by a memory map (`docs/object-format.md` § Linking).
-// - **`ar/`**, the archiver `b8ar` (module `sh.sysl.bitty8.ar`): creates, lists and extracts `.b8a`
-//   libraries; the archive model itself is `obj`'s.
+// - **`emu/`**, the library `emu` (module `sh.sysl.bitty8.emu`): the machine — registers, 64 KB of
+//   memory, the IRQ line — executing `isa`'s instructions a step at a time, with the ABI's system
+//   calls served by the emulator in hosted mode.
+// - **`b8emu/`**, the program `b8emu` over `emu`: `b8emu prog.bin [--base 0xNNNN] [--trace]
+//   [--max-steps N]`.
+// - **`b8as/`**, the program `b8as` over `asm`: `b8as in.s [-o out.b8o]`.
+// - **`ld/`**, the library `ld` (module `sh.sysl.bitty8.ld`): the linker — objects and archives to a
+//   memory image, a map file and a symbol file, placed by a memory map (`docs/object-format.md`
+//   § Linking). Its tests assemble their inputs with `asm`.
+// - **`b8ld/`**, the program `b8ld` over `ld`: `b8ld [-T map] [-o prog.bin] [--base] input…`.
+// - **`ar/`**, the library `ar` (module `sh.sysl.bitty8.ar`): what the archiver decides — member
+//   names, what an archive may hold, what is listed and extracted; the archive itself is `obj`'s.
+// - **`b8ar/`**, the program `b8ar` over `ar`: `b8ar c|t|x lib.b8a [file…]`.
 //
-// The emulator (`emu/`) and the C compiler (`cc/`) join this list as they are written, each
-// depending on `isa` with `isa { workspace = true }`.
+// A tool is a library and a program over it, because a program cannot be depended on (its `main` is
+// the anonymous root module, which a library may not have) and the linker's tests need the assembler.
+//
+// The C compiler (`cc/`) joins this list as it is written, depending on `isa` with `isa { workspace = true }`.
 //
 //     sysl test .
 //
 // The specification is `docs/bitty8.md`; the C ABI, the object format, the runtime helpers and the C
 // library are the other pages in `docs/`.
 
-workspace = ["isa", "obj", "asm", "ld", "ar"]
+workspace = ["isa", "obj", "asm", "emu", "b8emu", "b8as", "ld", "b8ld", "ar", "b8ar"]

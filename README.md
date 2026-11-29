@@ -24,7 +24,8 @@ A sysl workspace of several projects:
 | --- | --- |
 | `isa/` | the opcode table, encodings, modes and flags — the one source of truth for everything below |
 | `asm/` | the assembler (`b8as`), archiver (`b8ar`), linker (`b8ld`) and object dumper (`b8objdump`) |
-| `emu/` | the emulator, which also runs the test corpus |
+| `emu/` | the emulator library, which also runs the test corpus |
+| `b8emu/` | `b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]`: runs an image hosted and exits with its status |
 | `cc/` | the C compiler |
 | `docs/` | the ISA, the C ABI, the object format, the runtime helpers and the C library |
 | `tests/` | the C corpus, checked against host clang |
