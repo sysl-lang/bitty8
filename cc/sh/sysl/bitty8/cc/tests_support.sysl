@@ -90,6 +90,31 @@ clang_refusal_of(files: TestFiles, main: string) -> Option[string]
     if out.status == Status.Exited(0) then None else Some(out.err.unwrap_or("") + out.text)
 end clang_refusal_of
 
+// `None` when clang accepts `text` at Bitty8's widths, or its complaint: the type checker's oracle.
+// `--target=msp430` has a 16-bit `int` and 16-bit pointers and `-funsigned-char` makes `char`
+// unsigned, as `docs/abi.md` has them; its layout aligns `int` to 2, so a probe of struct layout
+// opens with `#pragma pack(1)`, which gives the ABI's alignment 1. `-Werror=` holds clang to the
+// constraints of §6.5.16.1 that it only warns about by default. `std` is `c99`, or `c11` for a probe
+// that needs `_Static_assert` or `_Generic`.
+target_refusal(text: string, std: string) -> Option[string]
+    var files = test_files()
+
+    files.add("t.c", text)
+    target_refusal_of(files, "t.c", std)
+end target_refusal
+
+// The same for `main` among `files`.
+target_refusal_of(files: TestFiles, main: string, std: string) -> Option[string]
+    val dir = write_all(files)
+    val out = capture("clang", ["--target=msp430", "-funsigned-char", s"-std=${std}", "-fsyntax-only", "-pedantic-errors",
+        "-Werror=incompatible-pointer-types", "-Werror=int-conversion", "-Werror=incompatible-pointer-types-discards-qualifiers",
+        "-Werror=pointer-sign", "-I", dir + "inc", dir + main], stderr = true).unwrap()
+
+    remove_dir_all(dir).unwrap()
+
+    if out.status == Status.Exited(0) then None else Some(out.err.unwrap_or("") + out.text)
+end target_refusal_of
+
 // What the program `text` prints when clang compiles it as C99 and it runs; a refusal to compile
 // fails the test.
 clang_run(text: string) -> string

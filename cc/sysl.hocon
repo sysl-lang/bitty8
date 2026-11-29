@@ -1,7 +1,7 @@
 // The Bitty8 C compiler as a library. Module `sh.sysl.bitty8.cc`. What exists is the front end: the
 // lexer, the preprocessor and the parser, which turn C99 source into a syntax tree with a span on
-// every node and a report of every error, and the printer that writes the tree back out as C
-// (`docs/cc.md`). Types and code generation come after it.
+// every node and a report of every error, the printer that writes the tree back out as C, and the
+// type checker (`docs/cc.md`). Code generation comes after it.
 
 package {
   name    = "cc"

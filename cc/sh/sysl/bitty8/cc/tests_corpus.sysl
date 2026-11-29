@@ -4,8 +4,9 @@ module sh.sysl.bitty8.cc
 import sysl.buf.buf
 import sysl.text.from_utf8_lossy
 
-// The C programs under `tests/c/`: each parses with no diagnostic at all, its print is a fixed point,
-// and clang accepts both the program as written and the print.
+// The C programs under `tests/c/`: each parses and type-checks with no diagnostic at all, its print
+// is a fixed point, and clang accepts both the program as written (as C99, and at Bitty8's widths)
+// and the print.
 
 val b8types_h = from_utf8_lossy(embed("../../../../../tests/c/b8types.h"))
 val list_c = from_utf8_lossy(embed("../../../../../tests/c/list.c"))
@@ -28,6 +29,14 @@ private assert_corpus(name: string, text: string)
     val r = parse_file(&reader, name, buf())
 
     if !r.report.is_empty() then panic(s"${name} drew diagnostics:\n${r.rendered()}")
+
+    val checked = check_parsed(r)
+
+    if !checked.report().is_empty() then panic(s"the type checker refused ${name}:\n${checked.rendered()}")
+
+    target_refusal_of(files, name, "c99") match
+        Some(why) -> panic(s"clang at Bitty8's widths refused ${name}:\n${why}")
+        None -> ()
 
     val printed = show_unit(r.unit)
     val again = parse_text("p.c", printed)

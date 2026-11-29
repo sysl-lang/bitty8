@@ -1,0 +1,342 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// Every diagnostic of the type checker, each with its message and its place, held to clang at
+// Bitty8's widths: a rule of C99 is refused by both, a refusal of Bitty8 C's own by the checker
+// alone.
+
+// -- what Bitty8 C refuses ------------------------------------------------------------------------
+
+@test
+trf_long()
+    assert_bitty8_refuses("long x;", "t.c:1:1: 'long' types are not supported")
+    assert_bitty8_refuses("unsigned long x;", "t.c:1:1: 'unsigned long' types are not supported")
+    assert_bitty8_refuses("long int x;", "t.c:1:1: 'long' types are not supported")
+end trf_long
+
+@test
+trf_long_long()
+    assert_bitty8_refuses("long long x;", "t.c:1:1: 'long long' types are not supported")
+    assert_bitty8_refuses("unsigned long long x;", "t.c:1:1: 'unsigned long long' types are not supported")
+
+@test
+trf_float_double_long_double()
+    assert_bitty8_refuses("float x;", "t.c:1:1: 'float' types are not supported")
+    assert_bitty8_refuses("double x;", "t.c:1:1: 'double' types are not supported")
+    assert_bitty8_refuses("long double x;", "t.c:1:1: 'long double' types are not supported")
+end trf_float_double_long_double
+
+@test
+trf_long_in_a_cast_sizeof_and_parameter()
+    assert_bitty8_refuses("int f(void) { return (long)1; }", "t.c:1:23: 'long' types are not supported")
+    assert_bitty8_refuses("int n = sizeof(double);", "t.c:1:16: 'double' types are not supported")
+    assert_bitty8_refuses("void f(float x);", "t.c:1:8: 'float' types are not supported")
+end trf_long_in_a_cast_sizeof_and_parameter
+
+@test
+trf_floating_constant()
+    assert_bitty8_refuses("int f(void) { return 1.5 > 1; }", "t.c:1:22: floating constants are not supported")
+
+@test
+trf_long_suffix()
+    assert_bitty8_refuses("int x = 1L;", "t.c:1:9: the integer constant '1L' is a 'long', and 'long' types are not supported")
+    assert_bitty8_refuses("int x = 1uL;", "t.c:1:9: the integer constant '1uL' is a 'long', and 'long' types are not supported")
+
+@test
+trf_decimal_constant_past_int()
+    assert_bitty8_refuses("unsigned x = 32768;",
+        "t.c:1:14: the integer constant '32768' does not fit 'int', and 'long' types are not supported")
+
+@test
+trf_unsigned_constant_past_unsigned_int()
+    assert_bitty8_refuses("unsigned x = 65536u;",
+        "t.c:1:14: the integer constant '65536u' does not fit 'unsigned int', and 'long' types are not supported")
+    assert_bitty8_refuses("unsigned x = 0x10000;",
+        "t.c:1:14: the integer constant '0x10000' does not fit 'unsigned int', and 'long' types are not supported")
+end trf_unsigned_constant_past_unsigned_int
+
+@test
+trf_variable_length_array()
+    assert_bitty8_refuses("void f(int n) { char a[n]; a[0] = 0; }",
+        "t.c:1:24: variable-length arrays are not supported: the size must be an integer constant expression")
+
+@test
+trf_the_corpus_header_has_no_long()
+    assert_checks(b8types_h)
+
+// -- names and scopes -----------------------------------------------------------------------------
+
+@test
+tdl_undeclared_identifier()
+    assert_check_error("int f(void) { return y; }", "t.c:1:22: 'y' is not declared")
+
+@test
+tdl_no_implicit_function_declaration()
+    assert_check_error("int f(void) { return g(1); }", "t.c:1:22: 'g' is not declared")
+
+@test
+tdl_redefinition_of_an_object()
+    assert_check_error("int x = 1;\nint x = 2;", "t.c:2:5: redefinition of 'x'")
+
+@test
+tdl_tentative_definitions_repeat()
+    assert_checks("int x;\nint x;\nint x = 3;\nextern int x;\n")
+
+@test
+tdl_conflicting_types()
+    assert_check_error("int f(void);\nchar f(void);", "t.c:2:6: conflicting types for 'f': 'int (void)' and 'char (void)'")
+
+@test
+tdl_conflicting_qualifiers()
+    assert_check_error("int x;\nconst int x;", "t.c:2:11: conflicting types for 'x': 'int' and 'const int'")
+
+@test
+tdl_composite_function_type_takes_the_prototype()
+    assert_check_error("int f();\nint f(int a);\nint g(void) { return f(1, 2); }",
+        "t.c:3:22: the function 'f' takes 1 argument, not 2")
+
+@test
+tdl_no_prototype_is_incompatible_with_a_variadic_one()
+    assert_check_error("int f();\nint f(const char *s, ...);",
+        "t.c:2:5: conflicting types for 'f': 'int ()' and 'int (const char *, ...)'")
+
+@test
+tdl_no_prototype_is_incompatible_with_a_narrow_parameter()
+    assert_check_error("int f();\nint f(char c);", "t.c:2:5: conflicting types for 'f': 'int ()' and 'int (char)'")
+
+@test
+tdl_call_without_prototype_then_variadic_definition()
+    assert_check_error("int f();\nint g(void) { return f(1); }\nint f(int a, ...) { return a; }",
+        "t.c:3:5: conflicting types for 'f': 'int ()' and 'int (int, ...)'")
+
+@test
+tdl_static_then_not_static()
+    assert_check_error("static int x;\nint x;", "t.c:2:5: 'x' is not 'static' here, but an earlier declaration is")
+
+@test
+tdl_not_static_then_static()
+    assert_check_error("int x;\nstatic int x;", "t.c:2:12: 'x' is 'static' here, but an earlier declaration is not")
+
+@test
+tdl_static_function_then_definition_without_static()
+    assert_checks("static int f(void);\nint f(void) { return 0; }\nextern int f(void);\n")
+
+@test
+tdl_redefinition_of_a_function()
+    assert_check_error("int f(void) { return 0; }\nint f(void) { return 1; }", "t.c:2:5: redefinition of 'f'")
+
+@test
+tdl_block_redeclaration()
+    assert_check_error("void g(void) { int a; int a; }", "t.c:1:27: 'a' is already declared in this scope")
+
+@test
+tdl_parameter_redeclared_in_the_body()
+    assert_check_error("void g(int a) { int a; }", "t.c:1:21: 'a' is already declared in this scope")
+
+@test
+tdl_inner_block_hides_an_outer_name()
+    assert_checks("int a;\nvoid g(void) { char a; a = 1; { int *a; a = 0; } }\n")
+
+@test
+tdl_block_extern_meets_the_file_scope_object()
+    assert_check_error("int x;\nvoid g(void) { extern char x; }", "t.c:2:28: conflicting types for 'x': 'int' and 'char'")
+    assert_checks("int x;\nvoid g(void) { extern int x; x = 1; }\n")
+
+@test
+tdl_enumerator_clashes_with_an_object()
+    assert_check_error("int A;\nenum e { A };", "t.c:2:10: 'A' is already declared in this scope")
+
+@test
+tdl_typedef_redefinition_is_not_c99()
+    assert_check_error("typedef int T;\ntypedef int T;", "t.c:2:13: redefinition of the typedef 'T'")
+
+@test
+tdl_static_function_in_a_block()
+    assert_check_error("void g(void) { static int f(void); }", "t.c:1:27: the function 'f' is declared in a block, so it cannot be 'static'")
+
+@test
+tdl_function_with_an_initializer()
+    assert_check_error("int f(void) = 0;", "t.c:1:15: the function 'f' cannot have an initializer")
+
+@test
+tdl_auto_at_file_scope()
+    assert_check_error("auto int x;", "t.c:1:1: 'auto' is not allowed at file scope")
+    assert_check_error("register int x;", "t.c:1:1: 'register' is not allowed at file scope")
+
+@test
+tdl_inline_object()
+    assert_check_error("inline int x;", "t.c:1:1: 'inline' on 'x', which is not a function")
+
+@test
+tdl_restrict_needs_a_pointer()
+    assert_check_error("restrict int x;", "t.c:1:1: 'restrict' needs a pointer type, not 'int'")
+    assert_checks("int *restrict p;\nvoid f(char *restrict a, const char *restrict b);\n")
+
+@test
+tdl_block_extern_with_an_initializer()
+    assert_check_error("void g(void) { extern int x = 1; }", "t.c:1:27: 'x' is 'extern' in a block, so it cannot have an initializer")
+
+// -- types of declarations ------------------------------------------------------------------------
+
+@test
+tdl_void_object()
+    assert_check_error("void v;", "t.c:1:6: 'v' cannot have the type 'void'")
+
+@test
+tdl_incomplete_object_never_completed()
+    assert_check_error("struct s x;", "t.c:1:10: 'x' has the incomplete type 'struct s'")
+    assert_check_error("void g(void) { struct s x; }", "t.c:1:25: 'x' has the incomplete type 'struct s'")
+
+@test
+tdl_tentative_object_completed_later()
+    assert_checks("struct s;\nstruct s x;\nstruct s { int a; };\n")
+
+@test
+tdl_array_of_void_and_of_incomplete()
+    assert_check_error("void a[3];", "t.c:1:6: an array of the incomplete type 'void'")
+    assert_check_error("struct s a[3];", "t.c:1:10: an array of the incomplete type 'struct s'")
+
+@test
+tdl_array_of_functions()
+    assert_check_error("int f[3](void);", "t.c:1:5: an array of functions: 'int (void)'")
+
+@test
+tdl_function_returning_an_array()
+    assert_check_error("int f(void)[3];", "t.c:1:5: a function cannot return the array type 'int [3]'")
+
+@test
+tdl_function_returning_a_function()
+    assert_check_error("int f(void)(void);", "t.c:1:5: a function cannot return the function type 'int (void)'")
+
+@test
+tdl_array_size_must_be_positive()
+    assert_check_error("int a[0];", "t.c:1:7: the size of an array must be greater than zero, not 0")
+    assert_check_error("int a[-2];", "t.c:1:7: the size of an array must be greater than zero, not -2")
+
+@test
+tdl_array_size_must_be_an_integer()
+    assert_check_error("int *p;\nint a[p];", "t.c:2:7: the size of an array has the type 'int *', which is not an integer type")
+
+@test
+tdl_array_size_with_a_division_by_zero_is_not_constant()
+    assert_check_error("int a[1 / 0];", "t.c:1:7: variable-length arrays are not supported: the size must be an integer constant expression")
+
+@test
+tdl_array_too_large_for_16_bits()
+    assert_check_error("int a[40000u];", "t.c:1:7: the array is too large for the 16-bit address space")
+
+@test
+tdl_array_qualifiers_only_in_a_parameter()
+    assert_check_error("int a[const 3];", "t.c:1:5: 'static' and qualifiers inside '[ ]' are allowed only in the outermost array of a parameter")
+    assert_checks("void f(int a[static 3], char b[const]);\n")
+
+@test
+tdl_void_parameter()
+    assert_check_error("int f(int, void);", "t.c:1:12: a parameter cannot have the type 'void'")
+
+@test
+tdl_duplicate_parameter()
+    assert_check_error("int f(int a, char a);", "t.c:1:19: 'a' is already declared in this scope")
+
+@test
+tdl_parameter_without_a_name_in_a_definition()
+    assert_check_error("int f(int) { return 0; }", "t.c:1:7: parameter 1 of the function 'f' has no name")
+
+@test
+tdl_incomplete_parameter_in_a_definition()
+    assert_check_error("struct s;\nint f(struct s p) { return 0; }", "t.c:2:16: the parameter 'p' has the incomplete type 'struct s'")
+    assert_checks("struct s;\nint f(struct s p);\n")
+
+@test
+tdl_incomplete_return_type_in_a_definition()
+    assert_check_error("struct s;\nstruct s f(void) { }", "t.c:2:10: the function 'f' returns the incomplete type 'struct s'")
+
+// -- structs, unions and enums --------------------------------------------------------------------
+
+@test
+tdl_struct_redefinition()
+    assert_check_error("struct s { int a; };\nstruct s { int a; };", "t.c:2:1: redefinition of 'struct s'")
+
+@test
+tdl_struct_redefined_in_an_inner_scope()
+    assert_checks("struct s { int a; };\nvoid g(void) { struct s { char c; } v; v.c = 1; }\n")
+
+@test
+tdl_tag_of_the_wrong_kind()
+    assert_check_error("struct s;\nunion s *p;", "t.c:2:1: 's' is a tag of another kind, not a union")
+    assert_check_error("struct s { int a; };\nenum s { A } e;", "t.c:2:1: 's' is already declared in this scope as another kind of tag")
+
+@test
+tdl_duplicate_member()
+    assert_check_error("struct s { int a; char a; };", "t.c:1:24: duplicate member 'a'")
+
+@test
+tdl_member_of_incomplete_type()
+    assert_check_error("struct s { struct t m; };", "t.c:1:21: member 'm' has the incomplete type 'struct t'")
+    assert_check_error("struct s { int n; struct s self; };", "t.c:1:28: member 'self' has the incomplete type 'struct s'")
+
+@test
+tdl_member_of_function_type()
+    assert_check_error("struct s { int f(void); };", "t.c:1:16: member 'f' has the function type 'int (void)'")
+
+@test
+tdl_self_referential_struct()
+    assert_checks("struct node { int v; struct node *next; };\nint n = sizeof(struct node);\n")
+
+@test
+tdl_flexible_array_member_not_last()
+    assert_check_error("struct s { int n; char d[]; int m; };", "t.c:1:24: member 'd' has the incomplete type 'char []'")
+
+@test
+tdl_flexible_array_member_alone()
+    assert_check_error("struct s { char d[]; };", "t.c:1:17: member 'd' has the incomplete type 'char []'")
+
+@test
+tdl_struct_with_flexible_member_nested()
+    assert_check_error("struct f { int n; char d[]; };\nstruct g { struct f x; int y; };",
+        "t.c:2:21: member 'x' is a struct ending in a flexible array member")
+
+@test
+tdl_unnamed_struct_member_is_not_c99()
+    assert_check_error("struct s { struct { int a; }; int b; };", "t.c:1:12: an unnamed struct or union member is not C99: give it a name")
+
+@test
+tdl_struct_without_named_member()
+    assert_check_error("struct s { int : 3; };", "t.c:1:1: a struct needs at least one named member")
+
+@test
+tdl_bit_field_wider_than_its_type()
+    assert_check_error("struct s { char c : 9; };", "t.c:1:21: the width of bit-field 'c' (9) is more than the 8 bits of 'char'")
+    assert_check_error("struct s { _Bool b : 2; };", "t.c:1:22: the width of bit-field 'b' (2) is more than the 1 bits of '_Bool'")
+
+@test
+tdl_bit_field_negative_width()
+    assert_check_error("struct s { int a : -1; };", "t.c:1:20: the width of bit-field 'a' is negative")
+
+@test
+tdl_named_bit_field_of_zero_width()
+    assert_check_error("struct s { int a : 0; };", "t.c:1:20: bit-field 'a' has zero width")
+
+@test
+tdl_bit_field_of_pointer_type()
+    assert_check_error("struct s { int *p : 3; };", "t.c:1:17: bit-field 'p' has the type 'int *', which is not an integer type")
+
+@test
+tdl_bit_field_width_not_constant()
+    assert_check_error("int n;\nstruct s { int a : n; };", "t.c:2:20: the width of bit-field 'a' must be an integer constant expression")
+
+@test
+tdl_enum_forward_reference()
+    assert_check_error("enum e *p;", "t.c:1:1: 'enum e' is not declared: C has no forward declaration of an enum")
+
+@test
+tdl_enum_redefinition()
+    assert_check_error("enum e { A };\nenum e { B };", "t.c:2:1: redefinition of 'enum e'")
+
+@test
+tdl_enumerator_past_int()
+    assert_check_error("enum e { A = 32767, B };", "t.c:1:21: the value of enumerator 'B' (32768) does not fit 'int'")
+
+@test
+tdl_enumerator_value_not_constant()
+    assert_check_error("int n;\nenum e { A = n };", "t.c:2:14: the value of enumerator 'A' must be an integer constant expression")

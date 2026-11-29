@@ -1,0 +1,448 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import sh.sysl.parsing.Span
+
+// The types the checker gives expressions, the values it folds and the layouts it computes, each
+// held to clang at Bitty8's widths (`target_refusal`): a type through `_Generic`, a value through
+// `_Static_assert`, a layout through `sizeof` and `__builtin_offsetof` under `#pragma pack(1)`.
+
+// -- what the tests share -------------------------------------------------------------------------
+
+// Every diagnostic of checking `text` as `t.c`, the parser's and the checker's, each as
+// `place: message`.
+check_diagnostics(text: string) -> Buf[string]
+    val c = check_text("t.c", text)
+    val r = c.report()
+    var out: Buf[string] = buf()
+
+    for i in 0..<r.len()
+        out.push(s"${c.parsed.sources.set.where(r.at(i).span.start)}: ${r.at(i).message}")
+
+    out
+end check_diagnostics
+
+// `text` draws no diagnostic, and clang at Bitty8's widths accepts it.
+assert_checks(text: string)
+    val c = check_text("t.c", text)
+
+    if !c.report().is_empty() then panic(s"the checker refused:\n${c.rendered()}\n${text}")
+
+    target_refusal(text, "c99") match
+        Some(why) -> panic(s"clang refused what the checker accepts:\n${why}\n${text}")
+        None -> ()
+end assert_checks
+
+// The checker reports `want`, and clang refuses the program too: a rule of C99.
+assert_check_error(text: string, want: string)
+    assert_reported(check_diagnostics(text), want)
+
+    if target_refusal(text, "c99").is_none() then panic(s"clang accepts what the checker refuses:\n${text}")
+
+// The checker reports `want` where clang accepts the program: a refusal of Bitty8 C's own.
+assert_bitty8_refuses(text: string, want: string)
+    assert_reported(check_diagnostics(text), want)
+
+    target_refusal(text, "c99") match
+        Some(why) -> panic(s"clang refuses this too, so it is not Bitty8's own refusal:\n${why}")
+        None -> ()
+end assert_bitty8_refuses
+
+private probe_head() -> string = "\nvoid probe__(void)\n{\n    "
+
+// The checked probe in which `expr` is the one statement of a function after `decls`, and what the
+// checker gave `expr`.
+private probe(decls: string, expr: string) -> (Checked, Typed)
+    val text = s"${decls}${probe_head()}${expr};\n}\n"
+    val c = check_text("t.c", text)
+
+    if !c.report().is_empty() then panic(s"the checker refused the probe:\n${c.rendered()}\n${text}")
+
+    val start = decls.len + probe_head().len
+
+    c.typed_at(Span(start, start + expr.len)) match
+        Some(t) -> (c, t)
+        None -> panic(s"no type for '${expr}'")
+end probe
+
+// `expr` after `decls` has the type `want` once converted as an operand is, and clang's `_Generic`
+// agrees.
+assert_type(decls: string, expr: string, want: string)
+    val (c, t) = probe(decls, expr)
+
+    assert_eq(c.show(c.checker.convert(einfo(t.ty)).ty), want)
+
+    val oracle = s"${decls}${probe_head()}_Static_assert(_Generic((${expr}), ${want}: 1, default: 0), \"type\");\n}\n"
+
+    target_refusal(oracle, "c11") match
+        Some(why) -> panic(s"clang does not give '${expr}' the type '${want}':\n${why}")
+        None -> ()
+end assert_type
+
+// `expr` after `decls` is an integer constant expression of value `want`, and clang agrees, with
+// struct layout packed as the ABI has it.
+assert_value(decls: string, expr: string, want: i64)
+    val (_, t) = probe(decls, expr)
+
+    assert_eq(t.value, Some(want))
+
+    val oracle = s"#pragma pack(1)\n${decls}${probe_head()}_Static_assert((${expr}) == (${want}), \"value\");\n}\n"
+
+    target_refusal(oracle, "c11") match
+        Some(why) -> panic(s"clang does not give '${expr}' the value ${want}:\n${why}")
+        None -> ()
+end assert_value
+
+// The member `member` of `struct tag` after `decls` is at byte `offset`, as clang lays it out
+// packed.
+assert_offset(decls: string, tag: string, member: string, offset: u64)
+    val c = check_text("t.c", decls)
+
+    if !c.report().is_empty() then panic(s"the checker refused:\n${c.rendered()}")
+
+    val rec = c.record(tag).unwrap()
+    var found = false
+
+    for i in 0..<rec.members.len()
+        if rec.members[i].name == member then
+            assert_eq(rec.members[i].offset, offset)
+            found = true
+
+    assert(found)
+
+    val oracle = s"#pragma pack(1)\n${decls}\n_Static_assert(__builtin_offsetof(struct ${tag}, ${member}) == ${offset}, \"offset\");\n"
+
+    target_refusal(oracle, "c11") match
+        Some(why) -> panic(s"clang does not put '${member}' at ${offset}:\n${why}")
+        None -> ()
+end assert_offset
+
+@test
+typ_the_oracle_can_fail()
+    assert(target_refusal("_Static_assert(sizeof(int) == 2, \"\");\n", "c11").is_none())
+    assert(target_refusal("_Static_assert(sizeof(int) == 4, \"\");\n", "c11").is_some())
+    assert(target_refusal("_Static_assert(_Generic((char)0 + 0, unsigned int: 1, default: 0), \"\");\n", "c11").is_some())
+    assert(target_refusal("_Static_assert(_Generic((unsigned short)0 + 0, unsigned int: 1, default: 0), \"\");\n", "c11").is_none())
+end typ_the_oracle_can_fail
+
+// -- the integer promotions and the usual arithmetic conversions ---------------------------------
+
+@test
+typ_unsigned_char_plus_unsigned_char_is_int()
+    assert_type("unsigned char a, b;", "a + b", "int")
+
+@test
+typ_int_plus_unsigned_is_unsigned()
+    assert_type("int i; unsigned u;", "i + u", "unsigned int")
+
+@test
+typ_unsigned_short_promotes_to_unsigned_int()
+    assert_type("unsigned short s;", "s + 1", "unsigned int")
+
+@test
+typ_short_plus_short_is_int()
+    assert_type("short a, b;", "a * b", "int")
+
+@test
+typ_plain_char_is_unsigned_and_promotes_to_int()
+    assert_type("char c;", "c", "char")
+    assert_type("char c;", "c + 0", "int")
+    assert_value("", "(char)-1", 255)
+end typ_plain_char_is_unsigned_and_promotes_to_int
+
+@test
+typ_character_constant_is_int()
+    assert_type("", "'a'", "int")
+
+@test
+typ_unary_operators_promote()
+    assert_type("unsigned char c;", "-c", "int")
+    assert_type("unsigned short s;", "~s", "unsigned int")
+    assert_type("signed char c;", "+c", "int")
+    assert_type("unsigned u;", "!u", "int")
+end typ_unary_operators_promote
+
+@test
+typ_shift_has_the_promoted_left_type()
+    assert_type("unsigned char c; unsigned u;", "c << u", "int")
+    assert_type("unsigned u; char c;", "u >> c", "unsigned int")
+
+@test
+typ_comparison_and_logic_are_int()
+    assert_type("unsigned u;", "u < 2", "int")
+    assert_type("char *p;", "p == 0", "int")
+    assert_type("char *p; unsigned u;", "p && u", "int")
+end typ_comparison_and_logic_are_int
+
+@test
+typ_narrow_bit_field_promotes_to_int()
+    assert_type("struct b { unsigned x : 3; unsigned y : 16; } v;", "v.x + 0", "int")
+
+@test
+typ_full_width_unsigned_bit_field_promotes_to_unsigned()
+    assert_type("struct b { unsigned x : 3; unsigned y : 16; } v;", "v.y + 0", "unsigned int")
+
+@test
+typ_enum_with_no_negative_value_is_unsigned()
+    assert_type("enum e { A, B } v;", "v", "enum e")
+    assert_type("enum e { A, B } v;", "v + 0", "unsigned int")
+    assert_type("enum e { A, B } v;", "A", "int")
+end typ_enum_with_no_negative_value_is_unsigned
+
+@test
+typ_enum_with_a_negative_value_is_int()
+    assert_type("enum e { A = -1, B } v;", "v + 0u", "unsigned int")
+    assert_type("enum e { A = -1, B } v;", "v + 0", "int")
+
+@test
+typ_assignment_has_the_left_type()
+    assert_type("unsigned char c;", "c = 300", "unsigned char")
+    assert_type("const int *p; int *q;", "p = q", "const int *")
+
+@test
+typ_increment_keeps_its_type()
+    assert_type("unsigned char c;", "c++", "unsigned char")
+    assert_type("char *p;", "--p", "char *")
+
+@test
+typ_comma_has_the_right_type()
+    assert_type("char *p; int i;", "i, p", "char *")
+
+// -- arrays, functions and pointers ---------------------------------------------------------------
+
+@test
+typ_array_decays_to_a_pointer()
+    assert_type("int a[3];", "a", "int *")
+    assert_value("int a[3];", "sizeof a", 6)
+end typ_array_decays_to_a_pointer
+
+@test
+typ_address_of_an_array_is_a_pointer_to_it()
+    assert_type("int a[3];", "&a", "int (*)[3]")
+
+@test
+typ_string_literal_is_a_char_array()
+    assert_type("", "\"ab\"", "char *")
+    assert_value("", "sizeof \"ab\"", 3)
+end typ_string_literal_is_a_char_array
+
+@test
+typ_function_decays_to_a_pointer()
+    assert_type("int f(int);", "f", "int (*)(int)")
+    assert_type("int f(int);", "*f", "int (*)(int)")
+    assert_type("int f(int);", "&f", "int (*)(int)")
+    assert_type("int f(int);", "f(1)", "int")
+end typ_function_decays_to_a_pointer
+
+@test
+typ_pointer_arithmetic()
+    assert_type("int *p;", "p + 1", "int *")
+    assert_type("int *p;", "1 + p", "int *")
+    assert_type("int *p, *q;", "p - q", "int")
+    assert_type("int *p;", "p[2]", "int")
+    assert_type("int *p;", "2[p]", "int")
+end typ_pointer_arithmetic
+
+@test
+typ_array_parameter_is_a_pointer()
+    assert_type("void f(int a[3], char g(void));", "f", "void (*)(int *, char (*)(void))")
+
+@test
+typ_conditional_with_a_null_pointer_constant()
+    assert_type("char *p; int c;", "c ? p : 0", "char *")
+    assert_type("char *p; int c;", "c ? 0 : p", "char *")
+
+@test
+typ_conditional_with_void_pointer()
+    assert_type("char *p; int *q; int c;", "c ? (void *)p : q", "void *")
+
+@test
+typ_conditional_merges_qualifiers()
+    assert_type("const char *p; char *q; int c;", "c ? p : q", "const char *")
+
+@test
+typ_conditional_of_integers_converts()
+    assert_type("unsigned char a; unsigned b; int c;", "c ? a : b", "unsigned int")
+    assert_type("unsigned char a; signed char b; int c;", "c ? a : b", "int")
+
+@test
+typ_member_types()
+    assert_type("struct s { char c; int a[2]; } v, *p;", "v.c", "char")
+    assert_type("struct s { char c; int a[2]; } v, *p;", "p->a", "int *")
+    assert_value("struct s { char c; int a[2]; } v, *p;", "sizeof p->a", 4)
+end typ_member_types
+
+@test
+typ_member_of_a_const_struct_is_const()
+    assert_type("const struct s { int a[2]; } v;", "v.a", "const int *")
+
+@test
+typ_cast_converts_the_value()
+    assert_type("", "(char)300", "char")
+    assert_value("", "(char)300", 44)
+    assert_value("", "(unsigned char)-1", 255)
+    assert_value("", "(signed char)200", -56)
+    assert_value("", "(_Bool)256", 1)
+end typ_cast_converts_the_value
+
+@test
+typ_sizeof_is_unsigned_int()
+    assert_type("", "sizeof(int)", "unsigned int")
+    assert_value("", "sizeof(int)", 2)
+    assert_value("", "sizeof(short)", 2)
+    assert_value("", "sizeof(char *)", 2)
+    assert_value("", "sizeof(int (*)(void))", 2)
+    assert_value("", "sizeof(_Bool)", 1)
+    assert_value("enum e { A };", "sizeof(enum e)", 2)
+end typ_sizeof_is_unsigned_int
+
+@test
+typ_func_is_a_const_char_array()
+    assert_type("", "__func__", "const char *")
+    assert_value("", "sizeof __func__", 8)
+
+// -- integer constants ----------------------------------------------------------------------------
+
+@test
+tcn_decimal_constant_is_int()
+    assert_type("", "32767", "int")
+
+@test
+tcn_hexadecimal_constant_past_int_is_unsigned()
+    assert_type("", "0xFFFF", "unsigned int")
+    assert_type("", "0x7FFF", "int")
+    assert_type("", "0177777", "unsigned int")
+end tcn_hexadecimal_constant_past_int_is_unsigned
+
+@test
+tcn_u_suffix_is_unsigned()
+    assert_type("", "1u", "unsigned int")
+    assert_type("", "65535U", "unsigned int")
+
+@test
+tcn_unsigned_arithmetic_wraps_at_16_bits()
+    assert_value("", "65535u + 1", 0)
+    assert_value("", "0u - 1", 65535)
+    assert_value("", "(int)32768u", -32768)
+    assert_value("", "(int)65535u + 1", 0)
+end tcn_unsigned_arithmetic_wraps_at_16_bits
+
+// Signed overflow is undefined in C, so clang will not fold `32767 + 1` in a `_Static_assert`; the
+// checker folds it as the target computes it, wrapped (`docs/abi.md`).
+@test
+tcn_signed_arithmetic_folds_wrapped()
+    assert_eq(probe("", "32767 + 1").1.value, Some(-32768))
+    assert_eq(probe("", "-32767 - 2").1.value, Some(32767))
+    assert_eq(probe("", "300 * 300").1.value, Some(24464))
+end tcn_signed_arithmetic_folds_wrapped
+
+@test
+tcn_signed_compares_with_unsigned_as_unsigned()
+    assert_value("", "-1 < 1u", 0)
+    assert_value("", "-1 < 1", 1)
+    assert_value("", "(unsigned char)255 < (signed char)-1", 0)
+end tcn_signed_compares_with_unsigned_as_unsigned
+
+@test
+tcn_division_truncates_towards_zero()
+    assert_value("", "-7 / 2", -3)
+    assert_value("", "-7 % 2", -1)
+    assert_value("", "65535u / 2", 32767)
+end tcn_division_truncates_towards_zero
+
+@test
+tcn_shifts()
+    assert_value("", "1u << 15", 32768)
+    assert_value("", "-16 >> 2", -4)
+    assert_value("", "0x8000u >> 15", 1)
+end tcn_shifts
+
+@test
+tcn_logic_and_conditional_fold()
+    assert_value("", "3 && 0", 0)
+    assert_value("", "0 || 2", 1)
+    assert_value("", "1 ? 5 : 6", 5)
+    assert_value("", "!0", 1)
+    assert_value("", "~0u", 65535)
+end tcn_logic_and_conditional_fold
+
+@test
+tcn_enumerators_count_on_from_the_last()
+    assert_value("enum { A = 5, B, C = A + 10, D };", "B", 6)
+    assert_value("enum { A = 5, B, C = A + 10, D };", "D", 16)
+
+@test
+tcn_sizeof_of_an_array_with_a_constant_size()
+    assert_value("int a[2 * 3];", "sizeof a", 12)
+    assert_value("char a[sizeof(int) + 1];", "sizeof a", 3)
+
+// -- layout ---------------------------------------------------------------------------------------
+
+@test
+tly_struct_members_have_no_padding()
+    val d = "struct s { char c; int i; char d; };"
+
+    assert_value(d, "sizeof(struct s)", 4)
+    assert_offset(d, "s", "c", 0)
+    assert_offset(d, "s", "i", 1)
+    assert_offset(d, "s", "d", 3)
+end tly_struct_members_have_no_padding
+
+@test
+tly_union_is_as_large_as_its_largest_member()
+    assert_value("union u { char c; int i; char a[3]; };", "sizeof(union u)", 3)
+
+@test
+tly_nested_struct_and_array_members()
+    val d = "struct in { char a; int b; }; struct s { char c; struct in x[2]; int *p; };"
+
+    assert_value(d, "sizeof(struct s)", 9)
+    assert_offset(d, "s", "x", 1)
+    assert_offset(d, "s", "p", 7)
+end tly_nested_struct_and_array_members
+
+@test
+tly_bit_fields_share_bytes()
+    assert_value("struct b { int a : 3; int b : 6; unsigned c : 1; };", "sizeof(struct b)", 2)
+
+@test
+tly_member_after_a_bit_field_starts_a_byte()
+    val d = "struct c { char x; int a : 3; char y; };"
+
+    assert_value(d, "sizeof(struct c)", 3)
+    assert_offset(d, "c", "y", 2)
+end tly_member_after_a_bit_field_starts_a_byte
+
+@test
+tly_zero_width_bit_field_moves_to_its_type_boundary()
+    assert_value("struct d { int a : 3; int : 0; int b : 2; };", "sizeof(struct d)", 3)
+    assert_value("struct d { char a : 3; char : 0; char b : 2; };", "sizeof(struct d)", 2)
+
+@test
+tly_flexible_array_member_has_no_size()
+    assert_value("struct f { int n; char d[]; };", "sizeof(struct f)", 2)
+    assert_offset("struct f { int n; char d[]; };", "f", "d", 2)
+
+@test
+tly_union_bit_fields()
+    assert_value("union u { unsigned a : 9; char c; };", "sizeof(union u)", 2)
+
+@test
+tly_inferred_array_sizes()
+    assert_value("int a[] = { 1, 2, 3 };", "sizeof a", 6)
+    assert_value("char s[] = \"abc\";", "sizeof s", 4)
+    assert_value("char s[] = { \"abc\" };", "sizeof s", 4)
+    assert_value("int a[] = { [4] = 1, 2 };", "sizeof a", 12)
+end tly_inferred_array_sizes
+
+@test
+tly_brace_elision_fills_subobjects()
+    assert_value("struct p { int x, y; } a[] = { 1, 2, 3, 4, 5 };", "sizeof a", 12)
+    assert_value("int m[][2] = { 1, 2, 3 };", "sizeof m", 8)
+    assert_value("struct q { char s[4]; int n; } v[] = { \"abc\", 1, \"de\", 2 };", "sizeof v", 12)
+end tly_brace_elision_fills_subobjects
+
+@test
+tly_composite_array_takes_the_known_size()
+    assert_value("extern int a[]; int a[3];", "sizeof a", 6)

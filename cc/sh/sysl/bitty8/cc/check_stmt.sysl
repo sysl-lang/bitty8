@@ -1,0 +1,144 @@
+module sh.sysl.bitty8.cc
+
+import sysl.buf.{Buf, buf}
+import sysl.slices.contains
+
+// Statements (C99 §6.8): conditions, `break` and `continue` inside what they leave, `case` and
+// `default` inside a `switch` and its case values distinct, `return` against the function's type,
+// and every `goto` to a label of the function.
+
+impl Checker
+    block_items(*self, items: Buf[BlockItem])
+        for i in 0..<items.len()
+            items[i] match
+                BDecl(d) -> self.declaration(d, false)
+                BStmt(s) -> self.statement(s)
+
+    statement(*self, s: Stmt)
+        s.kind match
+            Compound(items) ->
+                self.names.open()
+                self.tags.open()
+                self.block_items(items)
+                self.tags.close()
+                self.names.close()
+            ExprStmt(value) -> value match
+                Some(e) ->
+                    val _ = self.expr(e)
+                None -> ()
+            If(test, yes, no) ->
+                self.condition(test, "if")
+                self.statement(yes)
+
+                no match
+                    Some(n) -> self.statement(n)
+                    None -> ()
+            Switch(value, body) ->
+                val v = self.rvalue(value)
+                var t = t_error()
+
+                if !is_error(v.ty) then
+                    if is_integer(v.ty) then
+                        t = self.promoted(v)
+                    else
+                        self.err(value.span, s"the value of 'switch' has the type '${self.show(v.ty)}', which is not an integer type")
+
+                self.switches.push(SwitchCtx(t, buf(), false))
+                self.statement(body)
+
+                val _ = self.switches.pop()
+            While(test, body) ->
+                self.condition(test, "while")
+                self.loop_body(body)
+            DoWhile(body, test) ->
+                self.loop_body(body)
+                self.condition(test, "do")
+            For(init, test, step, body) ->
+                self.names.open()
+                self.tags.open()
+
+                init match
+                    NoInit -> ()
+                    InitExpr(e) ->
+                        val _ = self.expr(e)
+                    InitDecl(d) -> self.declaration(d, false)
+
+                test match
+                    Some(e) -> self.condition(e, "for")
+                    None -> ()
+
+                step match
+                    Some(e) ->
+                        val _ = self.expr(e)
+                    None -> ()
+
+                self.loop_body(body)
+                self.tags.close()
+                self.names.close()
+            Goto(label) ->
+                self.gotos.push(label)
+                self.goto_spans.push(s.span)
+            Continue -> if self.loops == 0 then self.err(s.span, "'continue' is not in a loop")
+            Break -> if self.loops == 0 && self.switches.is_empty() then self.err(s.span, "'break' is not in a loop or a 'switch'")
+            Return(value) -> self.return_stmt(value, s)
+            Labeled(label, body) ->
+                if contains(self.labels.view(), label) then self.err(s.span, s"the label '${label}' is already defined in this function")
+
+                self.labels.push(label)
+                self.statement(body)
+            Case(value, body) ->
+                if self.switches.is_empty() then
+                    self.err(s.span, "'case' is not in a 'switch'")
+                else
+                    val sw = self.switches[self.switches.len() - 1]
+
+                    self.constant(value, "a case label") match
+                        Some(n) ->
+                            val v = if is_error(sw.ty) then n else wrap(self.tables.int_kind(sw.ty), n)
+
+                            if contains(sw.values.view(), v) then self.err(value.span, s"the case value ${v} is already in this 'switch'")
+
+                            sw.values.push(v)
+                        None -> ()
+
+                self.statement(body)
+            Default(body) ->
+                if self.switches.is_empty() then
+                    self.err(s.span, "'default' is not in a 'switch'")
+                else
+                    val sw = self.switches[self.switches.len() - 1]
+
+                    if sw.has_default then self.err(s.span, "a second 'default' in one 'switch'")
+
+                    sw.has_default = true
+
+                self.statement(body)
+            BadStmt -> ()
+    end statement
+
+    private loop_body(*self, body: Stmt)
+        self.loops += 1
+        self.statement(body)
+        self.loops -= 1
+
+    // The controlling expression of `what`, which must be a scalar.
+    private condition(*self, e: Expr, what: string)
+        val v = self.rvalue(e)
+
+        if !is_error(v.ty) && !is_scalar(v.ty) then
+            self.err(e.span, s"the condition of '${what}' has the type '${self.show(v.ty)}', which is not a scalar type")
+
+    private return_stmt(*self, value: Option[Expr], s: Stmt)
+        value match
+            Some(e) ->
+                val v = self.rvalue(e)
+
+                if is_void(self.ret) then
+                    if !is_error(v.ty) then self.err(e.span, "the function returns 'void', so 'return' takes no value")
+                else
+                    self.assignable(self.ret, v, "return", e.span)
+            None ->
+                if !is_void(self.ret) && !is_error(self.ret) then
+                    self.err(s.span, s"the function returns '${self.show(self.ret)}', so 'return' needs a value")
+    end return_stmt
+end Checker
