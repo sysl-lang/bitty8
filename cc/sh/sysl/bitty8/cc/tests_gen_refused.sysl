@@ -38,11 +38,6 @@ gen_a_struct_with_bit_fields_is_fine_where_they_are_not_touched()
     assert(g.ok())
 
 @test
-gen_refuses_variadic_function_definitions()
-    assert_refused("int f(int a, ...) { return a; }\nint main(void) { return f(1, 2); }\n",
-        "the variadic function definition 'f' is not supported yet")
-
-@test
 gen_calls_a_variadic_function_through_its_prototype()
     val g = b8_compile("int vf(int a, ...);\nint main(void) { char c = 'x'; return vf(1, c, \"s\"); }\n")
 

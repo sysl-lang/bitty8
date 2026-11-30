@@ -114,6 +114,20 @@ under `#pragma pack(1)` (which has this alignment).
   constant; like clang's, it may lie outside its array (`arr[-1]`). The type must be a complete
   struct or union, each `.member` must name a member of a struct or union, each `[index]` must
   follow an array, and the designated member may not be a bit-field — each an error, as in clang.
+- **Variadic functions** (C99 §7.15). A definition may end its parameters with `, ...` after at least
+  one named one. `stdarg.h`'s `va_list` is `char *`, and its macros are four builtins spelled as clang
+  spells them. `__builtin_va_start(ap, last)` needs a variadic function, and `last` must name its last
+  named parameter; `__builtin_va_arg(ap, type)` takes any complete object type but an array and is not
+  an lvalue; `__builtin_va_end(ap)` and `__builtin_va_copy(dest, src)` are `void`. Each `ap` (and
+  `dest`) must be a modifiable lvalue of type `char *` — clang's builtins take theirs by reference
+  too — and `src` a `char *` value, so a `va_list` may be passed down and used through a pointer. A
+  type that promotes (`char`, `short`) is accepted by `va_arg` and reads the low byte of its word, as
+  clang accepts it with a warning; a caller always passes the promoted value. Each misuse is an error
+  naming the builtin, e.g. `'va_start' used in a function that is not variadic`, `the second argument
+  of 'va_start' must be 'b', the last named parameter`, `the second argument of 'va_arg' must be a
+  complete object type, not 'void'`, `the first argument of 'va_arg' must be a modifiable 'va_list' (a
+  'char *'), not 'int *'`, `'va_end' takes 1 argument, not 2`; the cases clang only warns about under
+  `-Wvarargs` (a `va_start` naming another parameter, a `va_arg` of an array type) are errors here.
 - **Initializers**: designators (`.f`, `[i]`, chains), brace elision, a string for a `char` array
   (whose NUL may be left out when the array is exactly as long), array sizes from the initializer,
   and excess elements refused.
@@ -152,7 +166,9 @@ There is no intermediate form: code is written straight from the typed tree, one
 - **Comparisons** are `CMP B, lo` / `SBC A, hi` against a pushed operand, or `ADD B, #lo(-k)` /
   `ADC A, #hi(-k)` against a constant k as `abi.md` § Comparisons says: unsigned `>` and `<=`
   compare with k + 1, and the bounds that make the answer fixed (`u < 0`, `s >= -32768`) need no
-  compare at all. A condition branches; `&&`, `||` and `!` are branches too, and a truth value is
+  compare at all. A signed compare against 0 still sets the flags from D — `OR A, #0` for `<` and
+  `>=`, `ADD B, #0` / `ADC A, #0` for `>` and `<=` — since the code that left the value (a call, a
+  postfix `--`) may have left them from something else. A condition branches; `&&`, `||` and `!` are branches too, and a truth value is
   made 1 or 0 only where it is used as a value.
 - **Branches** are kept apart from the other instructions, whose lengths are known as they are
   written. A branch whose target is beyond a relative branch's −128…127 becomes `JMP` (behind the
@@ -161,6 +177,11 @@ There is no intermediate form: code is written straight from the typed tree, one
   where there is no prototype or they are variadic), each a word or a struct copied and rounded up to
   an even size; the caller removes them. A struct result goes to a frame temporary whose address is
   the hidden first argument. A call through a pointer is `CALL X`.
+- **`stdarg.h`.** The variadic arguments lie above the named ones, the first just past the last
+  named parameter's slot, so `va_start` stores that frame address in `ap` and `va_copy` copies a
+  pointer. `va_arg(ap, t)` moves `ap` on by `t`'s size rounded up to an even one and reads a `t` where
+  `ap` was — a one-byte type is the low byte of its word, and a struct is left where it lies, its
+  address the value. `va_end` only evaluates `ap`.
 - **`switch`** is a chain of compares of the promoted value with each case, then a jump to `default`
   or past the end.
 - **Data.** An object with static storage is written from its initializer — flattened the way the
@@ -178,8 +199,10 @@ There is no intermediate form: code is written straight from the typed tree, one
 The tests compile every program twice — with host clang, natively, and with this compiler, run in
 the emulator — and hold the two to the same output and exit status; they also hold the bytes of
 `.text` the generator counts to what the assembler makes. The corpus programs under `tests/c/` run
-the same way behind drivers of their own (`tests_gen_corpus.sysl`); their code is 744 bytes
-(`list.c`), 830 (`strings.c`) and 921 (`state.c`) with no peephole pass.
+the same way behind drivers of their own (`tests_gen_corpus.sysl`), except `format.c`, whose own
+`va_` macros walk the Bitty8 argument area and so run in the emulator alone, held to the text; their
+code is 746 bytes (`list.c`), 830 (`strings.c`), 921 (`state.c`) and 1151 (`format.c`) with no
+peephole pass.
 
 ## What is refused
 
@@ -208,11 +231,9 @@ Each of these is a diagnostic, never a misreading.
 | a variable-length array, `int a[n]` | `variable-length arrays are not supported: the size must be an integer constant expression` |
 | reading or writing a bit-field (a struct that has them is fine) | `reading or writing the bit-field 'f' is not supported yet` |
 | an initializer for a bit-field | `initializing the bit-field 'f' is not supported yet` |
-| a variadic function definition, `int f(int a, ...) { … }` (a call through a variadic prototype is fine) | `the variadic function definition 'f' is not supported yet` |
 | a subscript in `__builtin_offsetof` that is not a constant, `c[i]` (clang's extension; C99 §7.17 asks for an address constant) | `a subscript in '__builtin_offsetof' must be an integer constant expression` |
 
-`va_start`, `va_arg` and `va_end` come with variadic definitions and `stdarg.h`; until then they are
-undeclared names. There is no peephole pass yet.
+There is no peephole pass yet.
 
 A variable-length array with a size expression, `int a[n]`, is syntactically an array and is read as
 one; the type checker refuses it. The rest of what the checker reports is C99's own rules, which

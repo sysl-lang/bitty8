@@ -228,6 +228,7 @@ impl Gen
                 self.gen(x)
                 self.convert(self.rtype(x), unqual(t))
             Call(callee, args) -> self.call(callee, args, t)
+            VaArg(ap, _) -> self.va_arg(ap, t)
             Index(_, _) -> self.load_object(e, t)
             Member(_, _, _) -> self.load_object(e, t)
             CompoundLit(_, _) -> self.load_object(e, t)
@@ -574,6 +575,19 @@ impl Gen
                         self.add_const(-w)
                         Test.Cc("Z")
 
+            // Against 0 there is nothing to add, but the flags must still be D's own: the code
+            // that left D (a call, a postfix `--`, a pop) may have set them from something else.
+            // `<` and `>=` read N alone, which `OR A, #0` sets from A with V clear; `>` and `<=`
+            // need Z of both bytes too.
+            if w == 0 then
+                if op == "<" || op == ">=" then
+                    self.op("OR A, #0", 2)
+                else
+                    self.op("ADD B, #0", 2)
+                    self.op("ADC A, #0", 2)
+
+                return Test.Cc(condition(op, true))
+
             self.add_const(-w)
             return Test.Cc(condition(op, true))
 
@@ -721,6 +735,18 @@ impl Gen
     // A call: arguments pushed right to left, each at least a word, the caller removing them; a
     // struct result goes to a frame temporary whose address is a hidden first argument.
     call(*self, callee: Expr, args: Buf[Expr], ret: CType)
+        callee.kind match
+            Name(n) ->
+                if n == "__builtin_va_start" then return self.va_set(args[0], None)
+
+                if n == "__builtin_va_copy" then return self.va_set(args[0], Some(args[1]))
+
+                if n == "__builtin_va_end" then
+                    if self.place_of(args[0]).is_none() then self.addr(args[0])
+
+                    return
+            _ -> ()
+
         val (params, prototype) = pointee(self.rtype(callee)).kind match
             TFunc(_, ps, _, proto) -> (ps, proto)
             _ -> (buf(), false)
@@ -772,6 +798,54 @@ impl Gen
 
         self.drop(pushed)
     end call
+
+    // -- `stdarg.h` ------------------------------------------------------------------------------
+    //
+    // A `va_list` is a `char *` into the caller's argument area (`abi.md` § Calls), where every
+    // argument takes a word or a struct's size rounded up to an even one.
+
+    // `ap` set to the address of the first variadic argument (`va_start`), or to the value of `from`
+    // (`va_copy`).
+    va_set(*self, ap: Expr, from: Option[Expr])
+        val place = self.place_of(ap)
+
+        if place.is_none() then
+            self.addr(ap)
+            self.push_d()
+
+        from match
+            Some(e) -> self.gen(e)
+            None -> self.place_addr(Place.Frame(self.va_area))
+
+        place match
+            Some(p) -> self.store_place(p, ptr_to(t_char()))
+            None ->
+                self.pop_x()
+                self.store_mem(Mem("[X+0]", 1), ptr_to(t_char()))
+    end va_set
+
+    // `va_arg(ap, t)`: `ap` moved past the next argument, and the argument read where `ap` was. A
+    // struct is left where it lies, which is its address; a one-byte type is the low byte of its word.
+    va_arg(*self, ap: Expr, t: CType)
+        val slot = (self.size(t) + 1) & ~1
+
+        self.place_of(ap) match
+            Some(p) ->
+                self.load_place(p, ptr_to(t_char()))
+                self.push_d()
+                self.add_const(slot)
+                self.store_place(p, ptr_to(t_char()))
+            None ->
+                self.addr(ap)
+                self.op("MOV X, D", 1)
+                self.load_mem(Mem("[X+0]", 1), ptr_to(t_char()))
+                self.push_d()
+                self.add_const(slot)
+                self.store_mem(Mem("[X+0]", 1), ptr_to(t_char()))
+
+        self.pop_d()
+        self.load_indirect(t)
+    end va_arg
 end Gen
 
 // `p` moved on by `off` bytes.

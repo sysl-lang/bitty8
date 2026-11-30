@@ -69,7 +69,12 @@ constant_expression(p: *Parser) -> Expr = at_power(p, conditional_power)
 // What a token in prefix position begins.
 private operand(t: CTok, p: *Parser) -> Expr
     t.kind match
-        Ident -> if t.text == "__builtin_offsetof" && p.is("(") then offsetof_operand(t, p) else expr(t.span, Name(t.text))
+        Ident ->
+            if t.text == "__builtin_offsetof" && p.is("(") then return offsetof_operand(t, p)
+
+            if t.text == "__builtin_va_arg" && p.is("(") then return va_arg_operand(t, p)
+
+            expr(t.span, Name(t.text))
         Int -> expr(t.span, IntLit(t.text, t.value))
         Float -> expr(t.span, FloatLit(t.text))
         Char -> expr(t.span, CharLit(t.text, t.value))
@@ -182,6 +187,20 @@ private offsetof_operand(kw: CTok, p: *Parser) -> Expr
     p.expect(")", "to close '__builtin_offsetof'")
     expr(kw.span.to(p.previous()), Offsetof(ty, path))
 end offsetof_operand
+
+// After `__builtin_va_arg`: `(ap, type)` (C99 §7.15.1.1).
+private va_arg_operand(kw: CTok, p: *Parser) -> Expr
+    p.bump()
+
+    val ap = assignment_expression(p)
+
+    p.expect(",", "after the first argument of '__builtin_va_arg'")
+
+    val ty = parse_type_name(p)
+
+    p.expect(")", "to close '__builtin_va_arg'")
+    expr(kw.span.to(p.previous()), VaArg(ap, ty))
+end va_arg_operand
 
 // What a token in infix position does to `left`.
 private operator(left: Expr, t: CTok, p: *Parser) -> Expr

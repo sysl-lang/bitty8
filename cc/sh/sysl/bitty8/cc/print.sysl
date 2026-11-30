@@ -50,6 +50,7 @@ show_expr(e: Expr) -> string = e.kind match
 
         b.push(")")
         b.finish()
+    VaArg(ap, ty) -> s"__builtin_va_arg(${show_expr(ap)}, ${show_type_name(ty)})"
     Call(f, args) ->
         var b = str_builder()
 

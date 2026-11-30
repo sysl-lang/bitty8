@@ -70,15 +70,36 @@ gen_corpus_programs_assemble_to_the_counted_size()
     val list = corpus_size("list.c", list_c)
     val strings = corpus_size("strings.c", strings_c)
     val state = corpus_size("state.c", state_c)
+    val format = corpus_size("format.c", format_c)
 
-    print(s"code size: list.c ${list} bytes, strings.c ${strings} bytes, state.c ${state} bytes")
-    assert(list > 0 && strings > 0 && state > 0)
+    print(s"code size: list.c ${list} bytes, strings.c ${strings} bytes, state.c ${state} bytes, format.c ${format} bytes")
+    assert(list > 0 && strings > 0 && state > 0 && format > 0)
 
+// `format.c` walks the arguments with macros of its own, which take the address of the last named
+// parameter and step two bytes at a time: the Bitty8 ABI's layout, which the host's is not, so it runs
+// in the emulator alone and is held to the text.
 @test
-gen_corpus_formatter_is_refused_for_its_variadic_definitions()
-    val (g, _) = compile_text("format.c", "typedef unsigned int uint16_t;\nuint16_t format(const char *fmt, ...) { return 0; }\n")
+gen_corpus_formatter_runs()
+    var b8 = test_files()
 
-    assert(!g.ok())
+    b8.add("t.c", driver_prelude + raw"""
+        #include "format.c"
+        static void to_console(char c, void *ctx) { (void)ctx; putchar(c); }
+        int main(void) {
+            struct sink s = { to_console, 0, 0 };
+            char buf[48];
+            uint16_t n = format(&s, "[%d|%5d|%-4s|%04x|%X|%c|%u|%%|%q]", -42, 7, "ab", 0xbeu, 0xBEEFu, 'z', 65535u);
+            nl(); pu(n);
+            n = sformat(buf, "%s=%03d", "k", 5); ps(buf); pu(n);
+            return 0;
+        }
+        """)
+    b8.add("format.c", format_c)
+    b8.add("b8types.h", b8types_h)
+
+    val r = b8_run_files(b8)
+
+    assert_eq(r.outcome.output, "[-42|    7|ab  |00be|BEEF|z|65535|%|%q]\n39 k=0055 ")
 
 @test
 gen_corpus_linked_list_runs()

@@ -26,9 +26,11 @@ val stdbool_h = from_utf8_lossy(embed("../../../../../libc/include/stdbool.h"))
 val limits_h = from_utf8_lossy(embed("../../../../../libc/include/limits.h"))
 val string_h = from_utf8_lossy(embed("../../../../../libc/include/string.h"))
 val ctype_h = from_utf8_lossy(embed("../../../../../libc/include/ctype.h"))
+val stdarg_h = from_utf8_lossy(embed("../../../../../libc/include/stdarg.h"))
 val putchar_s = from_utf8_lossy(embed("../../../../../libc/src/putchar.s"))
 val getchar_s = from_utf8_lossy(embed("../../../../../libc/src/getchar.s"))
 val exit_s = from_utf8_lossy(embed("../../../../../libc/src/exit.s"))
+val write_s = from_utf8_lossy(embed("../../../../../libc/src/__write.s"))
 
 // What every test program may call: `pu` and `pd` print an unsigned or signed 16-bit value and a
 // space, `ps` a string, `nl` a newline.
@@ -78,6 +80,7 @@ libc_headers() -> TestFiles
     h.add("include/limits.h", limits_h)
     h.add("include/string.h", string_h)
     h.add("include/ctype.h", ctype_h)
+    h.add("include/stdarg.h", stdarg_h)
     h
 end libc_headers
 
@@ -109,13 +112,15 @@ b8_refusal(text: string) -> string
 
     g.report.render_in(c.parsed.sources.set)
 
-// The C library's assembly stubs, the members of `libc.b8a` a program needs for its I/O.
+// The C library's assembly stubs, the members of `libc.b8a` a program needs for its I/O:
+// `putchar`, `getchar`, `exit` and the printf family's `__write`.
 libc_stubs() -> Buf[AsmFile]
     var libc: Buf[AsmFile] = buf()
 
     libc.push(AsmFile("putchar.s", putchar_s))
     libc.push(AsmFile("getchar.s", getchar_s))
     libc.push(AsmFile("exit.s", exit_s))
+    libc.push(AsmFile("__write.s", write_s))
     libc
 
 // The pieces a compiled program links from: `crt0.b8o`, the program, the C library's stubs and the

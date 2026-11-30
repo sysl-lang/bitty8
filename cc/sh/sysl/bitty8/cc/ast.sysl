@@ -45,6 +45,9 @@ enum ExprKind
     // `__builtin_offsetof(type, m.n[i])`: the member designator as `.m`, `.n` and `[i]` in turn,
     // the first always a member.
     Offsetof(ty: TypeName, path: Buf[Designator])
+    // `__builtin_va_arg(ap, type)`, what `stdarg.h`'s `va_arg` is. The other `va_` builtins take no
+    // type name, so they are calls of their names.
+    VaArg(ap: Expr, ty: TypeName)
     Call(callee: Expr, args: Buf[Expr])
     Index(base: Expr, index: Expr)
     // `base.name`, or `base->name` when `arrow`.

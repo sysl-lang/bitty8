@@ -39,13 +39,23 @@ val rand_c = from_utf8_lossy(embed("../../../../../libc/src/rand.c"))
 val srand_c = from_utf8_lossy(embed("../../../../../libc/src/srand.c"))
 val qsort_c = from_utf8_lossy(embed("../../../../../libc/src/qsort.c"))
 val bsearch_c = from_utf8_lossy(embed("../../../../../libc/src/bsearch.c"))
+val stdio_internal_h = from_utf8_lossy(embed("../../../../../libc/src/__stdio.h"))
+val format_core_c = from_utf8_lossy(embed("../../../../../libc/src/__format.c"))
+val puts_c = from_utf8_lossy(embed("../../../../../libc/src/puts.c"))
+val printf_c = from_utf8_lossy(embed("../../../../../libc/src/printf.c"))
+val vprintf_c = from_utf8_lossy(embed("../../../../../libc/src/vprintf.c"))
+val sprintf_c = from_utf8_lossy(embed("../../../../../libc/src/sprintf.c"))
+val vsprintf_c = from_utf8_lossy(embed("../../../../../libc/src/vsprintf.c"))
+val snprintf_c = from_utf8_lossy(embed("../../../../../libc/src/snprintf.c"))
+val vsnprintf_c = from_utf8_lossy(embed("../../../../../libc/src/vsnprintf.c"))
 
 // One C source of the library: its file name and its text.
 struct CSource
     name: string
     text: string
 
-// The C sources of `libc.b8a`: `string.h`'s functions, then `ctype.h`'s, then `stdlib.h`'s.
+// The C sources of `libc.b8a`: `string.h`'s functions, then `ctype.h`'s, then `stdlib.h`'s, then
+// `stdio.h`'s and the formatting core they share.
 libc_c_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
@@ -78,14 +88,24 @@ libc_c_sources() -> Buf[CSource]
     b.push(CSource("srand.c", srand_c))
     b.push(CSource("qsort.c", qsort_c))
     b.push(CSource("bsearch.c", bsearch_c))
+    b.push(CSource("__format.c", format_core_c))
+    b.push(CSource("puts.c", puts_c))
+    b.push(CSource("printf.c", printf_c))
+    b.push(CSource("vprintf.c", vprintf_c))
+    b.push(CSource("sprintf.c", sprintf_c))
+    b.push(CSource("vsprintf.c", vsprintf_c))
+    b.push(CSource("snprintf.c", snprintf_c))
+    b.push(CSource("vsnprintf.c", vsnprintf_c))
     b
 end libc_c_sources
 
-// What the compiler makes of the library source `s`, with the library's headers.
+// What the compiler makes of the library source `s`, with the library's headers and the internal
+// `__stdio.h` beside it, as it is under `libc/src/`.
 libc_compiled(s: CSource) -> Generated
     var t = test_files()
 
     t.add(s.name, s.text)
+    t.add("__stdio.h", stdio_internal_h)
     b8_compile_named(t, s.name)
 
 // `memcpy.c` is assembled as `memcpy.s`.

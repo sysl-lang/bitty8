@@ -88,11 +88,13 @@ struct Gen
     hidden: i64
     fname: string
     ret_label: string
+    // The frame offset of the first variadic argument: just past the named parameters.
+    va_area: i64
 end Gen
 
 new_gen(c: Checked) -> Gen =
     Gen(c, report(), buf(), buf(), buf(), buf(), 0, 0, 0, map(), map(), buf(), map(), 0, 0, 0, 0, buf(), buf(), buf(), t_void(), -1, "",
-        "")
+        "", 0)
 
 // `c` generated; a unit with errors generates nothing.
 generate(c: Checked) -> Generated
@@ -504,14 +506,9 @@ impl Gen
     // -- functions --------------------------------------------------------------------------------
 
     function(*self, f: FuncDef)
-        val (name, params, variadic) = func_declarator(f.decl) match
+        val (name, params, _) = func_declarator(f.decl) match
             Some(d) -> d
             None -> return
-
-        if variadic then
-            self.refuse(f.decl.span, s"the variadic function definition '${name}' is not supported yet")
-            return
-
         val fsym = self.c.lookup(name) match
             Some(s) -> s
             None -> return
@@ -593,6 +590,7 @@ impl Gen
                     at += if is_record(t) then (self.size(t) + 1) & ~1 else 2
                 None -> at += 2
 
+        self.va_area = at
         self.stmt(f.body)
 
         // C99 §5.1.2.2.3: reaching the `}` of `main` returns 0.

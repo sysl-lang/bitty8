@@ -96,8 +96,10 @@ struct Checker
     declared: Map[&DeclKind, usize]
     // File-scope objects defined with no initializer, whose type must be complete by the end.
     tentative: Buf[usize]
-    // The function body being checked.
+    // The function body being checked: its return type, and the symbol of its last named parameter
+    // when it is variadic (what `va_start` must name).
     ret: CType
+    va_last: Option[usize]
     loops: int
     switches: Buf[&SwitchCtx]
     labels: Buf[string]
@@ -106,7 +108,7 @@ struct Checker
 end Checker
 
 new_checker() -> Checker =
-    Checker(TypeTables(buf(), buf()), report(), buf(), scoped_kinds(), scoped_kinds(), buf(), buf(), map(), map(), buf(), t_void(), 0,
+    Checker(TypeTables(buf(), buf()), report(), buf(), scoped_kinds(), scoped_kinds(), buf(), buf(), map(), map(), buf(), t_void(), None, 0,
         buf(), buf(), buf(), buf())
 
 // What checking a parsed unit made: the parse, and the checker with its tables, its symbols and its
@@ -762,6 +764,11 @@ impl Checker
         self.names.open()
         self.tags.open()
 
+        val variadic = dd.ty.kind match
+            TFunc(_, _, v, _) -> v
+            _ -> false
+        var last: Option[usize] = None
+
         for i in 0..<dd.params.len()
             val p = dd.params[i]
 
@@ -775,6 +782,8 @@ impl Checker
             val s: &Sym = Sym(p.name, SymKind.Object, p.ty, 0, p.span, Linkage.NoLinkage, true, false, false)
             val idx = self.declare_ordinary(s)
 
+            if i + 1 == dd.params.len() then last = Some(idx)
+
             p.node match
                 Some(n) -> self.declared.put(n, idx)
                 None -> ()
@@ -785,6 +794,7 @@ impl Checker
 
         self.declare_ordinary(fs)
         self.ret = ret
+        self.va_last = if variadic then last else None
         self.loops = 0
         self.switches = buf()
         self.labels = buf()
@@ -799,6 +809,7 @@ impl Checker
             if !contains(self.labels.view(), self.gotos[i]) then
                 self.err(self.goto_spans[i], s"the label '${self.gotos[i]}' is not defined in the function '${dd.name}'")
 
+        self.va_last = None
         self.tags.close()
         self.names.close()
     end func_def

@@ -115,6 +115,27 @@ target_refusal_of(files: TestFiles, main: string, std: string) -> Option[string]
     if out.status == Status.Exited(0) then None else Some(out.err.unwrap_or("") + out.text)
 end target_refusal_of
 
+// The same as `target_refusal` with clang's `-Wvarargs` warnings made errors: what clang flags in a use
+// of `stdarg.h` that C99 leaves undefined, such as a `va_start` naming a parameter that is not the
+// last one.
+target_varargs_refusal(text: string) -> Option[string]
+    val dir = write_all(test_files_of(text))
+    val out = capture("clang", ["--target=msp430", "-funsigned-char", "-std=c99", "-fsyntax-only", "-pedantic-errors",
+        "-Werror=varargs", dir + "t.c"], stderr = true).unwrap()
+
+    remove_dir_all(dir).unwrap()
+
+    if out.status == Status.Exited(0) then None else Some(out.err.unwrap_or("") + out.text)
+end target_varargs_refusal
+
+// `text` as the one file `t.c`.
+private test_files_of(text: string) -> TestFiles
+    var files = test_files()
+
+    files.add("t.c", text)
+    files
+end test_files_of
+
 // What the program `text` prints when clang compiles it as C99 and it runs; a refusal to compile
 // fails the test.
 clang_run(text: string) -> string

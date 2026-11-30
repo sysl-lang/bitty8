@@ -31,11 +31,11 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | `stdint.h` | `int8_t` … `uint32_t`, `intptr_t`, limits |
 | `stdbool.h` | `bool`, `true`, `false` |
 | `limits.h` | `CHAR_BIT`, `INT_MAX`, `LONG_MAX`, … |
-| `stdarg.h` | `va_list` (a `char *`), `va_start`, `va_arg`, `va_end` |
+| `stdarg.h` | `va_list` (a `char *`), `va_start`, `va_arg`, `va_end`, `va_copy` |
 | `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr` |
 | `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
 | `stdlib.h` | `abs`, `labs`, `atoi`, `atol`, `strtol`, `strtoul`, `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `exit`, `abort` |
-| `stdio.h` | `putchar`, `getchar`, `puts`, `printf`, `sprintf`, `snprintf`, `vprintf`, `vsnprintf` |
+| `stdio.h` | `putchar`, `getchar`, `puts`, `printf`, `sprintf`, `snprintf`, `vprintf`, `vsprintf`, `vsnprintf` |
 | `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address) |
 | `assert.h` | `assert` (prints file and line, then `abort`) |
 
@@ -82,12 +82,47 @@ putchar:  LD   D, [SP+2]     ; int putchar(int c)
 never `EOF`.
 
 `puts` and `printf` write through service 3 (`write`) in chunks, so output is one trap per
-chunk rather than one per character.
+chunk rather than one per character: the assembly stub `__write` (X = buffer, D = length) is the
+family's one way out. `puts` is two writes, the string and the newline, and answers 0. `printf` and
+`vprintf` gather their output in a 32-byte buffer on their own frame and write it each time it
+fills and once at the end, so their output and `putchar`'s interleave in program order. Every
+function of the family answers the number of bytes it produced (for `snprintf` and `vsnprintf`, the
+number it would have produced with room enough); none fails, since the console has no error to
+report.
+
+`stdio.h` declares the `v` forms over `__b8_va_list`, a `char *` like `stdarg.h`'s `va_list`,
+because C99 §7.19.1 forbids `stdio.h` to define `va_list` itself. The family is written in C under
+`libc/src/` — one function to a file, all over one formatting core, `__format.c`, which writes into a
+*sink* (`__stdio.h`): a buffer and the room left in it, and for the console the buffer to flush.
 
 ### `printf` subset
 
-Conversions `%d %i %u %x %X %o %c %s %p %%`, the `l` length modifier for `long`, and flags `-`,
-`0`, field width, and precision for `%s`. A `%` sequence outside this set is printed as-is.
+- **Conversions** `%d %i %u %x %X %o %c %s %p %%`. `%p` is `0x` and exactly four lowercase hex
+  digits (`0x00a0`); `%c` writes the low byte of its `int`, a NUL included.
+- **Flags** `-`, `+`, space, `#` and `0`, in any order and repeated. `+` and space give a sign to `%d`
+  and `%i` only, `+` winning over space. `#` puts `0x` (`0X`) before a nonzero `%x` (`%X`) and makes
+  the first digit of `%o` a 0, which `%#.0o` of 0 prints as `0`. `-` beats `0`, and a precision turns
+  `0` off for an integer conversion (C99 §7.19.6.1p6).
+- **Field width** and **precision**, either of them `*`: a negative `*` width is the `-` flag and its
+  magnitude, a negative `*` precision is no precision. The precision is the minimum number of digits
+  of an integer conversion — precision 0 prints nothing for the value 0, padding and all — and the
+  maximum number of bytes of `%s`, which then reads no further, so an array with no NUL is fine.
+- **Length modifiers** `hh` (the argument converted to `signed char` or `unsigned char`) and `h`
+  (to `short`, which `int` already is).
+- **A null `%s`** is undefined in C; this library writes `(null)`, cut by a precision like any other
+  string.
+- **Deliberately absent**: `l` and `ll`, which wait for the compiler's `long` (`cc.md` § What is
+  refused), and with them `%f` and the other floating conversions, which wait for `float`; `L`, `j`, `z`
+  and `t`; `%n`. A `%` sequence outside the set — an absent modifier or conversion, or a `%` that ends
+  the format — is written as it stands, takes no argument, and is counted like any other output.
+
+`snprintf(s, n, …)` and `vsnprintf` follow C99 §7.19.6.5: at most n − 1 bytes are stored, then a
+NUL; with n = 0 nothing is stored and `s` may be null, so `snprintf(NULL, 0, …)` measures. `sprintf`
+and `vsprintf` take the rest of the address space as their room. The tests hold every conversion,
+flag, width, precision and modifier to the same program built by host clang over the host's C
+library, with 16-bit values so a 32-bit host `int` prints what Bitty8's does; `%p`, a null `%s` and
+the sequences written as they stand, where the host differs or has no answer, are held to the text
+above.
 
 ## Pseudo-random numbers
 
@@ -114,25 +149,31 @@ and a guard 256 bytes below the current SP. `free` merges adjacent free blocks.
 
 Target sizes: `crt0` under 64 bytes, `string.h` complete under 1 KB, `printf` under 1.5 KB.
 
-Measured, as bytes of `.text` with no peephole pass (the test `lib_function_sizes_and_the_string_h_budget`
-holds `string.h` under its budget):
+Measured, as bytes of `.text` with no peephole pass (the test `lib_function_sizes_and_the_budgets`
+holds `string.h` under its 1 KB, and `printf` — `printf`, `vprintf` and `__format`, the C a program
+calling `printf` links — under its 1.5 KB):
 
-| `string.h` | bytes | `ctype.h` | bytes | `stdlib.h` | bytes |
-| --- | --- | --- | --- | --- | --- |
-| `memcpy` | 61 | `isalpha` | 43 | `abs` | 19 |
-| `memmove` | 137 | `isdigit` | 27 | `atoi` | 163 |
-| `memset` | 47 | `isalnum` | 59 | `rand` | 24 |
-| `memcmp` | 93 | `isspace` | 35 | `srand` | 6 |
-| `strlen` | 43 | `isupper` | 27 | `qsort` | 419 |
-| `strcpy` | 47 | `islower` | 27 | `bsearch` | 112 |
-| `strncpy` | 102 | `isxdigit` | 59 | | |
-| `strcat` | 67 | `ispunct` | 75 | | |
-| `strcmp` | 81 | `toupper` | 29 | | |
-| `strncmp` | 101 | `tolower` | 29 | | |
-| `strchr` | 57 | | | | |
-| `strrchr` | 61 | | | | |
-| `strstr` | 100 | | | | |
-| **total** | **997** | **total** | **410** | **total** | **743** |
+| `string.h` | bytes | `ctype.h` | bytes | `stdlib.h` | bytes | `stdio.h` | bytes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `memcpy` | 61 | `isalpha` | 43 | `abs` | 21 | `__format` | 1404 |
+| `memmove` | 137 | `isdigit` | 27 | `atoi` | 163 | `printf` | 31 |
+| `memset` | 47 | `isalnum` | 59 | `rand` | 24 | `vprintf` | 93 |
+| `memcmp` | 93 | `isspace` | 35 | `srand` | 6 | `sprintf` | 35 |
+| `strlen` | 43 | `isupper` | 27 | `qsort` | 423 | `vsprintf` | 66 |
+| `strcpy` | 47 | `islower` | 27 | `bsearch` | 116 | `snprintf` | 38 |
+| `strncpy` | 102 | `isxdigit` | 59 | | | `vsnprintf` | 76 |
+| `strcat` | 67 | `ispunct` | 75 | | | `puts` | 35 |
+| `strcmp` | 81 | `toupper` | 29 | | | | |
+| `strncmp` | 101 | `tolower` | 29 | | | | |
+| `strchr` | 57 | | | | | | |
+| `strrchr` | 61 | | | | | | |
+| `strstr` | 100 | | | | | | |
+| **total** | **997** | **total** | **410** | **total** | **753** | **total** | **1778** |
+
+`printf` comes to 1528 bytes of its 1536, plus the `__write` stub. To fit, `__format` keeps the sink
+and the `va_list` of the call in progress in two static words rather than passing them to each helper
+— so it is not reentrant, which nothing needs, since nothing it calls formats again — and reads every
+argument as one word through a single helper.
 
 `atoi` calls `isspace` and `isdigit`, and `rand`, `atoi`, `qsort` and `bsearch` call the runtime's multiply,
 so a program using them links those members too; `srand` links `rand`'s, which holds the state.
