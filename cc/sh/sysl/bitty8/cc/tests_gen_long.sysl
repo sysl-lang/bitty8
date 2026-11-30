@@ -1,0 +1,488 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// The code generator's `long` and `unsigned long` against host clang (`tests_gen_support.sysl`). The
+// programs use `int32_t` and `uint32_t`, which are `long` and `unsigned long` on Bitty8 and `int` and
+// `unsigned int` on the host, so both compute at 32 bits; `pl`, `pul` and `px` print a 32-bit value
+// signed, unsigned and as eight hex digits, through 32-bit division and shifts of their own. Operands
+// come from `volatile` objects where a constant would let the compilers fold the expression away.
+
+private val long_prelude = raw"""
+    static void put_ul(uint32_t v) { if (v >= 10) put_ul(v / 10); putchar('0' + (int)(v % 10)); }
+    static void pul(uint32_t v) { put_ul(v); putchar(' '); }
+    static void pl(int32_t v) { if (v < 0) { putchar('-'); put_ul(0u - (uint32_t)v); } else put_ul((uint32_t)v); putchar(' '); }
+    static void px(uint32_t v) { int16_t i; for (i = 28; i >= 0; i -= 4) putchar("0123456789abcdef"[(v >> i) & 15]); putchar(' '); }
+    """ + "\n"
+
+// `body` after the preludes, run both ways; the host's output must be `expected` when it is given.
+private long_same(body: string, expected: string = "") -> B8Run = same(long_prelude + body, expected)
+
+@test
+glong_prints_the_edges()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile int32_t a = 0, b = 1, c = -1, d = INT32_MIN, e = INT32_MAX;
+            volatile uint32_t u = UINT32_MAX, v = 0xFFFF, w = 0x10000, x = 0x7FFF, y = 0x8000;
+            pl(a); pl(b); pl(c); pl(d); pl(e); nl();
+            pul(u); pul(v); pul(w); pul(x); pul(y); nl();
+            px(u); px(v); px(w); px(0x12345678); nl();
+            return 0;
+        }
+        """, "0 1 -1 -2147483648 2147483647 \n4294967295 65535 65536 32767 32768 \nffffffff 0000ffff 00010000 12345678 \n")
+
+// -- arithmetic -----------------------------------------------------------------------------------
+
+@test
+glong_add_carries_across_each_byte()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile uint32_t a = 0xFF, b = 0xFFFF, c = 0xFFFFFF, d = 0xFFFFFFFF, one = 1;
+            volatile int32_t m = -1, n = INT32_MIN, p = INT32_MAX;
+            px(a + one); px(b + one); px(c + one); px(d + one); nl();
+            px(a + 1); px(b + 1); px(c + 1); px(d + 1); nl();
+            px(1 + a); px(0x01010101 + c); px(d + d); px(b + c); nl();
+            pl(m + m); pl(n + p); pl(m + 0); pl(p + m); pl(n + 1); nl();
+            return 0;
+        }
+        """, "00000100 00010000 01000000 00000000 \n00000100 00010000 01000000 00000000 \n00000100 02010100 fffffffe 0100fffe \n-2 -1 -1 2147483646 -2147483647 \n")
+
+@test
+glong_subtract_borrows_across_each_byte()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile uint32_t a = 0x100, b = 0x10000, c = 0x1000000, z = 0, one = 1;
+            volatile int32_t m = -1, n = INT32_MIN, p = INT32_MAX;
+            px(a - one); px(b - one); px(c - one); px(z - one); nl();
+            px(a - 1); px(b - 1); px(c - 1); px(z - 1); nl();
+            px(1 - a); px(c - b); px(b - c); px(0x10000 - a); nl();
+            pl(m - m); pl(n - m); pl(p - p); pl(0 - p); pl(m - p); nl();
+            return 0;
+        }
+        """, "000000ff 0000ffff 00ffffff ffffffff \n000000ff 0000ffff 00ffffff ffffffff \nffffff01 00ff0000 ff010000 0000ff00 \n0 -2147483647 0 -2147483647 -2147483648 \n")
+
+@test
+glong_negate_and_complement()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile int32_t a = 1, b = -1, c = 0x10000, d = INT32_MAX, z = 0;
+            volatile uint32_t u = 0x12345678;
+            pl(-a); pl(-b); pl(-c); pl(-d); pl(-z); nl();
+            px(~u); px(~(uint32_t)z); px(-u); pl(~b); pl(~c); pl(+c); nl();
+            return 0;
+        }
+        """, "-1 1 -65536 -2147483647 0 \nedcba987 ffffffff edcba988 0 -65537 65536 \n")
+
+@test
+glong_bitwise_operators()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile uint32_t a = 0xF0F0F0F0, b = 0x3C3C3C3C;
+            volatile int32_t s = -2;
+            px(a & b); px(a | b); px(a ^ b); nl();
+            px(a & 0xFFFF); px(a & 0xFFFF0000); px(a | 0xF); px(a ^ 0x0FF00FF0); px(a & 0); nl();
+            px(s & a); px(s | 1); px(s ^ s); nl();
+            return 0;
+        }
+        """, "30303030 fcfcfcfc cccccccc \n0000f0f0 f0f00000 f0f0f0ff ff00ff00 00000000 \nf0f0f0f0 ffffffff 00000000 \n")
+
+@test
+glong_multiply()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile uint32_t a = 0xFFFF, b = 0x10000, c = 0xFFFFFFFF, d = 12345, e = 67890;
+            volatile int32_t m = -1, n = -300, p = 1000, q = INT32_MAX;
+            px(a * a); px(b * b); px(c * c); pul(d * e); px(a * b); nl();
+            pl(m * m); pl(n * p); pl(n * n); pl(q * m); pl(p * 0); pl(n * 3); pl(n * 4); nl();
+            return 0;
+        }
+        """, "fffe0001 00000000 00000001 838102050 ffff0000 \n1 -300000 90000 -2147483647 0 -900 -1200 \n")
+
+@test
+glong_division_follows_the_sign_rules()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile int32_t a = 7, b = -7, two = 2, mtwo = -2, big = 100000, n = INT32_MIN;
+            volatile uint32_t u = 0xFFFFFFFF, v = 0x10000, w = 7;
+            pl(a / two); pl(b / two); pl(a / mtwo); pl(b / mtwo); nl();
+            pl(a % two); pl(b % two); pl(a % mtwo); pl(b % mtwo); nl();
+            pl(big / 7); pl(big % 7); pl(-big / 7); pl(-big % 7); pl(n / 2); pl(n % 3); pl(n / 1); nl();
+            pul(u / v); pul(u % v); pul(u / w); pul(u % w); pul(v / u); pul(u / 1); pul(u / 16); pul(u % 16); nl();
+            return 0;
+        }
+        """, "3 -3 -3 3 \n1 -1 1 -1 \n14285 5 -14285 -5 -1073741824 -2 -2147483648 \n65535 65535 613566756 3 0 4294967295 268435455 15 \n")
+
+@test
+glong_shifts_by_constants()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile uint32_t u = 0x80000001;
+            volatile int32_t s = INT32_MIN + 1, p = 0x40000001;
+            px(u << 0); px(u << 1); px(u << 8); px(u << 15); px(u << 16); px(u << 17); px(u << 24); px(u << 31); nl();
+            px(u >> 0); px(u >> 1); px(u >> 8); px(u >> 15); px(u >> 16); px(u >> 17); px(u >> 24); px(u >> 31); nl();
+            px(s >> 0); px(s >> 1); px(s >> 8); px(s >> 15); px(s >> 16); px(s >> 17); px(s >> 24); px(s >> 31); nl();
+            px(p >> 1); px(p >> 16); px(p >> 30); px(p << 1); nl();
+            return 0;
+        }
+        """, "80000001 00000002 00000100 00008000 00010000 00020000 01000000 80000000 \n80000001 40000000 00800000 00010000 00008000 00004000 00000080 00000001 \n80000001 c0000000 ff800000 ffff0000 ffff8000 ffffc000 ffffff80 ffffffff \n20000000 00004000 00000001 80000002 \n")
+
+@test
+glong_shifts_by_variables()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile uint32_t u = 0x80000001;
+            volatile int32_t s = INT32_MIN + 1;
+            volatile int16_t k[8] = { 0, 1, 8, 15, 16, 17, 24, 31 };
+            volatile int32_t lk = 4;
+            int16_t i;
+            for (i = 0; i < 8; i++) px(u << k[i]);
+            nl();
+            for (i = 0; i < 8; i++) px(u >> k[i]);
+            nl();
+            for (i = 0; i < 8; i++) px(s >> k[i]);
+            nl();
+            px(u >> lk); px(u << lk); pd((int16_t)(1 << lk)); pd((int16_t)(-32768 >> lk));
+            nl();
+            return 0;
+        }
+        """)
+
+// -- comparisons and conditions -------------------------------------------------------------------
+
+// Every ordering of every pair of edge values, read signed and unsigned: values that differ in one
+// byte only, in each byte.
+@test
+glong_compares_every_pair_of_edges()
+    val _ = long_same(raw"""
+        static void cmp(int32_t a, int32_t b) {
+            putchar('0' + (a < b)); putchar('0' + (a <= b)); putchar('0' + (a > b));
+            putchar('0' + (a >= b)); putchar('0' + (a == b)); putchar('0' + (a != b));
+        }
+        static void ucmp(uint32_t a, uint32_t b) {
+            putchar('0' + (a < b)); putchar('0' + (a <= b)); putchar('0' + (a > b));
+            putchar('0' + (a >= b)); putchar('0' + (a == b)); putchar('0' + (a != b)); putchar(' ');
+        }
+        int main(void) {
+            volatile int32_t v[13] = { 0, 1, -1, INT32_MIN, INT32_MAX, 0xFFFF, 0x10000, 0x7FFF, 0x8000, -65536,
+                                       0x10001, 0x1000000, 0x100 };
+            int16_t i, j;
+            for (i = 0; i < 13; i++) {
+                for (j = 0; j < 13; j++) { cmp(v[i], v[j]); ucmp(v[i], v[j]); }
+                nl();
+            }
+            return 0;
+        }
+        """)
+
+// `int16_t` and `uint16_t` against `int32_t` are compared as `int32_t` (an `unsigned int` converts to
+// `long`, which holds it), and anything against `uint32_t` as `uint32_t`.
+@test
+glong_compares_mix_sixteen_and_thirty_two_bits()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile int32_t v[6] = { 0, -1, 0xFFFF, 0x8000, INT32_MIN, 0x10000 };
+            volatile int16_t s[4] = { 0, -1, INT16_MIN, INT16_MAX };
+            volatile uint16_t u[4] = { 0, 0xFFFF, 0x8000, 0x7FFF };
+            int16_t i, j;
+            for (i = 0; i < 6; i++) {
+                for (j = 0; j < 4; j++) {
+                    putchar('0' + (s[j] < v[i])); putchar('0' + (v[i] <= s[j])); putchar('0' + (u[j] < v[i]));
+                    putchar('0' + (v[i] >= u[j])); putchar('0' + (s[j] == v[i])); putchar('0' + (u[j] != v[i]));
+                    putchar('0' + (s[j] < (uint32_t)v[i])); putchar('0' + ((uint32_t)v[i] > u[j]));
+                    putchar('0' + ((uint32_t)v[i] >= s[j])); putchar(' ');
+                }
+                nl();
+            }
+            return 0;
+        }
+        """)
+
+@test
+glong_compares_against_constants()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile int32_t v[7] = { 0, -1, 0xFFFF, 0x10000, INT32_MIN, INT32_MAX, 0x8000 };
+            int16_t i;
+            for (i = 0; i < 7; i++) {
+                int32_t x = v[i];
+                uint32_t u = (uint32_t)x;
+                putchar('0' + (x < 0)); putchar('0' + (x >= 0)); putchar('0' + (x > 0)); putchar('0' + (x <= 0));
+                putchar('0' + (x == -1)); putchar('0' + (x != 0x10000)); putchar('0' + (x < 0x10000));
+                putchar('0' + (0x10000 <= x)); putchar('0' + (x > -65536)); putchar('0' + (u > 0xFFFF));
+                putchar('0' + (u < 0x80000000)); putchar('0' + (u >= 0xFFFFFFFF)); putchar('0' + (5 < u));
+                putchar(' ');
+            }
+            nl();
+            return 0;
+        }
+        """)
+
+// A `long` whose low word is zero is still true: every test of truth looks at all four bytes.
+@test
+glong_truth_values_read_all_four_bytes()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile int32_t z = 0, h = 0x10000, t = 0x1000000, l = 1, n = INT32_MIN;
+            _Bool b;
+            pd(!z); pd(!h); pd(!t); pd(!n); pd(h && l); pd(z || t); pd(z && h); pd(n || z); nl();
+            pd(h ? 1 : 2); pd(z ? 1 : 2); pd(t ? 3 : 4);
+            if (h) ps("h"); if (!n) ps("n"); else ps("N"); nl();
+            b = h; pd(b); b = n; pd(b); b = z; pd(b); b = t; pd(b); nl();
+            pl(h ? h : l); pl(z ? (int32_t)5 : (int16_t)-3); pl(l ? -1 : 0x10000); pl(z ? 7 : h); nl();
+            while (h) { ps("w"); h >>= 4; }
+            nl();
+            return 0;
+        }
+        """, "1 0 0 0 1 1 0 1 \n1 2 3 hN\n1 1 0 1 \n65536 -3 -1 65536 \nwwwww\n")
+
+// -- conversions ----------------------------------------------------------------------------------
+
+@test
+glong_narrows_to_every_smaller_type()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile int32_t a = 0x12345678, b = -2, c = 0x8080;
+            volatile uint32_t u = 0xFFFF8001;
+            char c1 = a; signed char c2 = b; unsigned char c3 = u; signed char c4 = c;
+            int16_t i = a, j = u, k = c; uint16_t w = u; _Bool o = u;
+            pd(c1); pd(c2); pd(c3); pd(c4); pd(i); pd(j); pd(k); pu(w); pd(o); nl();
+            pd((int16_t)a); pu((uint16_t)b); pd((signed char)a); pd((char)b); pd((_Bool)(u & 0x10000)); nl();
+            return 0;
+        }
+        """, "120 -2 1 -128 22136 -32767 -32640 32769 1 \n22136 65534 120 254 1 \n")
+
+@test
+glong_widens_by_the_signedness_of_the_source()
+    val _ = long_same(raw"""
+        int main(void) {
+            volatile signed char sc = -5; volatile unsigned char uc = 250; volatile char ch = 200;
+            volatile int16_t si = -300; volatile uint16_t ui = 65000; volatile _Bool bb = 1;
+            int32_t x; uint32_t y;
+            x = sc; pl(x); x = uc; pl(x); x = ch; pl(x); x = si; pl(x); x = ui; pl(x); x = bb; pl(x); nl();
+            y = si; pul(y); y = sc; pul(y); y = ui; pul(y); nl();
+            pl((int32_t)si); pul((uint32_t)si); pl((int32_t)ui); pl(si + (int32_t)0); pl(ui + (int32_t)0); nl();
+            pl((int32_t)(uint32_t)0xFFFFFFFF); pul((uint32_t)(int32_t)-1); nl();
+            return 0;
+        }
+        """, "-5 250 200 -300 65000 1 \n4294966996 4294967291 65000 \n-300 4294966996 65000 -300 65000 \n-1 4294967295 \n")
+
+// The spellings of the type: `long`, `long int`, `signed long`, `unsigned long int`, `long unsigned`.
+@test
+glong_every_spelling_of_the_types()
+    val _ = long_same(raw"""
+        int main(void) {
+            long a = -70000; long int b = 70000; signed long c = a + b; unsigned long int d = 0xFFFFFFFF; long unsigned e = 3;
+            pl(a); pl(b); pl(c); pul(d); pul(e); pul(d / e); nl();
+            return 0;
+        }
+        """, "-70000 70000 0 4294967295 3 1431655765 \n")
+
+// A pointer is 16 bits: to `long` it is zero-extended, and from `long` its low word is kept. The host's
+// pointers are 64 bits, so this is held to the text.
+@test
+glong_pointer_conversions()
+    val r = b8_run(prelude + long_prelude + raw"""
+        int main(void) {
+            char *p = (char *)0x8001;
+            int32_t l = (int32_t)p;
+            uint32_t u = (uint32_t)(char *)0xFFFF;
+            char *q = (char *)(int32_t)0x12345678;
+            volatile int32_t big = 0x18001;
+            pl(l); pul(u); pu((uint16_t)q); pd(p == (char *)big); pd(p + (int32_t)0x10001 == p + 1); nl();
+            return 0;
+        }
+        """)
+
+    assert_eq(r.outcome.output, "32769 65535 22136 1 1 \n")
+
+// -- objects --------------------------------------------------------------------------------------
+
+@test
+glong_increments_and_decrements()
+    val _ = long_same(raw"""
+        int32_t g = 0xFFFF;
+        struct s { char c; int32_t v; int16_t t; } st = { 1, -1, 2 };
+        int main(void) {
+            uint32_t x = 0xFFFF, arr[3] = { 0xFFFFFFFF, 0xFFFFFF, 0 };
+            uint32_t *p = arr;
+            struct s *sp = &st;
+            px(x++); px(x); px(++x); px(x--); px(x); px(--x); nl();
+            px((*p)++); px(arr[0]); px(++arr[1]); px(--arr[2]); px(p[2]--); px(arr[2]); px(*++p); nl();
+            g++; pl(g); ++g; --g; pl(g--); pl(g); st.v++; pl(st.v); pl(++st.v); pl(sp->v--); pl(--sp->v); pd(st.c); pd(st.t); nl();
+            return 0;
+        }
+        """, "0000ffff 00010000 00010001 00010001 00010000 0000ffff \nffffffff 00000000 01000000 ffffffff ffffffff fffffffe 01000000 \n65536 65536 65535 0 1 1 -1 1 2 \n")
+
+@test
+glong_compound_assignment()
+    val _ = long_same(raw"""
+        int32_t g = 5;
+        int main(void) {
+            int32_t c = 1000, arr[2] = { 0, 0x7FFF };
+            int32_t *p = arr;
+            int16_t i = 100; char ch = 10; uint16_t w = 1;
+            c += 70000; pl(c); c -= 5; pl(c); c *= -3; pl(c); c /= 7; pl(c); c %= 1000; pl(c); nl();
+            c <<= 4; pl(c); c >>= 2; pl(c); c &= 0xFF0; pl(c); c |= 0x10000; pl(c); c ^= -1; pl(c); nl();
+            *p += 0x10000; p[1] <<= 17; arr[1] >>= 3; *p -= 1; pl(arr[0]); pl(arr[1]); g *= g; g <<= g; pl(g); nl();
+            i += 70000; pd(i); ch += 0x10005; pd(ch); i *= (int32_t)3; pd(i); i <<= (int32_t)2; pd(i); w -= (int32_t)2; pu(w); nl();
+            p += (int32_t)1; pl(*p); p -= (int32_t)1; pl(*p); nl();
+            return 0;
+        }
+        """)
+
+@test
+glong_objects_with_static_storage_and_initializers()
+    val _ = long_same(raw"""
+        int32_t g1 = -2, g2 = 0x12345678, g3;
+        uint32_t ga[4] = { 1, 0xFFFFFFFF, 0x10000 };
+        struct rec { char c; int32_t l; uint16_t w; uint32_t u; } gr = { 'x', -100000, 65535u, 0xDEADBEEF };
+        const int32_t ro = INT32_MIN;
+        static int32_t counter(void) { static int32_t n = 0xFFFF; return ++n; }
+        int main(void) {
+            int16_t i;
+            pl(g1); pl(g2); pl(g3); pl(ro); nl();
+            for (i = 0; i < 4; i++) px(ga[i]);
+            nl();
+            pd(gr.c); pl(gr.l); pu(gr.w); px(gr.u); pl(counter()); pl(counter()); nl();
+            g3 = g1 * g2; ga[3] = ga[1] - ga[2]; gr.l += gr.w; pl(g3); px(ga[3]); pl(gr.l); nl();
+            return 0;
+        }
+        """, "-2 305419896 0 -2147483648 \n00000001 ffffffff 00010000 00000000 \n120 -100000 65535 deadbeef 65536 65537 \n-610839792 fffeffff -34465 \n")
+
+@test
+glong_locals_with_initializers()
+    val _ = long_same(raw"""
+        struct rec { char c; int32_t l; uint16_t w; uint32_t u; };
+        int main(void) {
+            volatile int16_t k = -7;
+            struct rec lr = { 'y', 123456789, 1, 0x80000000 };
+            int32_t la[5] = { -1, [3] = 0x10000 };
+            struct rec lz = { 0 };
+            int32_t fromk = k, *cp = (int32_t[]){ 7, 0x7FFFFFFF };
+            int16_t i;
+            pd(lr.c); pl(lr.l); pu(lr.w); px(lr.u); pl(lz.l); px(lz.u); pl(fromk); nl();
+            for (i = 0; i < 5; i++) pl(la[i]);
+            pl(cp[0]); pl(cp[1]); nl();
+            return 0;
+        }
+        """, "121 123456789 1 80000000 0 00000000 -7 \n-1 0 0 65536 0 7 2147483647 \n")
+
+// A frame past 127 bytes: the parameter, the locals and their copies are reached through X.
+@test
+glong_objects_in_a_large_frame()
+    val _ = long_same(raw"""
+        static int32_t far(int32_t a) {
+            volatile char pad[200];
+            int32_t x = a, y;
+            pad[0] = 1;
+            y = x * 2 + pad[0];
+            x += y; x++; ++y;
+            switch (x) { case 0x30002: y += 1; break; default: y = 0; }
+            return x - y + (a > 0x10000);
+        }
+        int main(void) { pl(far(0x10000)); pl(far(-1)); nl(); return 0; }
+        """, "65535 -1 \n")
+
+// -- calls ----------------------------------------------------------------------------------------
+
+@test
+glong_arguments_and_results()
+    val _ = long_same(raw"""
+        static int32_t many(int32_t a, int16_t b, char c, uint32_t d, int32_t e, int16_t f, int32_t g) {
+            return a - b + c - (int32_t)d + e * f - g;
+        }
+        static uint32_t ret_u(void) { return 0xFFFFFFFF; }
+        static int32_t fact(int16_t n) { return n <= 1 ? 1 : n * fact(n - 1); }
+        static int32_t twice(int32_t (*f)(int32_t), int32_t x) { return f(f(x)); }
+        static int32_t neg(int32_t x) { return -x; }
+        static int16_t low(int32_t x) { return x; }
+        static int32_t wide(int16_t x) { return x; }
+        static uint32_t uwide(uint16_t x) { return x; }
+        int main(void) {
+            pl(many(100000, -2, 'a', 0x10000, -5, 3, -7)); pul(ret_u()); pl(fact(12)); pl(twice(neg, 0x10001)); nl();
+            pd(low(0x12345)); pl(wide(-5)); pul(uwide(65535)); pul(wide(-5) + ret_u()); nl();
+            pl(many(1, 2, 3, 4, 5, 6, 7) * 2 + wide(3) - fact(5)); pl(neg(fact(10)) / fact(4)); nl();
+            return 0;
+        }
+        """, "34555 4294967295 479001600 65537 \n9029 -5 65535 4294967290 \n-75 -151200 \n")
+
+@test
+glong_variadic_arguments()
+    val _ = long_same(raw"""
+        #include <stdarg.h>
+        static int32_t mix(const char *f, ...) {
+            va_list ap;
+            int32_t t = 0;
+            va_start(ap, f);
+            while (*f) {
+                if (*f == 'l') t = t * 3 + va_arg(ap, int32_t);
+                else if (*f == 'u') t = t * 3 + (int32_t)(va_arg(ap, uint32_t) >> 1);
+                else t = t * 3 + va_arg(ap, int);
+                f++;
+            }
+            va_end(ap);
+            return t;
+        }
+        static int32_t after(int32_t first, ...) {
+            va_list ap;
+            int32_t t;
+            va_start(ap, first);
+            t = first - va_arg(ap, int32_t);
+            t = t * va_arg(ap, int);
+            va_end(ap);
+            return t;
+        }
+        int main(void) {
+            pl(after((int32_t)0x10000, (int32_t)1, 3)); pl(after((int32_t)-1, (int32_t)INT32_MAX, 1));
+            pl(mix("lil", (int32_t)100000, -2, (int32_t)-70000)); pl(mix("iulil", 5, (uint32_t)0x1FFFE, (int32_t)-1, 7, INT32_MAX / 1000));
+            pl(mix("")); pl(mix("ul", (uint32_t)0x20000, (int32_t)0x10000)); nl();
+            return 0;
+        }
+        """, "196605 -2147483648 829994 3917345 0 262144 \n")
+
+@test
+glong_switch()
+    val _ = long_same(raw"""
+        static int16_t classify(int32_t v) {
+            switch (v) {
+            case 0: return 1;
+            case 0x10000: return 2;
+            case -1: return 3;
+            case 0xFFFF: return 4;
+            case INT32_MIN: return 5;
+            case 0x10001: return 6;
+            case 1: return 7;
+            case 0x1000000: return 8;
+            default: return 9;
+            }
+        }
+        static int16_t uclass(uint32_t v) {
+            switch (v) { case 0xFFFFFFFF: return 1; case 0x80000000: return 2; case 0x10000: return 3; }
+            return 0;
+        }
+        int main(void) {
+            volatile int32_t vs[12] = { 0, 0x10000, -1, 0xFFFF, INT32_MIN, 0x10001, 1, 0x1000000, 2, 0x20000, -65536, 0x1000001 };
+            int16_t i;
+            for (i = 0; i < 12; i++) { pd(classify(vs[i])); pd(uclass((uint32_t)vs[i])); }
+            nl();
+            return 0;
+        }
+        """, "1 0 2 3 3 1 4 0 5 2 6 0 7 0 8 0 9 0 9 0 9 0 9 0 \n")
+
+// An assignment's value is the value stored, through a name, a pointer or a member, and as an argument.
+@test
+glong_assignments_have_the_value_stored()
+    val _ = long_same(raw"""
+        struct pair { int16_t tag; int32_t v; };
+        static struct pair make(int32_t v) { struct pair p; p.tag = 1; p.v = v; return p; }
+        int main(void) {
+            int32_t x, y, z, arr[3];
+            int16_t n = 5, *np = &n;
+            int32_t *p = &arr[1];
+            struct pair q;
+            x = y = 0x12345678; pl(x); pl(y); z = (x += 1); pl(z); nl();
+            *p = arr[0] = -70000; pl(arr[0]); pl(arr[1]); pl(*p = 0x10000); pl(arr[(int32_t)1]); nl();
+            *np += 70000; pd(n); *np -= (int32_t)-3; pd(n); *np <<= (int32_t)1; pd(n); nl();
+            q = make(-123456); pd(q.tag); pl(q.v); pl(make(0x7FFF0000).v); pl((x = 1, x + 0x10000)); nl();
+            return 0;
+        }
+        """, "305419896 305419896 305419897 \n-70000 -70000 65536 65536 \n4469 4472 8944 \n1 -123456 2147418112 65537 \n")

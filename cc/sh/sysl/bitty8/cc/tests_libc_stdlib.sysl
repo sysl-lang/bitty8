@@ -129,7 +129,144 @@ lib_atoi_stops_at_a_byte_from_128_up()
         }
         """, "0 0 4 0 \n")
 
-// -- rand and srand -------------------------------------------------------------------------------
+// -- labs, ldiv and atol --------------------------------------------------------------------------
+
+@test
+lib_labs()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            printf("%ld %ld %ld %ld %ld %ld %ld\n", labs(0L), labs(5L), labs(-5L), labs(70000L), labs(-70000L), labs(-2147483647L), labs(65536L));
+            return 0;
+        }
+        """, "0 5 5 70000 70000 2147483647 65536\n")
+
+@test
+lib_ldiv_rounds_toward_zero()
+    val _ = stdlib_same(raw"""
+        static void show(long n, long d) { ldiv_t r = ldiv(n, d); printf("%ld %ld|", r.quot, r.rem); }
+        int main(void) {
+            show(7L, 2L); show(-7L, 2L); show(7L, -2L); show(-7L, -2L); show(100000L, 7L); show(-100000L, 7L);
+            show((long)INT32_MIN, 1L); show((long)INT32_MAX, 65536L); show(0L, 3L);
+            printf("\n");
+            return 0;
+        }
+        """, "3 1|-3 -1|-3 1|3 -1|14285 5|-14285 -5|-2147483648 0|32767 65535|0 0|\n")
+
+@test
+lib_atol()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            printf("%ld %ld %ld %ld %ld %ld %ld %ld %ld %ld\n", atol("0"), atol("70000"), atol("-70000"), atol(" +2147483647"),
+                atol("-2147483648"), atol("12abc"), atol(""), atol("x1"), atol(" \t-0"), atol("0065536"));
+            return 0;
+        }
+        """, "0 70000 -70000 2147483647 -2147483648 12 0 0 0 65536\n")
+
+// -- strtol and strtoul ---------------------------------------------------------------------------
+
+// What the `strto` tests share: `sl` and `su` print the value, where the end pointer was left (as an
+// offset into the string) and `errno`, which each call clears first.
+private val strto_prelude = raw"""
+    #include <errno.h>
+    static void sl(const char *s, int base) { char *end; long v; errno = 0; v = strtol(s, &end, base); printf("%ld %d %d|", v, (int)(end - s), errno); }
+    static void su(const char *s, int base) { char *end; unsigned long v; errno = 0; v = strtoul(s, &end, base); printf("%lu %d %d|", v, (int)(end - s), errno); }
+    """ + "\n"
+
+// The same program run by this compiler alone: what it printed. For what the host's 64-bit `long`
+// cannot say — a range of 32 bits.
+private strto_b8(body: string) -> string
+    var t = test_files()
+
+    t.add("t.c", prelude + libc_prelude + strto_prelude + body)
+    b8_run_with(t, libc_members()).outcome.output
+end strto_b8
+
+@test
+lib_strtol_in_base_10()
+    val _ = stdlib_same(strto_prelude + raw"""
+        int main(void) {
+            sl("123", 10); sl("-123", 10); sl("  +77xyz", 10); sl("2147483647", 10); sl("-2147483648", 10); sl("-0", 10);
+            printf("%ld\n", strtol("42", NULL, 10));
+            return 0;
+        }
+        """, "123 3 0|-123 4 0|77 5 0|2147483647 10 0|-2147483648 11 0|0 2 0|42\n")
+
+@test
+lib_strtol_in_bases_0_8_and_16()
+    val _ = stdlib_same(strto_prelude + raw"""
+        int main(void) {
+            sl("0x1F", 16); sl("0X1f", 0); sl("1f", 16); sl("+0x10", 0); sl("-0x80000000", 16); sl("017", 0); sl("017", 10);
+            sl("019", 0); sl("777", 8); sl("10", 0); sl("0", 0); printf("\n");
+            return 0;
+        }
+        """, "31 4 0|31 4 0|31 2 0|16 5 0|-2147483648 11 0|15 3 0|17 3 0|1 2 0|511 3 0|10 2 0|0 1 0|\n")
+
+@test
+lib_strtol_in_bases_2_and_36()
+    val _ = stdlib_same(strto_prelude + raw"""
+        int main(void) {
+            sl("1011", 2); sl("12", 2); sl("z", 36); sl("Zz", 36); sl("-zz", 36); sl("1z", 35); printf("\n");
+            return 0;
+        }
+        """, "11 4 0|1 1 0|35 1 0|1295 2 0|-1295 3 0|1 1 0|\n")
+
+// With no digits the end pointer is the string itself: nothing, blanks, a lone sign, and a `0x` with no
+// hexadecimal digit after it, which is the subject `0` and stops at the `x`. `errno` is left out: the
+// host's library sets EINVAL where there are no digits, which C99 does not ask (`lib_strto_with_no_digits_leaves_errno`).
+@test
+lib_strtol_with_no_digits()
+    val _ = stdlib_same(raw"""
+        static void sn(const char *s, int base) { char *end; long v = strtol(s, &end, base); printf("%ld %d|", v, (int)(end - s)); }
+        static void un(const char *s, int base) { char *end; unsigned long v = strtoul(s, &end, base); printf("%lu %d|", v, (int)(end - s)); }
+        int main(void) {
+            sn("", 10); sn("   ", 10); sn("-", 10); sn("+ 1", 10); sn("x", 16); sn("0x", 16); sn("0xg", 0); sn(" 0X", 0);
+            un("", 0); un(" -", 0); un("0x", 0); printf("\n");
+            return 0;
+        }
+        """, "0 0|0 0|0 0|0 0|0 0|0 1|0 1|0 2|0 0|0 0|0 1|\n")
+
+// Bitty8's library sets `errno` only for a value out of range (C99 §7.20.1.4p8).
+@test
+lib_strto_with_no_digits_leaves_errno()
+    assert_eq(strto_b8(raw"""
+        int main(void) { sl("", 10); sl("-", 0); sl("z", 10); su("", 0); su("+", 16); printf("\n"); return 0; }
+        """), "0 0 0|0 0 0|0 0 0|0 0 0|0 0 0|\n")
+
+@test
+lib_strtoul_in_range()
+    val _ = stdlib_same(strto_prelude + raw"""
+        int main(void) {
+            su("4294967295", 10); su("0xFFFFFFFF", 0); su("  123abc", 0); su("0777", 0); su("1z", 36); su("+65536", 10);
+            printf("%lu\n", strtoul("7", NULL, 0));
+            return 0;
+        }
+        """, "4294967295 10 0|4294967295 10 0|123 5 0|511 4 0|71 2 0|65536 6 0|7\n")
+
+// Past `long`, `strtol` answers `LONG_MAX` or `LONG_MIN` and `ERANGE` (34), having read every digit.
+// The host's `long` is 64 bits, so this is held to C99 §7.20.1.4 at Bitty8's 32.
+@test
+lib_strtol_out_of_range()
+    assert_eq(strto_b8(raw"""
+        int main(void) {
+            sl("2147483648", 10); sl("-2147483649", 10); sl("99999999999999999999", 10); sl("0x100000000", 0);
+            sl("-0x80000001", 0); sl("  -2147483648x", 10); sl("4294967296", 10); printf("\n");
+            return 0;
+        }
+        """), "2147483647 10 34|-2147483648 11 34|2147483647 20 34|2147483647 11 34|-2147483648 11 34|-2147483648 13 0|2147483647 10 34|\n")
+
+// `strtoul` negates a minus sign's value as an `unsigned long`, and past `ULONG_MAX` answers it and
+// `ERANGE`, held to C99 at 32 bits for the same reason.
+@test
+lib_strtoul_negation_and_out_of_range()
+    assert_eq(strto_b8(raw"""
+        int main(void) {
+            su("-1", 10); su("-4294967295", 10); su("-4294967296", 10); su("4294967296", 10); su("0x1FFFFFFFF", 16);
+            su("-0", 0); su("99999999999", 0); printf("\n");
+            return 0;
+        }
+        """), "4294967295 2 0|1 11 0|4294967295 11 34|4294967295 10 34|4294967295 11 34|0 2 0|4294967295 11 34|\n")
+
+// -- rand and srand-------------------------------------------------------------------------------
 
 // The generator of `docs/libc.md` § Pseudo-random numbers, written out for the host.
 private val rand_formula = raw"""

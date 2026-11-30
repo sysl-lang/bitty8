@@ -54,7 +54,7 @@ gen_names_of_registers_are_parenthesized()
 
 @test
 gen_a_unit_with_front_end_errors_generates_nothing()
-    assert_refused("long x;\nint main(void) { return 0; }\n", "'long' types are not supported")
+    assert_refused("long long x;\nint main(void) { return 0; }\n", "'long long' types are not supported")
     assert_refused("int main(void) { return y; }\n", "'y' is not declared")
 
 @test

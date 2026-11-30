@@ -1,5 +1,5 @@
-/* The integer limits at Bitty8's widths (docs/abi.md): char 8 bits and unsigned, short and int 16.
-   There are no LONG_ limits: the compiler has no long yet (docs/libc.md). */
+/* The integer limits at Bitty8's widths (docs/abi.md): char 8 bits and unsigned, short and int 16,
+   long 32. */
 #ifndef _LIMITS_H
 #define _LIMITS_H
 
@@ -19,5 +19,9 @@
 #define INT_MIN (-32767 - 1)
 #define INT_MAX 32767
 #define UINT_MAX 0xFFFFu
+
+#define LONG_MIN (-2147483647L - 1)
+#define LONG_MAX 2147483647L
+#define ULONG_MAX 0xFFFFFFFFuL
 
 #endif

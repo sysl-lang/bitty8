@@ -1,8 +1,8 @@
 /* __format: the formatting core of the printf family (C99 §7.19.6.1, docs/libc.md § printf subset).
    Conversions d i u x X o c s p %, the flags - 0 + space #, a field width (or *, where a negative one
    is the - flag), a precision (or *, where a negative one is none) for s and the integer conversions,
-   and the length modifiers h and hh. A conversion outside the set, l and ll among them, is written as
-   it stands. */
+   and the length modifiers h and hh, and l for every integer conversion but p. A conversion outside
+   the set, ll and an l before c, s or p among them, is written as it stands. */
 #include <stdarg.h>
 #include "__stdio.h"
 
@@ -63,8 +63,9 @@ static int find(const char *set, char c)
     return i;
 }
 
-/* The next argument, as the word every argument the set converts is (docs/abi.md § Calls): an int,
-   an unsigned int or a pointer. One call in place of a va_arg at each use keeps the code small. */
+/* The next argument, as the word every argument the set converts without l is (docs/abi.md § Calls):
+   an int, an unsigned int or a pointer. One call in place of a va_arg at each use keeps the code
+   small. */
 static unsigned arg(void)
 {
     return va_arg(args, unsigned);
@@ -87,7 +88,8 @@ static int field(const char **f)
 
 int __format(struct __sink *s, const char *f, va_list ap)
 {
-    char digits[6];
+    /* Room for the 11 octal digits of the largest unsigned long. */
+    char digits[11];
     char lead[2];
 
     sink = s;
@@ -97,7 +99,8 @@ int __format(struct __sink *s, const char *f, va_list ap)
         const char *body = digits;
         const char *prefix = lead;
         int width, prec = -1, len = 1, pre = 0, zeros = 0, pad, i;
-        unsigned flags = 0, hh = 0, v;
+        unsigned flags = 0, hh = 0, l = 0, w;
+        unsigned long v;
         char c = *f;
 
         if (c != '%') {
@@ -116,30 +119,44 @@ int __format(struct __sink *s, const char *f, va_list ap)
             prec = field(&f);
         }
         /* h changes nothing, int being as wide as short. */
-        if (*f == 'h' && *++f == 'h') {
+        if (*f == 'l') {
+            l = 1;
+            f++;
+        } else if (*f == 'h' && *++f == 'h') {
             hh = 1;
             f++;
         }
         c = *f;
         i = find(int_chars, c);
+        /* l before anything but d i o x X u is outside the set; c = 1 sends it there. */
+        if (l && i > 5 && c) {
+            i = 7;
+            c = 1;
+        }
         if (i < 7) {
             const char *hex = c == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
             unsigned base = bases[i];
             char *d = digits + sizeof digits;
 
-            v = arg();
+            if (l)
+                v = va_arg(args, unsigned long);
+            else {
+                w = arg();
+                if (hh && i < 6)
+                    w = i < 2 ? (unsigned)(signed char)w : (unsigned char)w;
+                /* A signed int is sign-extended, so one walk of the digits serves both widths. */
+                v = i < 2 ? (unsigned long)(int)w : w;
+            }
             if (i == 6) {
                 prefix = "0x";
                 pre = 2;
                 prec = 4;
             } else {
-                if (hh)
-                    v = i < 2 ? (unsigned)(signed char)v : (unsigned char)v;
                 if (i < 2) {
                     /* No sign, then +, space, and + again for both. */
                     lead[0] = "\0+ +"[(flags >> 2) & 3];
-                    if ((int)v < 0) {
-                        v = 0u - v;
+                    if ((long)v < 0) {
+                        v = 0ul - v;
                         lead[0] = '-';
                     }
                     if (lead[0])

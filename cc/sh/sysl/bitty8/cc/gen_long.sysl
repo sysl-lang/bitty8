@@ -1,0 +1,380 @@
+module sh.sysl.bitty8.cc
+
+// `long` and `unsigned long`: a 32-bit value is held in X:D — the high word in X, the low word in D —
+// which is where a function returns one (`docs/abi.md` § Calls), so a call's result needs no moving,
+// and a conversion to a narrower type finds the low word already in D.
+//
+// **Every operation on two of them works in memory.** Each operand is pushed (X, then D, so the four
+// bytes lie little-endian, as an argument does), and the operation walks the bytes with `LD B` / `op
+// B` / `ST`, the loads and stores leaving the carry alone. Multiplication, division, remainder and a
+// shift by a variable call the 32-bit helpers of `docs/runtime.md`, whose arguments are exactly the
+// two pushed operands. The result is popped back into X:D.
+//
+// X:D is live only between the code that leaves a value and the code that uses or pushes it: a
+// subexpression's code is never run while a 32-bit value is held in registers.
+
+impl Gen
+    // Whether `t` is `long` or `unsigned long`.
+    is_long(self, t: CType) -> bool = is_integer(t) && int_long(self.c.checker.tables.int_kind(t))
+
+    // The bytes an argument or a parameter of `t` takes: a word, a `long`'s four, or a struct rounded
+    // up to an even size.
+    slot(self, t: CType) -> i64
+        val n = (self.size(t) + 1) & ~1
+
+        if n < 2 then 2 else n
+
+    push_long(*self)
+        self.push_x()
+        self.push_d()
+
+    pop_long(*self)
+        self.pop_d()
+        self.pop_x()
+
+    // `n` bytes of the stack given back with X, D and the flags kept.
+    drop_keep_x(*self, n: i64)
+        if n > 0 then
+            self.op(s"ADD SP, #${n}", 3)
+            self.depth -= n
+
+    // X:D set to the 32 bits of `v`.
+    load_long_const(*self, v: i64)
+        val w = v & 0xFFFF_FFFF
+
+        self.op(s"LD X, #${w >> 16}", 3)
+        self.op(s"LD D, #${w & 0xFFFF}", 3)
+
+    // X set to the sign of D: all ones when D is negative, else zero.
+    sign_into_x(*self)
+        self.op("LD X, #0", 3)
+        self.op("OR A, #0", 2)
+        self.op("JNN +1", 2)
+        self.op("DEC X", 1)
+
+    // D, a value of a type narrower than `long`, widened to X:D: sign-extended when `signed`.
+    widen(*self, signed: bool)
+        if signed then self.sign_into_x() else self.op("LD X, #0", 3)
+
+    // The flags' Z set when X:D is zero; B is clobbered, X and A kept.
+    test_long(*self)
+        self.push_x()
+        self.op("OR B, A", 1)
+        self.op("OR B, [SP+0]", 2)
+        self.op("OR B, [SP+1]", 2)
+        self.pop_x()
+    end test_long
+
+    // -- places -----------------------------------------------------------------------------------
+
+    // X:D from the `long` at `p`.
+    load_place_long(*self, p: Place)
+        p match
+            Static(label, off) ->
+                self.op(s"LD X, [${sym_ref(label, off + 2)}]", 3)
+                self.op(s"LD D, [${sym_ref(label, off)}]", 3)
+            Frame(off) ->
+                val o = self.depth + off
+
+                if o + 2 <= 127 then
+                    self.op(s"LD X, [SP+${o + 2}]", 2)
+                    self.op(s"LD D, [SP+${o}]", 2)
+                else
+                    self.op("MOV X, SP", 1)
+                    self.op(s"ADD X, #${o}", 3)
+                    self.op("LD D, [X+0]", 2)
+                    self.op("LD X, [X+2]", 2)
+    end load_place_long
+
+    // X:D, kept, stored as the `long` at `p`.
+    store_place_long(*self, p: Place)
+        p match
+            Static(label, off) ->
+                self.op(s"ST [${sym_ref(label, off)}], D", 3)
+                self.op(s"ST [${sym_ref(label, off + 2)}], X", 3)
+            Frame(off) ->
+                val o = self.depth + off
+
+                if o + 2 <= 127 then
+                    self.op(s"ST [SP+${o}], D", 2)
+                    self.op(s"ST [SP+${o + 2}], X", 2)
+                else
+                    self.push_long()
+                    self.op("MOV X, SP", 1)
+                    self.op(s"ADD X, #${self.depth + off}", 3)
+                    self.store_popped_long()
+    end store_place_long
+
+    // The `long` pushed on the top of the stack popped into the four bytes at X, then read back into
+    // X:D.
+    store_popped_long(*self)
+        self.pop_d()
+        self.op("ST [X+0], D", 2)
+        self.pop_d()
+        self.op("ST [X+2], D", 2)
+        self.op("LD D, [X+0]", 2)
+        self.op("LD X, [X+2]", 2)
+    end store_popped_long
+
+    // X:D from the `long` at the address in D.
+    load_indirect_long(*self)
+        self.op("MOV X, D", 1)
+        self.op("LD D, [X+0]", 2)
+        self.op("LD X, [X+2]", 2)
+
+    // X:D, kept, stored as the `long` at the address in the word at `[SP+o]`.
+    store_long_through(*self, o: i64)
+        self.push_long()
+        self.op(s"LD X, [SP+${o + 4}]", 2)
+        self.store_popped_long()
+
+    // -- conversions ------------------------------------------------------------------------------
+
+    // B made nonzero when any byte of X:D is; A and X kept.
+    fold_high_into_b(*self)
+        self.push_x()
+        self.op("OR B, [SP+0]", 2)
+        self.op("OR B, [SP+1]", 2)
+        self.pop_x()
+
+    // -- arithmetic -------------------------------------------------------------------------------
+
+    // `l op r` computed in the 32-bit type `ct`: each operand converted to it (a shift's count to
+    // `int`) and pushed, the right one first, so the left is at `[SP+0]` as a helper's first argument.
+    long_binary(*self, op: string, l: Expr, r: Expr, ct: CType)
+        val signed = self.signed(ct)
+        val shift = op == "<<" || op == ">>"
+
+        if shift then
+            self.value_of(r) match
+                Some(c) ->
+                    if c == 0 || (c >= 16 && c < 32) then
+                        self.gen(l)
+                        self.convert(self.rtype(l), ct)
+                        return self.shift_long_words(op, c, signed)
+                None -> ()
+
+            self.gen(r)
+            self.convert(self.rtype(r), t_int())
+            self.push_d()
+        else
+            self.gen(r)
+            self.convert(self.rtype(r), ct)
+            self.push_long()
+
+        self.gen(l)
+        self.convert(self.rtype(l), ct)
+        self.push_long()
+        self.long_apply(op, signed)
+    end long_binary
+
+    // X:D shifted by `n`, 0 or 16 to 31, as a move of words and a 16-bit shift of one.
+    shift_long_words(*self, op: string, n: i64, signed: bool)
+        if n == 0 then return
+
+        if op == "<<" then
+            self.shift_const("<<", n - 16, false)
+            self.op("MOV X, D", 1)
+            self.load_const(0)
+        else
+            self.op("MOV D, X", 1)
+            self.shift_const(">>", n - 16, signed)
+            self.widen(signed)
+    end shift_long_words
+
+    // The left operand on the top of the stack (four bytes) `op` the right one under it (four bytes,
+    // or a shift count's two): both popped and the result left in X:D.
+    long_apply(*self, op: string, signed: bool)
+        val (first, rest) = op match
+            "+" -> ("ADD", "ADC")
+            "-" -> ("SUB", "SBC")
+            "&" -> ("AND", "AND")
+            "|" -> ("OR", "OR")
+            "^" -> ("XOR", "XOR")
+            _ -> ("", "")
+
+        if first == "" then
+            self.op(s"CALL ${long_helper(op, signed)}", 3)
+            return self.drop_keep_x(if op == "<<" || op == ">>" then 6 else 8)
+
+        for i in 0..<4
+            self.op(s"LD B, [SP+${i}]", 2)
+            self.op(s"${if i == 0 then first else rest} B, [SP+${i + 4}]", 2)
+            self.op(s"ST [SP+${i}], B", 2)
+
+        self.pop_long()
+        self.drop_keep_x(4)
+    end long_apply
+
+    // X:D plus the constant `k`.
+    add_long_const(*self, k: i64)
+        val w = k & 0xFFFF_FFFF
+
+        self.push_long()
+
+        for i in 0..<4
+            self.op(s"LD B, [SP+${i}]", 2)
+            self.op(s"${if i == 0 then "ADD" else "ADC"} B, #${(w >> (8 * i)) & 0xFF}", 2)
+            self.op(s"ST [SP+${i}], B", 2)
+
+        self.pop_long()
+    end add_long_const
+
+    // X:D negated: zero minus it, a byte at a time.
+    negate_long(*self)
+        self.push_long()
+
+        for i in 0..<4
+            self.op("CLR B", 1)
+            self.op(s"${if i == 0 then "SUB" else "SBC"} B, [SP+${i}]", 2)
+            self.op(s"ST [SP+${i}], B", 2)
+
+        self.pop_long()
+    end negate_long
+
+    // X:D complemented.
+    not_long(*self)
+        self.op("NOT A", 1)
+        self.op("NOT B", 1)
+        self.push_d()
+        self.op("MOV D, X", 1)
+        self.op("NOT A", 1)
+        self.op("NOT B", 1)
+        self.op("MOV X, D", 1)
+        self.pop_d()
+    end not_long
+
+    // `++x`, `--x`, `x++` or `x--` on a `long`.
+    incdec_long(*self, x: Expr, op: string, prefix: bool)
+        val delta = if op == "++" then 1 else -1
+
+        self.place_of(x) match
+            Some(p) ->
+                self.load_place_long(p)
+
+                if !prefix then self.push_long()
+
+                self.add_long_const(delta)
+                self.store_place_long(p)
+
+                if !prefix then self.pop_long()
+
+                return
+            None -> ()
+
+        self.addr(x)
+        self.push_d()
+        self.load_indirect_long()
+
+        if !prefix then self.push_long()
+
+        self.add_long_const(delta)
+        self.store_long_through(if prefix then 0 else 4)
+
+        if !prefix then self.pop_long()
+
+        self.drop_keep_x(2)
+    end incdec_long
+
+    // `target op= value` computed in the 32-bit type `ct`; `tt` is the target's type, which may be
+    // narrower (`int i; i += 70000L;`).
+    assign_long(*self, bop: string, target: Expr, value: Expr, tt: CType, ct: CType)
+        val signed = self.signed(ct)
+        val shift = bop == "<<" || bop == ">>"
+        val n = if shift then 2 else 4
+
+        self.place_of(target) match
+            Some(p) ->
+                self.push_operand(value, ct, shift)
+                self.load_place(p, tt)
+                self.convert(tt, ct)
+                self.push_long()
+                self.long_apply(bop, signed)
+                self.convert(ct, tt)
+                return self.store_place(p, tt)
+            None -> ()
+
+        self.addr(target)
+        self.push_d()
+        self.push_operand(value, ct, shift)
+        self.op(s"LD X, [SP+${n}]", 2)
+
+        if self.is_long(tt) then
+            self.op("LD D, [X+0]", 2)
+            self.op("LD X, [X+2]", 2)
+        else
+            self.load_mem(Mem("[X+0]", 1), tt)
+
+        self.convert(tt, ct)
+        self.push_long()
+        self.long_apply(bop, signed)
+        self.convert(ct, tt)
+
+        if self.is_long(tt) then
+            self.store_long_through(0)
+            return self.drop_keep_x(2)
+
+        self.pop_x()
+        self.store_mem(Mem("[X+0]", 1), tt)
+    end assign_long
+
+    // `e` converted to `ct` and pushed, or to `int` and pushed as a word for a shift count.
+    push_operand(*self, e: Expr, ct: CType, shift: bool)
+        self.gen(e)
+
+        if shift then
+            self.convert(self.rtype(e), t_int())
+            self.push_d()
+        else
+            self.convert(self.rtype(e), ct)
+            self.push_long()
+    end push_operand
+
+    // -- comparisons ------------------------------------------------------------------------------
+
+    // Code that sets the flags for `l op r` in the 32-bit type `ct`, and the condition then true.
+    // Both are pushed; equality ORs the XOR of each pair of bytes, and an ordering subtracts one from
+    // the other a byte at a time, `>` and `<=` the right from the left with the sense turned round,
+    // so no ordering needs Z, which the loads between the bytes would spoil.
+    compare_long(*self, op: string, l: Expr, r: Expr, ct: CType) -> Test
+        val signed = self.signed(ct)
+
+        self.gen(l)
+        self.convert(self.rtype(l), ct)
+        self.push_long()
+        self.gen(r)
+        self.convert(self.rtype(r), ct)
+        self.push_long()
+
+        if op == "==" || op == "!=" then
+            self.op("LD B, [SP+4]", 2)
+            self.op("XOR B, [SP+0]", 2)
+
+            for i in 1..<4
+                self.op(s"LD A, [SP+${4 + i}]", 2)
+                self.op(s"XOR A, [SP+${i}]", 2)
+                self.op("OR B, A", 1)
+
+            self.drop(8)
+            return Test.Cc(if op == "==" then "Z" else "NZ")
+
+        // `l < r` and `l >= r` subtract r from l; `l > r` is `r < l` and `l <= r` is `r >= l`.
+        val (from, take) = if op == "<" || op == ">=" then (4, 0) else (0, 4)
+        val lt = op == "<" || op == ">"
+
+        for i in 0..<4
+            self.op(s"LD B, [SP+${from + i}]", 2)
+            self.op(s"${if i == 0 then "SUB" else "SBC"} B, [SP+${take + i}]", 2)
+
+        self.drop(8)
+        Test.Cc(if lt then (if signed then "LT" else "C") else (if signed then "GE" else "NC"))
+    end compare_long
+end Gen
+
+// The 32-bit runtime helper for `op` (`docs/runtime.md`).
+long_helper(op: string, signed: bool) -> string = op match
+    "*" -> "__mul32"
+    "/" -> if signed then "__div32" else "__udiv32"
+    "%" -> if signed then "__mod32" else "__umod32"
+    "<<" -> "__shl32"
+    _ -> if signed then "__sar32" else "__shr32"

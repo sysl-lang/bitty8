@@ -5,15 +5,15 @@ import sysl.text.str_builder
 import sh.sysl.parsing.Span
 
 // The C types the checker gives declarations and expressions, at Bitty8's widths (`docs/abi.md`):
-// `char` 8 bits and unsigned, `short` and `int` 16, pointers 16, every alignment 1.
+// `char` 8 bits and unsigned, `short` and `int` 16, `long` 32, pointers 16, every alignment 1.
 //
 // **A type is a value; a struct, union or enum is an index into the checker's tables.** A tag's type
 // is completed after it is first named (`struct s *p; struct s { … };`), and a pointer to a
 // struct may be inside the struct itself, so the type holds only which record it is and the record
 // holds the members. Two record types are the same type exactly when they are the same index.
 //
-// There is no `long`, no `float` and no `double`: the checker refuses each where it is written, so no
-// type here needs them.
+// There is no `long long`, no `float` and no `double`: the checker refuses each where it is written, so
+// no type here needs them.
 
 // The integer types, in rank order (C99 §6.3.1.1).
 enum IntKind
@@ -25,6 +25,8 @@ enum IntKind
     UShort
     IInt
     UInt
+    Long
+    ULong
 
 // The C spelling of an integer type.
 int_name(k: IntKind) -> string = k match
@@ -36,6 +38,8 @@ int_name(k: IntKind) -> string = k match
     UShort -> "unsigned short"
     IInt -> "int"
     UInt -> "unsigned int"
+    Long -> "long"
+    ULong -> "unsigned long"
 
 // Its width in bits; `_Bool` stores in a byte and holds one bit of value.
 int_bits(k: IntKind) -> u64 = k match
@@ -43,6 +47,8 @@ int_bits(k: IntKind) -> u64 = k match
     Char -> 8
     SChar -> 8
     UChar -> 8
+    Long -> 32
+    ULong -> 32
     _ -> 16
 
 // Its size in bytes.
@@ -51,10 +57,15 @@ int_size(k: IntKind) -> u64 = k match
     UShort -> 2
     IInt -> 2
     UInt -> 2
+    Long -> 4
+    ULong -> 4
     _ -> 1
 
 // Whether it is signed. Plain `char` is unsigned on Bitty8.
-int_signed(k: IntKind) -> bool = k == SChar || k == Short || k == IInt
+int_signed(k: IntKind) -> bool = k == SChar || k == Short || k == IInt || k == Long
+
+// Whether it is `long` or `unsigned long`, the 32-bit types.
+int_long(k: IntKind) -> bool = k == Long || k == ULong
 
 // `v` converted to the integer type `k`: kept modulo 2^bits and read back signed or unsigned, so
 // `int` arithmetic wraps at 16 bits; a conversion to `_Bool` is a test against zero.
@@ -67,6 +78,14 @@ wrap(k: IntKind, v: i64) -> i64
 
     if int_signed(k) && low >= i64(u64(1) << (bits - 1)) then low - i64(u64(1) << bits) else low
 end wrap
+
+// The type two promoted operands are converted to (§6.3.1.8): with `int` 16 bits and `long` 32, a
+// `long` holds every `unsigned int`, so `unsigned int` meeting `long` is `long`.
+common_kind(a: IntKind, b: IntKind) -> IntKind
+    if a == ULong || b == ULong then return ULong
+    if a == Long || b == Long then return Long
+    if a == UInt || b == UInt then UInt else IInt
+end common_kind
 
 struct CType
     kind: &TypeKind
@@ -187,17 +206,17 @@ struct TypeTables
         _ -> IInt
 
     // The integer promotions (§6.3.1.1p2) at 16-bit `int`: every type of lower rank becomes `int`
-    // except `unsigned short`, which `int` cannot hold and so becomes `unsigned int`.
+    // except `unsigned short`, which `int` cannot hold and so becomes `unsigned int`; `long` and
+    // `unsigned long` stay as they are.
     promote(self, t: CType) -> CType
         val k = self.int_kind(t)
 
-        if k == UShort || k == UInt then t_uint() else t_int()
+        if int_long(k) then t_int_of(k) elif k == UShort || k == UInt then t_uint() else t_int()
     end promote
 
-    // The usual arithmetic conversions (§6.3.1.8): with both operands promoted to `int` or
-    // `unsigned int`, an `unsigned int` on either side wins.
-    common(self, a: CType, b: CType) -> CType
-        if self.int_kind(self.promote(a)) == UInt || self.int_kind(self.promote(b)) == UInt then t_uint() else t_int()
+    // The usual arithmetic conversions (§6.3.1.8) of the promoted operands: an `unsigned long` on
+    // either side wins; then a `long`, which holds every `unsigned int`; then an `unsigned int`.
+    common(self, a: CType, b: CType) -> CType = t_int_of(common_kind(self.int_kind(self.promote(a)), self.int_kind(self.promote(b))))
 
     // The size in bytes of a complete object type; `None` for `void`, a function and an incomplete
     // type.

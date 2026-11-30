@@ -10,8 +10,8 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
 | `char` | 1 | **unsigned** |
 | `signed char` | 1 | |
 | `short`, `int` | 2 | |
-| `long` | 4 | not in compiler Stage A, which refuses it with a diagnostic (never a 16-bit `long`) |
-| `long long` | — | not supported |
+| `long` | 4 | little-endian like every word: the low word at the lower address |
+| `long long` | — | not supported; refused with a diagnostic |
 | `float` | 4 | IEEE single precision, after `long`; software runtime (`runtime.md`) |
 | `double` | — | not supported; refused with a diagnostic |
 | pointers | 2 | data and function pointers alike |
@@ -165,13 +165,14 @@ Any other bit is EINVAL. `SEEK_SET`, `SEEK_CUR` and `SEEK_END` are 0, 1 and 2.
 | `EIO` | 5 | `ENOTTY` | 25 |
 | `EBADF` | 9 | `ENOSPC` | 28 |
 | `ENOMEM` | 12 | `ESPIPE` | 29 |
-| `EACCES` | 13 | `ENAMETOOLONG` | 36 |
-| `EEXIST` | 17 | `ENOSYS` | 38 |
-| `ENOTDIR` | 20 | `ENOTEMPTY` | 39 |
-| `EISDIR` | 21 | | |
+| `EACCES` | 13 | `ERANGE` | 34 |
+| `EEXIST` | 17 | `ENAMETOOLONG` | 36 |
+| `ENOTDIR` | 20 | `ENOSYS` | 38 |
+| `EISDIR` | 21 | `ENOTEMPTY` | 39 |
 
 They are Bitty8's own numbers, chosen to be the traditional Unix ones, all below 128. A host failure
-none of them names is EIO. ENOSYS is for a target's stubs, answering a service the target does not
+none of them names is EIO. ERANGE is the C library's alone (`strtol` and `strtoul` out of range); no
+service answers it. ENOSYS is for a target's stubs, answering a service the target does not
 have (a board with no files); the emulator serves every service.
 
 ### The sandbox

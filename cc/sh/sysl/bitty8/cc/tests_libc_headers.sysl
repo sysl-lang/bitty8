@@ -51,6 +51,11 @@ lib_headers_agree_with_clang_at_bitty8_widths()
         TYPE((char *)0 - (char *)0, ptrdiff_t); TYPE(NULL, void *);
         TYPE((bool)0, _Bool); TYPE(true, int); TYPE(false, int); SAME(true, 1); SAME(false, 0);
         SAME(__bool_true_false_are_defined, 1);
+        SAME(LONG_MIN, -__LONG_MAX__ - 1); SAME(LONG_MAX, __LONG_MAX__); SAME(ULONG_MAX, __LONG_MAX__ * 2ul + 1);
+        TYPE(LONG_MIN, long); TYPE(LONG_MAX, long); TYPE(ULONG_MAX, unsigned long);
+        TYPE((int32_t)0, __INT32_TYPE__); TYPE((uint32_t)0, __UINT32_TYPE__);
+        SAME(INT32_MIN, -__INT32_MAX__ - 1); SAME(INT32_MAX, __INT32_MAX__); SAME(UINT32_MAX, __UINT32_MAX__);
+        TYPE(INT32_MIN, long); TYPE(INT32_MAX, long); TYPE(UINT32_MAX, unsigned long);
         """ + "\n")
 
     target_refusal_of(t, "t.c", "c11") match
@@ -85,11 +90,15 @@ lib_headers_values_as_this_compiler_reads_them()
             putchar('\n');
             pd(RAND_MAX); pd(EXIT_SUCCESS); pd(EXIT_FAILURE);
             putchar('\n');
+            pd(LONG_MIN < 0); pd(ULONG_MAX + 1 == 0); pd(LONG_MAX == 0x7FFFFFFF); pu(sizeof(long)); pd((int16_t)(LONG_MIN >> 16));
+            pu((uint16_t)(ULONG_MAX >> 16)); pd(INT32_MIN == LONG_MIN && UINT32_MAX == ULONG_MAX); pd(-1 < ULONG_MAX); pu(sizeof(int32_t));
+            putchar('\n');
             return 0;
         }
         """)
 
-    assert_eq(r.outcome.output, "8 -128 127 255 0 255 1 -32768 32767 65535 -32768 32767 65535 1 0 1 \n-128 255 -32768 65535 -32768 65535 -32768 32767 65535 1 \n2 2 2 1 1 1 0 1 1 \n32767 0 1 \n")
+    assert_eq(r.outcome.output,
+        "8 -128 127 255 0 255 1 -32768 32767 65535 -32768 32767 65535 1 0 1 \n-128 255 -32768 65535 -32768 65535 -32768 32767 65535 1 \n2 2 2 1 1 1 0 1 1 \n32767 0 1 \n1 1 1 4 -32768 65535 1 0 4 \n")
 
 // `offsetof` gives each member's offset, with no padding (`docs/abi.md` § Data types).
 @test
@@ -184,7 +193,7 @@ lib_putchar_of_a_negative_c_answers_its_low_byte()
 
 // The bytes of `.text` each function of `libc.b8a` compiles to; `string.h` must stay within its budget
 // of 1152 bytes, `printf` — the C of its own a program calling it links: `printf`, `vfprintf` and
-// `__format` — within its 1600, the stream core every program links — the console members — within
+// `__format` — within its 1840, the stream core every program links — the console members — within
 // its 1280, and the allocator — `malloc`, `free`, `calloc` and `realloc` — within its 1 KB
 // (`docs/libc.md` § Size budget).
 @test
@@ -223,21 +232,21 @@ lib_function_sizes_and_the_budgets()
 
     print(s"libc size: string.h ${string_total} bytes, ctype.h ${ctype_total} bytes, stdlib.h ${stdlib_total} bytes, stdio.h ${stdio_total} bytes, printf ${printf_total} bytes, the stream core ${core_total} bytes, the allocator ${heap_total} bytes")
     assert(string_total < 1152)
-    assert(printf_total < 1600)
+    assert(printf_total < 1840)
     assert(core_total < 1280)
     assert(heap_total < 1024)
 end lib_function_sizes_and_the_budgets
 
 private is_stdlib_source(name: string) -> bool
-    val stdlib = ["abs.c", "atoi.c", "rand.c", "srand.c", "qsort.c", "bsearch.c", "malloc.c", "free.c",
-        "calloc.c", "realloc.c", "exit.c", "abort.c"]
+    val stdlib = ["abs.c", "atoi.c", "labs.c", "ldiv.c", "atol.c", "__b8_strto.c", "strtol.c", "strtoul.c", "rand.c", "srand.c",
+        "qsort.c", "bsearch.c", "malloc.c", "free.c", "calloc.c", "realloc.c", "exit.c", "abort.c"]
 
     for s in stdlib
         if s == name then return true
 
     false
 
-// Each function is its own member, named after it: the seventy-three C sources.
+// Each function is its own member, named after it: the seventy-nine C sources.
 @test
 lib_archive_has_one_member_per_function()
     val m = libc_members()
@@ -245,8 +254,8 @@ lib_archive_has_one_member_per_function()
 
     for i in 0..<m.len() do names = names + m[i].name + " "
 
-    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __b8_files.s __b8_flush.s __b8_put.s __b8_in.s __b8_get.s exit.s abort.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s strerror.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s ")
-    assert_eq(m.len(), 73)
+    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __b8_files.s __b8_flush.s __b8_put.s __b8_in.s __b8_get.s exit.s abort.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s strerror.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __b8_strto.s strtol.s strtoul.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s ")
+    assert_eq(m.len(), 79)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

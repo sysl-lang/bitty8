@@ -85,8 +85,10 @@ TRAP vector is never used.
 | `__div32`, `__mod32` | `long f(long a, long b)` |
 | `__shl32`, `__shr32`, `__sar32` | `long f(long a, int n)` |
 
-Constant shifts, multiplication by small constants and division by powers of two are inlined
-by the compiler and never reach these helpers.
+For `int`, constant shifts, multiplication by small constants and division by powers of two are
+inlined by the compiler and never reach these helpers. For `long`, only a constant shift of 0 or 16
+to 31 is inlined (a move of words and a 16-bit shift); every other `*`, `/`, `%` and shift calls the
+32-bit helper, its arguments being the two operands the compiler has already pushed.
 
 ## 16-bit multiply
 

@@ -3,8 +3,8 @@ module sh.sysl.bitty8.cc
 import sysl.buf.{Buf, buf}
 import sh.sysl.parsing.Span
 
-// Expressions: each leaves its value in D, extended as `gen.sysl` says, or its address when it has
-// a struct, union, array or function type.
+// Expressions: each leaves its value in D, extended as `gen.sysl` says, a `long` in X:D
+// (`gen_long.sysl`), or its address when it has a struct, union, array or function type.
 //
 // **X is never live across the code of a subexpression**: an address that must survive one is pushed
 // and read back. Y is used only inside a copy, saved around it.
@@ -192,7 +192,7 @@ impl Gen
 
         if is_integer(t) then
             self.value_of(e) match
-                Some(v) -> return self.load_const(v)
+                Some(v) -> return if self.is_long(t) then self.load_long_const(v) else self.load_const(v)
                 None -> ()
 
         e.kind match
@@ -254,13 +254,18 @@ impl Gen
 
         self.gen(x)
 
+        val long = self.is_long(self.type_of(e))
+
         if op == "*" then
             self.load_indirect(self.type_of(e))
         elif op == "-" then
-            self.negate()
+            if long then self.negate_long() else self.negate()
         elif op == "~" then
-            self.op("NOT A", 1)
-            self.op("NOT B", 1)
+            if long then
+                self.not_long()
+            else
+                self.op("NOT A", 1)
+                self.op("NOT B", 1)
     end unary
 
     negate(*self)
@@ -285,6 +290,9 @@ impl Gen
     // `++x`, `--x`, `x++` or `x--`.
     incdec(*self, x: Expr, op: string, prefix: bool)
         val t = self.rtype(x)
+
+        if self.is_long(t) then return self.incdec_long(x, op, prefix)
+
         val step = if is_ptr(t) then self.size(pointee(t)) else 1
         val delta = if op == "++" then step else -step
 
@@ -335,6 +343,8 @@ impl Gen
 
         val ct = unqual(self.type_of(e))
         val signed = self.signed(ct)
+
+        if self.is_long(ct) then return self.long_binary(op, l, r, ct)
 
         self.value_of(r) match
             Some(k) ->
@@ -531,6 +541,8 @@ impl Gen
         val signed = ints && self.signed(ct)
         val k = self.c.checker.tables.int_kind(ct)
 
+        if ints && self.is_long(ct) then return self.compare_long(op, l, r, ct)
+
         self.value_of(r) match
             Some(v) ->
                 self.gen(l)
@@ -658,7 +670,9 @@ impl Gen
             _ -> ()
 
         self.gen(e)
-        self.op("OR B, A", 1)
+
+        if self.is_long(self.rtype(e)) then self.test_long() else self.op("OR B, A", 1)
+
         self.br(if when then "NZ" else "Z", target)
     end branch
 
@@ -686,6 +700,11 @@ impl Gen
             self.push_d()
             self.gen(value)
             self.convert(vt, tt)
+
+            if self.is_long(tt) then
+                self.store_long_through(0)
+                return self.drop_keep_x(2)
+
             self.pop_x()
             return self.store_mem(Mem("[X+0]", 1), tt)
 
@@ -693,6 +712,8 @@ impl Gen
         val pointer = is_ptr(tt)
         val ct = if pointer then tt elif bop == "<<" || bop == ">>" then self.promote(tt) else self.common(tt, vt)
         val signed = self.signed(ct)
+
+        if !pointer && self.is_long(ct) then return self.assign_long(bop, target, value, tt, ct)
 
         self.place_of(target) match
             Some(p) ->
@@ -774,6 +795,11 @@ impl Gen
                 self.copy_y_to_x(n)
                 self.op("POP Y", 1)
                 pushed += even
+            elif self.is_long(pt) then
+                self.gen(a)
+                self.convert(at, pt)
+                self.push_long()
+                pushed += 4
             else
                 self.gen(a)
                 self.convert(at, pt)
@@ -796,7 +822,8 @@ impl Gen
                 self.op("MOV X, D", 1)
                 self.op("CALL X", 1)
 
-        self.drop(pushed)
+        // A `long` result's high word is in X, which popping the arguments would overwrite.
+        if self.is_long(ret) then self.drop_keep_x(pushed) else self.drop(pushed)
     end call
 
     // -- `stdarg.h` ------------------------------------------------------------------------------

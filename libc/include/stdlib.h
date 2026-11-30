@@ -15,8 +15,18 @@ typedef unsigned int size_t;
 #define EXIT_FAILURE 1
 #define RAND_MAX 32767
 
+typedef struct {
+    long quot;
+    long rem;
+} ldiv_t;
+
 int abs(int j);
+long labs(long j);
+ldiv_t ldiv(long numer, long denom);
 int atoi(const char *s);
+long atol(const char *s);
+long strtol(const char *s, char **end, int base);
+unsigned long strtoul(const char *s, char **end, int base);
 int rand(void);
 void srand(unsigned int seed);
 void *malloc(size_t size);

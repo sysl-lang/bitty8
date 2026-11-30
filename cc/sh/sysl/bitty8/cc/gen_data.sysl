@@ -442,11 +442,10 @@ impl Gen
         if is_scalar(en.ty) then
             self.value_of(en.e) match
                 Some(v) ->
-                    val x = if en.ty.kind is TInt(Bool) then (if v != 0 then 1 else 0) else word(v)
+                    val x = if en.ty.kind is TInt(Bool) then (if v != 0 then 1 else 0) else v
 
-                    image[usize(en.off)] = u8(x & 0xFF)
-
-                    if w == 2 then image[usize(en.off + 1)] = u8(x >> 8)
+                    for j in 0..<w
+                        image[usize(en.off + j)] = u8((x >> (8 * j)) & 0xFF)
 
                     return
                 None -> ()
@@ -454,9 +453,9 @@ impl Gen
         self.addr_const(en.e) match
             Some((l, v)) ->
                 if l == "" then
-                    image[usize(en.off)] = u8(word(v) & 0xFF)
-
-                    if w == 2 then image[usize(en.off + 1)] = u8(word(v) >> 8)
+                    // A pointer's 16 bits; a `long` holding one is zero-extended.
+                    for j in 0..<w
+                        image[usize(en.off + j)] = if j < 2 then u8((word(v) >> (8 * j)) & 0xFF) else 0
 
                     return
 

@@ -79,8 +79,8 @@ impl Checker
         self.tables.promote(v.ty)
     end promoted
 
-    private common_of(self, a: EInfo, b: EInfo) -> CType
-        if self.tables.int_kind(self.promoted(a)) == UInt || self.tables.int_kind(self.promoted(b)) == UInt then t_uint() else t_int()
+    private common_of(self, a: EInfo, b: EInfo) -> CType =
+        t_int_of(common_kind(self.tables.int_kind(self.promoted(a)), self.tables.int_kind(self.promoted(b))))
 
     private expr_kind(*self, e: Expr) -> EInfo = e.kind match
         Name(name) -> self.name(name, e.span)
@@ -133,12 +133,14 @@ impl Checker
                 bad()
     end name
 
-    // An integer constant's type (§6.4.4.1p5) at 16-bit `int`: a decimal one is `int`; an octal or
-    // hexadecimal one is `int` or else `unsigned int`; one with `u` is `unsigned int`. Past those
-    // C would make it a `long`, which is refused.
+    // An integer constant's type (§6.4.4.1p5) at 16-bit `int` and 32-bit `long`: the first of its
+    // list that holds the value. Unsuffixed, a decimal one is `int` or `long`, and an octal or
+    // hexadecimal one may also be `unsigned int` (after `int`) or `unsigned long` (after `long`); `u`
+    // keeps the unsigned types, `l` starts at `long`. Past the list C would make it a `long long`,
+    // which is refused, as is an `ll` suffix.
     private int_literal(*self, text: string, value: u64, at: Span) -> EInfo
         var unsigned = false
-        var long = false
+        var longs = 0
         var n = text.len
 
         while n > 0
@@ -147,25 +149,30 @@ impl Checker
             if c == u8('u') || c == u8('U') then
                 unsigned = true
             elif c == u8('l') || c == u8('L') then
-                long = true
+                longs += 1
             else
                 break
 
             n -= 1
 
-        if long then
-            self.err(at, s"the integer constant '${text}' is a 'long', and 'long' types are not supported")
+        if longs > 1 then
+            self.err(at, s"the integer constant '${text}' is a 'long long', and 'long long' types are not supported")
             return bad()
 
         val decimal = text.len == 1 || text.bytes[0] != u8('0')
+        val signed_ok = !unsigned
+        val unsigned_ok = unsigned || !decimal
 
-        if !unsigned && value <= 32767 then return int_value(t_int(), i64(value))
+        if longs == 0 then
+            if signed_ok && value <= 0x7FFF then return int_value(t_int(), i64(value))
+            if unsigned_ok && value <= 0xFFFF then return int_value(t_uint(), i64(value))
 
-        if (unsigned || !decimal) && value <= 65535 then return int_value(t_uint(), i64(value))
+        if signed_ok && value <= 0x7FFF_FFFF then return int_value(t_int_of(Long), i64(value))
+        if unsigned_ok && value <= 0xFFFF_FFFF then return int_value(t_int_of(ULong), i64(value))
 
-        val fits = if unsigned || !decimal then "'unsigned int'" else "'int'"
+        val fits = if unsigned_ok then "'unsigned long'" else "'long'"
 
-        self.err(at, s"the integer constant '${text}' does not fit ${fits}, and 'long' types are not supported")
+        self.err(at, s"the integer constant '${text}' does not fit ${fits}, and 'long long' types are not supported")
         bad()
     end int_literal
 
@@ -333,11 +340,11 @@ impl Checker
 
             val c = b.value.unwrap()
 
-            if c < 0 || c >= 16 then return einfo(t)
+            if c < 0 || c >= i64(int_bits(k)) then return einfo(t)
 
             val x = wrap(k, a.value.unwrap())
 
-            return int_value(t, wrap(k, if op == "<<" then x << c else x >> c))
+            return int_value(t, wrap(k, if op == "<<" then i64.wrap(u64.wrap(x) << u64(c)) else x >> c))
 
         val t = self.common_of(a, b)
 
@@ -1020,7 +1027,7 @@ private fold(op: string, k: IntKind, a: i64, b: i64) -> Option[i64]
     if (op == "/" || op == "%") && y == 0 then return None
 
     val r = op match
-        "*" -> x * y
+        "*" -> x *% y
         "/" -> x / y
         "%" -> x % y
         "+" -> x + y

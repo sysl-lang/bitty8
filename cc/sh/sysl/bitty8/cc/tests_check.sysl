@@ -8,16 +8,16 @@ module sh.sysl.bitty8.cc
 // -- what Bitty8 C refuses ------------------------------------------------------------------------
 
 @test
-trf_long()
-    assert_bitty8_refuses("long x;", "t.c:1:1: 'long' types are not supported")
-    assert_bitty8_refuses("unsigned long x;", "t.c:1:1: 'unsigned long' types are not supported")
-    assert_bitty8_refuses("long int x;", "t.c:1:1: 'long' types are not supported")
-end trf_long
+trf_long_is_accepted_in_every_spelling()
+    assert_checks("long a; long int b; signed long c; signed long int d; unsigned long e; long unsigned int f; int long g;")
 
 @test
 trf_long_long()
-    assert_bitty8_refuses("long long x;", "t.c:1:1: 'long long' types are not supported")
-    assert_bitty8_refuses("unsigned long long x;", "t.c:1:1: 'unsigned long long' types are not supported")
+    assert_bitty8_refuses("long long x;", "t.c:1:1: 'long long' types are not supported: 'long' (32 bits) is the widest integer type")
+    assert_bitty8_refuses("unsigned long long x;",
+        "t.c:1:1: 'unsigned long long' types are not supported: 'long' (32 bits) is the widest integer type")
+    assert_bitty8_refuses("long int long x;", "t.c:1:1: 'long long' types are not supported: 'long' (32 bits) is the widest integer type")
+end trf_long_long
 
 @test
 trf_float_double_long_double()
@@ -28,7 +28,11 @@ end trf_float_double_long_double
 
 @test
 trf_long_in_a_cast_sizeof_and_parameter()
-    assert_bitty8_refuses("int f(void) { return (long)1; }", "t.c:1:23: 'long' types are not supported")
+    assert_bitty8_refuses("int f(void) { return (long long)1; }",
+        "t.c:1:23: 'long long' types are not supported: 'long' (32 bits) is the widest integer type")
+    assert_bitty8_refuses("int n = sizeof(unsigned long long);",
+        "t.c:1:16: 'unsigned long long' types are not supported: 'long' (32 bits) is the widest integer type")
+    assert_bitty8_refuses("void f(long long x);", "t.c:1:8: 'long long' types are not supported: 'long' (32 bits) is the widest integer type")
     assert_bitty8_refuses("int n = sizeof(double);", "t.c:1:16: 'double' types are not supported")
     assert_bitty8_refuses("void f(float x);", "t.c:1:8: 'float' types are not supported")
 end trf_long_in_a_cast_sizeof_and_parameter
@@ -38,22 +42,31 @@ trf_floating_constant()
     assert_bitty8_refuses("int f(void) { return 1.5 > 1; }", "t.c:1:22: floating constants are not supported")
 
 @test
-trf_long_suffix()
-    assert_bitty8_refuses("int x = 1L;", "t.c:1:9: the integer constant '1L' is a 'long', and 'long' types are not supported")
-    assert_bitty8_refuses("int x = 1uL;", "t.c:1:9: the integer constant '1uL' is a 'long', and 'long' types are not supported")
+trf_long_long_suffix()
+    assert_bitty8_refuses("long x = 1LL;", "t.c:1:10: the integer constant '1LL' is a 'long long', and 'long long' types are not supported")
+    assert_bitty8_refuses("long x = 1ull;", "t.c:1:10: the integer constant '1ull' is a 'long long', and 'long long' types are not supported")
+    assert_bitty8_refuses("long x = 0x1LLu;", "t.c:1:10: the integer constant '0x1LLu' is a 'long long', and 'long long' types are not supported")
+end trf_long_long_suffix
+
+// C99 has no `unsigned long` step for a decimal constant: past `long` it is a `long long`, so
+// 2147483648 is refused, never read as an `unsigned long` (whose negation would be positive).
+@test
+trf_decimal_constant_past_long()
+    assert_bitty8_refuses("long x = 2147483648;",
+        "t.c:1:10: the integer constant '2147483648' does not fit 'long', and 'long long' types are not supported")
+    assert_bitty8_refuses("long x = -2147483648L;",
+        "t.c:1:11: the integer constant '2147483648L' does not fit 'long', and 'long long' types are not supported")
+end trf_decimal_constant_past_long
 
 @test
-trf_decimal_constant_past_int()
-    assert_bitty8_refuses("unsigned x = 32768;",
-        "t.c:1:14: the integer constant '32768' does not fit 'int', and 'long' types are not supported")
-
-@test
-trf_unsigned_constant_past_unsigned_int()
-    assert_bitty8_refuses("unsigned x = 65536u;",
-        "t.c:1:14: the integer constant '65536u' does not fit 'unsigned int', and 'long' types are not supported")
-    assert_bitty8_refuses("unsigned x = 0x10000;",
-        "t.c:1:14: the integer constant '0x10000' does not fit 'unsigned int', and 'long' types are not supported")
-end trf_unsigned_constant_past_unsigned_int
+trf_unsigned_constant_past_unsigned_long()
+    assert_bitty8_refuses("unsigned long x = 4294967296u;",
+        "t.c:1:19: the integer constant '4294967296u' does not fit 'unsigned long', and 'long long' types are not supported")
+    assert_bitty8_refuses("unsigned long x = 0x100000000;",
+        "t.c:1:19: the integer constant '0x100000000' does not fit 'unsigned long', and 'long long' types are not supported")
+    assert_bitty8_refuses("unsigned long x = 040000000000L;",
+        "t.c:1:19: the integer constant '040000000000L' does not fit 'unsigned long', and 'long long' types are not supported")
+end trf_unsigned_constant_past_unsigned_long
 
 @test
 trf_variable_length_array()
@@ -61,7 +74,7 @@ trf_variable_length_array()
         "t.c:1:24: variable-length arrays are not supported: the size must be an integer constant expression")
 
 @test
-trf_the_corpus_header_has_no_long()
+trf_the_corpus_header_checks()
     assert_checks(b8types_h)
 
 // -- names and scopes -----------------------------------------------------------------------------

@@ -446,3 +446,143 @@ end tly_brace_elision_fills_subobjects
 @test
 tly_composite_array_takes_the_known_size()
     assert_value("extern int a[]; int a[3];", "sizeof a", 6)
+
+// -- `long` and `unsigned long` --------------------------------------------------------------------
+
+@test
+tlg_sizes_and_layout()
+    assert_value("", "sizeof(long)", 4)
+    assert_value("", "sizeof(unsigned long)", 4)
+    assert_value("long a[3];", "sizeof a", 12)
+    assert_value("struct s { char c; long l; int i; unsigned long u; } v;", "sizeof v", 11)
+    assert_offset("struct s { char c; long l; int i; unsigned long u; };", "s", "u", 7)
+    assert_offset("struct s { char c; long l; int i; unsigned long u; };", "s", "i", 5)
+end tlg_sizes_and_layout
+
+@test
+tlg_long_does_not_promote()
+    assert_type("long l;", "l", "long")
+    assert_type("long l;", "-l", "long")
+    assert_type("unsigned long u;", "~u", "unsigned long")
+    assert_type("long l;", "!l", "int")
+    assert_type("long l;", "l++", "long")
+end tlg_long_does_not_promote
+
+// `long` holds every `unsigned int`, so the pair is `long` (§6.3.1.8): only `unsigned long` makes the
+// result unsigned.
+@test
+tlg_usual_arithmetic_conversions()
+    assert_type("long l; int i;", "l + i", "long")
+    assert_type("long l; unsigned u;", "l + u", "long")
+    assert_type("long l; unsigned u;", "u * l", "long")
+    assert_type("long l; unsigned long u;", "l - u", "unsigned long")
+    assert_type("int i; unsigned long u;", "i & u", "unsigned long")
+    assert_type("char c; long l;", "c | l", "long")
+    assert_type("unsigned short s; long l;", "s ^ l", "long")
+    assert_type("long l; unsigned u; int c;", "c ? l : u", "long")
+    assert_type("unsigned long u; int i; int c;", "c ? i : u", "unsigned long")
+    assert_type("enum e { A } v; long l;", "v + l", "long")
+end tlg_usual_arithmetic_conversions
+
+@test
+tlg_shifts_take_the_left_type()
+    assert_type("long l; int i;", "l << i", "long")
+    assert_type("int i; long l;", "i << l", "int")
+    assert_type("unsigned long u; char c;", "u >> c", "unsigned long")
+end tlg_shifts_take_the_left_type
+
+@test
+tlg_compares_and_logic_are_int()
+    assert_type("long l; unsigned long u;", "l < u", "int")
+    assert_type("long l;", "l && 1", "int")
+    assert_type("long l; int *p;", "l ? p : 0", "int *")
+end tlg_compares_and_logic_are_int
+
+// The ladder of §6.4.4.1p5: a decimal constant is `int`, then `long`; an octal or hexadecimal one
+// `int`, `unsigned int`, `long`, `unsigned long`; `u` keeps the unsigned ones and `l` starts at `long`.
+@test
+tlg_unsuffixed_constants_climb_the_ladder()
+    assert_type("", "32767", "int")
+    assert_type("", "32768", "long")
+    assert_type("", "65535", "long")
+    assert_type("", "2147483647", "long")
+    assert_type("", "0x7FFF", "int")
+    assert_type("", "0x8000", "unsigned int")
+    assert_type("", "0xFFFF", "unsigned int")
+    assert_type("", "0x10000", "long")
+    assert_type("", "0x7FFFFFFF", "long")
+    assert_type("", "0x80000000", "unsigned long")
+    assert_type("", "0xFFFFFFFF", "unsigned long")
+    assert_type("", "0100000", "unsigned int")
+    assert_type("", "0200000", "long")
+    assert_type("", "017777777777", "long")
+    assert_type("", "020000000000", "unsigned long")
+end tlg_unsuffixed_constants_climb_the_ladder
+
+@test
+tlg_suffixed_constants()
+    assert_type("", "65535u", "unsigned int")
+    assert_type("", "65536u", "unsigned long")
+    assert_type("", "0xFFFFFFFFU", "unsigned long")
+    assert_type("", "0L", "long")
+    assert_type("", "1l", "long")
+    assert_type("", "2147483647L", "long")
+    assert_type("", "0x80000000L", "unsigned long")
+    assert_type("", "0xFFFFl", "long")
+    assert_type("", "1UL", "unsigned long")
+    assert_type("", "1lu", "unsigned long")
+    assert_type("", "0x7FFFFFFFuL", "unsigned long")
+end tlg_suffixed_constants
+
+@test
+tlg_constant_expressions_fold_at_32_bits()
+    assert_value("", "65535u + 1L", 65536)
+    assert_value("", "0xFFFFFFFFul + 1", 0)
+    assert_value("", "0ul - 1", 4294967295)
+    assert_value("", "0x10000ul * 0x10000ul", 0)
+    assert_value("", "0xFFFFFFFFul * 0xFFFFFFFFul", 1)
+    assert_value("", "70000 * 2", 140000)
+    assert_value("", "(int)70000L", 4464)
+    assert_value("", "(unsigned char)0x1234567L", 0x67)
+    assert_value("", "(long)-1 == -1L", 1)
+    assert_value("", "(unsigned long)-1", 4294967295)
+    assert_value("", "(long)65535u", 65535)
+    assert_value("", "(long)(short)-2", -2)
+end tlg_constant_expressions_fold_at_32_bits
+
+@test
+tlg_constant_compares_division_and_shifts()
+    assert_value("", "-1L < 1u", 1)
+    assert_value("", "-1L < 1ul", 0)
+    assert_value("", "-1 < 0x10000", 1)
+    assert_value("", "-7L / 2", -3)
+    assert_value("", "-7L % 2", -1)
+    assert_value("", "-100000 / 7", -14285)
+    assert_value("", "0xFFFFFFFFul / 0x10000", 65535)
+    assert_value("", "1ul << 31", 2147483648)
+    assert_value("", "0x80000000ul >> 31", 1)
+    assert_value("", "-65536L >> 8", -256)
+    assert_value("", "1L << 16", 65536)
+    assert_value("", "0xFFFFFFFFul >> 16 << 16", 4294901760)
+end tlg_constant_compares_division_and_shifts
+
+// Folded wrapped where clang will not fold signed overflow (`tcn_signed_arithmetic_folds_wrapped`).
+@test
+tlg_signed_overflow_folds_wrapped()
+    assert_eq(probe("", "2147483647L + 1").1.value, Some(-2147483648))
+    assert_eq(probe("", "-2147483647L - 2").1.value, Some(2147483647))
+    assert_eq(probe("", "65536L * 65536L").1.value, Some(0))
+    assert_eq(probe("", "0x7FFFFFFFL * 0x7FFFFFFFL").1.value, Some(1))
+end tlg_signed_overflow_folds_wrapped
+
+// A switch on a `long` compares its cases as `long`, so two cases that differ only in their high word
+// are two cases, and two that are equal as `long` are a duplicate.
+@test
+tlg_switch_cases_compare_at_32_bits()
+    assert_checks("void f(long x) { switch (x) { case 1: break; case 0x10001: break; } }")
+    assert_check_error("void f(long x) { switch (x) { case 1: break; case 1L: break; } }", "t.c:1:51: the case value 1 is already in this 'switch'")
+    assert_check_error("void f(long x) { switch (x) { case -1: case 0xFFFFFFFF: ; } }", "t.c:1:45: the case value -1 is already in this 'switch'")
+    assert_check_error("void f(unsigned long x) { switch (x) { case -1: case 0xFFFFFFFF: ; } }",
+        "t.c:1:54: the case value 4294967295 is already in this 'switch'")
+    assert_check_error("void f(int x) { switch (x) { case 1: case 0x10001L: ; } }", "t.c:1:43: the case value 1 is already in this 'switch'")
+end tlg_switch_cases_compare_at_32_bits

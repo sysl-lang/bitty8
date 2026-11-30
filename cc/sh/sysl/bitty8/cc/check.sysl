@@ -235,6 +235,11 @@ impl Checker
         "unsigned short" -> t_int_of(UShort)
         "int" -> t_int()
         "unsigned int" -> t_uint()
+        "long" -> t_int_of(Long)
+        "unsigned long" -> t_int_of(ULong)
+        "long long" | "unsigned long long" ->
+            self.err(at, s"'${words}' types are not supported: 'long' (32 bits) is the widest integer type")
+            t_error()
         _ ->
             self.err(at, s"'${words}' types are not supported")
             t_error()

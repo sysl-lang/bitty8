@@ -55,10 +55,10 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address) |
 | `assert.h` | `assert` (prints file and line, then `abort`) |
 
-`long` support arrives with the compiler's 32-bit step, and `float` (with `%f` taking a
-`float`) after that. Until then `stdint.h` has no 32-bit types and `limits.h` no `LONG_` limits.
-`int16_t` and `uint16_t` are `int` and `unsigned int` (clang's msp430 headers make them `short`;
-the widths are the same). `offsetof` is the compiler's `__builtin_offsetof` (`cc.md` § The type
+`float` (with `%f` taking a `float`) arrives after `long`. `int16_t` and `uint16_t` are `int` and
+`unsigned int` (clang's msp430 headers make them `short`; the widths are the same), and `int32_t`
+and `uint32_t` are `long` and `unsigned long`, as clang's are; `limits.h` has `LONG_MIN`,
+`LONG_MAX` and `ULONG_MAX`, and `stdint.h` `INT32_MIN`, `INT32_MAX` and `UINT32_MAX`. `offsetof` is the compiler's `__builtin_offsetof` (`cc.md` § The type
 checker), so it is an integer constant expression, as C99 §7.17 asks.
 
 `string.h`, `ctype.h` and `stdlib.h` are written in C, one function to a file under `libc/src/`, and
@@ -67,15 +67,22 @@ the terminating NUL included. `ctype.h` is the "C" locale, which is ASCII: an ar
 `unsigned char` value, every byte from 128 up is in no class, and `toupper` and `tolower` leave
 anything but a letter, `EOF` included, unchanged.
 
-`stdlib.h` has `NULL`, `size_t`, `EXIT_SUCCESS` (0), `EXIT_FAILURE` (1), `RAND_MAX` (32767)
-and `abs`, `atoi`, `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc` (§ Memory allocation),
-`qsort`, `bsearch`, `exit` and `abort`. `atoi` skips `isspace` bytes,
-takes one `+` or `-`, and reads decimal digits up to the first byte that is not one; no digits give
-0, and a value outside `int` is undefined (C99 §7.20.1). `qsort` is a heapsort — O(n log n)
+`stdlib.h` has `NULL`, `size_t`, `ldiv_t`, `EXIT_SUCCESS` (0), `EXIT_FAILURE` (1), `RAND_MAX`
+(32767) and `abs`, `labs`, `ldiv`, `atoi`, `atol`, `strtol`, `strtoul`, `rand`, `srand`, `malloc`,
+`free`, `calloc`, `realloc` (§ Memory allocation), `qsort`, `bsearch`, `exit` and `abort`. `atoi` and
+`atol` skip `isspace` bytes, take one `+` or `-`, and read decimal digits up to the first byte that
+is not one; no digits give 0, and a value outside `int` (`long`) is undefined (C99 §7.20.1).
+`strtol` and `strtoul` share one internal member, `__b8_strto`, which reads C99 §7.20.1.4's subject
+sequence: white space, a sign, then digits of the base — base 0 reads `0x` or `0X` as 16, a leading
+`0` as 8, else 10, and base 16 may begin with `0x` — where a `0x` with no hexadecimal digit after it
+is the subject `0`. The end pointer, when given, is left past the subject, or at the string itself
+when there are no digits (or the base is outside 2 to 36). Out of range, `strtol` answers `LONG_MAX`
+or `LONG_MIN` by the sign and `strtoul` `ULONG_MAX`, each setting `errno` to `ERANGE` with every digit
+read; `strtoul` negates a minus sign's value as an `unsigned long` (`"-1"` is `ULONG_MAX`, no error).
+`errno` is set for nothing else: no digits leave it alone, where the host's library sets EINVAL.
+`ldiv` rounds its quotient toward zero. `qsort` is a heapsort — O(n log n)
 comparisons on any input, no recursion, no memory beyond its frame — so equal elements may end in
 any order; `bsearch` passes the key as the first argument of every comparison (C99 §7.20.5.1).
-Not in it: `labs`, `atol`, `strtol` and `strtoul`, which take or answer a `long`, wait for the
-compiler's `long`.
 
 The tests build `libc.b8a` from every source, link each test program as `crt0.b8o prog.b8o libc.b8a
 libb8host.b8a libb8rt.b8a`, and hold it to the same program built by host clang over the host's C
@@ -241,20 +248,26 @@ root, `abort` — to this section.
   magnitude, a negative `*` precision is no precision. The precision is the minimum number of digits
   of an integer conversion — precision 0 prints nothing for the value 0, padding and all — and the
   maximum number of bytes of `%s`, which then reads no further, so an array with no NUL is fine.
-- **Length modifiers** `hh` (the argument converted to `signed char` or `unsigned char`) and `h`
-  (to `short`, which `int` already is).
+- **Length modifiers** `hh` (the argument converted to `signed char` or `unsigned char`), `h`
+  (to `short`, which `int` already is) and `l` before `d`, `i`, `u`, `x`, `X` and `o` (the argument a
+  `long` or `unsigned long`, four bytes of the argument area), with every flag, width and precision
+  the conversion takes without it. A signed `int` is sign-extended to 32 bits and an unsigned one
+  zero-extended, so one walk of the digits, in 32-bit division, serves both widths.
 - **A null `%s`** is undefined in C; this library writes `(null)`, cut by a precision like any other
   string.
-- **Deliberately absent**: `l` and `ll`, which wait for the compiler's `long` (`cc.md` § What is
-  refused), and with them `%f` and the other floating conversions, which wait for `float`; `L`, `j`, `z`
-  and `t`; `%n`. A `%` sequence outside the set — an absent modifier or conversion, or a `%` that ends
-  the format — is written as it stands, takes no argument, and is counted like any other output.
+- **Deliberately absent**: `ll`, as the compiler has no `long long` (`cc.md` § What is refused); `l`
+  before `c` and `s` (wide characters) and before `p`; `%f` and the other floating conversions, which
+  wait for `float`; `L`, `j`, `z` and `t`; `%n`. A `%` sequence outside the set — an absent modifier
+  or conversion, or a `%` that ends the format — is written as it stands, takes no argument, and is
+  counted like any other output.
 
 `snprintf(s, n, …)` and `vsnprintf` follow C99 §7.19.6.5: at most n − 1 bytes are stored, then a
 NUL; with n = 0 nothing is stored and `s` may be null, so `snprintf(NULL, 0, …)` measures. `sprintf`
 and `vsprintf` take the rest of the address space as their room. The tests hold every conversion,
 flag, width, precision and modifier to the same program built by host clang over the host's C
-library, with 16-bit values so a 32-bit host `int` prints what Bitty8's does; `%p`, a null `%s` and
+library, with 16-bit values so a 32-bit host `int` prints what Bitty8's does, and `l` conversions of
+`long` values written with an `L` or `UL` suffix or cast, which the host's 64-bit `long` holds
+unchanged (`%lx` of `0xDEADBEEFul` prints `deadbeef` on both); `%p`, a null `%s` and
 the sequences written as they stand, where the host differs or has no answer, are held to the text
 above.
 
@@ -325,36 +338,40 @@ checksum — to host clang, and where each block lands, how far the break moves,
 
 ## Size budget
 
-Target sizes: `crt0` under 64 bytes, `string.h` complete under 1152 bytes, `printf` under 1600
+Target sizes: `crt0` under 64 bytes, `string.h` complete under 1152 bytes, `printf` under 1840
 bytes, the stream core under 1280 bytes, the allocator under 1 KB.
 
 Measured, as bytes of `.text` with no peephole pass (the test `lib_function_sizes_and_the_budgets`
 holds `string.h` under its 1152, `printf` — `printf`, `vfprintf` and `__format`, the C of its own a
-program calling `printf` links — under its 1600, the stream core — the members every program can
+program calling `printf` links — under its 1840, the stream core — the members every program can
 reach through `putchar`, `getchar` and `exit` — under its 1280, and the allocator — `malloc`,
 `free`, `calloc` and `realloc` — under its 1 KB):
 
 | `string.h` | bytes | `ctype.h` | bytes | `stdlib.h` | bytes |
 | --- | --- | --- | --- | --- | --- |
 | `memcpy` | 61 | `isalpha` | 43 | `abs` | 21 |
-| `memmove` | 137 | `isdigit` | 27 | `atoi` | 163 |
-| `memset` | 47 | `isalnum` | 59 | `rand` | 24 |
-| `memcmp` | 93 | `isspace` | 35 | `srand` | 6 |
-| `strlen` | 43 | `isupper` | 27 | `qsort` | 423 |
-| `strcpy` | 47 | `islower` | 27 | `bsearch` | 116 |
-| `strncpy` | 102 | `isxdigit` | 59 | `exit` | 84 |
-| `strcat` | 67 | `ispunct` | 75 | `abort` | 4 |
-| `strcmp` | 81 | `toupper` | 29 | `malloc` | 538 |
-| `strncmp` | 101 | `tolower` | 29 | `free` | 29 |
-| `strchr` | 57 | | | `calloc` | 91 |
-| `strrchr` | 61 | | | `realloc` | 146 |
-| `strstr` | 100 | | | | |
-| `strerror` | 66 | | | | |
-| **total** | **1063** | **total** | **410** | **total** | **1645** |
+| `memmove` | 137 | `isdigit` | 27 | `labs` | 77 |
+| `memset` | 47 | `isalnum` | 59 | `ldiv` | 81 |
+| `memcmp` | 93 | `isspace` | 35 | `atoi` | 163 |
+| `strlen` | 43 | `isupper` | 27 | `atol` | 256 |
+| `strcpy` | 47 | `islower` | 27 | `__b8_strto` | 612 |
+| `strncpy` | 102 | `isxdigit` | 59 | `strtol` | 174 |
+| `strcat` | 67 | `ispunct` | 75 | `strtoul` | 110 |
+| `strcmp` | 81 | `toupper` | 29 | `rand` | 24 |
+| `strncmp` | 101 | `tolower` | 29 | `srand` | 6 |
+| `strchr` | 57 | | | `qsort` | 423 |
+| `strrchr` | 61 | | | `bsearch` | 116 |
+| `strstr` | 100 | | | `exit` | 84 |
+| `strerror` | 66 | | | `abort` | 4 |
+| | | | | `malloc` | 538 |
+| | | | | `free` | 29 |
+| | | | | `calloc` | 91 |
+| | | | | `realloc` | 146 |
+| **total** | **1063** | **total** | **410** | **total** | **2955** |
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__b8_files` | 0 | `__format` | 1398 | `fopen` | 361 |
+| `__b8_files` | 0 | `__format` | 1635 | `fopen` | 361 |
 | `__b8_flush` | 168 | `printf` | 36 | `fclose` | 80 |
 | `__b8_put` | 287 | `vprintf` | 19 | `fflush` | 94 |
 | `__b8_in` | 121 | `fprintf` | 35 | `setvbuf` | 157 |
@@ -369,9 +386,9 @@ reach through `putchar`, `getchar` and `exit` — under its 1280, and the alloca
 | | | | | `clearerr` | 24 |
 | | | | | `remove`, `rename` | 10, 14 |
 | | | | | `perror` | 80 |
-| **total** | **1076** | **total** | **1859** | **total** | **1282** |
+| **total** | **1076** | **total** | **2096** | **total** | **1282** |
 
-`stdio.h` comes to 4217 bytes. `__b8_files` is data: the table, 8 slots of 14 bytes in `.data`, and
+`stdio.h` comes to 4454 bytes. `__b8_files` is data: the table, 8 slots of 14 bytes in `.data`, and
 the console buffers, 257 bytes of `.bss`.
 
 The stubs these call are `libb8host.b8a`'s, not counted here (`rt_host_library_member_sizes`):
@@ -384,19 +401,26 @@ the streams: a program that only writes links `putchar`, `fputc`, `__b8_put`, `_
 `exit`, 598 bytes, and reading adds `fgetc`, `__b8_in` and `__b8_get`, 527 more. The budget is that
 measurement with room for a fix.
 
-**`printf`** comes to 1590 bytes of its 1600, plus the stream core's writing half. `vfprintf` is 156
+**`printf`** comes to 1827 bytes of its 1840, plus the stream core's writing half. `vfprintf` is 156
 of them: besides setting up the sink it saves, clears and restores the stream's error indicator so
-that a failed write answers `EOF`, as C99 asks, and `__format` puts each full chunk on the stream. The
-budget is that measurement, the formatting core having no slack left to trade for it. To fit,
-`__format` keeps the sink and the `va_list` of the call in progress in two static words rather than
-passing them to each helper — so it is not reentrant, which nothing needs, since nothing it calls
-formats again — and reads every argument as one word through a single helper.
+that a failed write answers `EOF`, as C99 asks, and `__format` puts each full chunk on the stream.
+`l` cost `__format` 237 bytes, from 1398: its value is an `unsigned long`, so every digit is a call
+to `__umod32` and one to `__udiv32` with both operands pushed, and the sign test, the negation and
+the `va_arg` of an `l` argument are 32-bit code of their own; the budget, 1600 before `l`, is the new
+measurement. To fit, `__format` keeps the sink and the `va_list` of the call in progress in two
+static words rather than passing them to each helper — so it is not reentrant, which nothing needs,
+since nothing it calls formats again — and reads every argument but an `l` one as one word through a
+single helper. A program calling `printf` now also links the runtime's 32-bit divide.
 
 **`string.h`** comes to 1063 bytes of its 1152: the memory and string functions are 997 and
 `strerror`, whose messages are `.rodata` and not counted, 66.
 
 `atoi` calls `isspace` and `isdigit`, and `rand`, `atoi`, `qsort` and `bsearch` call the runtime's multiply,
 so a program using them links those members too; `srand` links `rand`'s, which holds the state.
+The `long` functions are 32-bit code over the runtime's 32-bit helpers: `atol` calls `__mul32`,
+`ldiv` `__div32` and `__mod32`, and `__b8_strto` — 612 bytes, the bulk of `strtol` and `strtoul` —
+`__udiv32` and `__umod32` once for its overflow bound and `__mul32` per digit, with `isspace`,
+`isdigit`, `isalpha`, `isxdigit` and `tolower`.
 
 The allocator comes to 804 bytes of its 1024, plus the 64-byte `_sbrk` stub. `malloc`'s 538 hold the
 heap walk, the merge and the cut that `realloc` shares, and the two-step move of the break; `calloc`
