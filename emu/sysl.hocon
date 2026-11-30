@@ -1,7 +1,8 @@
 // The Bitty8 emulator as a library: a machine (registers, 64 KB of memory, the IRQ line) that
 // executes `isa`'s instructions one step at a time, with the ABI's system calls served by the
-// emulator itself in hosted mode (`docs/bitty8.md` §2–§7, `docs/abi.md` § "System calls"). Module
-// `sh.sysl.bitty8.emu`. The command `b8emu` is `bin/b8emu.sysl`.
+// emulator itself in hosted mode (`docs/bitty8.md` §2–§7, `docs/abi.md` § "System calls"), and the
+// debugger that drives it by commands (`docs/debugger.md`). Module `sh.sysl.bitty8.emu`. The command
+// `b8emu` is `bin/b8emu.sysl`.
 
 package {
   name    = "emu"

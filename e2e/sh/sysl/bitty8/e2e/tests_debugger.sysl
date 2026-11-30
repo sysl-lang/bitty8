@@ -1,0 +1,273 @@
+module sh.sysl.bitty8.e2e
+@tests
+
+// The debugger over assembly linked by `ld`: its symbols are the `.sym` text the linker writes, read
+// back by the debugger, so every location and label below crosses the real symbol file. Breakpoints
+// in loops and calls, `next` and `finish` against the open call frames, and watchpoints written by a
+// PUSH, a store and the `read` system call.
+
+import sysl.io.{BytesReader, BytesWriter, bytes_reader, bytes_writer}
+import sysl.text.from_utf8_lossy
+import emu.sh.sysl.bitty8.emu.{Debugger, debugger, machine, no_symbols, parse_symbols}
+import ld.sh.sysl.bitty8.ld.sym_text
+
+// A debugger with its output, the program's error output and the program's input held beside it; it
+// must stay where it is while it runs, the machine holding pointers into it.
+private struct Session
+    out: BytesWriter
+    err: BytesWriter
+    input: BytesReader
+    d: Debugger
+
+private var nothing: BytesReader = bytes_reader([])
+
+private blank_session() -> Session =
+    Session(bytes_writer(), bytes_writer(), bytes_reader([]), debugger(machine(stdout(), stderr(), &nothing), no_symbols(), stdout()))
+
+// `body` (inside `program`'s prologue and vectors) assembled, linked and opened under the debugger
+// with the linker's symbols, the program reading `input`; the opening stop stays in `out`.
+private open(s: *Session, body: string, input: []const u8 = [])
+    val l = linked_program([Piece.Obj(AsmFile("t.s", program(body)))]).unwrap()
+
+    s.out = bytes_writer()
+    s.err = bytes_writer()
+    s.input = bytes_reader(input)
+
+    var m = machine(&s.out, &s.err, &s.input)
+
+    m.load(l.image.view(), 0)
+    m.reset()
+    s.d = debugger(m, parse_symbols(sym_text(l)).unwrap(), &s.out)
+    s.d.start()
+end open
+
+// What running `cmds` wrote, each of which must keep the session going.
+private run(s: *Session, cmds: []const string) -> string
+    s.out.clear()
+
+    for c in cmds do assert(s.d.command(c))
+
+    from_utf8_lossy(s.out.view())
+
+// Calls `count` three times, which calls `inner`, which adds 1 to `total`; then exits 7.
+//
+//     0x0000 _start      LD SP, #__stack_top
+//     0x0003             LD B, #3
+//     0x0005 _start.loop CALL count
+//     0x0008             DEC B
+//     0x0009             JNZ .loop
+//     0x000B             LD D, #7 / PUSH D / MOV X, SP / TRAP 0
+//     0x0012 count       PUSH D / CALL inner / POP D / RET
+//     0x0018 inner       LD A, [total] / INC A / ST [total], A / RET
+val CALLS =
+    "        LD   B, #3\n" +
+    ".loop:  CALL count\n" +
+    "        DEC  B\n" +
+    "        JNZ  .loop\n" +
+    "        LD   D, #7\n" +
+    "        PUSH D\n" +
+    "        MOV  X, SP\n" +
+    "        TRAP\n" +
+    "        .byte 0\n" +
+    "count:  PUSH D\n" +
+    "        CALL inner\n" +
+    "        POP  D\n" +
+    "        RET\n" +
+    "inner:  LD   A, [total]\n" +
+    "        INC  A\n" +
+    "        ST   [total], A\n" +
+    "        RET\n" +
+    "        .data\n" +
+    "total:  .byte 0\n" +
+    "        .text\n"
+
+// `total`'s address as the debugger names it.
+private total_at(s: *Session) -> string = s.d.where(s.d.loc("total").unwrap())
+
+// The text of `inner`'s first instruction, which names `total`'s address, and its line's end.
+private inner_text(s: *Session) -> string = f"LD A, [0x${s.d.loc("total").unwrap()}%04X]\n"
+
+@test
+debugger_e2e_a_breakpoint_on_the_first_instruction()
+    var s = blank_session()
+
+    open(&s, CALLS)
+    assert_eq(from_utf8_lossy(s.out.view()), "entry\n=> 0x0000 <_start+0>  LD SP, #0xFF00\n")
+    assert_eq(run(&s, ["break _start", "continue"]), "breakpoint 1 at 0x0000 <_start+0>\nbreakpoint 1\n=> 0x0000 <_start+0>  LD SP, #0xFF00\n")
+    assert_eq(run(&s, ["info break"]), "1  break  0x0000 <_start+0>, hit 1\n")
+    // Resuming from it runs on, never stopping there again.
+    assert(run(&s, ["continue"]).starts_with("exited with status 7\n"))
+    assert_eq(s.d.exit_status(), 7)
+
+    // `next` as the first run command stops there too; `step` steps.
+    var n = blank_session()
+
+    open(&n, CALLS)
+    assert_eq(run(&n, ["break _start", "next", "next"]),
+        "breakpoint 1 at 0x0000 <_start+0>\nbreakpoint 1\n=> 0x0000 <_start+0>  LD SP, #0xFF00\nnext\n=> 0x0003 <_start+3>  LD B, #0x03\n")
+
+    var t = blank_session()
+
+    open(&t, CALLS)
+    assert_eq(run(&t, ["break _start", "step"]), "breakpoint 1 at 0x0000 <_start+0>\nstep\n=> 0x0003 <_start+3>  LD B, #0x03\n")
+    assert_eq(run(&t, ["info break"]), "1  break  0x0000 <_start+0>, hit 0\n")
+
+@test
+debugger_e2e_a_breakpoint_in_a_loop_is_hit_each_time()
+    var s = blank_session()
+
+    open(&s, CALLS)
+
+    val hit = f"breakpoint 1\n=> 0x0018 <inner+0>  LD A, [0x${s.d.loc("total").unwrap()}%04X]\n"
+
+    assert_eq(run(&s, ["b inner"]), "breakpoint 1 at 0x0018 <inner+0>\n")
+
+    for k in 0..<3
+        assert_eq(run(&s, ["c"]), hit)
+        assert(run(&s, ["print total"]).starts_with(s"total = ${total_at(&s)}: 0${k} "))
+
+    assert_eq(run(&s, ["info break"]), "1  break  0x0018 <inner+0>, hit 3\n")
+    assert(run(&s, ["c"]).starts_with("exited with status 7\n"))
+end debugger_e2e_a_breakpoint_in_a_loop_is_hit_each_time
+
+@test
+debugger_e2e_deleting_a_breakpoint()
+    var s = blank_session()
+
+    open(&s, CALLS)
+    assert(run(&s, ["b inner", "c"]).ends_with("breakpoint 1\n=> 0x0018 <inner+0>  " + inner_text(&s)))
+    assert_eq(run(&s, ["delete 1", "info break"]), "deleted 1\nno breakpoints or watchpoints\n")
+    assert(run(&s, ["c"]).starts_with("exited with status 7\n"))
+
+// `next` over a CALL whose callee reaches a breakpoint stops at the breakpoint, not after the call.
+@test
+debugger_e2e_next_over_a_call_stops_at_a_breakpoint_inside_it()
+    var s = blank_session()
+
+    open(&s, CALLS)
+    assert_eq(run(&s, ["break _start.loop", "c"]),
+        "breakpoint 1 at 0x0005 <_start.loop+0>\nbreakpoint 1\n=> 0x0005 <_start.loop+0>  CALL 0x0012  ; <count+0>\n")
+    assert(run(&s, ["break inner", "next"]).ends_with("breakpoint 2\n=> 0x0018 <inner+0>  " + inner_text(&s)))
+
+// `next` over a CALL with nothing inside to stop it runs the whole call and stops after it.
+@test
+debugger_e2e_next_over_a_call_stops_after_it()
+    var s = blank_session()
+
+    open(&s, CALLS)
+    assert_eq(run(&s, ["break _start.loop", "c", "next"]),
+        "breakpoint 1 at 0x0005 <_start.loop+0>\nbreakpoint 1\n=> 0x0005 <_start.loop+0>  CALL 0x0012  ; <count+0>\n" +
+        "next\n=> 0x0008 <_start.loop+3>  DEC B\n")
+    assert(run(&s, ["print total"]).starts_with(s"total = ${total_at(&s)}: 01 "))
+    // Over instructions that open no frame, `next` is `step`.
+    assert_eq(run(&s, ["next 2"]), "next\n=> 0x0005 <_start.loop+0>  CALL 0x0012  ; <count+0>\n")
+
+// `finish` from a call two deep returns one frame at a time, D shown each time.
+@test
+debugger_e2e_finish_from_a_nested_call()
+    var s = blank_session()
+
+    open(&s, CALLS)
+    assert(run(&s, ["break inner", "c"]).ends_with("=> 0x0018 <inner+0>  " + inner_text(&s)))
+    assert_eq(run(&s, ["finish"]), "finish: returned, D = 0x0103\n=> 0x0016 <count+4>  POP D\n")
+    assert_eq(run(&s, ["finish"]), "finish: returned, D = 0x0003\n=> 0x0008 <_start.loop+3>  DEC B\n")
+    assert_eq(run(&s, ["finish"]), "error: finish: the program is not inside a call\n")
+
+// A breakpoint met on the way out stops `finish` there.
+@test
+debugger_e2e_finish_stops_at_a_breakpoint_on_the_way()
+    var s = blank_session()
+
+    open(&s, CALLS)
+    assert_eq(run(&s, ["break count", "break count+4", "c", "finish"]),
+        "breakpoint 1 at 0x0012 <count+0>\nbreakpoint 2 at 0x0016 <count+4>\n" +
+        "breakpoint 1\n=> 0x0012 <count+0>  PUSH D\nbreakpoint 2\n=> 0x0016 <count+4>  POP D\n")
+    assert_eq(run(&s, ["finish"]), "finish: returned, D = 0x0003\n=> 0x0008 <_start.loop+3>  DEC B\n")
+
+// At the top level no call is open, so `finish` is refused and nothing runs.
+@test
+debugger_e2e_finish_at_top_level()
+    var s = blank_session()
+
+    open(&s, CALLS)
+    assert_eq(run(&s, ["finish", "step 2", "finish"]),
+        "error: finish: the program is not inside a call\nstep\n=> 0x0005 <_start.loop+0>  CALL 0x0012  ; <count+0>\n" +
+        "error: finish: the program is not inside a call\n")
+    assert_eq(s.d.m.pc, 0x0005)
+
+// The bytes a PUSH writes fire a watchpoint over them: `count`'s PUSH D at 0xFEFC, SP being 0xFF00
+// less CALL's return address.
+@test
+debugger_e2e_a_watchpoint_fired_by_push()
+    var s = blank_session()
+
+    open(&s, CALLS)
+
+    val out = run(&s, ["watch 0xFEFC 2", "c"])
+
+    assert(out.contains(" written by the instruction at 0x0012 <count+0>, now 03 00\n=> 0x0013 <count+1>  CALL 0x0018  ; <inner+0>\n"))
+    assert(out.starts_with(s"watchpoint 1 on ${s.d.where(0xFEFC)}, 2 bytes\nwatchpoint 1: ${s.d.where(0xFEFC)} written by"))
+
+@test
+debugger_e2e_a_watchpoint_fired_by_a_store()
+    var s = blank_session()
+
+    open(&s, CALLS)
+    assert_eq(run(&s, ["watch total", "c"]),
+        s"watchpoint 1 on ${total_at(&s)}, 1 byte\n" +
+        s"watchpoint 1: ${total_at(&s)} written by the instruction at 0x001C <inner+4>, now 01\n=> 0x001F <inner+7>  RET\n")
+    assert_eq(run(&s, ["c", "info break"]),
+        s"watchpoint 1: ${total_at(&s)} written by the instruction at 0x001C <inner+4>, now 02\n=> 0x001F <inner+7>  RET\n" +
+        s"1  watch  ${total_at(&s)}, 1 byte, hit 2\n")
+
+// Reads 4 bytes into `buf` and exits 0.
+//
+//     0x0003 LD X, #rblock / 0x0006 TRAP 2 / 0x0008 LD D, #0 / PUSH D / MOV X, SP / TRAP 0
+val READS =
+    "        LD   X, #rblock\n" +
+    "        TRAP\n" +
+    "        .byte 2\n" +
+    "        LD   D, #0\n" +
+    "        PUSH D\n" +
+    "        MOV  X, SP\n" +
+    "        TRAP\n" +
+    "        .byte 0\n" +
+    "        .data\n" +
+    "buf:    .byte 0, 0, 0, 0\n" +
+    "rblock: .word 0, buf, 4\n" +
+    "        .text\n"
+
+// The bytes the `read` system call stores are writes like any other: the watchpoint fires at the
+// TRAP and shows what was read. A read at the end of the input stores nothing and fires nothing.
+@test
+debugger_e2e_a_watchpoint_fired_by_the_read_service()
+    var s = blank_session()
+
+    open(&s, READS, "hi".bytes)
+
+    val buf_at = s.d.where(s.d.loc("buf").unwrap())
+
+    assert_eq(run(&s, ["watch buf 4", "c"]),
+        s"watchpoint 1 on $buf_at, 4 bytes\n" +
+        s"watchpoint 1: $buf_at written by the instruction at 0x0006 <_start+6>, now 68 69 00 00\n=> 0x0008 <_start+8>  LD D, #0x0000\n")
+    assert(run(&s, ["c"]).starts_with("exited with status 0\n"))
+
+    var e = blank_session()
+
+    open(&e, READS)
+    assert(run(&e, ["watch buf 4", "c"]).ends_with("4 bytes\nexited with status 0\n=> 0x000F <spurious+0>  RETI\nthe program has ended: quit, regs and x remain\n"))
+end debugger_e2e_a_watchpoint_fired_by_the_read_service
+
+// `disas` with no location shows PC's function from its start, CALLs naming their targets.
+@test
+debugger_e2e_disassembles_around_pc_with_labels()
+    var s = blank_session()
+
+    open(&s, CALLS)
+    assert(run(&s, ["break count+4", "c"]).ends_with("=> 0x0016 <count+4>  POP D\n"))
+    assert(run(&s, ["disas"]).starts_with(
+        "   0x0012 <count+0>  PUSH D\n" +
+        "   0x0013 <count+1>  CALL 0x0018  ; <inner+0>\n" +
+        "=> 0x0016 <count+4>  POP D\n" +
+        "   0x0017 <count+5>  RET\n" +
+        "   0x0018 <inner+0>  " + inner_text(&s)))

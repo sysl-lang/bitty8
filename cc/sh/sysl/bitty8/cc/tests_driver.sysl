@@ -73,7 +73,7 @@ run_bin(path: string, base: Option[u16] = None) -> Outcome
     var out = bytes_writer()
     var err = bytes_writer()
     var input = bytes_reader([])
-    val status = run_image(image, Options(path, base, false, STEPS, None), &out, &err, &input)
+    val status = run_image(image, Options(path, base, false, STEPS, None, None), &out, &err, &input)
 
     if err.len() > 0 then panic(s"the emulator complained: ${from_utf8_lossy(err.view())}")
 

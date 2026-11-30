@@ -4,18 +4,21 @@ module sh.sysl.bitty8.emu
 // the program's status. It is here rather than in the program so the suite can run it.
 //
 //     b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]
+//     b8emu --debug prog.bin [--sym FILE] [--input FILE] [--commands FILE] [other options]
 //
 // Without `--base` the image is the whole 64 KB memory, vectors included. With it the image is
 // placed at that address, and when it does not reach the RESET vector the vector is pointed at the
 // base, so a bare code image runs from its first byte. `--root` is the directory the program's file
 // paths are served beneath (`docs/abi.md` § "The sandbox"); without it the program opens no file.
+// `--debug` runs the image under the debugger (`debugger.sysl`, `docs/debugger.md`).
 
 import isa.sh.sysl.bitty8.isa.{format, instruction}
-import sysl.fs.read_bytes
-import sysl.io.Reader
+import sysl.fs.{exists, read_bytes, read_text}
+import sysl.io.{Reader, bytes_reader, lines}
 import sysl.text.parse_int_base
 
-val USAGE = "usage: b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]"
+val USAGE = "usage: b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]\n" +
+    "       b8emu --debug prog.bin [--sym FILE] [--input FILE] [--commands FILE] [--base 0xNNNN] [--root DIR] [--max-steps N]"
 
 // Exit statuses of the emulator itself, as opposed to the program's: a bad command line or image,
 // a run that did not end by `exit`, and a program that called `abort` (the host's status for
@@ -33,6 +36,15 @@ struct Options derives Eq, Display
     max_steps: u64
     // The sandbox's directory, as given.
     root: Option[string]
+    // `--debug` and its own options.
+    debug: Option[DebugOptions]
+
+// What `--debug` was given: the symbol file (`--sym`), the file the program reads on fd 0
+// (`--input`), and a file of commands run before stdin's (`--commands`).
+struct DebugOptions derives Eq, Display
+    sym: Option[string]
+    input: Option[string]
+    commands: Option[string]
 
 // A number written in decimal or, after `0x`, in hex.
 private number(s: string) -> Option[int]
@@ -44,8 +56,11 @@ private number(s: string) -> Option[int]
 
 // The options `args` (program name first) give, or what is wrong with them.
 parse_args(args: []string) -> Result[Options, string]
-    var opts = Options("", None, false, 0, None)
+    var opts = Options("", None, false, 0, None, None)
     var have_file = false
+    var debug = false
+    var given = DebugOptions(None, None, None)
+    var debug_only = ""
     var i = 1
 
     while i < args.len
@@ -53,6 +68,16 @@ parse_args(args: []string) -> Result[Options, string]
 
         if a == "--trace"
             opts.trace = true
+        elif a == "--debug"
+            debug = true
+        elif a == "--sym" || a == "--input" || a == "--commands"
+            if i + 1 >= args.len then return Err(s"$a needs a file")
+
+            i += 1
+
+            if a == "--sym" then given.sym = Some(args[i]) elif a == "--input" then given.input = Some(args[i]) else given.commands = Some(args[i])
+
+            if debug_only == "" then debug_only = a
         elif a == "--root"
             if i + 1 >= args.len then return Err("--root needs a directory")
 
@@ -87,6 +112,13 @@ parse_args(args: []string) -> Result[Options, string]
 
     if !have_file then return Err("no image given")
 
+    if debug
+        if opts.trace then return Err("--trace and --debug do not go together")
+
+        opts.debug = Some(given)
+    elif debug_only != ""
+        return Err(s"$debug_only needs --debug")
+
     Ok(opts)
 end parse_args
 
@@ -97,6 +129,36 @@ trace_line(m: *Machine) -> string
 
     f"${at}%04X  ${format(inst)}%-14s A=${m.a}%02X B=${m.b}%02X X=${m.x}%04X Y=${m.y}%04X SP=${m.sp}%04X F=${m.f}%02X"
 
+// Gives `m` the root `opts` names, loads `image` as `opts` places it and resets; or says on `err`
+// why it cannot and answers false.
+private prepare(m: *Machine, image: []const u8, opts: Options, err: *Writer) -> bool
+    opts.root match
+        Some(dir) ->
+            m.set_root(dir) match
+                Ok(_) -> ()
+                Err(msg) ->
+                    err.write(s"b8emu: --root: $msg\n".bytes)
+                    return false
+        None -> ()
+
+    opts.base match
+        None ->
+            if image.len != 65536
+                err.write(s"b8emu: ${opts.file} is ${image.len} bytes; a flat image is 65536 bytes, or give --base\n".bytes)
+                return false
+
+            m.load(image, 0)
+        Some(base) ->
+            if !m.load(image, base)
+                err.write(f"b8emu: ${opts.file} is ${image.len} bytes, which does not fit at 0x${base}%04X\n".bytes)
+                return false
+
+            if usize(base) + image.len <= usize(RESET_VECTOR) then m.write16(RESET_VECTOR, base)
+
+    m.reset()
+    true
+end prepare
+
 // Runs `image` as `opts` says, the program's console being `out`, `err` and `input` (`ttys` saying
 // which of fds 0–2 are terminals, bit `fd`), the emulator's own complaints and the trace going to
 // `err` too. Answers the program's exit status (the low byte of its status), or `STATUS_USAGE`,
@@ -106,30 +168,7 @@ run_image(image: []const u8, opts: Options, out: *Writer, err: *Writer, input: *
 
     m.ttys = ttys
 
-    opts.root match
-        Some(dir) ->
-            m.set_root(dir) match
-                Ok(_) -> ()
-                Err(msg) ->
-                    err.write(s"b8emu: --root: $msg\n".bytes)
-                    return STATUS_USAGE
-        None -> ()
-
-    opts.base match
-        None ->
-            if image.len != 65536
-                err.write(s"b8emu: ${opts.file} is ${image.len} bytes; a flat image is 65536 bytes, or give --base\n".bytes)
-                return STATUS_USAGE
-
-            m.load(image, 0)
-        Some(base) ->
-            if !m.load(image, base)
-                err.write(f"b8emu: ${opts.file} is ${image.len} bytes, which does not fit at 0x${base}%04X\n".bytes)
-                return STATUS_USAGE
-
-            if usize(base) + image.len <= usize(RESET_VECTOR) then m.write16(RESET_VECTOR, base)
-
-    m.reset()
+    if !prepare(&m, image, opts, err) then return STATUS_USAGE
 
     var n: u64 = 0
 
@@ -154,7 +193,106 @@ run_image(image: []const u8, opts: Options, out: *Writer, err: *Writer, input: *
             _ -> n += 1
 end run_image
 
+// The symbol file beside image `file`: its `.bin` replaced by `.sym`, or `.sym` added.
+default_sym(file: string) -> string = if file.ends_with(".bin") then s"${file[0..<file.len - 4]}.sym" else s"${file}.sym"
+
+// Runs debugger commands, one per line of `commands`, until `quit` or the end of the input; answers
+// whether it was `quit`. With `prompt` each read is preceded by the prompt (and stdout flushed, so
+// the prompt shows); without it each line is echoed after the prompt, so a transcript reads as the
+// session did.
+debug_lines(d: *Debugger, commands: *Reader, out: *Writer, prompt: bool) -> bool
+    var source = lines(commands)
+
+    loop
+        if prompt
+            out.write(DEBUG_PROMPT.bytes)
+            flush()
+
+        val line = source.getline() match
+            Some(l) -> l
+            None ->
+                if prompt then out.write("\n".bytes)
+
+                return false
+
+        if !prompt then out.write(s"$DEBUG_PROMPT$line\n".bytes)
+
+        if !d.command(line) then return true
+end debug_lines
+
+// The prompt before each debugger command.
+val DEBUG_PROMPT = "(b8) "
+
+// `b8emu --debug`: `image` loaded as `opts` says, under the debugger, its commands read from the
+// `--commands` file and then from `commands`, prompted when `ttys` says fd 0 is a terminal. The
+// program's console writes to `out` and `err` and reads the `--input` file, or nothing. Answers the
+// program's status once it has ended, 0 when the session is quit before then, or `STATUS_USAGE`.
+debug_image(image: []const u8, opts: Options, d: DebugOptions, out: *Writer, err: *Writer, commands: *Reader,
+        ttys: u8 = 0) -> int
+    val sym_file = d.sym match
+        Some(f) -> f
+        None -> default_sym(opts.file)
+
+    var symbols = no_symbols()
+    var note = s"no symbols ($sym_file is not there)"
+
+    if d.sym != None || exists(sym_file)
+        val text = read_text(sym_file) match
+            Ok(t) -> t
+            Err(e) ->
+                err.write(s"b8emu: cannot read $sym_file: $e\n".bytes)
+                return STATUS_USAGE
+
+        symbols = parse_symbols(text) match
+            Ok(s) -> s
+            Err(msg) ->
+                err.write(s"b8emu: $sym_file: $msg\n".bytes)
+                return STATUS_USAGE
+
+        note = s"${symbols.len()} symbols from $sym_file"
+
+    val program_bytes: []const u8 = d.input match
+        Some(f) ->
+            read_bytes(f) match
+                Ok(b) -> b
+                Err(e) ->
+                    err.write(s"b8emu: cannot read $f: $e\n".bytes)
+                    return STATUS_USAGE
+        None -> []
+
+    var program_input = bytes_reader(program_bytes)
+    var m = machine(out, err, &program_input)
+
+    // The program's fd 0 is the input file, never the terminal the commands come from.
+    m.ttys = ttys & ~u8(1)
+
+    if !prepare(&m, image, opts, err) then return STATUS_USAGE
+
+    var dbg = debugger(m, symbols, out, opts.max_steps)
+
+    out.write(s"b8emu: debugging ${opts.file}; $note\n".bytes)
+    dbg.start()
+
+    d.commands match
+        Some(f) ->
+            val script = read_bytes(f) match
+                Ok(b) -> b
+                Err(e) ->
+                    err.write(s"b8emu: cannot read $f: $e\n".bytes)
+                    return STATUS_USAGE
+
+            var from_file = bytes_reader(script.view())
+
+            if debug_lines(&dbg, &from_file, out, false) then return dbg.exit_status()
+        None -> ()
+
+    val _ = debug_lines(&dbg, commands, out, ttys & 1 != 0)
+
+    dbg.exit_status()
+end debug_image
+
 // The whole command line: `args` with the program name first. Answers the process's exit status.
+// Under `--debug`, `input` carries the debugger's commands rather than the program's input.
 run_cli(args: []string, out: *Writer, err: *Writer, input: *Reader, ttys: u8 = 0) -> int
     val opts = parse_args(args) match
         Ok(o) -> o
@@ -163,7 +301,10 @@ run_cli(args: []string, out: *Writer, err: *Writer, input: *Reader, ttys: u8 = 0
             return STATUS_USAGE
 
     read_bytes(opts.file) match
-        Ok(image) -> run_image(image, opts, out, err, input, ttys)
+        Ok(image) ->
+            opts.debug match
+                Some(d) -> debug_image(image, opts, d, out, err, input, ttys)
+                None -> run_image(image, opts, out, err, input, ttys)
         Err(e) ->
             err.write(s"b8emu: cannot read ${opts.file}: $e\n".bytes)
             STATUS_USAGE

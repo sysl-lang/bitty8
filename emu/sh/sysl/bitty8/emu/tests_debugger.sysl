@@ -1,0 +1,770 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// The debugger over programs built from `isa` values, with symbol files written by hand: the symbol
+// file's reader, every command's answers and refusals, interrupts, HLT, the step limit, the ends a
+// program can come to, and `b8emu --debug` over files. The debugger over linked assembly is tested in
+// `e2e`, and over a C program in `cc`.
+
+import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, Mem8, AluOp, UnaryOp, Cond, Word, StackReg}
+import sysl.buf.{Buf, buf}
+import sysl.fs.{make_temp_dir, remove_dir_all, write_bytes, write_text}
+import sysl.io.{BytesReader, BytesWriter, bytes_reader, bytes_writer}
+import sysl.text.{from_utf8_lossy, repeat}
+
+// A program being written at `ORIGIN`, and the symbol file its labels make.
+private struct Prog
+    code: Buf[u8]
+    syms: string
+
+private prog() -> Prog = Prog(buf(), "")
+
+impl Prog
+    // Where the next byte goes.
+    here(self) -> u16 = ORIGIN + u16(self.code.len())
+
+    label(*self, name: string)
+        self.syms = self.syms + f"${self.here()}%04X $name\n"
+
+    put(*self, i: Inst) = emit(&self.code, i)
+
+    byte(*self, b: u8) = self.code.push(b)
+
+// A debugger with its output, the program's error output and the program's input held beside it.
+// It must stay where it is while it runs, since the machine holds pointers into it.
+private struct Session
+    out: BytesWriter
+    err: BytesWriter
+    input: BytesReader
+    d: Debugger
+
+private blank_session() -> Session =
+    Session(bytes_writer(), bytes_writer(), bytes_reader([]), debugger(machine(stdout(), stderr(), &no_input), no_symbols(), stdout()))
+
+// `p` under the debugger, SP at `STACK`, with `p`'s symbols unless `bare`, the program reading
+// `input`; the opening stop stays in `out`.
+private open(s: *Session, p: *Prog, input: []const u8 = [], bare: bool = false, max_steps: u64 = 0)
+    s.out = bytes_writer()
+    s.err = bytes_writer()
+    s.input = bytes_reader(input)
+
+    var m = machine(&s.out, &s.err, &s.input)
+
+    m.write16(RESET_VECTOR, ORIGIN)
+    assert(m.load(p.code.view(), ORIGIN))
+    m.reset()
+    m.sp = STACK
+    s.d = debugger(m, if bare then no_symbols() else parse_symbols(p.syms).unwrap(), &s.out, max_steps)
+    s.d.start()
+end open
+
+// What running `cmds` wrote, each of which must keep the session going.
+private run(s: *Session, cmds: []const string) -> string
+    s.out.clear()
+
+    for c in cmds do assert(s.d.command(c))
+
+    from_utf8_lossy(s.out.view())
+
+// Sums 10 down to 1 into A, then exits with D:
+//
+//     start: CLR A / LD B, #10 / loop: ADD A, B / DEC B / JNZ loop / done: EXG / PUSH D / MOV X, SP / TRAP 0
+private sum_prog() -> Prog
+    var p = prog()
+
+    p.label("start")
+    p.put(Unary(Clr, A))
+    p.put(Ld(B, Imm(10)))
+    p.label("loop")
+    p.put(Alu(Add, A, Other))
+    p.put(Unary(Dec, B))
+    p.put(Branch(NZ, -4))
+    p.label("done")
+    p.put(Exg)
+    p.put(Push(StackReg.D))
+    p.put(MovXSp)
+    p.put(Trap)
+    p.byte(SERVICE_EXIT)
+    p
+end sum_prog
+
+// Exits with whatever D holds: `start: PUSH D / MOV X, SP / TRAP 0`.
+private exit_d_prog() -> Prog
+    var p = prog()
+
+    p.label("start")
+    p.put(Push(StackReg.D))
+    p.put(MovXSp)
+    p.put(Trap)
+    p.byte(SERVICE_EXIT)
+    p
+
+// `start: EI / body: NOP / NOP / HLT / handler: CLR A / ST [SP+0], A / RETI`, the IRQ vector at
+// `handler`, which clears the saved F so the return leaves interrupts off.
+private irq_prog(s: *Session)
+    var p = prog()
+
+    p.label("start")
+    p.put(Ei)
+    p.label("body")
+    p.put(Nop)
+    p.put(Nop)
+    p.put(Hlt)
+    p.label("handler")
+
+    val handler = p.here()
+
+    p.put(Unary(Clr, A))
+    p.put(St(Stk(0), A))
+    p.put(Reti)
+    open(s, &p)
+    s.d.m.write16(IRQ_VECTOR, handler)
+end irq_prog
+
+@test
+debugger_reads_a_symbol_file()
+    val syms = parse_symbols("0100 _start\n\n0103 loop.in\n0103 __x\n0103 loop\n0110 data\n").unwrap()
+
+    assert_eq(syms.len(), 5)
+    assert_eq(syms.lookup("loop"), Some(u16(0x0103)))
+    assert_eq(syms.lookup("data"), Some(u16(0x0110)))
+    assert_eq(syms.lookup("nothing"), None)
+    // A plain name labels its address before a local label's or a reserved one.
+    assert_eq(syms.nearest(0x0105), Some(Symbol(0x0103, "loop")))
+    assert_eq(syms.nearest(0x0100), Some(Symbol(0x0100, "_start")))
+    assert_eq(syms.nearest(0x0102), Some(Symbol(0x0100, "_start")))
+    assert_eq(syms.nearest(0xFFFF), Some(Symbol(0x0110, "data")))
+    assert_eq(syms.nearest(0x00FF), None)
+    assert_eq(no_symbols().nearest(0x1234), None)
+
+@test
+debugger_prefers_a_local_label_to_a_reserved_name()
+    val syms = parse_symbols("0200 __bss_start\n0200 f.loop\n").unwrap()
+
+    assert_eq(syms.nearest(0x0201), Some(Symbol(0x0200, "f.loop")))
+
+// What `parse_symbols` says is wrong with `text`, or `""`.
+private sym_refusal(text: string) -> string = parse_symbols(text) match
+    Ok(_) -> ""
+    Err(msg) -> msg
+
+@test
+debugger_refuses_a_malformed_symbol_file()
+    assert_eq(sym_refusal("12 x\n"), "line 1: '12 x' is not four hex digits and a name")
+    assert_eq(sym_refusal("0010 a\n00G0 b\n"), "line 2: '00G0 b' is not four hex digits and a name")
+    assert_eq(sym_refusal("0010 a b\n"), "line 1: '0010 a b' is not four hex digits and a name")
+    assert_eq(sym_refusal("0010\n"), "line 1: '0010' is not four hex digits and a name")
+    assert_eq(sym_refusal("+010 a\n"), "line 1: '+010 a' is not four hex digits and a name")
+    assert_eq(sym_refusal("0010 a\n0008 b\n"), "line 2: '0008 b' is out of address order")
+    assert_eq(sym_refusal("0010 b\n0010 a\n"), "")
+    assert_eq(parse_symbols("").unwrap().len(), 0)
+
+@test
+debugger_symbol_file_sits_beside_the_image()
+    assert_eq(default_sym("dir/prog.bin"), "dir/prog.sym")
+    assert_eq(default_sym("prog"), "prog.sym")
+    assert_eq(default_sym("a.bin.x"), "a.bin.x.sym")
+
+@test
+debugger_options_are_read_with_debug_and_refused_without()
+    assert_eq(parse_args(["b8emu", "--debug", "p.bin", "--sym", "p.s", "--input", "in", "--commands", "c"]),
+        Ok(Options("p.bin", None, false, 0, None, Some(DebugOptions(Some("p.s"), Some("in"), Some("c"))))))
+    assert_eq(parse_args(["b8emu", "p.bin", "--debug", "--max-steps", "9"]),
+        Ok(Options("p.bin", None, false, 9, None, Some(DebugOptions(None, None, None)))))
+    assert_eq(parse_args(["b8emu", "p.bin", "--sym", "p.s"]), Err("--sym needs --debug"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--input", "i", "--commands", "c"]), Err("--input needs --debug"))
+    assert_eq(parse_args(["b8emu", "--debug", "p.bin", "--trace"]), Err("--trace and --debug do not go together"))
+    assert_eq(parse_args(["b8emu", "--debug", "p.bin", "--input"]), Err("--input needs a file"))
+
+@test
+debugger_opens_at_the_entry_and_shows_the_registers()
+    var s = blank_session()
+    var p = sum_prog()
+
+    open(&s, &p)
+    assert_eq(from_utf8_lossy(s.out.view()), "entry\n=> 0x0200 <start+0>  CLR A\n")
+    assert_eq(run(&s, ["regs"]),
+        "A=0x00 B=0x00 D=0x0000 X=0x0000 Y=0x0000 SP=0x8000 PC=0x0200 <start+0>\nF=0x00  I=0 N=0 V=0 Z=0 C=0\n")
+    assert_eq(run(&s, ["r"]), run(&s, ["regs"]))
+
+@test
+debugger_steps_and_names_branch_targets()
+    var s = blank_session()
+    var p = sum_prog()
+
+    open(&s, &p)
+    assert_eq(run(&s, ["step 2"]), "step\n=> 0x0203 <loop+0>  ADD A, B\n")
+    assert_eq(run(&s, ["s", "s"]), "step\n=> 0x0204 <loop+1>  DEC B\nstep\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n")
+    assert_eq(run(&s, ["regs"]),
+        "A=0x0A B=0x09 D=0x0A09 X=0x0000 Y=0x0000 SP=0x8000 PC=0x0205 <loop+2>\nF=0x00  I=0 N=0 V=0 Z=0 C=0\n")
+
+@test
+debugger_an_empty_line_repeats_a_step_or_next_and_nothing_else()
+    var s = blank_session()
+    var p = sum_prog()
+
+    open(&s, &p)
+    assert_eq(run(&s, ["step 2", ""]), "step\n=> 0x0203 <loop+0>  ADD A, B\nstep\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n")
+    assert_eq(run(&s, ["n", "", "   "]),
+        "next\n=> 0x0203 <loop+0>  ADD A, B\nnext\n=> 0x0204 <loop+1>  DEC B\nnext\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n")
+    // After any other command an empty line does nothing.
+    assert_eq(run(&s, ["regs", ""]), run(&s, ["regs"]))
+
+    var fresh = blank_session()
+    var q = sum_prog()
+
+    open(&fresh, &q)
+    assert_eq(run(&fresh, [""]), "")
+end debugger_an_empty_line_repeats_a_step_or_next_and_nothing_else
+
+@test
+debugger_set_then_continue()
+    var s = blank_session()
+    var p = exit_d_prog()
+
+    open(&s, &p)
+    assert_eq(run(&s, ["set d 0x0007"]), "d = 0x0007\n")
+    assert_eq(run(&s, ["set A 2", "set b 0x09", "set F 0x13", "regs"]),
+        "A = 0x02\nb = 0x09\nF = 0x13\nA=0x02 B=0x09 D=0x0209 X=0x0000 Y=0x0000 SP=0x8000 PC=0x0200 <start+0>\nF=0x13  I=1 N=0 V=0 Z=1 C=1\n")
+    assert_eq(run(&s, ["set x 0x1234", "set y 4660", "set sp 0x7000"]), "x = 0x1234\ny = 0x1234\nsp = 0x7000\n")
+
+    val out = run(&s, ["continue"])
+
+    assert(out.starts_with("exited with status 9\n=> "))
+    assert(out.ends_with("\nthe program has ended: quit, regs and x remain\n"))
+    assert_eq(s.d.exit_status(), 9)
+end debugger_set_then_continue
+
+@test
+debugger_set_refuses_what_does_not_fit()
+    var s = blank_session()
+    var p = exit_d_prog()
+
+    open(&s, &p)
+    assert_eq(run(&s, ["set a 0x100", "set f 0x20", "set pc 0x10000", "set q 1", "set d", "set d 1z"]),
+        "error: set: 0x100 does not fit a (at most 0xFF)\n" +
+        "error: set: 0x20 does not fit f (at most 0x1F)\n" +
+        "error: set: 0x10000 does not fit pc (at most 0xFFFF)\n" +
+        "error: set: no register 'q'; A, B, D, X, Y, SP, PC and F can be set\n" +
+        "error: set takes a register and a value: set REG VALUE\n" +
+        "error: set: '1z' is not a number\n")
+
+@test
+debugger_set_pc_takes_a_location_and_leaves_hlt()
+    var s = blank_session()
+    var p = prog()
+
+    p.label("start")
+    p.put(Hlt)
+    p.label("after")
+    p.put(Nop)
+    p.put(Nop)
+    open(&s, &p)
+    assert_eq(run(&s, ["step", "continue", "continue"]),
+        "step\n=> 0x0201 <after+0>  NOP\nhalted: HLT with interrupts off\n=> 0x0201 <after+0>  NOP\n" +
+        "halted: HLT with interrupts off\n=> 0x0201 <after+0>  NOP\n")
+    assert(s.d.m.halted)
+    assert_eq(run(&s, ["set pc after", "step"]), "pc = 0x0201\nstep\n=> 0x0202 <after+1>  NOP\n")
+    assert(!s.d.m.halted)
+end debugger_set_pc_takes_a_location_and_leaves_hlt
+
+// `step` takes the interrupt entry as a step of its own and stops at the handler's first
+// instruction, after EI's shadow; `finish` then runs the handler to its RETI.
+@test
+debugger_steps_into_an_irq()
+    var s = blank_session()
+
+    irq_prog(&s)
+    s.d.m.irq = true
+    assert_eq(run(&s, ["step", "step", "step"]),
+        "step\n=> 0x0201 <body+0>  NOP\nstep\n=> 0x0202 <body+1>  NOP\nstep\n=> 0x0204 <handler+0>  CLR A\n")
+    assert_eq(s.d.m.sp, STACK - 3)
+    assert_eq(s.d.m.read16(STACK - 2), 0x0202)
+    assert(!s.d.m.flag(FLAG_I))
+    assert_eq(run(&s, ["finish"]), "finish: returned, D = 0x0000\n=> 0x0202 <body+1>  NOP\n")
+    assert_eq(s.d.m.sp, STACK)
+    assert_eq(s.d.m.interrupts, 1)
+end debugger_steps_into_an_irq
+
+// `next` at a boundary that takes an interrupt runs the handler to its return, and stops where the
+// interrupt came in.
+@test
+debugger_next_runs_an_interrupt_to_its_return()
+    var s = blank_session()
+
+    irq_prog(&s)
+    s.d.m.irq = true
+    assert_eq(run(&s, ["step 2", "next"]), "step\n=> 0x0202 <body+1>  NOP\nnext\n=> 0x0202 <body+1>  NOP\n")
+    assert_eq(s.d.m.interrupts, 1)
+    assert_eq(s.d.m.sp, STACK)
+    assert_eq(run(&s, ["next"]), "next\n=> 0x0203 <body+2>  HLT\n")
+
+// A watchpoint is written by an interrupt entry's pushes, and says so.
+@test
+debugger_watch_fired_by_an_interrupt_entry()
+    var s = blank_session()
+
+    irq_prog(&s)
+    s.d.m.irq = true
+    assert_eq(run(&s, ["watch 0x7FFE 2", "continue"]),
+        "watchpoint 1 on 0x7FFE <handler+32250>, 2 bytes\n" +
+        "watchpoint 1: 0x7FFE <handler+32250> written by the interrupt entry, now 02 02\n=> 0x0204 <handler+0>  CLR A\n")
+
+// HLT with I clear can never wake; with I set nothing in the emulator raises the line either. Each
+// stop says which, and a further `continue` stops there again.
+@test
+debugger_stops_at_hlt_saying_whether_interrupts_are_on()
+    var s = blank_session()
+    var p = prog()
+
+    p.label("start")
+    p.put(Ei)
+    p.put(Hlt)
+    p.put(Nop)
+    open(&s, &p)
+    assert_eq(run(&s, ["continue"]), "halted: HLT waits for an interrupt, and nothing raises the IRQ line\n=> 0x0202 <start+2>  NOP\n")
+    assert(!s.d.has_ended())
+
+@test
+debugger_stops_at_the_step_limit()
+    var s = blank_session()
+    var p = prog()
+
+    p.label("start")
+    p.put(Nop)
+    p.put(Jr(-3))
+    open(&s, &p, max_steps = 3)
+    assert_eq(run(&s, ["continue"]), "step limit 3 reached\n=> 0x0201 <start+1>  JR -3  ; 0x0200 <start+0>\n")
+    assert_eq(run(&s, ["step"]), "step limit 3 reached\n=> 0x0201 <start+1>  JR -3  ; 0x0200 <start+0>\n")
+
+// An abort ends the program: the stop says where, the status is 134, and only quit, regs and x are
+// taken after it.
+@test
+debugger_commands_after_the_program_ends()
+    var s = blank_session()
+    var p = prog()
+
+    p.label("start")
+    p.put(Nop)
+    p.label("bye")
+    p.put(Trap)
+    p.byte(SERVICE_ABORT)
+    open(&s, &p)
+    assert_eq(run(&s, ["c"]),
+        "aborted by the TRAP at 0x0201 <bye+0>\n=> 0x0203 <bye+2>  LD A, B\nthe program has ended: quit, regs and x remain\n")
+    assert_eq(s.d.exit_status(), STATUS_ABORTED)
+
+    val refused = "error: the program has ended (status 134); only quit, regs and x remain\n"
+
+    for c in ["step", "next", "continue", "finish", "break start", "info break", "print start", "disas", "set a 1", "bogus"]
+        assert_eq(run(&s, [c]), refused)
+
+    assert(run(&s, ["regs"]).starts_with("A=0x00 B=0x00 D=0x0000 X=0x0000 Y=0x0000 SP=0x8000 PC=0x0203 <bye+2>\n"))
+    assert_eq(run(&s, ["x bye 2"]), "0x0201 <bye+0>:  F6 01" + repeat(" ", 44) + "|..|\n")
+    assert(!s.d.command("quit"))
+end debugger_commands_after_the_program_ends
+
+@test
+debugger_a_trap_naming_no_service_ends_the_program()
+    var s = blank_session()
+    var p = prog()
+
+    p.label("start")
+    p.put(Trap)
+    p.byte(99)
+    open(&s, &p)
+    assert_eq(from_utf8_lossy(s.out.view()), "entry\n=> 0x0200 <start+0>  TRAP  ; service 99, not a system call\n")
+    assert(run(&s, ["c"]).starts_with("the TRAP at 0x0200 <start+0> names service 99, which is not a system call\n"))
+    assert_eq(s.d.exit_status(), STATUS_FAULT)
+
+// A command the debugger does not know, or one given the wrong arguments, is an error, and the
+// session goes on.
+@test
+debugger_a_bad_command_is_an_error_and_the_session_goes_on()
+    var s = blank_session()
+    var p = sum_prog()
+
+    open(&s, &p)
+    assert_eq(run(&s, ["frob", "step", "bt", "break", "continue now", "step 0", "next x", "step 1 2", "info", "info frames",
+            "delete 1 2", "delete q", "regs now", "finish now", "watch", "x", "print", "disas a b c"]),
+        "error: unknown command 'frob'; help lists the commands\n" +
+        "step\n=> 0x0201 <start+1>  LD B, #0x0A\n" +
+        "error: unknown command 'bt'; help lists the commands\n" +
+        "error: break takes one location: break LOC\n" +
+        "error: continue takes nothing\n" +
+        "error: step: '0' is not a positive count\n" +
+        "error: next: 'x' is not a positive count\n" +
+        "error: step takes one count: step [N]\n" +
+        "error: info takes 'break': info break\n" +
+        "error: info takes 'break': info break\n" +
+        "error: delete takes one number: delete [N]\n" +
+        "error: delete: 'q' is not a number\n" +
+        "error: regs takes nothing\n" +
+        "error: finish takes nothing\n" +
+        "error: watch takes a location and a length: watch LOC [LEN]\n" +
+        "error: x takes a location and a length: x LOC [LEN]\n" +
+        "error: print takes one location: print LOC\n" +
+        "error: disas takes a location and a count: disas [LOC [N]]\n")
+    assert_eq(run(&s, ["step"]), "step\n=> 0x0203 <loop+0>  ADD A, B\n")
+end debugger_a_bad_command_is_an_error_and_the_session_goes_on
+
+@test
+debugger_help_prints_the_command_table()
+    var s = blank_session()
+    var p = sum_prog()
+
+    open(&s, &p)
+    assert_eq(run(&s, ["help"]), s"$DEBUGGER_HELP\n")
+    assert_eq(run(&s, ["h"]), s"$DEBUGGER_HELP\n")
+
+@test
+debugger_quit_ends_the_session()
+    var s = blank_session()
+    var p = sum_prog()
+
+    open(&s, &p)
+    assert(!s.d.command("quit"))
+    assert(!s.d.command("q"))
+    assert(!s.d.has_ended())
+    assert_eq(s.d.exit_status(), 0)
+
+// Locations: a symbol, symbol+offset in decimal or hex, an address; and every way one is wrong.
+@test
+debugger_a_symbol_plus_offset_location()
+    var s = blank_session()
+    var p = sum_prog()
+
+    open(&s, &p)
+    assert_eq(s.d.loc("loop"), Ok(u16(0x0203)))
+    assert_eq(s.d.loc("loop+2"), Ok(u16(0x0205)))
+    assert_eq(s.d.loc("loop+0x10"), Ok(u16(0x0213)))
+    assert_eq(s.d.loc("0x0205"), Ok(u16(0x0205)))
+    assert_eq(s.d.loc("0XFFFF"), Ok(u16(0xFFFF)))
+    assert_eq(run(&s, ["break loop+2", "c"]), "breakpoint 1 at 0x0205 <loop+2>\nbreakpoint 1\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n")
+
+@test
+debugger_an_unknown_symbol()
+    var s = blank_session()
+    var p = sum_prog()
+
+    open(&s, &p)
+    assert_eq(run(&s, ["break nowhere", "x nowhere+2", "print Loop", "set pc nowhere"]),
+        "error: no symbol 'nowhere'\nerror: no symbol 'nowhere'\nerror: no symbol 'Loop'\nerror: no symbol 'nowhere'\n")
+
+@test
+debugger_a_bad_address()
+    var s = blank_session()
+    var p = sum_prog()
+
+    open(&s, &p)
+    assert_eq(run(&s, ["break 0x10000", "break 0xZZ", "break 0x", "break 512", "break loop+q", "break loop+", "break loop+0xFFFF",
+            "x 0xFFF8 16", "x 0 0", "watch 0xFFFF 2", "watch 0 0", "disas loop 0"]),
+        "error: bad address '0x10000': past 0xFFFF\n" +
+        "error: bad address '0xZZ'\n" +
+        "error: bad address '0x'\n" +
+        "error: bad address '512': an address is written 0xNNNN\n" +
+        "error: bad offset in 'loop+q'\n" +
+        "error: bad offset in 'loop+'\n" +
+        "error: bad address 'loop+0xFFFF': past 0xFFFF\n" +
+        "error: x: 16 bytes from 0xFFF8 <done+65009> run past 0xFFFF\n" +
+        "error: bad address '0': an address is written 0xNNNN\n" +
+        "error: watch: 2 bytes from 0xFFFF <done+65016> run past 0xFFFF\n" +
+        "error: bad address '0': an address is written 0xNNNN\n" +
+        "error: disas: '0' is not a positive count\n")
+    assert_eq(run(&s, ["x 0xFFF8 8"]), "0xFFF8 <done+65009>:  00 00 00 00 00 02 00 00" + repeat(" ", 26) + "|........|\n")
+end debugger_a_bad_address
+
+// With no symbols every address is bare, a name is refused, and addresses still work.
+@test
+debugger_works_with_addresses_alone()
+    var s = blank_session()
+    var p = sum_prog()
+
+    open(&s, &p, bare = true)
+    assert_eq(from_utf8_lossy(s.out.view()), "entry\n=> 0x0200  CLR A\n")
+    assert_eq(run(&s, ["break loop"]), "error: no symbol 'loop' (no symbols are loaded)\n")
+    assert_eq(run(&s, ["break 0x0205", "continue", "regs"]),
+        "breakpoint 1 at 0x0205\nbreakpoint 1\n=> 0x0205  JNZ -4  ; 0x0203\n" +
+        "A=0x0A B=0x09 D=0x0A09 X=0x0000 Y=0x0000 SP=0x8000 PC=0x0205\nF=0x00  I=0 N=0 V=0 Z=0 C=0\n")
+    assert_eq(run(&s, ["disas 0x0205 2"]), "=> 0x0205  JNZ -4  ; 0x0203\n   0x0207  EXG A, B\n")
+
+// `x` dumps rows of 16, the last one padded; `print` shows the address, 8 bytes and the first word.
+@test
+debugger_dumps_memory_and_prints_a_symbol()
+    var s = blank_session()
+    var p = sum_prog()
+
+    p.label("text")
+
+    for b in "Hello, world!\n".bytes do p.byte(b)
+
+    p.byte(0)
+    p.byte(1)
+
+    for b in "ABCDEFGHIJ".bytes do p.byte(b)
+
+    open(&s, &p)
+    assert_eq(run(&s, ["x text 20"]),
+        "0x020C <text+0>:  48 65 6C 6C 6F 2C 20 77 6F 72 6C 64 21 0A 00 01  |Hello, world!...|\n" +
+        "0x021C <text+16>:  41 42 43 44" + repeat(" ", 38) + "|ABCD|\n")
+    assert_eq(run(&s, ["x text"]), "0x020C <text+0>:  48 65 6C 6C 6F 2C 20 77 6F 72 6C 64 21 0A 00 01  |Hello, world!...|\n")
+    assert_eq(run(&s, ["p text", "print text+12"]),
+        "text = 0x020C <text+0>: 48 65 6C 6C 6F 2C 20 77  |Hello, w|, word 0x6548\n" +
+        "text+12 = 0x0218 <text+12>: 21 0A 00 01 41 42 43 44  |!...ABCD|, word 0x0A21\n")
+    assert_eq(run(&s, ["print 0xFFFF"]), "0xFFFF = 0xFFFF <text+65011>: 00  |.|\n")
+end debugger_dumps_memory_and_prints_a_symbol
+
+// Breakpoints are listed with their hits, deleted one at a time or all at once, and one already at
+// an address is refused.
+@test
+debugger_lists_and_deletes_breakpoints()
+    var s = blank_session()
+    var p = sum_prog()
+
+    open(&s, &p)
+    assert_eq(run(&s, ["info break", "delete"]), "no breakpoints or watchpoints\nno breakpoints or watchpoints to delete\n")
+    assert_eq(run(&s, ["b loop", "b loop", "watch 0x7FFE 2", "b done", "c", "c", "i b"]),
+        "breakpoint 1 at 0x0203 <loop+0>\n" +
+        "error: breakpoint 1 is already at 0x0203 <loop+0>\n" +
+        "watchpoint 2 on 0x7FFE <done+32247>, 2 bytes\n" +
+        "breakpoint 3 at 0x0207 <done+0>\n" +
+        "breakpoint 1\n=> 0x0203 <loop+0>  ADD A, B\n" +
+        "breakpoint 1\n=> 0x0203 <loop+0>  ADD A, B\n" +
+        "1  break  0x0203 <loop+0>, hit 2\n" +
+        "2  watch  0x7FFE <done+32247>, 2 bytes, hit 0\n" +
+        "3  break  0x0207 <done+0>, hit 0\n")
+    assert_eq(run(&s, ["delete 1", "delete 1", "info breakpoints", "c"]),
+        "deleted 1\nerror: no breakpoint or watchpoint 1\n" +
+        "2  watch  0x7FFE <done+32247>, 2 bytes, hit 0\n3  break  0x0207 <done+0>, hit 0\n" +
+        "breakpoint 3\n=> 0x0207 <done+0>  EXG A, B\n")
+    assert_eq(run(&s, ["d", "info break", "b loop"]),
+        "deleted every breakpoint and watchpoint (2)\nno breakpoints or watchpoints\nbreakpoint 4 at 0x0203 <loop+0>\n")
+end debugger_lists_and_deletes_breakpoints
+
+// `disas` around PC starts up to three instructions before it, decoded from PC's symbol; with a
+// location it starts there; a TRAP shows its service.
+@test
+debugger_disassembles_around_pc_and_from_a_location()
+    var s = blank_session()
+    var p = sum_prog()
+
+    open(&s, &p)
+    assert_eq(run(&s, ["disas"]),
+        "=> 0x0200 <start+0>  CLR A\n" +
+        "   0x0201 <start+1>  LD B, #0x0A\n" +
+        "   0x0203 <loop+0>  ADD A, B\n" +
+        "   0x0204 <loop+1>  DEC B\n" +
+        "   0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n" +
+        "   0x0207 <done+0>  EXG A, B\n" +
+        "   0x0208 <done+1>  PUSH D\n" +
+        "   0x0209 <done+2>  MOV X, SP\n")
+    assert_eq(run(&s, ["break done+2", "c", "disas"]),
+        "breakpoint 1 at 0x0209 <done+2>\nbreakpoint 1\n=> 0x0209 <done+2>  MOV X, SP\n" +
+        "   0x0207 <done+0>  EXG A, B\n" +
+        "   0x0208 <done+1>  PUSH D\n" +
+        "=> 0x0209 <done+2>  MOV X, SP\n" +
+        "   0x020A <done+3>  TRAP  ; service 0, exit\n" +
+        "   0x020C <done+5>  LD A, B\n" +
+        "   0x020D <done+6>  LD A, B\n" +
+        "   0x020E <done+7>  LD A, B\n" +
+        "   0x020F <done+8>  LD A, B\n")
+    assert_eq(run(&s, ["disas loop 2", "disas 0xFFFF 3"]),
+        "   0x0203 <loop+0>  ADD A, B\n   0x0204 <loop+1>  DEC B\n   0xFFFF <done+65016>  LD A, B\n")
+end debugger_disassembles_around_pc_and_from_a_location
+
+// `step` over a TRAP runs the system call as one step, the service byte skipped.
+@test
+debugger_steps_across_a_trap()
+    var s = blank_session()
+    var p = prog()
+
+    p.label("start")
+    p.put(LdImm16(X, ORIGIN + 8))
+    p.put(Trap)
+    p.byte(SERVICE_WRITE)
+    p.label("after")
+    p.put(Nop)
+    p.put(Nop)
+    p.put(Nop)
+
+    for w in [u16(1), ORIGIN + 14, 3]
+        p.byte(u8.wrap(w))
+        p.byte(u8.wrap(w >> 8))
+
+    p.label("msg")
+
+    for b in "hey".bytes do p.byte(b)
+
+    open(&s, &p)
+    assert_eq(run(&s, ["step", "step"]),
+        "step\n=> 0x0203 <start+3>  TRAP  ; service 3, write\nheystep\n=> 0x0205 <after+0>  NOP\n")
+    assert_eq(s.d.m.d(), 3)
+end debugger_steps_across_a_trap
+
+// What `b8emu args` with `commands` on stdin wrote on stdout and stderr, and its status.
+private struct Cli
+    status: int
+    out: string
+    err: string
+
+private b8emu(args: []string, commands: string, ttys: u8 = 0) -> Cli
+    var out = bytes_writer()
+    var err = bytes_writer()
+    var input = bytes_reader(commands.bytes)
+    val status = run_cli(args, &out, &err, &input, ttys)
+
+    Cli(status, from_utf8_lossy(out.view()), from_utf8_lossy(err.view()))
+
+// An image for `--base 0x0200` that reads 3 bytes from fd 0 into `buf`, writes them to fd 1 and
+// exits 5:
+//
+//     main: LD X, #rblock / TRAP 2 / LD X, #wblock / TRAP 3 / LD X, #status / TRAP 0
+//
+// then the blocks at 20 (read: fd 0, buf, 3), 26 (write: fd 1, buf, 3), the status word at 32, and
+// `buf` at 40.
+private echo_image() -> Buf[u8]
+    var code: Buf[u8] = buf()
+
+    emit(&code, LdImm16(X, ORIGIN + 20))
+    emit(&code, Trap)
+    code.push(SERVICE_READ)
+    emit(&code, LdImm16(X, ORIGIN + 26))
+    emit(&code, Trap)
+    code.push(SERVICE_WRITE)
+    emit(&code, LdImm16(X, ORIGIN + 32))
+    emit(&code, Trap)
+    code.push(SERVICE_EXIT)
+
+    while code.len() < 20 do code.push(0)
+
+    for w in [u16(0), ORIGIN + 40, 3, 1, ORIGIN + 40, 3, 5]
+        code.push(u8.wrap(w))
+        code.push(u8.wrap(w >> 8))
+
+    while code.len() < 43 do code.push(0)
+
+    code
+end echo_image
+
+private val ECHO_SYMS = "0200 main\n0228 buf\n"
+
+// The echo image and its symbol file written in a fresh directory; answers the directory.
+private echo_files() -> string
+    val dir = make_temp_dir("b8emu-debug").unwrap()
+
+    write_bytes(s"$dir/prog.bin", echo_image().view()).unwrap()
+    write_text(s"$dir/prog.sym", ECHO_SYMS).unwrap()
+    dir
+
+@test
+debugger_input_feeds_the_programs_read()
+    val dir = echo_files()
+
+    write_text(s"$dir/in.txt", "abcdef").unwrap()
+
+    val r = b8emu(["b8emu", "--debug", s"$dir/prog.bin", "--base", "0x0200", "--input", s"$dir/in.txt"], "watch buf 3\ncontinue\nx buf 3\nc\nquit\n")
+
+    assert_eq(r.err, "")
+    assert_eq(r.status, 5)
+    assert_eq(r.out,
+        s"b8emu: debugging $dir/prog.bin; 2 symbols from $dir/prog.sym\n" +
+        "entry\n=> 0x0200 <main+0>  LD X, #0x0214\n" +
+        "(b8) watch buf 3\nwatchpoint 1 on 0x0228 <buf+0>, 3 bytes\n" +
+        "(b8) continue\nwatchpoint 1: 0x0228 <buf+0> written by the instruction at 0x0203 <main+3>, now 61 62 63\n" +
+        "=> 0x0205 <main+5>  LD X, #0x021A\n" +
+        "(b8) x buf 3\n0x0228 <buf+0>:  61 62 63" + repeat(" ", 41) + "|abc|\n" +
+        "(b8) c\nabcexited with status 5\n=> 0x020F <main+15>  LD A, B\nthe program has ended: quit, regs and x remain\n" +
+        "(b8) quit\n")
+    remove_dir_all(dir).unwrap()
+end debugger_input_feeds_the_programs_read
+
+// Without `--input` the program's fd 0 is at its end: the read answers 0 and leaves `buf` alone.
+@test
+debugger_without_input_the_program_reads_end_of_file()
+    val dir = echo_files()
+    val r = b8emu(["b8emu", "--debug", s"$dir/prog.bin", "--base", "0x0200"], "break main+5\nc\nregs\nquit\n")
+
+    assert_eq(r.status, 0)
+    assert(r.out.contains("(b8) regs\nA=0x00 B=0x00 D=0x0000 X=0x0214 "))
+    remove_dir_all(dir).unwrap()
+
+// The end of stdin quits as `quit` does, the program not yet ended so the status 0.
+@test
+debugger_end_of_stdin_quits_cleanly()
+    val dir = echo_files()
+    val r = b8emu(["b8emu", "--debug", s"$dir/prog.bin", "--base", "0x0200"], "step")
+
+    assert_eq(r.status, 0)
+    assert_eq(r.err, "")
+    assert(r.out.ends_with("entry\n=> 0x0200 <main+0>  LD X, #0x0214\n(b8) step\nstep\n=> 0x0203 <main+3>  TRAP  ; service 2, read\n"))
+
+    // With a terminal on stdin each command is prompted for instead, and the end leaves a newline.
+    val t = b8emu(["b8emu", "--debug", s"$dir/prog.bin", "--base", "0x0200"], "step\n", 1)
+
+    assert(t.out.ends_with("entry\n=> 0x0200 <main+0>  LD X, #0x0214\n(b8) step\n=> 0x0203 <main+3>  TRAP  ; service 2, read\n(b8) \n"))
+    remove_dir_all(dir).unwrap()
+end debugger_end_of_stdin_quits_cleanly
+
+// `--commands` runs its file first, then stdin; a `quit` in the file ends the session there.
+@test
+debugger_commands_file_runs_before_stdin()
+    val dir = echo_files()
+
+    write_text(s"$dir/cmds", "step\nstep\n").unwrap()
+    write_text(s"$dir/quit", "continue\nquit\nstep\n").unwrap()
+
+    val r = b8emu(["b8emu", "--debug", s"$dir/prog.bin", "--base", "0x0200", "--commands", s"$dir/cmds"], "regs\n")
+
+    assert(r.out.contains("(b8) step\nstep\n=> 0x0203 <main+3>  TRAP  ; service 2, read\n(b8) step\nstep\n=> 0x0205 <main+5>  LD X, #0x021A\n(b8) regs\n"))
+
+    val q = b8emu(["b8emu", "--debug", s"$dir/prog.bin", "--base", "0x0200", "--commands", s"$dir/quit"], "step\n")
+
+    assert_eq(q.status, 5)
+    assert(q.out.ends_with("(b8) quit\n"))
+
+    val missing = b8emu(["b8emu", "--debug", s"$dir/prog.bin", "--base", "0x0200", "--commands", s"$dir/none"], "")
+
+    assert_eq(missing.status, STATUS_USAGE)
+    assert(missing.err.starts_with(s"b8emu: cannot read $dir/none: "))
+    remove_dir_all(dir).unwrap()
+end debugger_commands_file_runs_before_stdin
+
+// No `.sym` beside the image: the debugger says so and works with addresses alone. A `--sym` that is
+// not there, or does not read, is an error.
+@test
+debugger_runs_with_no_sym_file()
+    val dir = make_temp_dir("b8emu-debug").unwrap()
+
+    write_bytes(s"$dir/prog.bin", echo_image().view()).unwrap()
+
+    val r = b8emu(["b8emu", "--debug", s"$dir/prog.bin", "--base", "0x0200"], "break buf\nbreak 0x0205\nc\n")
+
+    assert_eq(r.out,
+        s"b8emu: debugging $dir/prog.bin; no symbols ($dir/prog.sym is not there)\n" +
+        "entry\n=> 0x0200  LD X, #0x0214\n" +
+        "(b8) break buf\nerror: no symbol 'buf' (no symbols are loaded)\n" +
+        "(b8) break 0x0205\nbreakpoint 1 at 0x0205\n" +
+        "(b8) c\nbreakpoint 1\n=> 0x0205  LD X, #0x021A\n")
+
+    write_text(s"$dir/other.sym", "0228 buf\n").unwrap()
+
+    val named = b8emu(["b8emu", "--debug", s"$dir/prog.bin", "--base", "0x0200", "--sym", s"$dir/other.sym"], "")
+
+    assert(named.out.starts_with(s"b8emu: debugging $dir/prog.bin; 1 symbols from $dir/other.sym\nentry\n=> 0x0200  LD X, #0x0214\n"))
+
+    val missing = b8emu(["b8emu", "--debug", s"$dir/prog.bin", "--base", "0x0200", "--sym", s"$dir/none.sym"], "")
+
+    assert_eq(missing.status, STATUS_USAGE)
+    assert(missing.err.starts_with(s"b8emu: cannot read $dir/none.sym: "))
+    write_text(s"$dir/prog.sym", "0200 main\nzz\n").unwrap()
+
+    val bad = b8emu(["b8emu", "--debug", s"$dir/prog.bin", "--base", "0x0200"], "")
+
+    assert_eq(bad.status, STATUS_USAGE)
+    assert_eq(bad.err, s"b8emu: $dir/prog.sym: line 2: 'zz' is not four hex digits and a name\n")
+
+    val no_input = b8emu(["b8emu", "--debug", s"$dir/prog.bin", "--base", "0x0200", "--sym", s"$dir/other.sym", "--input", s"$dir/none"], "")
+
+    assert_eq(no_input.status, STATUS_USAGE)
+    remove_dir_all(dir).unwrap()
+end debugger_runs_with_no_sym_file

@@ -9,7 +9,7 @@ import sysl.buf.{Buf, buf}
 import sysl.io.{BytesWriter, bytes_reader, bytes_writer}
 import sysl.text.{from_utf8_lossy, str_builder}
 import asm.sh.sysl.bitty8.asm.assemble
-import ld.sh.sysl.bitty8.ld.{ArchiveInput, Input, ObjectInput, default_map, link}
+import ld.sh.sysl.bitty8.ld.{ArchiveInput, Input, Linked, ObjectInput, default_map, link}
 import emu.sh.sysl.bitty8.emu.{Event, machine}
 import obj.sh.sysl.bitty8.obj.{Member, Object, archive_of, read, read_archive, write, write_archive}
 import sh.sysl.parsing.source_of
@@ -87,19 +87,14 @@ input_of(p: Piece) -> Result[Input, Failure]
                 Err(e) -> Err(Failure(stage, s"the archive does not read back: ${e}"))
 end input_of
 
-// Assembles and links `pieces` under the default map and runs the image hosted for at most
-// `max_steps` instructions, with `input` as what it reads on fd 0, `root`, where given, the
-// directory its file paths are served beneath, and `ttys` the console fds it is told are terminals
-// (bit `fd`). With `merged`, fd 2's bytes join fd 1's in `output` in the order they were written,
-// and `errors` stays empty.
-run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS, input: []const u8 = [],
-        root: Option[string] = None, ttys: u8 = 0, merged: bool = false) -> Result[Run, Failure]
+// `pieces` assembled and linked under the default map: the image and its symbols.
+linked_program(pieces: []const Piece) -> Result[Linked, Failure]
     var inputs: Buf[Input] = buf()
 
     for p in pieces do inputs.push(input_of(p)?)
 
-    val linked = link(inputs, default_map()) match
-        Ok(l) -> l
+    link(inputs, default_map()) match
+        Ok(l) -> Ok(l)
         Err(es) ->
             var all = str_builder()
 
@@ -108,7 +103,17 @@ run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS, input: []cons
 
                 all.push(es[i])
 
-            return Err(Failure("link", all.finish()))
+            Err(Failure("link", all.finish()))
+end linked_program
+
+// Assembles and links `pieces` under the default map and runs the image hosted for at most
+// `max_steps` instructions, with `input` as what it reads on fd 0, `root`, where given, the
+// directory its file paths are served beneath, and `ttys` the console fds it is told are terminals
+// (bit `fd`). With `merged`, fd 2's bytes join fd 1's in `output` in the order they were written,
+// and `errors` stays empty.
+run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS, input: []const u8 = [],
+        root: Option[string] = None, ttys: u8 = 0, merged: bool = false) -> Result[Run, Failure]
+    val linked = linked_program(pieces)?
 
     var out = bytes_writer()
     var err = bytes_writer()

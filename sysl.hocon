@@ -15,8 +15,9 @@
 //   (`docs/asm.md`). Its command is `bin/b8as.sysl`: `b8as in.s [-o out.b8o]`.
 // - **`emu/`**, the library `emu` (module `sh.sysl.bitty8.emu`): the machine — registers, 64 KB of
 //   memory, the IRQ line — executing `isa`'s instructions a step at a time, with the ABI's system
-//   calls served by the emulator in hosted mode, files only beneath a root directory. Its command is
-//   `bin/b8emu.sysl`: `b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]`.
+//   calls served by the emulator in hosted mode, files only beneath a root directory, and the
+//   debugger over it. Its command is `bin/b8emu.sysl`: `b8emu prog.bin [--base 0xNNNN] [--root DIR]
+//   [--trace] [--max-steps N]`, and `b8emu --debug prog.bin …` (`docs/debugger.md`).
 // - **`ld/`**, the library `ld` (module `sh.sysl.bitty8.ld`): the linker — objects and archives to a
 //   memory image, a map file and a symbol file, placed by a memory map (`docs/object-format.md`
 //   § Linking). Its tests assemble their inputs with `asm`. Its command is `bin/b8ld.sysl`:

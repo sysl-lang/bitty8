@@ -1,0 +1,96 @@
+module sh.sysl.bitty8.emu
+
+// The symbols of a linked image as `b8ld` writes them into `prog.sym` (`docs/object-format.md`
+// § Outputs): one line per symbol, four hex digits, a space and the name, sorted by address and then
+// by name. The debugger reads them to turn names into addresses and addresses into `name+offset`.
+
+import sysl.buf.{Buf, buf}
+import sysl.text.{fields, lines}
+
+// One symbol: where it is and its name.
+struct Symbol derives Eq, Display
+    address: u16
+    name: string
+
+// A symbol file's symbols, in its order.
+struct Symbols
+    all: Buf[Symbol]
+
+// No symbols: names resolve to nothing and addresses are shown bare.
+no_symbols() -> Symbols = Symbols(buf())
+
+// The value of exactly four hex digits.
+private hex4(s: string) -> Option[u16]
+    if s.len != 4 then return None
+
+    var v: u16 = 0
+
+    for c in s.bytes
+        val d = if c >= u8('0') && c <= u8('9') then
+            c - u8('0')
+        elif c >= u8('A') && c <= u8('F') then
+            c - u8('A') + 10
+        elif c >= u8('a') && c <= u8('f') then
+            c - u8('a') + 10
+        else
+            return None
+
+        v = v * 16 + u16(d)
+
+    Some(v)
+end hex4
+
+// The symbols in the text of a `.sym` file, or what is wrong with it: a line that is not an address
+// and a name, or one out of address order. Blank lines are skipped.
+parse_symbols(text: string) -> Result[Symbols, string]
+    var all: Buf[Symbol] = buf()
+    val ls = lines(text)
+
+    for i in 0..<ls.len
+        val w = fields(ls[i])
+
+        if w.len == 0 then continue
+
+        val at = if w.len == 2 then hex4(w[0]) else None
+
+        val a = at match
+            Some(a) -> a
+            None -> return Err(s"line ${i + 1}: '${ls[i]}' is not four hex digits and a name")
+
+        if all.len() > 0 && a < all[all.len() - 1].address then return Err(s"line ${i + 1}: '${ls[i]}' is out of address order")
+
+        all.push(Symbol(a, w[1]))
+
+    Ok(Symbols(all))
+end parse_symbols
+
+// How strongly a name is preferred as the label of its address, lowest first: a plain name, then a
+// local label's qualified name (`copy.loop`), then a reserved `__` name.
+private rank(name: string) -> int = (if name.starts_with("__") then 2 else 0) + (if name.contains(".") then 1 else 0)
+
+impl Symbols
+    len(self) -> usize = self.all.len()
+
+    // The address of the first symbol named `name`.
+    lookup(self, name: string) -> Option[u16]
+        for i in 0..<self.all.len()
+            if self.all[i].name == name then return Some(self.all[i].address)
+
+        None
+
+    // The symbol an address is labelled by: the one nearest at or below it, and among several at that
+    // address the most preferred by `rank`, then the first.
+    nearest(self, at: u16) -> Option[Symbol]
+        var best: Option[Symbol] = None
+
+        for i in 0..<self.all.len()
+            val s = self.all[i]
+
+            if s.address > at then break
+
+            best = best match
+                Some(b) -> if s.address > b.address || rank(s.name) < rank(b.name) then Some(s) else Some(b)
+                None -> Some(s)
+
+        best
+end Symbols

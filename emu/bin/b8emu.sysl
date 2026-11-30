@@ -1,7 +1,9 @@
 // b8emu: the Bitty8 emulator. Runs a flat image hosted until the program calls `exit`, and exits
-// with the program's status; 134 when it calls `abort`.
+// with the program's status; 134 when it calls `abort`. Under `--debug` the debugger's commands are
+// read from stdin, prompted when stdin is a terminal (`docs/debugger.md`).
 //
 //     b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]
+//     b8emu --debug prog.bin [--sym FILE] [--input FILE] [--commands FILE] [other options]
 
 import sh.sysl.bitty8.emu.run_cli
 import sysl.io.stdin

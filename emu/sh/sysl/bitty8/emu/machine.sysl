@@ -13,7 +13,7 @@ module sh.sysl.bitty8.emu
 
 import isa.sh.sysl.bitty8.isa.{Inst, Reg, Word, WordMem, Ptr, AddReg, StackReg, Mem8, Src, RegMem, Mem16,
     AluOp, UnaryOp, Cond, instruction, length}
-import sysl.buf.{Buf, buf_filled}
+import sysl.buf.{Buf, buf, buf_filled}
 import sysl.io.Reader
 
 // The bits of F (§2). Bits 5–7 read as 0 and ignore writes.
@@ -83,13 +83,19 @@ struct Machine
     ttys: u8
     // The program's file descriptors, `MAX_FDS` of them.
     files: Buf[Handle]
+
+    // While set, every byte `write` stores — an instruction's, an interrupt entry's or a system
+    // call's — has its address appended to `written`, for the debugger's watchpoints. `load` is
+    // not a write by the program and is not recorded.
+    watching: bool
+    written: Buf[u16]
 end Machine
 
 // A hosted machine with zeroed memory and registers, its console writing to `out` and `err` and
 // reading from `input`, with no root and no terminals. Call `reset` once the image is loaded.
 machine(out: *Writer, err: *Writer, input: *Reader) -> Machine =
     Machine(0, 0, 0, 0, 0, 0, 0, buf_filled(65536, u8(0)), false, false, false, true, 0, 0, out, err, input,
-        None, 0, console_files())
+        None, 0, console_files(), false, buf())
 
 // The sign extension of an 8-bit offset to a 16-bit addend.
 private widen(o: i8) -> u16 = u16.wrap(i16(o))
@@ -111,6 +117,8 @@ impl Machine
 
     write(*self, at: u16, v: u8)
         self.mem[usize(at)] = v
+
+        if self.watching then self.written.push(at)
 
     // A word, low byte first; the high byte's address wraps past 0xFFFF.
     read16(self, at: u16) -> u16 = u16(self.read(at)) | (u16(self.read(at +% 1)) << 8)

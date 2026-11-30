@@ -61,7 +61,7 @@ hello_prints_through_write()
     assert_eq(output(&t), "Hi!\n")
 
 // Options for an image placed at `base`.
-private at_base(base: u16) -> Options = Options("prog.bin", Some(base), false, 0, None)
+private at_base(base: u16) -> Options = Options("prog.bin", Some(base), false, 0, None, None)
 
 // `run_image` over `image` with `opts`: its status, what the program wrote and what the emulator
 // said.
@@ -101,7 +101,7 @@ run_image_of_the_whole_memory_uses_its_reset_vector()
     image[0xFFFC] = 0x00
     image[0xFFFD] = 0x10
 
-    val r = run(image.view(), Options("prog.bin", None, false, 0, None))
+    val r = run(image.view(), Options("prog.bin", None, false, 0, None, None))
 
     assert_eq(r.status, 55)
 
@@ -168,7 +168,7 @@ abort_exits_134_and_says_so()
 
 @test
 the_step_limit_is_a_fault_naming_the_pc()
-    val r = run(assemble([Nop, Jr(-3)]).view(), Options("prog.bin", Some(0x0200), false, 51, None))
+    val r = run(assemble([Nop, Jr(-3)]).view(), Options("prog.bin", Some(0x0200), false, 51, None, None))
 
     assert_eq(r.status, STATUS_FAULT)
     assert_eq(r.err, "b8emu: step limit 51 reached at PC 0x0201\n")
@@ -199,7 +199,7 @@ an_unknown_service_is_a_fault()
 
 @test
 images_that_do_not_fit_are_refused()
-    val r = run(sum_program().view(), Options("prog.bin", None, false, 0, None))
+    val r = run(sum_program().view(), Options("prog.bin", None, false, 0, None, None))
 
     assert_eq(r.status, STATUS_USAGE)
     assert_eq(r.err, "b8emu: prog.bin is 12 bytes; a flat image is 65536 bytes, or give --base\n")
@@ -211,7 +211,7 @@ images_that_do_not_fit_are_refused()
 
 @test
 trace_prints_each_instruction_with_the_registers()
-    val r = run(sum_program().view(), Options("prog.bin", Some(0x0200), true, 0, None))
+    val r = run(sum_program().view(), Options("prog.bin", Some(0x0200), true, 0, None, None))
 
     assert_eq(r.status, 55)
     assert(r.err.starts_with("0200  CLR A"))
@@ -227,12 +227,12 @@ trace_prints_each_instruction_with_the_registers()
 
 @test
 parse_args_reads_every_option()
-    assert_eq(parse_args(["b8emu", "p.bin"]), Ok(Options("p.bin", None, false, 0, None)))
+    assert_eq(parse_args(["b8emu", "p.bin"]), Ok(Options("p.bin", None, false, 0, None, None)))
     assert_eq(parse_args(["b8emu", "--trace", "p.bin", "--base", "0x0200", "--max-steps", "1000"]),
-        Ok(Options("p.bin", Some(0x0200), true, 1000, None)))
-    assert_eq(parse_args(["b8emu", "--base", "512", "p.bin"]), Ok(Options("p.bin", Some(512), false, 0, None)))
-    assert_eq(parse_args(["b8emu", "--base", "0XFFFF", "p.bin"]), Ok(Options("p.bin", Some(0xFFFF), false, 0, None)))
-    assert_eq(parse_args(["b8emu", "p.bin", "--root", "files"]), Ok(Options("p.bin", None, false, 0, Some("files"))))
+        Ok(Options("p.bin", Some(0x0200), true, 1000, None, None)))
+    assert_eq(parse_args(["b8emu", "--base", "512", "p.bin"]), Ok(Options("p.bin", Some(512), false, 0, None, None)))
+    assert_eq(parse_args(["b8emu", "--base", "0XFFFF", "p.bin"]), Ok(Options("p.bin", Some(0xFFFF), false, 0, None, None)))
+    assert_eq(parse_args(["b8emu", "p.bin", "--root", "files"]), Ok(Options("p.bin", None, false, 0, Some("files"), None)))
 
 @test
 parse_args_refuses_what_it_cannot_read()

@@ -1,0 +1,46 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// The debugger over a C program the driver built against a sysroot it made: `b8emu --debug` finds the
+// `.sym` the driver wrote beside the image, a breakpoint on a C function stops at its first
+// instruction each time it is called, `finish` returns to the caller with the function's value in D,
+// and a global is printed by name. It lives here because `emu` cannot reach the compiler.
+
+import sysl.fs.remove_dir_all
+import sysl.io.{bytes_reader, bytes_writer}
+import sysl.text.from_utf8_lossy
+import emu.sh.sysl.bitty8.emu.run_cli
+
+val DEBUGGED_C =
+    "int total;\n" +
+    "int add(int a, int b) { return a + b; }\n" +
+    "int main(void) { int i; for (i = 1; i <= 3; i++) total = add(total, i); return total; }\n"
+
+@test
+debugger_c_breaks_in_a_function_and_finishes_to_its_caller()
+    val dir = scratch()
+    val root = sysroot_in(dir)
+    val main = put(dir, "main.c", DEBUGGED_C)
+
+    val _ = b8cc_ok(["--sysroot", root, main, "-o", s"$dir/prog.bin"])
+
+    val script = put(dir, "cmds", "break add\ncontinue\nfinish\ncontinue\nfinish\nprint total\ndelete\ncontinue\n")
+    var out = bytes_writer()
+    var err = bytes_writer()
+    var stdin = bytes_reader("quit\n".bytes)
+    val status = run_cli(["b8emu", "--debug", s"$dir/prog.bin", "--commands", script], &out, &err, &stdin)
+    val text = from_utf8_lossy(out.view())
+
+    assert_eq(from_utf8_lossy(err.view()), "")
+    assert_eq(status, 6)
+    assert(text.contains(s" symbols from $dir/prog.sym\nentry\n=> "))
+    assert(text.contains("(b8) continue\nbreakpoint 1\n=> "))
+    assert(text.contains(" <add+0>  "))
+    assert(text.contains("(b8) finish\nfinish: returned, D = 0x0001\n=> "))
+    assert(text.contains("(b8) finish\nfinish: returned, D = 0x0003\n=> "))
+    // `total` is still 1 there: the call has returned, the assignment not yet run.
+    assert(text.contains(" <total+0>: 01 00 "))
+    assert(text.contains("(b8) continue\nexited with status 6\n"))
+    assert(text.ends_with("(b8) quit\n"))
+    remove_dir_all(dir).unwrap()
+end debugger_c_breaks_in_a_function_and_finishes_to_its_caller

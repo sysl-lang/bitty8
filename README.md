@@ -27,7 +27,7 @@ A sysl workspace of several projects:
 | `asm/` | the assembler library; `bin/b8as.sysl` is its command, `b8as in.s [-o out.b8o]` |
 | `ld/` | the linker library; `bin/b8ld.sysl` is its command, `b8ld [-T map] [-o prog.bin] [--base] input…` |
 | `ar/` | the archiver library; `bin/b8ar.sysl` is its command, `b8ar c\|t\|x lib.b8a [file…]` |
-| `emu/` | the emulator library; `bin/b8emu.sysl` is its command, `b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]`, which runs an image hosted, serving its system calls (files only beneath `--root`, `docs/abi.md` § System calls), and exits with its status, or 134 when it aborts |
+| `emu/` | the emulator library; `bin/b8emu.sysl` is its command, `b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]`, which runs an image hosted, serving its system calls (files only beneath `--root`, `docs/abi.md` § System calls), and exits with its status, or 134 when it aborts; `b8emu --debug prog.bin` runs it under an instruction-level debugger with breakpoints, watchpoints and the linker's symbols ([`docs/debugger.md`](docs/debugger.md)) |
 | `objdump/` | the object dumper library; `bin/b8objdump.sysl` is its command, `b8objdump file.b8o\|lib.b8a` |
 | `e2e/` | the whole toolchain in-process, from assembly source to a checked run, over `tests/asm/` |
 | `cc/` | the C compiler — lexer, preprocessor, parser to a syntax tree with spans and diagnostics, a printer back to C, the type checker and the code generator to Bitty8 assembly (`docs/cc.md`); `bin/b8cc.sysl` is its command, a driver like `cc` — `b8cc [-c\|-S\|-E] [-o out] file…` compiles `.c`, assembles `.s` and links them with `.b8o` and `.b8a` files against a sysroot that `b8cc --make-sysroot DIR` builds from the sources it carries |
@@ -35,7 +35,7 @@ A sysl workspace of several projects:
 | `rtcheck/` | builds `libb8rt.b8a` from `rt/` and `libb8host.b8a` from `sys/hosted/` in-process and runs every helper, `crt0` and `_sbrk` in the emulator against host arithmetic |
 | `sys/hosted/` | the emulator's system stubs in assembly — `_read`, `_write`, `_open`, `_close`, `_lseek`, `_isatty`, `_unlink`, `_rename`, `_exit`, `_abort`, `_sbrk` and `__b8_errno` — built into `libb8host.b8a` (`docs/abi.md` § Stubs) |
 | `libc/` | the C library, `libc.b8a` (`docs/libc.md`): `include/` with `stddef.h`, `stdint.h`, `stdbool.h`, `limits.h`, `stdarg.h`, `string.h`, `ctype.h`, `stdio.h`, `stdlib.h`, `errno.h` and `sys/b8stubs.h`, and `src/` with their functions in C, one file each, reaching the system only through the stubs; a hosted program links `crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a` |
-| `docs/` | the ISA, the C ABI, the object format, the runtime helpers, the C library and the C compiler |
+| `docs/` | the ISA, the C ABI, the object format, the runtime helpers, the C library, the C compiler and the emulator's debugger |
 | `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; `tests/c/`, the C corpus, checked against host clang |
 
 The parsers are written on [`parsing`](https://github.com/sysl-lang/parsing).
@@ -68,6 +68,24 @@ b8emu prog.bin
 
 `B8_SYSROOT=sysroot` does for `--sysroot`; `-c`, `-S` and `-E` stop early, and `-nostdlib` with
 `-T map` links a bare program (`docs/cc.md` § The driver).
+
+## Debugging a program
+
+`b8emu --debug prog.bin` stops before the first instruction and reads commands from stdin — `break`,
+`watch`, `continue`, `step`, `next`, `finish`, `regs`, `set`, `x`, `print`, `disas` — naming places
+by the symbols in the `prog.sym` beside the image:
+
+```
+b8emu --debug prog.bin --input in.txt
+(b8) break add
+(b8) continue
+(b8) finish
+```
+
+The program's own input comes from `--input`, its output is interleaved with the debugger's, and
+`--commands FILE` runs a script of commands first. Debugging is at the instruction level: the object
+format carries no line information. The commands and what each stop reports are in
+[`docs/debugger.md`](docs/debugger.md).
 
 ## Status
 

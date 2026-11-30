@@ -1,0 +1,630 @@
+module sh.sysl.bitty8.emu
+
+// The debugger `b8emu --debug` runs (`docs/debugger.md`): a machine driven one step at a time by
+// command lines, its answers written to a writer, so the command line only feeds it lines.
+//
+// **Every step goes through `tick`**, which keeps the open call frames — the SP just after each CALL
+// and interrupt entry not yet returned from — and the watchpoints' hits. `next` and `finish` are
+// counted against those frames, never against an unwinding of the stack, which the ABI does not
+// make possible (no frame pointer, no frame sizes in the image). A RET or RETI closes the frame whose
+// SP it pops from, and any deeper ones a `longjmp` left behind.
+
+import isa.sh.sysl.bitty8.isa.{Inst, format, instruction, length}
+import sysl.buf.{Buf, buf}
+import sysl.text.{fields, from_utf8_lossy, join, parse_int_base, to_lower}
+
+// A breakpoint, or a watchpoint over `len` bytes from `at`; numbered from 1 in the order they were
+// made, with the number of times it stopped the program.
+struct Point
+    id: int
+    watch: bool
+    at: u16
+    len: int
+    hits: int
+
+// What ends a run unless something else stops it first.
+private enum Mode
+    // `step N`: N steps, each an instruction or an interrupt entry.
+    Steps(n: int)
+    // `next N`: N steps, a step that opens a frame (a CALL, an interrupt entry) lasting until the
+    // frame closes.
+    Over(n: int)
+    // `finish`: the innermost open frame closing.
+    Finish
+    // `continue`: nothing.
+    Free
+
+// An instruction's text and the bytes it takes.
+private struct Line
+    text: string
+    len: u16
+
+// The command table `help` prints.
+val DEBUGGER_HELP =
+    "break LOC        b     stop before the instruction at LOC\n" +
+    "watch LOC [LEN]        stop after a write to LEN bytes (1) from LOC\n" +
+    "delete [N]       d     delete breakpoint or watchpoint N, or every one\n" +
+    "info break       i b   list breakpoints and watchpoints\n" +
+    "continue         c     run until something stops the program\n" +
+    "step [N]         s     run N instructions (1)\n" +
+    "next [N]         n     as step, running a CALL or interrupt to its return\n" +
+    "finish           fin   run until the current call returns\n" +
+    "regs             r     the registers and the flags\n" +
+    "set REG VALUE          set A, B, D, X, Y, SP, PC or F\n" +
+    "x LOC [LEN]            dump LEN bytes (16) from LOC, hex and ASCII\n" +
+    "print LOC        p     LOC's address and its first 8 bytes\n" +
+    "disas [LOC [N]]        N instructions (8) from LOC, or around PC\n" +
+    "help             h     this table\n" +
+    "quit             q     leave the debugger\n" +
+    "LOC is 0xNNNN, a symbol, or symbol+offset; an empty line repeats a step or next."
+
+// The name of hosted system call `n` (`docs/abi.md` § "System calls"), as a TRAP's listing shows it.
+private service_name(n: u8) -> string = n match
+    0 -> "exit"
+    1 -> "abort"
+    2 -> "read"
+    3 -> "write"
+    4 -> "open"
+    5 -> "close"
+    6 -> "lseek"
+    7 -> "isatty"
+    8 -> "unlink"
+    9 -> "rename"
+    _ -> "not a system call"
+end service_name
+
+// A non-negative number written in decimal or, after `0x`, in hex.
+private value_of(s: string) -> Option[int]
+    val parsed = if s.starts_with("0x") || s.starts_with("0X") then parse_int_base(s[2..], 16) else parse_int_base(s, 10)
+
+    parsed match
+        Ok(n) -> if n >= 0 then Some(n) else None
+        Err(_) -> None
+
+// `n byte` or `n bytes`.
+private bytes_text(n: int) -> string = if n == 1 then "1 byte" else s"$n bytes"
+
+// The debugger over machine `m`, reset and loaded, with `symbols` and its answers going to `out`;
+// `max_steps` bounds the steps it runs, 0 for no bound. The machine's console should write to `out`
+// too, so the program's output and the debugger's interleave as they happen.
+debugger(m: Machine, symbols: Symbols, out: *Writer, max_steps: u64 = 0) -> Debugger =
+    Debugger(m, symbols, out, buf(), 1, buf(), false, None, "", max_steps, 0)
+
+struct Debugger
+    m: Machine
+    symbols: Symbols
+    out: *Writer
+    points: Buf[Point]
+    next_id: int
+    // The SP just after each CALL and interrupt entry not yet returned from, outermost first.
+    frames: Buf[u16]
+    // A run command has been given: until then the program stands at its entry, where nothing has
+    // stopped it yet.
+    resumed: bool
+    // The status `b8emu` exits with, once the program has ended (by `exit`, `abort` or a TRAP naming
+    // no system call).
+    ended: Option[int]
+    // The last command line when it was a `step` or `next`; an empty line runs it again.
+    repeat: string
+    max_steps: u64
+    // Steps run: instructions and interrupt entries.
+    steps: u64
+end Debugger
+
+impl Debugger
+    private say(*self, line: string)
+        self.out.write(line.bytes)
+        self.out.write("\n".bytes)
+
+    private error(*self, msg: string) = self.say(s"error: $msg")
+
+    // The status `b8emu --debug` exits with: the program's, once it has ended, else 0.
+    exit_status(self) -> int = self.ended match
+        Some(s) -> s
+        None -> 0
+
+    has_ended(self) -> bool = self.ended match
+        Some(_) -> true
+        None -> false
+
+    // `0x0210 <main+0>`, or the bare address when no symbol is at or below it.
+    where(self, at: u16) -> string = self.symbols.nearest(at) match
+        Some(s) -> f"0x${at}%04X <${s.name}+${at - s.address}>"
+        None -> f"0x${at}%04X"
+
+    // The address `s` names: `0xNNNN`, a symbol, or `symbol+offset` with the offset in decimal or
+    // `0x` hex; or why it names none.
+    loc(self, s: string) -> Result[u16, string]
+        if s.starts_with("0x") || s.starts_with("0X")
+            return parse_int_base(s[2..], 16) match
+                Ok(n) -> if n >= 0 && n <= 0xFFFF then Ok(u16(n)) else Err(s"bad address '$s': past 0xFFFF")
+                Err(_) -> Err(s"bad address '$s'")
+
+        if s.len > 0 && s.bytes[0] >= u8('0') && s.bytes[0] <= u8('9') then return Err(s"bad address '$s': an address is written 0xNNNN")
+
+        var name = s
+        var off = 0
+
+        s.index_of("+") match
+            Some(k) ->
+                name = s[0..<k]
+                off = value_of(s[k + 1..]) match
+                    Some(n) -> n
+                    None -> return Err(s"bad offset in '$s'")
+            None -> ()
+
+        val base = self.symbols.lookup(name) match
+            Some(a) -> a
+            None -> return Err(if self.symbols.len() == 0 then s"no symbol '$name' (no symbols are loaded)" else s"no symbol '$name'")
+
+        if int(base) + off > 0xFFFF then return Err(s"bad address '$s': past 0xFFFF")
+
+        Ok(u16(int(base) + off))
+    end loc
+
+    // The instruction at `at` as `isa.format` writes it. A TRAP takes its service byte with it, as the
+    // machine does; a CALL or JMP to a symbol, and every branch, name where they go.
+    private decoded(self, at: u16) -> Line
+        val op = self.m.read(at)
+        val b1 = self.m.read(at +% 1)
+        val inst = instruction(op, b1, self.m.read(at +% 2))
+        val after = at +% u16(length(op))
+
+        inst match
+            Trap -> Line(s"TRAP  ; service ${b1}, ${service_name(b1)}", 2)
+            Call(nn) -> Line(self.aimed(format(inst), nn), 3)
+            Jmp(nn) -> Line(self.aimed(format(inst), nn), 3)
+            Jr(o) -> Line(s"${format(inst)}  ; ${self.where(after +% u16.wrap(i16(o)))}", 2)
+            Branch(_, o) -> Line(s"${format(inst)}  ; ${self.where(after +% u16.wrap(i16(o)))}", 2)
+            _ -> Line(format(inst), u16(length(op)))
+    end decoded
+
+    // `text`, an absolute jump to `to`, with the symbol it reaches when there is one.
+    private aimed(self, text: string, to: u16) -> string = self.symbols.nearest(to) match
+        Some(s) -> s"$text  ; <${s.name}+${to - s.address}>"
+        None -> text
+
+    // The listing line of the instruction at `at`, marked `=>` when it is PC's.
+    private listing(self, at: u16) -> string
+        val mark = if at == self.m.pc then "=>" else "  "
+
+        s"$mark ${self.where(at)}  ${self.decoded(at).text}"
+
+    // Reports a stop: why, and the instruction at PC.
+    private stop(*self, reason: string)
+        self.say(reason)
+        self.say(self.listing(self.m.pc))
+
+        if self.has_ended() then self.say("the program has ended: quit, regs and x remain")
+
+    // Shows where the program stands before its first instruction.
+    start(*self) = self.stop("entry")
+
+    // Some watchpoint is set.
+    private watching(self) -> bool
+        for i in 0..<self.points.len()
+            if self.points[i].watch then return true
+
+        false
+
+    // Closes the frame a RET or RETI popped from `sp`, and the deeper ones it leaves behind.
+    private returned(*self, sp: u16)
+        while self.frames.len() > 0 && self.frames[self.frames.len() - 1] < sp
+            val _ = self.frames.pop()
+
+        if self.frames.len() > 0 && self.frames[self.frames.len() - 1] == sp
+            val _ = self.frames.pop()
+
+    // `n` bytes from `at` in hex, a space apart.
+    private hex_bytes(self, at: u16, n: int) -> string
+        var parts: Buf[string] = buf()
+
+        for k in 0..<n do parts.push(f"${self.m.read(at +% u16(k))}%02X")
+
+        join(parts.view(), " ")
+
+    // The watchpoints the last step wrote to, each counted a hit, as the lines that report them; `by`
+    // says what wrote.
+    private watch_hits(*self, by: string) -> Option[string]
+        var lines: Buf[string] = buf()
+
+        for i in 0..<self.points.len()
+            val p = self.points[i]
+            var hit = false
+
+            if p.watch
+                for w in self.m.written.view()
+                    if w >= p.at && int(w - p.at) < p.len then hit = true
+
+            if hit
+                self.points[i].hits += 1
+
+                val shown = if p.len > 16 then s"${self.hex_bytes(p.at, 16)} ..." else self.hex_bytes(p.at, p.len)
+
+                lines.push(s"watchpoint ${p.id}: ${self.where(p.at)} written by $by, now $shown")
+
+        if lines.len() == 0 then None else Some(join(lines.view(), "\n"))
+    end watch_hits
+
+    // One step of the machine, keeping the frames; answers why the run stops here, if it must: the
+    // program ended or halted, the step limit, or a watchpoint written.
+    private tick(*self) -> Option[string]
+        if self.max_steps > 0 && self.steps >= self.max_steps then return Some(s"step limit ${self.max_steps} reached")
+
+        val at = self.m.pc
+        val inst = instruction(self.m.read(at), self.m.read(at +% 1), self.m.read(at +% 2))
+        val sp = self.m.sp
+
+        self.m.watching = self.watching()
+        self.m.written.clear()
+
+        val e = self.m.step()
+
+        self.m.watching = false
+
+        e match
+            Ran ->
+                inst match
+                    Call(_) -> self.frames.push(self.m.sp)
+                    CallX -> self.frames.push(self.m.sp)
+                    Ret -> self.returned(sp)
+                    Reti -> self.returned(sp)
+                    _ -> ()
+            Interrupted -> self.frames.push(self.m.sp)
+            Halted ->
+                return Some(if self.m.flag(FLAG_I) then "halted: HLT waits for an interrupt, and nothing raises the IRQ line" else "halted: HLT with interrupts off")
+            Exited(status) ->
+                self.ended = Some(int(status & 0xFF))
+                return Some(s"exited with status ${status & 0xFF}")
+            Aborted(t) ->
+                self.ended = Some(STATUS_ABORTED)
+                return Some(s"aborted by the TRAP at ${self.where(t)}")
+            UnknownService(k, t) ->
+                self.ended = Some(STATUS_FAULT)
+                return Some(s"the TRAP at ${self.where(t)} names service $k, which is not a system call")
+
+        self.steps += 1
+        self.watch_hits(if e == Interrupted then "the interrupt entry" else s"the instruction at ${self.where(at)}")
+    end tick
+
+    // Stops at a breakpoint at PC, if there is one, counting the hit.
+    private hit_break(*self) -> bool
+        for i in 0..<self.points.len()
+            if !self.points[i].watch && self.points[i].at == self.m.pc
+                self.points[i].hits += 1
+                self.stop(s"breakpoint ${self.points[i].id}")
+                return true
+
+        false
+
+    // Runs until `mode` is satisfied or something stops the program. A breakpoint at the PC a run
+    // starts from does not stop it, except at the first run command of the session, when the program
+    // stands at its entry and nothing has stopped it there yet.
+    private go(*self, mode: Mode)
+        val stepping = mode match
+            Steps(_) -> true
+            _ -> false
+
+        val first = !self.resumed
+
+        self.resumed = true
+
+        if first && !stepping && self.hit_break() then return
+
+        var depth = self.frames.len()
+        var done = 0
+
+        loop
+            self.tick() match
+                Some(reason) ->
+                    self.stop(reason)
+                    return
+                None -> ()
+
+            val satisfied = mode match
+                Steps(n) ->
+                    done += 1
+                    done >= n
+                Over(n) ->
+                    if self.frames.len() <= depth
+                        done += 1
+                        depth = self.frames.len()
+
+                    done >= n
+                Finish -> self.frames.len() < depth
+                Free -> false
+
+            if satisfied
+                self.stop(mode match
+                    Steps(_) -> "step"
+                    Over(_) -> "next"
+                    Finish -> f"finish: returned, D = 0x${self.m.d()}%04X"
+                    Free -> "")
+                return
+
+            if self.hit_break() then return
+    end go
+
+    // The count `w[k]` gives, `absent` when there is no `w[k]`; or the error it is.
+    private count_arg(self, w: []string, k: usize, absent: int) -> Result[int, string]
+        if k >= w.len then return Ok(absent)
+
+        value_of(w[k]) match
+            Some(n) -> if n > 0 then Ok(n) else Err(s"${w[0]}: '${w[k]}' is not a positive count")
+            None -> Err(s"${w[0]}: '${w[k]}' is not a positive count")
+
+    private do_break(*self, w: []string)
+        if w.len != 2 then return self.error("break takes one location: break LOC")
+
+        val at = self.loc(w[1]) match
+            Ok(a) -> a
+            Err(msg) -> return self.error(msg)
+
+        for i in 0..<self.points.len()
+            val p = self.points[i]
+
+            if !p.watch && p.at == at then return self.error(s"breakpoint ${p.id} is already at ${self.where(at)}")
+
+        self.points.push(Point(self.next_id, false, at, 0, 0))
+        self.say(s"breakpoint ${self.next_id} at ${self.where(at)}")
+        self.next_id += 1
+    end do_break
+
+    private do_watch(*self, w: []string)
+        if w.len < 2 || w.len > 3 then return self.error("watch takes a location and a length: watch LOC [LEN]")
+
+        val at = self.loc(w[1]) match
+            Ok(a) -> a
+            Err(msg) -> return self.error(msg)
+
+        val n = self.count_arg(w, 2, 1) match
+            Ok(n) -> n
+            Err(msg) -> return self.error(msg)
+
+        if int(at) + n > 0x10000 then return self.error(s"watch: ${bytes_text(n)} from ${self.where(at)} run past 0xFFFF")
+
+        self.points.push(Point(self.next_id, true, at, n, 0))
+        self.say(s"watchpoint ${self.next_id} on ${self.where(at)}, ${bytes_text(n)}")
+        self.next_id += 1
+    end do_watch
+
+    private do_delete(*self, w: []string)
+        if w.len > 2 then return self.error("delete takes one number: delete [N]")
+
+        if w.len == 1
+            val n = self.points.len()
+
+            self.points.clear()
+            self.say(if n == 0 then "no breakpoints or watchpoints to delete" else s"deleted every breakpoint and watchpoint ($n)")
+            return
+
+        val id = value_of(w[1]) match
+            Some(n) -> n
+            None -> return self.error(s"delete: '${w[1]}' is not a number")
+
+        for i in 0..<self.points.len()
+            if self.points[i].id == id
+                val _ = self.points.remove(i)
+
+                self.say(s"deleted $id")
+                return
+
+        self.error(s"no breakpoint or watchpoint $id")
+    end do_delete
+
+    private do_info(*self, w: []string)
+        val what = if w.len == 2 then w[1] else ""
+
+        if what != "break" && what != "b" && what != "breakpoints" then return self.error("info takes 'break': info break")
+
+        if self.points.len() == 0 then return self.say("no breakpoints or watchpoints")
+
+        for i in 0..<self.points.len()
+            val p = self.points[i]
+
+            if p.watch
+                self.say(s"${p.id}  watch  ${self.where(p.at)}, ${bytes_text(p.len)}, hit ${p.hits}")
+            else
+                self.say(s"${p.id}  break  ${self.where(p.at)}, hit ${p.hits}")
+    end do_info
+
+    // Flag `bit` as 1 or 0.
+    private bit(self, b: u8) -> int = if self.m.flag(b) then 1 else 0
+
+    private do_regs(*self)
+        val m = self.m
+
+        self.say(f"A=0x${m.a}%02X B=0x${m.b}%02X D=0x${m.d()}%04X X=0x${m.x}%04X Y=0x${m.y}%04X SP=0x${m.sp}%04X PC=${self.where(m.pc)}")
+        self.say(f"F=0x${m.f}%02X  I=${self.bit(FLAG_I)} N=${self.bit(FLAG_N)} V=${self.bit(FLAG_V)} Z=${self.bit(FLAG_Z)} C=${self.bit(FLAG_C)}")
+
+    private do_set(*self, w: []string)
+        if w.len != 3 then return self.error("set takes a register and a value: set REG VALUE")
+
+        val reg = to_lower(w[1])
+        val wide = reg == "d" || reg == "x" || reg == "y" || reg == "sp" || reg == "pc"
+        val top = if wide then 0xFFFF elif reg == "f" then int(FLAG_MASK) else 0xFF
+
+        if !wide && reg != "a" && reg != "b" && reg != "f" then return self.error(s"set: no register '${w[1]}'; A, B, D, X, Y, SP, PC and F can be set")
+
+        val first = w[2].bytes[0]
+        val v = if first >= u8('0') && first <= u8('9') then
+            value_of(w[2]) match
+                Some(n) -> n
+                None -> return self.error(s"set: '${w[2]}' is not a number")
+        else
+            self.loc(w[2]) match
+                Ok(a) -> int(a)
+                Err(msg) -> return self.error(msg)
+
+        if v > top then return self.error(f"set: ${w[2]} does not fit ${to_lower(w[1])} (at most 0x${top}%X)")
+
+        reg match
+            "a" -> self.m.a = u8(v)
+            "b" -> self.m.b = u8(v)
+            "f" -> self.m.f = u8(v)
+            "d" -> self.m.set_d(u16(v))
+            "x" -> self.m.x = u16(v)
+            "y" -> self.m.y = u16(v)
+            "sp" -> self.m.sp = u16(v)
+            _ ->
+                self.m.pc = u16(v)
+                self.m.halted = false
+
+        self.say(if wide then f"${w[1]} = 0x${v}%04X" else f"${w[1]} = 0x${v}%02X")
+    end do_set
+
+    // A row of `x`: up to 16 bytes from `at` in hex, padded to 16 columns, then as ASCII.
+    private dump_row(self, at: u16, n: int) -> string
+        var text: Buf[u8] = buf()
+
+        for k in 0..<n
+            val c = self.m.read(at +% u16(k))
+
+            text.push(if c >= 0x20 && c < 0x7F then c else u8('.'))
+
+        var pad = ""
+
+        for _ in n..<16 do pad = pad + "   "
+
+        s"${self.where(at)}:  ${self.hex_bytes(at, n)}$pad  |${from_utf8_lossy(text.view())}|"
+
+    private do_x(*self, w: []string)
+        if w.len < 2 || w.len > 3 then return self.error("x takes a location and a length: x LOC [LEN]")
+
+        val at = self.loc(w[1]) match
+            Ok(a) -> a
+            Err(msg) -> return self.error(msg)
+
+        val n = self.count_arg(w, 2, 16) match
+            Ok(n) -> n
+            Err(msg) -> return self.error(msg)
+
+        if int(at) + n > 0x10000 then return self.error(s"x: ${bytes_text(n)} from ${self.where(at)} run past 0xFFFF")
+
+        var k = 0
+
+        while k < n
+            val row = if n - k < 16 then n - k else 16
+
+            self.say(self.dump_row(at + u16(k), row))
+            k += row
+    end do_x
+
+    private do_print(*self, w: []string)
+        if w.len != 2 then return self.error("print takes one location: print LOC")
+
+        val at = self.loc(w[1]) match
+            Ok(a) -> a
+            Err(msg) -> return self.error(msg)
+
+        val n = if 0x10000 - int(at) < 8 then 0x10000 - int(at) else 8
+        var text: Buf[u8] = buf()
+
+        for k in 0..<n
+            val c = self.m.read(at + u16(k))
+
+            text.push(if c >= 0x20 && c < 0x7F then c else u8('.'))
+
+        val word = if n >= 2 then f", word 0x${self.m.read16(at)}%04X" else ""
+
+        self.say(s"${w[1]} = ${self.where(at)}: ${self.hex_bytes(at, n)}  |${from_utf8_lossy(text.view())}|$word")
+    end do_print
+
+    // Where `disas` with no location starts: up to three instructions before PC, decoded from the
+    // start of PC's symbol when it is within 64 bytes and the decoding lands on PC; else PC itself.
+    private around(self) -> u16
+        val pc = self.m.pc
+
+        val s = self.symbols.nearest(pc) match
+            Some(s) -> s
+            None -> return pc
+
+        if int(pc) - int(s.address) > 64 then return pc
+
+        var seen: Buf[u16] = buf()
+        var at = int(s.address)
+
+        while at < int(pc)
+            seen.push(u16(at))
+            at += int(self.decoded(u16(at)).len)
+
+        if at != int(pc) || seen.len() == 0 then return pc
+
+        if seen.len() <= 3 then seen[0] else seen[seen.len() - 3]
+    end around
+
+    private do_disas(*self, w: []string)
+        if w.len > 3 then return self.error("disas takes a location and a count: disas [LOC [N]]")
+
+        val start = if w.len == 1 then
+            self.around()
+        else
+            self.loc(w[1]) match
+                Ok(a) -> a
+                Err(msg) -> return self.error(msg)
+
+        val n = self.count_arg(w, 2, 8) match
+            Ok(n) -> n
+            Err(msg) -> return self.error(msg)
+
+        var at = int(start)
+
+        for _ in 0..<n
+            if at > 0xFFFF then break
+
+            self.say(self.listing(u16(at)))
+            at += int(self.decoded(u16(at)).len)
+    end do_disas
+
+    // Runs one command line; answers whether the session goes on, false after `quit`.
+    command(*self, line: string) -> bool
+        val w = fields(line)
+
+        if w.len == 0
+            if self.repeat != "" then return self.command(self.repeat)
+
+            return true
+
+        val cmd = w[0]
+
+        self.repeat = if cmd == "step" || cmd == "s" || cmd == "next" || cmd == "n" then line else ""
+
+        if cmd == "quit" || cmd == "q" then return false
+
+        if self.has_ended() && cmd != "regs" && cmd != "r" && cmd != "x"
+            self.error(s"the program has ended (status ${self.exit_status()}); only quit, regs and x remain")
+            return true
+
+        cmd match
+            "break" | "b" -> self.do_break(w)
+            "watch" -> self.do_watch(w)
+            "delete" | "d" -> self.do_delete(w)
+            "info" | "i" -> self.do_info(w)
+            "continue" | "c" ->
+                if w.len != 1 then self.error("continue takes nothing") else self.go(Free)
+            "step" | "s" ->
+                self.count_arg(w, 1, 1) match
+                    Ok(n) -> if w.len > 2 then self.error("step takes one count: step [N]") else self.go(Steps(n))
+                    Err(msg) -> self.error(msg)
+            "next" | "n" ->
+                self.count_arg(w, 1, 1) match
+                    Ok(n) -> if w.len > 2 then self.error("next takes one count: next [N]") else self.go(Over(n))
+                    Err(msg) -> self.error(msg)
+            "finish" | "fin" ->
+                if w.len != 1
+                    self.error("finish takes nothing")
+                elif self.frames.len() == 0
+                    self.error("finish: the program is not inside a call")
+                else
+                    self.go(Finish)
+            "regs" | "r" -> if w.len != 1 then self.error("regs takes nothing") else self.do_regs()
+            "set" -> self.do_set(w)
+            "x" -> self.do_x(w)
+            "print" | "p" -> self.do_print(w)
+            "disas" -> self.do_disas(w)
+            "help" | "h" -> self.say(DEBUGGER_HELP)
+            _ -> self.error(s"unknown command '$cmd'; help lists the commands")
+
+        true
+    end command
+end Debugger
