@@ -52,8 +52,8 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf` (§ Streams) |
 | `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
 | `sys/b8stubs.h` | the system stubs of `abi.md` § Stubs and `_open`'s `O_` flags (Bitty8's own header) |
-| `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address) |
-| `assert.h` | `assert` (prints file and line, then `abort`) |
+| `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address; § Non-local jumps) |
+| `assert.h` | `assert` (writes the expression, file, line and function on `stderr`, then `abort`; § Diagnostics) |
 
 `float` (with `%f` taking a `float`) arrives after `long`. `int16_t` and `uint16_t` are `int` and
 `unsigned int` (clang's msp430 headers make them `short`; the widths are the same), and `int32_t`
@@ -297,6 +297,51 @@ unchanged (`%lx` of `0xDEADBEEFul` prints `deadbeef` on both); `%p`, a null `%s`
 the sequences written as they stand, where the host differs or has no answer, are held to the text
 above.
 
+## Non-local jumps
+
+`setjmp.h`'s `jmp_buf` is `int[3]`, six bytes: SP on entry to `setjmp`, which points at its return
+address; Y, the one register a function preserves besides SP (`abi.md` § Registers); and the return
+address itself, kept because the caller's later calls may write over the stack word that held it.
+`setjmp` and `longjmp` are the library's two assembly members, `libc/src/setjmp.s` and `longjmp.s`,
+since no C can read or set SP. `setjmp` is a function, not a macro, so it may also be called through
+a pointer. It stores the three words and answers 0. `longjmp(env, val)` sets SP from `env`, writes
+the return address back into the word SP points at, restores Y and returns there with `val` in D —
+1 when `val` is 0 (C99 §7.13.2.1) — so the `setjmp` call returns a second time, from any depth, to a
+frame that is still active.
+
+A, B, X and the flags are what any call leaves undefined, and nothing else need be restored: the
+compiler keeps no variable in a register across a call, so every automatic object is in memory
+and holds the value it had when `longjmp` was called. C99 promises that only for a `volatile` one,
+and a program should rely on no more; the tests hold the `volatile` case. The peephole pass treats
+the call as any other (`cc.md` § The peephole pass). The tests hold every context C99 §7.13.1.1
+allows the call in, `x = setjmp(env)` as well, values from −32768 to 32767, jumps from two hundred
+calls down and a hundred in a row leaving SP where it was, several buffers at once, and Y given back
+(an assembly `main`).
+
+## Diagnostics
+
+`assert.h` has no include guard: each inclusion undefines `assert` and defines it again by whether
+`NDEBUG` is defined at that point (C99 §7.2p1). With `NDEBUG` it is `((void)0)` and its argument is
+never evaluated. Without, `assert(e)` is `((e) ? (void)0 : __b8_assert(#e, __FILE__, __LINE__,
+__func__))`, one test and one call where it is written: 26 bytes for `assert(x)`, of which the four
+pushed arguments, the call and the test make most, plus whatever evaluating `e` takes. The
+expression's text is the preprocessor's `#e`, with white space between tokens made one space and
+macros in it unexpanded.
+
+`__b8_assert(expr, file, line, func)`, its own member of 168 bytes, writes on `stderr`
+
+```
+t.c:5: main: assertion failed: x == 1
+```
+
+— file, line (read as an `unsigned int`), function and expression, and a newline — then calls
+`abort`, which flushes nothing, so whatever waits in stdout's buffer is lost; `stderr` is
+unbuffered, so the line itself is written. The program ends as an abort does, `b8emu` exiting 134,
+which is the status a host shell reports for the host's own failed assertion (128 + SIGABRT). The
+tests hold the status to host clang, and the exact line, which is worded unlike the host's, to this
+section; the host's own `abort` flushes stdout, so what a failing program had printed is not
+compared.
+
 ## Pseudo-random numbers
 
 `rand` is a linear congruential generator over 16 bits of state:
@@ -421,7 +466,13 @@ more than its size without the pass):
 | | | | | `fgetpos`, `fsetpos` | 80 (94), 21 (25) |
 | **total** | **844 (1076)** | **total** | **1770 (2096)** | **total** | **1776 (2115)** |
 
-The library comes to 8085 bytes, 9715 without the pass. `stdio.h` comes to 4390 bytes (5287).
+| `assert.h` | bytes | `setjmp.h` (assembly) | bytes |
+| --- | --- | --- | --- |
+| `__b8_assert` | 168 (175) | `setjmp` | 15 |
+| | | `longjmp` | 17 |
+
+The library's C comes to 8253 bytes, 9890 without the pass, and its assembly to 32 more, which the
+pass does not touch (`jmp_setjmp_and_longjmp_sizes` holds them). `stdio.h` comes to 4390 bytes (5287).
 Positioning — `fseek`, `ftell`, `rewind`, `fgetpos` and `fsetpos` — is 695 of them (802), linked only
 by a program that positions; `ftell` is the largest, its corrections being 32-bit arithmetic on the
 position, and `fopen` carries the marking of an appending stream. Positioning is outside the stream

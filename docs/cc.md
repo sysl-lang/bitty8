@@ -267,12 +267,16 @@ into code that leaves every register, flag and byte of memory a later instructio
 - **Consecutive instructions only.** No rule matches across a label or moves code past one.
 - **`volatile`.** In a function that reaches an object through a `volatile` type, no rule removes,
   merges or adds a memory read, so every access is made once, in order.
+- **`setjmp` is a call like any other.** Its second return, through `longjmp`, gives back what the
+  pass already assumes after any call: SP and Y as they were at the call, D the answer, A, B, X, the
+  flags and memory unknown. The generator keeps nothing in a register across a call and no rule
+  moves a store or a load over one, so no rule can hold a value the second return would contradict.
 
 The rules, each with its soundness argument beside it in the source, and what they do to `libc.b8a`:
 
 | Rule | What it rewrites | Fires | Bytes |
 | --- | --- | --- | --- |
-| `dead` | an instruction whose every write is dead | 156 | 239 |
+| `dead` | an instruction whose every write is dead | 160 | 244 |
 | `offset_fold` | `ADD B, #lo / ADC A, #hi / MOV X, D / LD r, [X+o]` → `MOV X, D / LD r, [X+k+o]` | 51 | 199 |
 | `pushed_copy` | `PUSH D … POP r` around a temporary: dropped, the word read where it was loaded from | 101 | 198 |
 | `jump_next` | a branch to the next line | 75 | 150 |
@@ -280,16 +284,16 @@ The rules, each with its soundness argument beside it in the source, and what th
 | `load_to_pointer` | `LD D, m / MOV X, D` → `LD X, m` | 138 | 138 |
 | `post_step` | `x++` whose old value is used: `MOV X, D / INC X / ST m, X` instead of a push and pop | 32 | 125 |
 | `stack_adjust` | `ADD SP, #n` for n of −4 to −1 as pushes, 2 and 4 as `POP X` | 76 | 123 |
-| `clear` | `LD D, #0` → `CLR B / CLR A`, `LD r, #0` → `CLR r` | 109 | 109 |
+| `clear` | `LD D, #0` → `CLR B / CLR A`, `LD r, #0` → `CLR r` | 110 | 110 |
 | `store_load` | `ST m, r / LD r, m` → `ST m, r` | 31 | 61 |
-| `zero_test` | a test of D whose flags a load into D already set | 49 | 60 |
+| `zero_test` | a test of D whose flags a load into D already set | 50 | 61 |
 | `char_test` | `LD B, s / CLR A / OR B, A` → `CLR A / LD B, s` | 46 | 46 |
 | `branch_over_jump` | `Jcc L1 / JR L2 / L1:` → `J!cc L2` | 7 | 14 |
 | `jump_to_ret` | `JR L` where L is a `RET` | 12 | 12 |
 | `high_test` | `CLR B / op A, s / OR B, A` → `CLR B / op A, s` | 7 | 7 |
 | `unreachable` | lines after `JR` or `RET` no branch reaches | 3 | 0 |
 
-The library is 8085 bytes of `.text` with the pass, 9715 without (`libc.md` § Size budget), and runs
+The library's C is 8253 bytes of `.text` with the pass, 9890 without (`libc.md` § Size budget), and runs
 in fewer instructions: the allocator's fixed-seed stress test takes 10,271,227 steps against
 12,308,945, `printf` across its buffer at every offset 145,011 against 191,224. `clear` is the one
 rule that trades a step for a byte.

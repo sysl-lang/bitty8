@@ -1,0 +1,251 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// `assert.h` (`docs/libc.md` § Diagnostics, C99 §7.2): an assertion that holds is held to host clang
+// with `libc_same`; a failing one is held to host clang for its stdout and its status — an abort is
+// 134 both ways, the host's SIGABRT counted as 128 + 6, as `b8emu` exits — and to the section for
+// the exact diagnostic, since the host's wording is its own.
+
+import sysl.fs.{make_temp_dir, remove_dir_all, write_text}
+import sysl.process.{Status, capture}
+import e2e.sh.sysl.bitty8.e2e.run_program
+
+// How a run that may abort ended: what it wrote to stdout and stderr, and its status, 134 for an
+// abort.
+struct AbortOutcome derives Eq, Display
+    output: string
+    errors: string
+    status: u16
+
+// `text` built by host clang over the host's C library and run.
+private host_abort_run(text: string) -> AbortOutcome
+    val dir = make_temp_dir("b8assert").unwrap()
+
+    write_text(dir + "/t.c", text).unwrap()
+
+    val built = capture("clang", ["-std=c99", "-funsigned-char", "-fno-builtin", "-w", "-o", dir + "/t", dir + "/t.c"],
+        stderr = true).unwrap()
+
+    if built.status != Status.Exited(0) then panic(s"clang refused the program:\n${built.err.unwrap_or("")}")
+
+    val ran = capture(dir + "/t", stderr = true).unwrap()
+
+    remove_dir_all(dir).unwrap()
+
+    val status = ran.status match
+        Exited(n) -> u16(n & 0xFF)
+        Signalled(s) -> u16(128 + s)
+        _ -> panic(s"the host program did not finish: ${ran.status}")
+
+    AbortOutcome(ran.text, ran.err.unwrap_or(""), status)
+end host_abort_run
+
+// `text` compiled by this compiler as `t.c` over `libc.b8a`, the peephole pass on when `optimize`,
+// and run hosted.
+private b8_abort_run(text: string, optimize: bool) -> AbortOutcome
+    var t = test_files()
+
+    t.add("t.c", text)
+
+    val g = b8_compile_named(t, "t.c", optimize)
+
+    run_program(pieces_with(g.text, libc_members(optimize)).view(), STEPS, "".bytes) match
+        Ok(r) -> AbortOutcome(r.text(), r.error_text(), if r.aborted then 134 else r.status & 0xFF)
+        Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}\n${g.text}")
+end b8_abort_run
+
+// The line of `text`, counted from 1, holding `marker`.
+private line_of(text: string, marker: string) -> int
+    var n = 0
+
+    for line in text.split("\n")
+        n += 1
+
+        if line.contains(marker) then return n
+
+    panic(s"no line holds ${marker}")
+
+// `body` after the preludes, which must fail an assertion on the line marked `/*here*/`: both runs
+// abort, the host's diagnostic names `expr` and `func`, and this library's is exactly
+// `t.c:<line>: <func>: assertion failed: <expr>` after `errors`, the stderr written before it. What
+// stdout loses is not compared: whether `abort` flushes is the library's choice (C99 §7.20.4.1), and
+// the host's flushes where this one does not. The same program with the pass off must end the same
+// way.
+private assert_fails(body: string, expr: string, func: string, errors: string = "") -> AbortOutcome
+    val text = prelude + libc_prelude + body
+    val host = host_abort_run(text)
+    val b8 = b8_abort_run(text, true)
+
+    assert_eq(host.status, 134)
+    assert_eq(b8.status, 134)
+    assert(host.errors.contains(expr))
+    assert(host.errors.contains(func))
+    assert_eq(b8.errors, s"${errors}t.c:${line_of(text, "/*here*/")}: ${func}: assertion failed: ${expr}\n")
+    assert_eq(b8_abort_run(text, false), b8)
+    b8
+end assert_fails
+
+// An assertion that holds does nothing, and `assert` is a void expression that may stand in a comma
+// expression.
+@test
+assert_true_does_nothing()
+    libc_same(raw"""
+        #include <assert.h>
+        int main(void) {
+            int x = 3;
+            int y;
+            assert(x == 3);
+            assert(1);
+            assert(x);
+            y = (assert(x > 0), x + 1);
+            pd(y);
+            ps("ok");
+            nl();
+            return 0;
+        }
+        """, "4 ok\n")
+
+// A failing assertion writes its diagnostic on stderr after what stderr already had and aborts;
+// stdout's buffered bytes are lost, as `abort` flushes nothing, and the program goes no further.
+@test
+assert_false_aborts_with_the_diagnostic()
+    val r = assert_fails(raw"""
+        #include <assert.h>
+        static int check(int x) {
+            assert(x < 2); /*here*/
+            return x;
+        }
+        int main(void) {
+            pd(check(1));
+            fputs("before\n", stderr);
+            check(5);
+            ps("never");
+            return 0;
+        }
+        """, "x < 2", "check", "before\n")
+
+    assert_eq(r.output, "")
+
+// The expression is written as the preprocessor spells `#expr`: white space between tokens one space,
+// a string literal's quotes and backslashes kept, and a macro in it unexpanded (C99 §6.10.3.2).
+@test
+assert_writes_the_expression_as_stringized()
+    assert_fails(raw"""
+        #include <assert.h>
+        #define LIMIT 2
+        int main(void) {
+            const char *s = "x\n";
+            assert(strcmp(s,   "x\n") == 0 && LIMIT   >  3); /*here*/
+            return 0;
+        }
+        """, "strcmp(s, \"x\\n\") == 0 && LIMIT > 3", "main")
+
+// `NDEBUG` defined before an inclusion makes `assert` nothing, and the next inclusion with it
+// undefined makes it check again (C99 §7.2p1): one file asserting with it off, on and off again
+// counts two evaluations, and its last assertion, failing, aborts.
+@test
+assert_ndebug_switched_by_including_again()
+    libc_same(raw"""
+        #include <assert.h>
+        static int n;
+        static int bump(void) { n++; return 1; }
+        static void on1(void) { assert(bump()); }
+        #define NDEBUG
+        #include <assert.h>
+        static void off(void) { assert(bump()); assert(0); }
+        #undef NDEBUG
+        #include <assert.h>
+        static void on2(void) { assert(bump()); }
+        int main(void) { on1(); off(); on2(); pd(n); nl(); return 0; }
+        """, "2 \n")
+
+    assert_fails(raw"""
+        #define NDEBUG
+        #include <assert.h>
+        static void off(void) { assert(0); }
+        #undef NDEBUG
+        #include <assert.h>
+        int main(void) {
+            int n = 0;
+            off();
+            assert(n == 1); /*here*/
+            return 0;
+        }
+        """, "n == 1", "main")
+
+// Under `NDEBUG` the argument is not evaluated, side effects and all; without it, it is evaluated
+// exactly once.
+@test
+assert_under_ndebug_does_not_evaluate()
+    libc_same(raw"""
+        #define NDEBUG
+        #include <assert.h>
+        int main(void) {
+            int i = 0;
+            assert(i++ == 5);
+            assert(++i);
+            assert(putchar('!'));
+            pd(i);
+            nl();
+            return 0;
+        }
+        """, "0 \n")
+
+    libc_same(raw"""
+        #include <assert.h>
+        int main(void) {
+            int i = 0;
+            assert(i++ == 0);
+            assert(++i);
+            pd(i);
+            nl();
+            return 0;
+        }
+        """, "2 \n")
+
+// `__func__` is the enclosing function's name, an array of `const char` whose size counts the NUL
+// (C99 §6.4.2.2), which is what the diagnostic names.
+@test
+assert_func_is_the_function_name()
+    libc_same(raw"""
+        static void checker(void) { const char *p = __func__; ps(p); pd((int16_t)sizeof __func__); }
+        int main(void) {
+            checker();
+            ps(__func__); pd((int16_t)sizeof __func__); pd(__func__[0]);
+            nl();
+            return 0;
+        }
+        """, "checker8 main5 109 \n")
+
+// `__b8_assert` writes the line number in decimal with no leading zeros, a single digit, a 0 and a
+// number past `INT_MAX` read as unsigned alike.
+@test
+assert_b8_assert_writes_any_line_number()
+    for (line, shown) in [("7", "7"), ("10", "10"), ("40000u", "40000")]
+        val text = prelude + "void __b8_assert(const char *, const char *, int, const char *);\n" +
+            s"int main(void) { __b8_assert(\"e\", \"f.c\", ${line}, \"g\"); return 0; }\n"
+        val r = b8_abort_run(text, true)
+
+        assert_eq(r.status, 134)
+        assert_eq(r.errors, s"f.c:${shown}: g: assertion failed: e\n")
+
+// What an assertion costs where it is written: the bytes of `.text` a function grows by for each
+// `assert(x)` it holds — the test and branch, the four arguments, the call and giving the arguments
+// back — and what `__b8_assert` costs once, with the peephole pass and without (`docs/libc.md`
+// § Diagnostics).
+@test
+assert_cost_per_assertion()
+    val none = b8_compile(prelude + "#include <assert.h>\nvoid g(int);\nvoid f(int x) { g(x); }\n").text_bytes
+    val one = b8_compile(prelude + "#include <assert.h>\nvoid g(int);\nvoid f(int x) { assert(x); g(x); }\n").text_bytes
+    val two = b8_compile(prelude + "#include <assert.h>\nvoid g(int);\nvoid f(int x) { assert(x); assert(x != 3); g(x); }\n").text_bytes
+
+    // `assert(x != 3)` costs four bytes more than `assert(x)`: its comparison.
+    assert_eq(one - none, 26)
+    assert_eq(two - one, 30)
+
+    val member = CSource("__b8_assert.c", assert_c)
+    val on = libc_compiled(member)
+    val off = libc_compiled(member, false)
+
+    assert_eq(text_size(on.text, on.text_bytes), 168)
+    assert_eq(text_size(off.text, off.text_bytes), 175)

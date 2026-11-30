@@ -223,12 +223,18 @@ lib_function_sizes_and_the_budgets()
 
         if is_stdlib_source(name) then
             stdlib_total += n
+        elif name == "__b8_assert.c" then
+            ()
         elif name.starts_with("mem") || name.starts_with("str") then
             string_total += n
         elif name.starts_with("is") || name.starts_with("to") then
             ctype_total += n
         else
             stdio_total += n
+
+    val asm = libc_asm_members()
+
+    for i in 0..<asm.len() do print(s"libc size: ${asm[i].name} ${asm_text_bytes(asm[i])} bytes")
 
     print(s"libc size: string.h ${string_total} bytes, ctype.h ${ctype_total} bytes, stdlib.h ${stdlib_total} bytes, stdio.h ${stdio_total} bytes, printf ${printf_total} bytes, the stream core ${core_total} bytes, the allocator ${heap_total} bytes")
     assert(string_total < 832)
@@ -238,8 +244,8 @@ lib_function_sizes_and_the_budgets()
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
-// library as a whole comes out at least a tenth smaller than the generator writes it (9715 bytes;
-// `docs/libc.md` § Size budget).
+// library's C as a whole comes out at least a tenth smaller than the generator writes it (9890 bytes;
+// `docs/libc.md` § Size budget). Each rule's count and savings are printed for `docs/cc.md`'s table.
 @test
 lib_the_peephole_pass_shrinks_the_library()
     val sources = libc_c_sources()
@@ -258,7 +264,10 @@ lib_the_peephole_pass_shrinks_the_library()
         off += n0
         on += n1
 
-    assert_eq(off, 9715)
+    for r in 0..<RULES.len do print(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
+
+    print(s"libc peephole: ${on} bytes, ${off} without")
+    assert_eq(off, 9890)
     assert(on * 10 <= off * 9)
 
     for r in 0..<RULES.len
@@ -274,7 +283,8 @@ private is_stdlib_source(name: string) -> bool
 
     false
 
-// Each function is its own member, named after it: the eighty-four C sources.
+// Each function is its own member, named after it: the eighty-five C sources and the two assembly
+// members.
 @test
 lib_archive_has_one_member_per_function()
     val m = libc_members()
@@ -282,8 +292,8 @@ lib_archive_has_one_member_per_function()
 
     for i in 0..<m.len() do names = names + m[i].name + " "
 
-    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __b8_files.s __b8_flush.s __b8_put.s __b8_in.s __b8_get.s exit.s abort.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s strerror.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __b8_strto.s strtol.s strtoul.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s rewind.s fgetpos.s fsetpos.s ")
-    assert_eq(m.len(), 84)
+    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __b8_files.s __b8_flush.s __b8_put.s __b8_in.s __b8_get.s exit.s abort.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s strerror.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __b8_strto.s strtol.s strtoul.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s rewind.s fgetpos.s fsetpos.s __b8_assert.s setjmp.s longjmp.s ")
+    assert_eq(m.len(), 87)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

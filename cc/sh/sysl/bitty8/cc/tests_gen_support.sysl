@@ -29,6 +29,8 @@ val ctype_h = from_utf8_lossy(embed("../../../../../libc/include/ctype.h"))
 val stdarg_h = from_utf8_lossy(embed("../../../../../libc/include/stdarg.h"))
 val errno_h = from_utf8_lossy(embed("../../../../../libc/include/errno.h"))
 val b8stubs_h = from_utf8_lossy(embed("../../../../../libc/include/sys/b8stubs.h"))
+val setjmp_h = from_utf8_lossy(embed("../../../../../libc/include/setjmp.h"))
+val assert_h = from_utf8_lossy(embed("../../../../../libc/include/assert.h"))
 
 // What every test program may call: `pu` and `pd` print an unsigned or signed 16-bit value and a
 // space, `ps` a string, `nl` a newline.
@@ -81,6 +83,8 @@ libc_headers() -> TestFiles
     h.add("include/stdarg.h", stdarg_h)
     h.add("include/errno.h", errno_h)
     h.add("include/sys/b8stubs.h", b8stubs_h)
+    h.add("include/setjmp.h", setjmp_h)
+    h.add("include/assert.h", assert_h)
     h
 end libc_headers
 
