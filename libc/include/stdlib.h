@@ -1,5 +1,5 @@
 /* The general utilities (C99 §7.20, docs/libc.md). Each function is its own member of libc.b8a;
-   exit is assembly over TRAP service 0. */
+   exit and abort end the program through the _exit and _abort stubs (sys/b8stubs.h). */
 #ifndef _STDLIB_H
 #define _STDLIB_H
 
@@ -22,5 +22,6 @@ void qsort(void *base, size_t nmemb, size_t size, int (*compar)(const void *, co
 void *bsearch(const void *key, const void *base, size_t nmemb, size_t size,
               int (*compar)(const void *, const void *));
 void exit(int status);
+void abort(void);
 
 #endif

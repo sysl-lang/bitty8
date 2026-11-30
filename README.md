@@ -34,7 +34,7 @@ A sysl workspace of several projects:
 | `rt/` | the runtime in assembly: `crt0` and the compiler's helpers, built into `libb8rt.b8a` (`docs/runtime.md`) |
 | `rtcheck/` | builds `libb8rt.b8a` from `rt/` and `libb8host.b8a` from `sys/hosted/` in-process and runs every helper, `crt0` and `_sbrk` in the emulator against host arithmetic |
 | `sys/hosted/` | the emulator's system stubs in assembly — `_read`, `_write`, `_open`, `_close`, `_isatty`, `_unlink`, `_rename`, `_exit`, `_abort`, `_sbrk` and `__b8_errno` — built into `libb8host.b8a` (`docs/abi.md` § Stubs) |
-| `libc/` | the C library, `libc.b8a` (`docs/libc.md`): so far `include/` with `stddef.h`, `stdint.h`, `stdbool.h`, `limits.h`, `string.h`, `ctype.h`, `stdio.h` and `stdlib.h`, and `src/` with `string.h`'s, `ctype.h`'s and part of `stdlib.h`'s functions in C, one file each, and the I/O stubs `putchar`, `getchar` and `exit` in assembly |
+| `libc/` | the C library, `libc.b8a` (`docs/libc.md`): `include/` with `stddef.h`, `stdint.h`, `stdbool.h`, `limits.h`, `stdarg.h`, `string.h`, `ctype.h`, `stdio.h`, `stdlib.h`, `errno.h` and `sys/b8stubs.h`, and `src/` with their functions in C, one file each, reaching the system only through the stubs; a hosted program links `crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a` |
 | `docs/` | the ISA, the C ABI, the object format, the runtime helpers, the C library and the C compiler |
 | `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; `tests/c/`, the C corpus, checked against host clang |
 
@@ -62,10 +62,11 @@ assembler made.
 The assembler, archiver, linker, emulator and object dumper run assembly programs end to end. The C
 compiler reads C99 — preprocessor included — type-checks it at Bitty8's widths and generates Bitty8
 assembly for it: integers, pointers, arrays, structs and unions, static data, every statement and
-calls by value and through pointers, every program checked against host clang. Bit-fields and
-variadic definitions are refused until they come. The C library has `string.h`, `ctype.h` and
-`stdlib.h` but for allocation, `abort` and the `long` functions, compiled by `cc` and checked against
-the host's C library; `long`, the peephole pass and the rest of the C library are next.
+calls by value and through pointers, variadic definitions, every program checked against host clang;
+reading or writing a bit-field is refused. The C library has `string.h`, `ctype.h`, `stdio.h`'s
+console functions, `errno.h` and `stdlib.h` but for allocation and the `long` functions, all portable
+C over the system stubs, compiled by `cc` and checked against the host's C library; `long`, the
+peephole pass and the rest of the C library are next.
 
 ## License
 

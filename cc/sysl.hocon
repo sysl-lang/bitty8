@@ -14,10 +14,12 @@ dependencies {
   // behind multi-file diagnostics, and diagnostics.
   parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
   // The tests run what the generator writes: `e2e` assembles, archives, links and runs it hosted,
-  // `rtcheck` has the runtime's sources, and `obj` reads the size of the code.
+  // `rtcheck` has the runtime's and the system stubs' sources, `obj` reads the size of the code, and
+  // `isa` decodes the C library's code to show it holds no TRAP.
   e2e     { workspace = true }
   rtcheck { workspace = true }
   obj     { workspace = true }
+  isa     { workspace = true }
 }
 
 // **`os`** for `b8cc` to read the source and write the assembly; **`heap`** for the token lists and

@@ -25,6 +25,8 @@ lib_headers_agree_with_clang_at_bitty8_widths()
         #include <stdlib.h>
         #include <stdarg.h>
         #include <stdio.h>
+        #include <errno.h>
+        #include <sys/b8stubs.h>
         #define SAME(a, b) _Static_assert((a) == (b), #a)
         #define TYPE(e, t) _Static_assert(_Generic((e), t: 1, default: 0), #e)
         TYPE((va_list)0, __builtin_va_list); TYPE((__b8_va_list)0, __builtin_va_list); SAME(EOF, -1);
@@ -215,9 +217,10 @@ lib_function_sizes_and_the_budgets()
     assert(printf_total < 1536)
 end lib_function_sizes_and_the_budgets
 
-private is_stdio_source(name: string) -> bool = name.contains("printf") || name == "puts.c" || name == "__format.c"
+private is_stdio_source(name: string) -> bool
+    name.contains("printf") || name.contains("char.c") || name == "puts.c" || name == "__format.c" || name == "__write.c"
 
-// Each function is its own member, named after it: the four stubs and the thirty-seven C sources.
+// Each function is its own member, named after it: the forty-two C sources.
 @test
 lib_archive_has_one_member_per_function()
     val m = libc_members()
@@ -225,9 +228,9 @@ lib_archive_has_one_member_per_function()
 
     for i in 0..<m.len() do names = names + m[i].name + " "
 
-    assert_eq(names, "putchar.s getchar.s exit.s __write.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s rand.s srand.s qsort.s bsearch.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s ")
+    assert_eq(names, "putchar.s getchar.s __write.s exit.s abort.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s rand.s srand.s qsort.s bsearch.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s ")
 
-    for i in 3..<m.len()
+    for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]
 
         assert(m[i].text.contains(s".global ${f}\n"))

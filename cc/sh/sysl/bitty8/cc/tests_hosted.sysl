@@ -3,66 +3,30 @@ module sh.sysl.bitty8.cc
 
 // The emulator's system stubs, `libb8host.b8a` (`docs/abi.md` § Stubs), called from C: each stub's
 // answer, `__b8_errno` after each failure, and what the program did to the files beneath its root.
-// A program is linked as `crt0.b8o t.b8o libc.b8a libb8host.b8a libb8rt.b8a` and run in a scratch
-// root of its own.
+// A program is linked as `crt0.b8o t.b8o libc.b8a libb8host.b8a libb8rt.b8a` (`pieces_with`) and run
+// in a scratch root of its own.
 
-import sysl.buf.{Buf, buf}
 import sysl.fs.{make_temp_dir, read_text, remove_dir_all, write_text}
-import e2e.sh.sysl.bitty8.e2e.{AsmFile, Piece, Run, run_program}
-import rtcheck.sh.sysl.bitty8.rtcheck.{host_sources, library_sources}
+import sysl.buf.Buf
+import e2e.sh.sysl.bitty8.e2e.{AsmFile, Run, run_program}
 
-// The stubs' prototypes, as a program declares them; `O_*` and the errno numbers it compares with.
+// The stubs' prototypes and `O_*` flags, and `__b8_errno`, as the library's headers declare them.
 val stubs_prelude = raw"""
-    extern int __b8_errno;
-    int _read(int fd, void *buf, unsigned n);
-    int _write(int fd, const void *buf, unsigned n);
-    int _open(const char *path, int flags, int mode);
-    int _close(int fd);
-    int _isatty(int fd);
-    int _unlink(const char *path);
-    int _rename(const char *old, const char *new);
-    void _exit(int status);
-    void _abort(void);
-    void *_sbrk(int incr);
-    #define O_RDONLY 0
-    #define O_WRONLY 1
-    #define O_RDWR 2
-    #define O_CREAT 4
-    #define O_TRUNC 8
-    #define O_APPEND 16
-    #define O_EXCL 32
+    #include <errno.h>
+    #include <sys/b8stubs.h>
     """ + "\n"
 
-// `body` after both preludes, compiled and run hosted with `root` (when given) and `ttys`.
-private hosted_run(body: string, root: Option[string], ttys: u8 = 0, input: string = "") -> Run
+// `body` after both preludes, compiled and run hosted with `root` (when given) and `ttys`, over
+// `libc`'s members (the console ones unless it says).
+hosted_run(body: string, root: Option[string], ttys: u8 = 0, input: string = "",
+    libc: Buf[AsmFile] = libc_console()) -> Run
     var t = test_files()
 
     t.add("t.c", prelude + stubs_prelude + body)
 
     val g = b8_compile_files(t)
-    var rt: Buf[AsmFile] = buf()
-    var host: Buf[AsmFile] = buf()
-    var crt0 = AsmFile("crt0.s", "")
-    val sources = library_sources()
-    val hs = host_sources()
 
-    for i in 0..<sources.len()
-        if sources[i].name == "crt0.s" then
-            crt0 = AsmFile("crt0.s", sources[i].text)
-        else
-            rt.push(AsmFile(sources[i].name, sources[i].text))
-
-    for i in 0..<hs.len() do host.push(AsmFile(hs[i].name, hs[i].text))
-
-    var pieces: Buf[Piece] = buf()
-
-    pieces.push(Piece.Obj(crt0))
-    pieces.push(Piece.Obj(AsmFile("t.s", g.text)))
-    pieces.push(Piece.Lib("libc.b8a", libc_stubs()))
-    pieces.push(Piece.Lib("libb8host.b8a", host))
-    pieces.push(Piece.Lib("libb8rt.b8a", rt))
-
-    run_program(pieces.view(), STEPS, input.bytes, root, ttys) match
+    run_program(pieces_with(g.text, libc).view(), STEPS, input.bytes, root, ttys) match
         Ok(r) -> r
         Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}\n${g.text}")
 end hosted_run

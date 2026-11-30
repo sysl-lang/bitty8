@@ -220,6 +220,8 @@ the emulator, each stub a TRAP; a board supplies its own.
 
 A stub answers what the service did; on a negative D it stores −D in `int __b8_errno` and answers
 −1, except `_isatty`, which answers 0 then (C's `isatty`). `_exit` and `_abort` do not return.
+C declares the stubs in `sys/b8stubs.h` and reads `__b8_errno` as `errno.h`'s `errno` (`libc.md`
+§ Errors); the C library calls nothing else of the target's.
 
 `_sbrk` is memory, not a service: the break starts at the linker's `__heap_start` (the end of
 `.bss`) and moves by `incr` bytes, answering the old break. It refuses, answering `(void *)-1`

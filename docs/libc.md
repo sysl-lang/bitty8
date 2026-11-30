@@ -1,14 +1,28 @@
 # Bitty8 C library
 
 A small freestanding-plus C library: enough for the test corpus, small programs and games. It
-follows `abi.md`. Two archives ship:
+follows `abi.md`. Three archives ship:
 
 | Archive | Contents | Written in |
 | --- | --- | --- |
 | `libb8rt.b8a` | `crt0` and the compiler's helpers (`runtime.md`) | assembly |
 | `libc.b8a` | the headers' functions below | C, with assembly where noted |
+| `libb8host.b8a` | the emulator's system stubs (`abi.md` § Stubs) | assembly |
 
 Every function is its own archive member, so unused functions cost nothing.
+
+`libc.b8a` is portable C, as newlib is: it reaches the system only through the stubs `sys/b8stubs.h`
+declares, and no member of it holds a TRAP (the test `libc_archive_holds_no_trap` decodes every one).
+A target supplies the stubs: `libb8host.b8a`, from `sys/hosted/`, is the emulator's set, and a board
+brings its own `sys/<board>/`. A hosted program links
+
+```
+b8ld -o prog.bin crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a
+```
+
+in that order, because each archive is searched once (`object-format.md` § Linking): the C library
+calls the stubs, and both call the runtime's helpers, while `crt0`, an object, is loaded first and
+so its call of `exit` is already waiting when `libc.b8a` is searched.
 
 ## Startup (`crt0`, in `libb8rt`)
 
@@ -36,6 +50,8 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
 | `stdlib.h` | `abs`, `labs`, `atoi`, `atol`, `strtol`, `strtoul`, `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `exit`, `abort` |
 | `stdio.h` | `putchar`, `getchar`, `puts`, `printf`, `sprintf`, `snprintf`, `vprintf`, `vsprintf`, `vsnprintf` |
+| `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
+| `sys/b8stubs.h` | the system stubs of `abi.md` § Stubs and `_open`'s `O_` flags (Bitty8's own header) |
 | `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address) |
 | `assert.h` | `assert` (prints file and line, then `abort`) |
 
@@ -51,45 +67,53 @@ the terminating NUL included. `ctype.h` is the "C" locale, which is ASCII: an ar
 `unsigned char` value, every byte from 128 up is in no class, and `toupper` and `tolower` leave
 anything but a letter, `EOF` included, unchanged.
 
-`stdlib.h` so far has `NULL`, `size_t`, `EXIT_SUCCESS` (0), `EXIT_FAILURE` (1), `RAND_MAX` (32767)
-and `abs`, `atoi`, `rand`, `srand`, `qsort`, `bsearch` and `exit`. `atoi` skips `isspace` bytes,
+`stdlib.h` has `NULL`, `size_t`, `EXIT_SUCCESS` (0), `EXIT_FAILURE` (1), `RAND_MAX` (32767)
+and `abs`, `atoi`, `rand`, `srand`, `qsort`, `bsearch`, `exit` and `abort`. `atoi` skips `isspace` bytes,
 takes one `+` or `-`, and reads decimal digits up to the first byte that is not one; no digits give
 0, and a value outside `int` is undefined (C99 §7.20.1). `qsort` is a heapsort — O(n log n)
 comparisons on any input, no recursion, no memory beyond its frame — so equal elements may end in
 any order; `bsearch` passes the key as the first argument of every comparison (C99 §7.20.5.1).
-Not yet in it: `labs`, `atol`, `strtol` and `strtoul`, which take or answer a `long`, wait for the
+Not in it: `labs`, `atol`, `strtol` and `strtoul`, which take or answer a `long`, wait for the
 compiler's `long`; `malloc`, `free`, `calloc` and `realloc` are their own piece of work (§ Memory
-allocation); `abort` is still to be written over the `_abort` stub (`abi.md` § Stubs).
+allocation).
 
-The tests build `libc.b8a` from every source,
-link each test program as `crt0.b8o prog.b8o libc.b8a libb8rt.b8a`, and hold it to the same program
-built by host clang over the host's C library. Not provided: `double`, `long long`, files and streams beyond the console, `scanf`,
-locales, wide characters, time, signals, `errno` beyond what `strtol` needs.
+The tests build `libc.b8a` from every source, link each test program as `crt0.b8o prog.b8o libc.b8a
+libb8host.b8a libb8rt.b8a`, and hold it to the same program built by host clang over the host's C
+library. Not provided: `double`, `long long`, files and streams beyond the console, `scanf`, locales,
+wide characters, time, signals.
+
+## Errors
+
+`errno.h`'s `errno` is `__b8_errno`, the word a failing stub stores its error number in (`abi.md`
+§ Stubs), so it is a modifiable `int` lvalue, as C99 §7.5 asks, and a stub that succeeds leaves it
+alone. Its `E` macros are exactly the table of `abi.md` § System calls, Bitty8's own numbers: a
+host's differ (macOS's `ENOTEMPTY` is 66), so the test holds `errno.h` to that table, read from the
+document itself, not to host clang.
+
+`sys/b8stubs.h` declares the stubs and `_open`'s `O_` flags. It is Bitty8's own header rather than
+a `unistd.h`, because the stubs are not POSIX's functions: they take the underscore names a target
+supplies, `_isatty` answers 0 on failure, and `_sbrk` is the allocator's.
 
 ## I/O
 
-`putchar`, `getchar` and `exit` are assembly stubs over the TRAP services in `abi.md`: `putchar`
-writes one byte to fd 1 with service 3 (`write`), `getchar` reads one from fd 0 with service 2
-(`read`), and `exit` hands service 0 its own argument as the block:
+`putchar`, `getchar`, `exit` and `abort` are C over the stubs. `putchar` writes the byte
+`(unsigned char)c` to fd 1 with `_write` and answers it (C99 §7.19.7.3), so `putchar(-1)` is 255;
+when the write fails — fd 1 closed — it answers `EOF`, with `errno` set. `getchar` reads one byte of
+fd 0 with `_read` and answers it as an `unsigned char`, so a byte from 0x80 up is never `EOF`; at the
+end of the input, and when the read fails, it answers `EOF`. `exit` hands its status to `_exit`,
+whose whole word is the emulator's outcome (`abi.md` § System calls); every byte written has already
+reached fd 1, so it has nothing to flush, and an `atexit` handler, which this library does not
+have, would run in it before `_exit`. `abort` calls `_abort`, which ends the program abnormally:
+`b8emu` exits 134.
 
-```
-exit:     MOV  X, SP
-          ADD  X, #2         ; X = &status
-          TRAP
-          .byte 0            ; does not return
-```
-
-`putchar` answers the byte it wrote, `(unsigned char)c` (C99 §7.19.7.3), so `putchar(-1)` is 255,
-never `EOF`.
-
-`puts` and `printf` write through service 3 (`write`) in chunks, so output is one trap per
-chunk rather than one per character: the assembly stub `__write(buf, n)`, which writes to fd 1, is
-the family's one way out. `puts` is two writes, the string and the newline, and answers 0. `printf` and
-`vprintf` gather their output in a 32-byte buffer on their own frame and write it each time it
-fills and once at the end, so their output and `putchar`'s interleave in program order. Every
-function of the family answers the number of bytes it produced (for `snprintf` and `vsnprintf`, the
-number it would have produced with room enough); none fails, since the console has no error to
-report.
+`puts` and `printf` write in chunks, so output is one `_write` per chunk rather than one per
+character: `__write(buf, n)`, which writes to fd 1 and writes again after a short count, is the
+family's one way out. `puts` is two writes, the string and the newline, and answers 0, or `EOF` when
+a write fails. `printf` and `vprintf` gather their output in a 32-byte buffer on their own frame and
+write it each time it fills and once at the end, so their output and `putchar`'s interleave in
+program order. Every function of the family answers the number of bytes it produced (for `snprintf`
+and `vsnprintf`, the number it would have produced with room enough), whether or not the console
+took them: `printf` and `vprintf` do not see a failed write.
 
 `stdio.h` declares the `v` forms over `__b8_va_list`, a `char *` like `stdarg.h`'s `va_list`,
 because C99 §7.19.1 forbids `stdio.h` to define `va_list` itself. The family is written in C under
@@ -162,16 +186,20 @@ calling `printf` links — under its 1.5 KB):
 | `memcmp` | 93 | `isspace` | 35 | `srand` | 6 | `sprintf` | 35 |
 | `strlen` | 43 | `isupper` | 27 | `qsort` | 423 | `vsprintf` | 66 |
 | `strcpy` | 47 | `islower` | 27 | `bsearch` | 116 | `snprintf` | 38 |
-| `strncpy` | 102 | `isxdigit` | 59 | | | `vsnprintf` | 76 |
-| `strcat` | 67 | `ispunct` | 75 | | | `puts` | 35 |
-| `strcmp` | 81 | `toupper` | 29 | | | | |
-| `strncmp` | 101 | `tolower` | 29 | | | | |
-| `strchr` | 57 | | | | | | |
+| `strncpy` | 102 | `isxdigit` | 59 | `exit` | 8 | `vsnprintf` | 76 |
+| `strcat` | 67 | `ispunct` | 75 | `abort` | 4 | `puts` | 46 |
+| `strcmp` | 81 | `toupper` | 29 | | | `putchar` | 48 |
+| `strncmp` | 101 | `tolower` | 29 | | | `getchar` | 43 |
+| `strchr` | 57 | | | | | `__write` | 74 |
 | `strrchr` | 61 | | | | | | |
 | `strstr` | 100 | | | | | | |
-| **total** | **997** | **total** | **410** | **total** | **753** | **total** | **1778** |
+| **total** | **997** | **total** | **410** | **total** | **765** | **total** | **1954** |
 
-`printf` comes to 1528 bytes of its 1536, plus the `__write` stub. To fit, `__format` keeps the sink
+The stubs these call are `libb8host.b8a`'s, not counted here (`rt_host_library_member_sizes`):
+`_write` and `_read` are 9 bytes each, sharing `__b8_errno`'s 14-byte tail, `_exit` 6 and
+`_abort` 2.
+
+`printf` comes to 1528 bytes of its 1536, plus `__write` and the `_write` stub. To fit, `__format` keeps the sink
 and the `va_list` of the call in progress in two static words rather than passing them to each helper
 — so it is not reentrant, which nothing needs, since nothing it calls formats again — and reads every
 argument as one word through a single helper.

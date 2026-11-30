@@ -10,12 +10,14 @@ b8cc in.c [-o out.s] [-I dir]…
 
 Without `-o` the assembly goes beside the source with `.s` in place of `.c`. `-I` adds a search
 directory for `#include`. Every diagnostic is printed; any error means exit status 1 and no
-assembly. A program is then assembled and linked behind `crt0.b8o` (`runtime.md` § Start-up):
+assembly. A program is then assembled and linked behind `crt0.b8o` (`runtime.md` § Start-up), with
+the C library, the target's system stubs — `libb8host.b8a` for the emulator — and the runtime, in
+that order (`libc.md`):
 
 ```
 b8cc prog.c -I libc/include
 b8as prog.s
-b8ld -o prog.bin crt0.b8o prog.b8o libc.b8a libb8rt.b8a
+b8ld -o prog.bin crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a
 ```
 
 ## The front end
