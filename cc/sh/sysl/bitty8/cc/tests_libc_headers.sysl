@@ -22,8 +22,11 @@ lib_headers_agree_with_clang_at_bitty8_widths()
         #include <stdbool.h>
         #include <string.h>
         #include <ctype.h>
+        #include <stdlib.h>
         #define SAME(a, b) _Static_assert((a) == (b), #a)
         #define TYPE(e, t) _Static_assert(_Generic((e), t: 1, default: 0), #e)
+        SAME(RAND_MAX, 32767); SAME(EXIT_SUCCESS, 0); SAME(EXIT_FAILURE, 1);
+        TYPE(RAND_MAX, int); TYPE(EXIT_FAILURE, int);
         SAME(CHAR_BIT, __CHAR_BIT__); SAME(MB_LEN_MAX, 1);
         SAME(SCHAR_MIN, -__SCHAR_MAX__ - 1); SAME(SCHAR_MAX, __SCHAR_MAX__); SAME(UCHAR_MAX, __SCHAR_MAX__ * 2 + 1);
         SAME(CHAR_MIN, (char)0); SAME(CHAR_MAX, (char)-1);
@@ -59,6 +62,8 @@ lib_headers_values_as_this_compiler_reads_them()
         #include <stddef.h>
         #include <stdbool.h>
         #include <stdio.h>
+        #include <string.h>
+        #include <stdlib.h>
         static void put_u(uint16_t v) { if (v >= 10) put_u(v / 10); putchar('0' + v % 10); }
         static void pu(uint16_t v) { put_u(v); putchar(' '); }
         static void pd(int16_t v) { if (v < 0) { putchar('-'); put_u((uint16_t)(0u - (uint16_t)v)); } else put_u((uint16_t)v); putchar(' '); }
@@ -73,11 +78,13 @@ lib_headers_values_as_this_compiler_reads_them()
             pu(sizeof(size_t)); pu(sizeof(ptrdiff_t)); pu(sizeof(intptr_t)); pu(sizeof(bool)); pu(sizeof(int8_t));
             pd(true); pd(false); pd((bool)7); pd(NULL == (void *)0);
             putchar('\n');
+            pd(RAND_MAX); pd(EXIT_SUCCESS); pd(EXIT_FAILURE);
+            putchar('\n');
             return 0;
         }
         """)
 
-    assert_eq(r.outcome.output, "8 -128 127 255 0 255 1 -32768 32767 65535 -32768 32767 65535 1 0 1 \n-128 255 -32768 65535 -32768 65535 -32768 32767 65535 1 \n2 2 2 1 1 1 0 1 1 \n")
+    assert_eq(r.outcome.output, "8 -128 127 255 0 255 1 -32768 32767 65535 -32768 32767 65535 1 0 1 \n-128 255 -32768 65535 -32768 65535 -32768 32767 65535 1 \n2 2 2 1 1 1 0 1 1 \n32767 0 1 \n")
 
 // `offsetof` gives each member's offset, with no padding (`docs/abi.md` § Data types).
 @test
@@ -97,9 +104,9 @@ lib_offsetof_gives_the_offset_of_each_member()
 
     assert_eq(r.outcome.output, "0135689\n")
 
-// C99 §7.17 makes `offsetof` an integer constant expression, which takes a compiler builtin; the
-// macro over a null pointer is a value the checker does not fold, so it cannot size an array yet.
-@test(ignore: "offsetof is not yet an integer constant expression: the compiler has no __builtin_offsetof")
+// C99 §7.17 makes `offsetof` an integer constant expression: it is `__builtin_offsetof`, so it sizes
+// an array.
+@test
 lib_offsetof_is_an_integer_constant_expression()
     val r = b8_run(raw"""
         #include <stddef.h>
@@ -110,6 +117,35 @@ lib_offsetof_is_an_integer_constant_expression()
         """)
 
     assert_eq(r.outcome.output, "3\n")
+
+// `offsetof` labels cases and initializes static objects, and a nested member, an array element and a
+// union member have the offsets the layout gives them.
+@test
+lib_offsetof_in_case_labels_and_static_initializers()
+    val r = b8_run(raw"""
+        #include <stddef.h>
+        #include <stdio.h>
+        struct in { int x; char y[4]; };
+        struct s { char a; int b; struct in arr[3]; int last; };
+        union u { char c; struct in n; };
+        static const size_t table[] = { offsetof(struct s, arr[2].y[1]), offsetof(union u, n.y), offsetof(struct s, a) };
+        static int which(size_t o) {
+            switch (o) {
+            case offsetof(struct s, b): return 1;
+            case offsetof(struct s, last): return 2;
+            default: return 0;
+            }
+        }
+        int main(void) {
+            putchar('A' + table[0]); putchar('0' + table[1]); putchar('0' + table[2]);
+            putchar('0' + which(1)); putchar('0' + which(21)); putchar('0' + which(3));
+            putchar('\n');
+            return offsetof(struct s, arr[1]);
+        }
+        """)
+
+    assert_eq(r.outcome.output, "S20120\n")
+    assert_eq(r.outcome.status, 9)
 
 // `putchar` answers what it wrote, `(unsigned char)c` (C99 §7.19.7.3), whatever the high byte of `c`.
 @test
@@ -148,20 +184,27 @@ lib_function_sizes_and_the_string_h_budget()
     val sources = libc_c_sources()
     var string_total: i64 = 0
     var ctype_total: i64 = 0
+    var stdlib_total: i64 = 0
 
     for i in 0..<sources.len()
+        val name = sources[i].name
         val g = libc_compiled(sources[i])
         val n = text_size(g.text, g.text_bytes)
 
-        print(s"libc size: ${sources[i].name} ${n} bytes")
+        print(s"libc size: ${name} ${n} bytes")
 
-        if sources[i].name.starts_with("mem") || sources[i].name.starts_with("str") then string_total += n else ctype_total += n
+        if name.starts_with("mem") || name.starts_with("str") then
+            string_total += n
+        elif name.starts_with("is") || name.starts_with("to") then
+            ctype_total += n
+        else
+            stdlib_total += n
 
-    print(s"libc size: string.h ${string_total} bytes, ctype.h ${ctype_total} bytes")
+    print(s"libc size: string.h ${string_total} bytes, ctype.h ${ctype_total} bytes, stdlib.h ${stdlib_total} bytes")
     assert(string_total < 1024)
 end lib_function_sizes_and_the_string_h_budget
 
-// Each function is its own member, named after it: the three stubs and the twenty-three C sources.
+// Each function is its own member, named after it: the three stubs and the twenty-nine C sources.
 @test
 lib_archive_has_one_member_per_function()
     val m = libc_members()
@@ -169,7 +212,7 @@ lib_archive_has_one_member_per_function()
 
     for i in 0..<m.len() do names = names + m[i].name + " "
 
-    assert_eq(names, "putchar.s getchar.s exit.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s ")
+    assert_eq(names, "putchar.s getchar.s exit.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s rand.s srand.s qsort.s bsearch.s ")
 
     for i in 3..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

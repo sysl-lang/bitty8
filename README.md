@@ -33,7 +33,7 @@ A sysl workspace of several projects:
 | `cc/` | the C compiler — lexer, preprocessor, parser to a syntax tree with spans and diagnostics, a printer back to C, the type checker and the code generator to Bitty8 assembly (`docs/cc.md`); `bin/b8cc.sysl` is its command, `b8cc in.c [-o out.s] [-I dir]…` |
 | `rt/` | the runtime in assembly: `crt0` and the compiler's helpers, built into `libb8rt.b8a` (`docs/runtime.md`) |
 | `rtcheck/` | builds `libb8rt.b8a` from `rt/` in-process and runs every helper and `crt0` in the emulator against host arithmetic |
-| `libc/` | the C library, `libc.b8a` (`docs/libc.md`): so far `include/` with `stddef.h`, `stdint.h`, `stdbool.h`, `limits.h`, `string.h`, `ctype.h`, `stdio.h` and `stdlib.h`, and `src/` with `string.h`'s and `ctype.h`'s functions in C, one file each, and the I/O stubs `putchar`, `getchar` and `exit` in assembly |
+| `libc/` | the C library, `libc.b8a` (`docs/libc.md`): so far `include/` with `stddef.h`, `stdint.h`, `stdbool.h`, `limits.h`, `string.h`, `ctype.h`, `stdio.h` and `stdlib.h`, and `src/` with `string.h`'s, `ctype.h`'s and part of `stdlib.h`'s functions in C, one file each, and the I/O stubs `putchar`, `getchar` and `exit` in assembly |
 | `docs/` | the ISA, the C ABI, the object format, the runtime helpers, the C library and the C compiler |
 | `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; `tests/c/`, the C corpus, checked against host clang |
 
@@ -62,9 +62,9 @@ The assembler, archiver, linker, emulator and object dumper run assembly program
 compiler reads C99 — preprocessor included — type-checks it at Bitty8's widths and generates Bitty8
 assembly for it: integers, pointers, arrays, structs and unions, static data, every statement and
 calls by value and through pointers, every program checked against host clang. Bit-fields and
-variadic definitions are refused until they come. The C library has `string.h` and `ctype.h`, compiled
-by `cc` and checked against the host's C library; `long`, the peephole pass and the rest of the C
-library are next.
+variadic definitions are refused until they come. The C library has `string.h`, `ctype.h` and
+`stdlib.h` but for allocation, `abort` and the `long` functions, compiled by `cc` and checked against
+the host's C library; `long`, the peephole pass and the rest of the C library are next.
 
 ## License
 

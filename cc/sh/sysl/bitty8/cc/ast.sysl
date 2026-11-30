@@ -42,6 +42,9 @@ enum ExprKind
     Cast(ty: TypeName, operand: Expr)
     SizeofExpr(operand: Expr)
     SizeofType(ty: TypeName)
+    // `__builtin_offsetof(type, m.n[i])`: the member designator as `.m`, `.n` and `[i]` in turn,
+    // the first always a member.
+    Offsetof(ty: TypeName, path: Buf[Designator])
     Call(callee: Expr, args: Buf[Expr])
     Index(base: Expr, index: Expr)
     // `base.name`, or `base->name` when `arrow`.

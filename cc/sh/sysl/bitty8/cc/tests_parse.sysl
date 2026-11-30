@@ -121,6 +121,17 @@ par_casts_sizeof_and_compound_literals()
     assert_eq(expr_in(td, "(struct p){ .x = 1, .y = 2 }"), "((struct p){ .x = 1, .y = 2 })")
 end par_casts_sizeof_and_compound_literals
 
+// `__builtin_offsetof` reads a type name and a member designator; the result is a primary expression.
+@test
+par_builtin_offsetof()
+    val td = "typedef struct node node_t;"
+
+    assert_eq(expr_in(td, "__builtin_offsetof(struct s, a)"), "__builtin_offsetof(struct s, a)")
+    assert_eq(expr_in(td, "__builtin_offsetof(node_t, a.b[2 + i].c[0]) * 2"), "(__builtin_offsetof(node_t, a.b[(2 + i)].c[0]) * 2)")
+    assert_eq(expr_in(td, "__builtin_offsetof(union u, x[1][2])"), "__builtin_offsetof(union u, x[1][2])")
+    assert_eq(expr_in(td, "__builtin_offsetof + 1"), "(__builtin_offsetof + 1)")
+end par_builtin_offsetof
+
 // -- declarations ---------------------------------------------------------------------------------
 
 @test

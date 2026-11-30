@@ -198,6 +198,93 @@ tee_arrow_on_a_struct()
 tee_member_of_an_incomplete_struct()
     assert_check_error("struct s *p;\nvoid g(void) { p->a; }", "t.c:2:16: '->a' on the incomplete type 'struct s'")
 
+// -- `__builtin_offsetof` -------------------------------------------------------------------------
+
+// The records the `__builtin_offsetof` probes lay out: `arr` at 3, each `struct in` 6 bytes, `bf`'s
+// three bits in byte 21, `last` at 22.
+private val offset_decls = "struct in { int x; char y[4]; };\nstruct s { char a; int b; struct in arr[3]; int bf : 3; int last; };\nunion u { char c; int i; struct in n; };\n"
+
+@test
+tee_offsetof_is_a_size_t_constant()
+    assert_type(offset_decls, "__builtin_offsetof(struct s, last)", "unsigned int")
+    assert_value(offset_decls, "__builtin_offsetof(struct s, last)", 22)
+    assert_value(offset_decls, "__builtin_offsetof(struct s, b)", 1)
+
+@test
+tee_offsetof_of_the_first_member_is_zero()
+    assert_value(offset_decls, "__builtin_offsetof(struct s, a)", 0)
+    assert_value(offset_decls, "__builtin_offsetof(struct in, x)", 0)
+
+@test
+tee_offsetof_of_a_nested_member()
+    assert_value(offset_decls, "__builtin_offsetof(struct s, arr[1].y)", 11)
+
+@test
+tee_offsetof_of_an_array_element()
+    assert_value(offset_decls, "__builtin_offsetof(struct s, arr[2])", 15)
+    assert_value(offset_decls, "__builtin_offsetof(struct s, arr[2].y[3])", 20)
+    assert_value(offset_decls, "__builtin_offsetof(struct in, y[1 + 2])", 5)
+
+// Every member of a union is at 0, and what lies within one is counted from there.
+@test
+tee_offsetof_of_a_union_member()
+    assert_value(offset_decls, "__builtin_offsetof(union u, i)", 0)
+    assert_value(offset_decls, "__builtin_offsetof(union u, n.y[2])", 4)
+
+// A subscript outside its array is still a constant, as clang has it.
+@test
+tee_offsetof_with_a_subscript_outside_the_array()
+    assert_value(offset_decls, "__builtin_offsetof(struct s, arr[5])", 33)
+    assert_value(offset_decls, "__builtin_offsetof(struct s, arr[-1].y[3])", 2)
+
+@test
+tee_offsetof_sizes_an_array_and_labels_a_case()
+    assert_value(offset_decls + "static char sized[__builtin_offsetof(struct s, arr[1].y[2])];\n", "sizeof sized", 13)
+    assert_value(offset_decls + "enum { E = __builtin_offsetof(struct s, last) };\n", "E", 22)
+    assert_checks(offset_decls + "int g(int v) { switch (v) { case __builtin_offsetof(struct s, b): return 1; case __builtin_offsetof(struct s, arr): return 2; } return 0; }\n")
+
+@test
+tee_offsetof_duplicate_case_is_seen()
+    assert_check_error("struct s { char a; char b; };\nint g(int v) { switch (v) { case 1: return 1; case __builtin_offsetof(struct s, b): return 2; } return 0; }",
+        "t.c:2:52: the case value 1 is already in this 'switch'")
+
+@test
+tee_offsetof_of_no_such_member()
+    assert_check_error("struct s { char a; };\nunsigned g(void) { return __builtin_offsetof(struct s, zz); }", "t.c:2:27: 'struct s' has no member 'zz'")
+
+@test
+tee_offsetof_of_a_bit_field()
+    assert_check_error("struct s { char a; int bf : 3; };\nunsigned g(void) { return __builtin_offsetof(struct s, bf); }",
+        "t.c:2:27: '__builtin_offsetof' of the bit-field 'bf', which has no byte offset")
+
+@test
+tee_offsetof_of_an_incomplete_type()
+    assert_check_error("struct inc;\nunsigned g(void) { return __builtin_offsetof(struct inc, a); }",
+        "t.c:2:27: '__builtin_offsetof' of the incomplete type 'struct inc'")
+
+@test
+tee_offsetof_of_a_type_that_is_not_a_record()
+    assert_check_error("unsigned g(void) { return __builtin_offsetof(int, a); }", "t.c:1:27: '__builtin_offsetof' needs a struct or union, not 'int'")
+    assert_check_error("struct s { int b; };\nunsigned g(void) { return __builtin_offsetof(struct s, b.x); }",
+        "t.c:2:27: '__builtin_offsetof' needs a struct or union, not 'int'")
+
+@test
+tee_offsetof_subscript_of_a_member_that_is_not_an_array()
+    assert_check_error("struct s { int b; };\nunsigned g(void) { return __builtin_offsetof(struct s, b[1]); }",
+        "t.c:2:58: a subscript in '__builtin_offsetof' needs an array, not 'int'")
+
+@test
+tee_offsetof_designator_with_an_arrow()
+    assert_check_error("struct s { struct s *p; };\nunsigned g(void) { return __builtin_offsetof(struct s, p->p); }",
+        "t.c:2:57: expected ')' to close '__builtin_offsetof', found '->'")
+
+// C99 §7.17 asks that `&(t.member-designator)` be an address constant, so a subscript must be a
+// constant; clang takes a variable one as an extension, and this compiler does not.
+@test
+tee_offsetof_with_a_variable_subscript()
+    assert_bitty8_refuses("struct s { int c[3]; };\nunsigned g(int i) { return __builtin_offsetof(struct s, c[i]); }",
+        "t.c:2:59: a subscript in '__builtin_offsetof' must be an integer constant expression")
+
 // -- calls ----------------------------------------------------------------------------------------
 
 @test

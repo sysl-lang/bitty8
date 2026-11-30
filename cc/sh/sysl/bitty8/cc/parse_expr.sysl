@@ -69,7 +69,7 @@ constant_expression(p: *Parser) -> Expr = at_power(p, conditional_power)
 // What a token in prefix position begins.
 private operand(t: CTok, p: *Parser) -> Expr
     t.kind match
-        Ident -> expr(t.span, Name(t.text))
+        Ident -> if t.text == "__builtin_offsetof" && p.is("(") then offsetof_operand(t, p) else expr(t.span, Name(t.text))
         Int -> expr(t.span, IntLit(t.text, t.value))
         Float -> expr(t.span, FloatLit(t.text))
         Char -> expr(t.span, CharLit(t.text, t.value))
@@ -149,6 +149,39 @@ private sizeof_operand(kw: CTok, p: *Parser) -> Expr
 
     expr(kw.span.to(e.span), SizeofExpr(e))
 end sizeof_operand
+
+// After `__builtin_offsetof`: `(type, member-designator)`, where the designator is a member name
+// followed by any `.name` and `[index]` (C99 §7.17p3).
+private offsetof_operand(kw: CTok, p: *Parser) -> Expr
+    var path: Buf[Designator] = buf()
+
+    p.bump()
+
+    val ty = parse_type_name(p)
+
+    p.expect(",", "after the type name of '__builtin_offsetof'")
+
+    loop
+        val name = p.peek()
+
+        if name.kind != CKind.Ident then
+            p.fail(name.span, s"expected a member name in '__builtin_offsetof', found ${name.shown()}")
+            return bad_expr(name.span)
+
+        p.bump()
+        path.push(Field(name.text))
+
+        loop
+            if !p.accept("[") then break
+
+            path.push(At(expression(p)))
+            p.expect("]", "to close the subscript")
+
+        if !p.accept(".") then break
+
+    p.expect(")", "to close '__builtin_offsetof'")
+    expr(kw.span.to(p.previous()), Offsetof(ty, path))
+end offsetof_operand
 
 // What a token in infix position does to `left`.
 private operator(left: Expr, t: CTok, p: *Parser) -> Expr

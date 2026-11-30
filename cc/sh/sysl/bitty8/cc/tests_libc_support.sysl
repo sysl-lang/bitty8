@@ -33,13 +33,19 @@ val isxdigit_c = from_utf8_lossy(embed("../../../../../libc/src/isxdigit.c"))
 val ispunct_c = from_utf8_lossy(embed("../../../../../libc/src/ispunct.c"))
 val toupper_c = from_utf8_lossy(embed("../../../../../libc/src/toupper.c"))
 val tolower_c = from_utf8_lossy(embed("../../../../../libc/src/tolower.c"))
+val abs_c = from_utf8_lossy(embed("../../../../../libc/src/abs.c"))
+val atoi_c = from_utf8_lossy(embed("../../../../../libc/src/atoi.c"))
+val rand_c = from_utf8_lossy(embed("../../../../../libc/src/rand.c"))
+val srand_c = from_utf8_lossy(embed("../../../../../libc/src/srand.c"))
+val qsort_c = from_utf8_lossy(embed("../../../../../libc/src/qsort.c"))
+val bsearch_c = from_utf8_lossy(embed("../../../../../libc/src/bsearch.c"))
 
 // One C source of the library: its file name and its text.
 struct CSource
     name: string
     text: string
 
-// The C sources of `libc.b8a`: `string.h`'s functions, then `ctype.h`'s.
+// The C sources of `libc.b8a`: `string.h`'s functions, then `ctype.h`'s, then `stdlib.h`'s.
 libc_c_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
@@ -66,6 +72,12 @@ libc_c_sources() -> Buf[CSource]
     b.push(CSource("ispunct.c", ispunct_c))
     b.push(CSource("toupper.c", toupper_c))
     b.push(CSource("tolower.c", tolower_c))
+    b.push(CSource("abs.c", abs_c))
+    b.push(CSource("atoi.c", atoi_c))
+    b.push(CSource("rand.c", rand_c))
+    b.push(CSource("srand.c", srand_c))
+    b.push(CSource("qsort.c", qsort_c))
+    b.push(CSource("bsearch.c", bsearch_c))
     b
 end libc_c_sources
 

@@ -164,6 +164,15 @@ ped_expressions()
     assert_parse_error("int x = 1 +", "t.c:1:12: expected an expression after '+', found the end of the input")
 end ped_expressions
 
+@test
+ped_builtin_offsetof()
+    assert_parse_error("int x = __builtin_offsetof(struct s a);", "t.c:1:37: expected ',' after the type name of '__builtin_offsetof', found 'a'")
+    assert_parse_error("int x = __builtin_offsetof(struct s, 1);", "t.c:1:38: expected a member name in '__builtin_offsetof', found '1'")
+    assert_parse_error("int x = __builtin_offsetof(struct s, a.);", "t.c:1:40: expected a member name in '__builtin_offsetof', found ')'")
+    assert_parse_error("int x = __builtin_offsetof(struct s, a[1);", "t.c:1:41: expected ']' to close the subscript, found ')'")
+    assert_parse_error("int x = __builtin_offsetof(struct s, a", "t.c:1:39: expected ')' to close '__builtin_offsetof', found the end of the input")
+end ped_builtin_offsetof
+
 // -- statements -----------------------------------------------------------------------------------
 
 @test

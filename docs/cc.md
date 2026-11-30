@@ -71,7 +71,8 @@ enum definitions and forward declarations, bit-fields, initializer lists nested 
 (`.f =`, `[i] =`, and chains of them), compound literals, function definitions and prototypes with
 `...`, array parameters with `static` and qualifiers, every statement, every operator. Floating
 constants and the `float`, `double` and `long double` types are read and kept in the tree; the type
-checker is what refuses them (`docs/abi.md`).
+checker is what refuses them (`docs/abi.md`). One builtin is read beside C99: `__builtin_offsetof`,
+which `stddef.h`'s `offsetof` is (§ The type checker).
 
 ## The type checker
 
@@ -105,6 +106,14 @@ under `#pragma pack(1)` (which has this alignment).
   (duplicates are compared after conversion to the switch's promoted type), and check static
   initializers, which must be integer constants, null pointers or address constants (`&x`, an array,
   a function, a string, plus or minus a constant).
+- **`__builtin_offsetof(type, member-designator)`**, spelled as clang and gcc spell it and behind
+  `stddef.h`'s `offsetof`, is an integer constant expression of type `size_t` (C99 §7.17p3): the
+  byte offset of the designated member, where the designator is a member name followed by any
+  `.member` and `[index]` (`arr[2].y[1]`). Every member of a union is at 0. A subscript must be an
+  integer constant expression, since §7.17 asks that `&(t.member-designator)` be an address
+  constant; like clang's, it may lie outside its array (`arr[-1]`). The type must be a complete
+  struct or union, each `.member` must name a member of a struct or union, each `[index]` must
+  follow an array, and the designated member may not be a bit-field — each an error, as in clang.
 - **Initializers**: designators (`.f`, `[i]`, chains), brace elision, a string for a `char` array
   (whose NUL may be left out when the array is exactly as long), array sizes from the initializer,
   and excess elements refused.
@@ -200,6 +209,7 @@ Each of these is a diagnostic, never a misreading.
 | reading or writing a bit-field (a struct that has them is fine) | `reading or writing the bit-field 'f' is not supported yet` |
 | an initializer for a bit-field | `initializing the bit-field 'f' is not supported yet` |
 | a variadic function definition, `int f(int a, ...) { … }` (a call through a variadic prototype is fine) | `the variadic function definition 'f' is not supported yet` |
+| a subscript in `__builtin_offsetof` that is not a constant, `c[i]` (clang's extension; C99 §7.17 asks for an address constant) | `a subscript in '__builtin_offsetof' must be an integer constant expression` |
 
 `va_start`, `va_arg` and `va_end` come with variadic definitions and `stdarg.h`; until then they are
 undeclared names. There is no peephole pass yet.

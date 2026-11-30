@@ -1,0 +1,488 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// `stdlib.h`'s functions from `libc.b8a` against the host's C library, each over the inputs at its
+// edges; `rand` against a host program computing the generator `docs/libc.md` specifies, since the
+// host's `rand` is another one.
+
+// What the sorting and searching tests share: `cmp16` orders `int16_t`s, `calls` counts the
+// comparisons, `pa` prints `n` of them.
+private val stdlib_prelude = raw"""
+    static uint16_t calls;
+    static int cmp16(const void *a, const void *b) {
+        int16_t x = *(const int16_t *)a, y = *(const int16_t *)b;
+        calls++;
+        return x < y ? -1 : x > y;
+    }
+    static void pa(const int16_t *a, uint16_t n) { uint16_t i; for (i = 0; i < n; i++) pd(a[i]); nl(); }
+    """ + "\n"
+
+private stdlib_same(body: string, expected: string = "") -> B8Run = libc_same(stdlib_prelude + body, expected)
+
+// `b8` run by this compiler over `libc.b8a` prints what `host` prints built by host clang, and that
+// is `expected`.
+private same_as_host_formula(b8: string, host: string, expected: string)
+    val h = host_run(prelude + host)
+    var t = test_files()
+
+    t.add("t.c", prelude + b8)
+
+    val r = b8_run_with(t, libc_members())
+
+    assert_eq(h.output, expected)
+    assert_eq(r.outcome, h)
+end same_as_host_formula
+
+// -- abs ------------------------------------------------------------------------------------------
+
+@test
+lib_abs_of_positive_negative_and_zero()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            pd(abs(5)); pd(abs(-5)); pd(abs(0)); pd(abs(1)); pd(abs(-1));
+            nl();
+            return 0;
+        }
+        """, "5 5 0 1 1 \n")
+
+@test
+lib_abs_at_the_ends_of_int()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            pd(abs(32767)); pd(abs(-32767)); pd(abs(256)); pd(abs(-256)); pd(abs(-255));
+            nl();
+            return 0;
+        }
+        """, "32767 32767 256 256 255 \n")
+
+// -- atoi -----------------------------------------------------------------------------------------
+
+@test
+lib_atoi_of_digits()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            pd(atoi("0")); pd(atoi("7")); pd(atoi("123")); pd(atoi("4096")); pd(atoi("32767"));
+            nl();
+            return 0;
+        }
+        """, "0 7 123 4096 32767 \n")
+
+@test
+lib_atoi_with_a_sign()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            pd(atoi("-1")); pd(atoi("+42")); pd(atoi("-0")); pd(atoi("+0")); pd(atoi("-32767")); pd(atoi("-32768"));
+            nl();
+            return 0;
+        }
+        """, "-1 42 0 0 -32767 -32768 \n")
+
+@test
+lib_atoi_skips_leading_white_space()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            pd(atoi(" 12")); pd(atoi("\t\n\v\f\r 34")); pd(atoi("   -56")); pd(atoi("\n+7"));
+            nl();
+            return 0;
+        }
+        """, "12 34 -56 7 \n")
+
+@test
+lib_atoi_stops_at_the_first_byte_that_is_not_a_digit()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            pd(atoi("12abc")); pd(atoi("3 4")); pd(atoi("99-1")); pd(atoi("8.5")); pd(atoi("7\n")); pd(atoi("1x0"));
+            nl();
+            return 0;
+        }
+        """, "12 3 99 8 7 1 \n")
+
+@test
+lib_atoi_with_no_digits_is_zero()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            pd(atoi("")); pd(atoi("abc")); pd(atoi("-")); pd(atoi("+")); pd(atoi("   ")); pd(atoi("- 5")); pd(atoi("+-3")); pd(atoi("--3"));
+            nl();
+            return 0;
+        }
+        """, "0 0 0 0 0 0 0 0 \n")
+
+@test
+lib_atoi_with_leading_zeros()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            pd(atoi("000123")); pd(atoi("-007")); pd(atoi("0000")); pd(atoi("010"));
+            nl();
+            return 0;
+        }
+        """, "123 -7 0 10 \n")
+
+// A byte from 128 up is neither white space nor a digit ("C" locale), so it ends the number or
+// stands where one should begin.
+@test
+lib_atoi_stops_at_a_byte_from_128_up()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            pd(atoi("\x85" "5")); pd(atoi("\xA0" "6")); pd(atoi("4\xB9")); pd(atoi("\xFF"));
+            nl();
+            return 0;
+        }
+        """, "0 0 4 0 \n")
+
+// -- rand and srand -------------------------------------------------------------------------------
+
+// The generator of `docs/libc.md` § Pseudo-random numbers, written out for the host.
+private val rand_formula = raw"""
+    static uint16_t next = 1;
+    static void ref_srand(uint16_t seed) { next = seed; }
+    static int16_t ref_rand(void) { next = (uint16_t)(next * 25173u + 13849u); return (int16_t)(next >> 1); }
+    """ + "\n"
+
+@test
+lib_rand_from_the_initial_state_is_the_specified_sequence()
+    same_as_host_formula(raw"""
+        int main(void) { int i; for (i = 0; i < 12; i++) pd(rand()); nl(); return 0; }
+        """, rand_formula + raw"""
+        int main(void) { int i; for (i = 0; i < 12; i++) pd(ref_rand()); nl(); return 0; }
+        """, "19511 30543 10098 22502 1941 10629 32608 9708 15251 10459 13038 8210 \n")
+
+// C99 §7.20.2.2: before any `srand`, `rand` runs as if `srand(1)` had been called.
+@test
+lib_srand_1_restarts_the_initial_sequence()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int a = rand(), b = rand(), c = rand();
+            rand(); rand();
+            srand(1);
+            pd(rand() == a); pd(rand() == b); pd(rand() == c);
+            nl();
+            return 0;
+        }
+        """, "1 1 1 \n")
+
+@test
+lib_srand_seeds_give_the_specified_sequences()
+    same_as_host_formula(raw"""
+        int main(void) {
+            unsigned seeds[4] = { 0, 42, 32768u, 65535u };
+            int i, k;
+            for (k = 0; k < 4; k++) { srand(seeds[k]); for (i = 0; i < 6; i++) pd(rand()); nl(); }
+            return 0;
+        }
+        """, rand_formula + raw"""
+        int main(void) {
+            uint16_t seeds[4] = { 0, 42, 32768u, 65535u };
+            int i, k;
+            for (k = 0; k < 4; k++) { ref_srand(seeds[k]); for (i = 0; i < 6; i++) pd(ref_rand()); nl(); }
+            return 0;
+        }
+        """, "6924 24371 15611 8590 6962 30673 \n11269 21472 13420 3091 25435 8046 \n23308 7987 31995 24974 23346 14289 \n27106 18198 21125 27445 11984 17948 \n")
+
+@test
+lib_srand_with_one_seed_repeats_its_sequence()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int first[5], i, same = 1;
+            srand(1234);
+            for (i = 0; i < 5; i++) first[i] = rand();
+            srand(1234);
+            for (i = 0; i < 5; i++) same = same && rand() == first[i];
+            pd(same);
+            nl();
+            return 0;
+        }
+        """, "1 \n")
+
+// Every value is from 0 to RAND_MAX, and over a few thousand draws both ends of the range appear.
+@test
+lib_rand_stays_within_0_and_rand_max()
+    val body = raw"""
+        int main(void) {
+            int i, bad = 0, low = 0, high = 0;
+            for (i = 0; i < 4000; i++) {
+                int r = RAND();
+                if (r < 0 || r > 32767) bad++;
+                if (r < 1024) low = 1;
+                if (r > 32767 - 1024) high = 1;
+            }
+            pd(bad); pd(low); pd(high);
+            nl();
+            return 0;
+        }
+        """
+
+    same_as_host_formula("#define RAND rand\n" + body, rand_formula + "#define RAND ref_rand\n" + body, "0 1 1 \n")
+
+// -- qsort ----------------------------------------------------------------------------------------
+
+@test
+lib_qsort_with_duplicates()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int16_t a[12] = { 5, 3, 9, 3, 1, 9, 0, -4, 5, 3, -32767 - 1, 32767 };
+            qsort(a, 12, sizeof a[0], cmp16);
+            pa(a, 12);
+            return 0;
+        }
+        """, "-32768 -4 0 1 3 3 3 5 5 9 9 32767 \n")
+
+@test
+lib_qsort_already_sorted()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int16_t a[11] = { -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5 };
+            qsort(a, 11, sizeof a[0], cmp16);
+            pa(a, 11);
+            return 0;
+        }
+        """, "-5 -4 -3 -2 -1 0 1 2 3 4 5 \n")
+
+@test
+lib_qsort_reversed()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int16_t a[10] = { 10, 9, 8, 7, 6, 5, 4, 3, 2, 1 };
+            qsort(a, 10, sizeof a[0], cmp16);
+            pa(a, 10);
+            return 0;
+        }
+        """, "1 2 3 4 5 6 7 8 9 10 \n")
+
+@test
+lib_qsort_all_equal()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int16_t a[7] = { 4, 4, 4, 4, 4, 4, 4 };
+            qsort(a, 7, sizeof a[0], cmp16);
+            pa(a, 7);
+            return 0;
+        }
+        """, "4 4 4 4 4 4 4 \n")
+
+// No element: nothing is compared and nothing moves.
+@test
+lib_qsort_of_zero_elements()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int16_t a[2] = { 9, 1 };
+            qsort(a, 0, sizeof a[0], cmp16);
+            pa(a, 2); pu(calls);
+            nl();
+            return 0;
+        }
+        """, "9 1 \n0 \n")
+
+@test
+lib_qsort_of_one_element()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int16_t a[2] = { 9, 1 };
+            qsort(a, 1, sizeof a[0], cmp16);
+            pa(a, 2); pu(calls);
+            nl();
+            return 0;
+        }
+        """, "9 1 \n0 \n")
+
+@test
+lib_qsort_of_two_elements_either_way()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int16_t a[2] = { 9, 1 }, b[2] = { 1, 9 };
+            qsort(a, 2, sizeof a[0], cmp16);
+            qsort(b, 2, sizeof b[0], cmp16);
+            pa(a, 2); pa(b, 2);
+            return 0;
+        }
+        """, "1 9 \n1 9 \n")
+
+// Bytes as elements of size 1, the bytes beside the array untouched.
+@test
+lib_qsort_of_one_byte_elements()
+    val _ = stdlib_same(raw"""
+        static int cmp8(const void *a, const void *b) { return *(const unsigned char *)a - *(const unsigned char *)b; }
+        int main(void) {
+            unsigned char b[11] = { 0xAA, 200, 0, 255, 17, 128, 1, 17, 127, 0, 0xAA };
+            qsort(b + 1, 9, 1, cmp8);
+            pm(b, 11);
+            return 0;
+        }
+        """, "170 0 0 1 17 17 127 128 200 255 170 \n")
+
+// Records of three bytes, ordered by `memcmp`.
+@test
+lib_qsort_of_three_byte_elements()
+    val _ = stdlib_same(raw"""
+        static int cmp3(const void *a, const void *b) { return memcmp(a, b, 3); }
+        int main(void) {
+            char r[7][3] = { "dog", "cat", "ant", "cow", "bee", "cab", "dab" };
+            int i;
+            qsort(r, 7, 3, cmp3);
+            for (i = 0; i < 7; i++) { putchar(r[i][0]); putchar(r[i][1]); putchar(r[i][2]); putchar(' '); }
+            nl();
+            return 0;
+        }
+        """, "ant bee cab cat cow dab dog \n")
+
+// Records of an odd size larger than any register, sorted by key with the tag carried along;
+// packed, so the host's are 17 bytes too.
+@test
+lib_qsort_of_seventeen_byte_elements()
+    val _ = stdlib_same(raw"""
+        #pragma pack(1)
+        struct rec { char tag; char pad[14]; int16_t key; };
+        static int by_key(const void *a, const void *b) {
+            int16_t x = ((const struct rec *)a)->key, y = ((const struct rec *)b)->key;
+            return x < y ? -1 : x > y;
+        }
+        int main(void) {
+            struct rec r[6];
+            int16_t keys[6] = { 300, -2, 77, 1000, 0, 76 };
+            int i;
+            for (i = 0; i < 6; i++) { memset(r[i].pad, i, sizeof r[i].pad); r[i].tag = 'a' + i; r[i].key = keys[i]; }
+            qsort(r, 6, sizeof r[0], by_key);
+            pu(sizeof r[0]);
+            for (i = 0; i < 6; i++) { putchar(r[i].tag); pd(r[i].key); pu(r[i].pad[0] == r[i].tag - 'a' && r[i].pad[13] == r[i].tag - 'a'); }
+            nl();
+            return 0;
+        }
+        """, "17 b-2 1 e0 1 f76 1 c77 1 a300 1 d1000 1 \n")
+
+@test
+lib_qsort_with_a_descending_comparison()
+    val _ = stdlib_same(raw"""
+        static int desc(const void *a, const void *b) { return cmp16(b, a); }
+        int main(void) {
+            int16_t a[8] = { 3, -1, 8, 8, 0, 2, -7, 5 };
+            qsort(a, 8, sizeof a[0], desc);
+            pa(a, 8);
+            return 0;
+        }
+        """, "8 8 5 3 2 0 -1 -7 \n")
+
+// Two hundred values from a generator of the test's own: sorted, and the same values as before.
+@test
+lib_qsort_of_many_elements()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int16_t a[200];
+            uint16_t x = 7, sum = 0, after = 0, i, ordered = 1;
+            for (i = 0; i < 200; i++) { x = (uint16_t)(x * 75u + 74u); a[i] = (int16_t)(x % 97u) - 48; sum += (uint16_t)a[i]; }
+            qsort(a, 200, sizeof a[0], cmp16);
+            for (i = 0; i < 200; i++) { after += (uint16_t)a[i]; if (i > 0 && a[i - 1] > a[i]) ordered = 0; }
+            pu(ordered); pu(sum == after); pd(a[0]); pd(a[199]);
+            nl();
+            return 0;
+        }
+        """)
+
+// -- bsearch --------------------------------------------------------------------------------------
+
+// Each element of an odd and an even number of them is found where it is, the ends among them.
+@test
+lib_bsearch_finds_every_element()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int16_t a[7] = { -9, -2, 0, 4, 5, 100, 32767 }, i;
+            for (i = 0; i < 7; i++) pp(bsearch(&a[i], a, 7, sizeof a[0], cmp16), a);
+            nl();
+            for (i = 0; i < 6; i++) pp(bsearch(&a[i], a, 6, sizeof a[0], cmp16), a);
+            nl();
+            return 0;
+        }
+        """, "0 2 4 6 8 10 12 \n0 2 4 6 8 10 \n")
+
+@test
+lib_bsearch_of_what_is_not_there()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int16_t a[6] = { -9, -2, 0, 4, 5, 100 };
+            int16_t keys[6] = { -32767 - 1, -10, -1, 3, 99, 32767 }, i;
+            for (i = 0; i < 6; i++) pp(bsearch(&keys[i], a, 6, sizeof a[0], cmp16), a);
+            nl();
+            return 0;
+        }
+        """, "N N N N N N \n")
+
+// No element: nothing is compared, and the answer is NULL.
+@test
+lib_bsearch_of_zero_elements()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int16_t a[1] = { 5 }, k = 5;
+            pp(bsearch(&k, a, 0, sizeof a[0], cmp16), a); pu(calls);
+            nl();
+            return 0;
+        }
+        """, "N 0 \n")
+
+@test
+lib_bsearch_of_one_element()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int16_t a[1] = { 5 }, k1 = 5, k2 = 4, k3 = 6;
+            pp(bsearch(&k1, a, 1, sizeof a[0], cmp16), a); pp(bsearch(&k2, a, 1, sizeof a[0], cmp16), a); pp(bsearch(&k3, a, 1, sizeof a[0], cmp16), a);
+            nl();
+            return 0;
+        }
+        """, "0 N N \n")
+
+// Among equal elements any may be found; it compares equal to the key.
+@test
+lib_bsearch_among_duplicates()
+    val _ = stdlib_same(raw"""
+        int main(void) {
+            int16_t a[7] = { 1, 3, 3, 3, 3, 3, 8 }, k = 3, n = 9;
+            const int16_t *p = bsearch(&k, a, 7, sizeof a[0], cmp16);
+            pu(p && *p == 3 && p >= a + 1 && p <= a + 5); pp(bsearch(&n, a, 7, sizeof a[0], cmp16), a);
+            nl();
+            return 0;
+        }
+        """, "1 N \n")
+
+// C99 §7.20.5.1p2: the key is the first argument of every comparison.
+@test
+lib_bsearch_passes_the_key_first()
+    val _ = stdlib_same(raw"""
+        static const int16_t *the_key;
+        static int wrong;
+        static int keyed(const void *k, const void *e) { if (k != the_key) wrong++; return cmp16(k, e); }
+        int main(void) {
+            int16_t a[9] = { 1, 2, 3, 4, 5, 6, 7, 8, 9 }, k = 2, m = 10;
+            the_key = &k; pp(bsearch(&k, a, 9, sizeof a[0], keyed), a);
+            the_key = &m; pp(bsearch(&m, a, 9, sizeof a[0], keyed), a);
+            pd(wrong);
+            nl();
+            return 0;
+        }
+        """, "2 N 0 \n")
+
+// Records of three bytes, searched with `memcmp`.
+@test
+lib_bsearch_of_three_byte_elements()
+    val _ = stdlib_same(raw"""
+        static int cmp3(const void *a, const void *b) { return memcmp(a, b, 3); }
+        int main(void) {
+            static const char r[5][3] = { "ant", "bee", "cat", "dog", "emu" };
+            pp(bsearch("ant", r, 5, 3, cmp3), r); pp(bsearch("dog", r, 5, 3, cmp3), r); pp(bsearch("emu", r, 5, 3, cmp3), r);
+            pp(bsearch("cow", r, 5, 3, cmp3), r); pp(bsearch("aaa", r, 5, 3, cmp3), r); pp(bsearch("zzz", r, 5, 3, cmp3), r);
+            nl();
+            return 0;
+        }
+        """, "0 9 12 N N N \n")
+
+// -- exit status ----------------------------------------------------------------------------------
+
+@test
+lib_exit_failure_and_success_as_statuses()
+    val r = stdlib_same(raw"""
+        int main(void) { ps("x"); nl(); exit(EXIT_FAILURE); return 0; }
+        """, "x\n")
+
+    assert_eq(r.outcome.status, 1)
+
+    val s = stdlib_same(raw"""
+        int main(void) { return EXIT_SUCCESS; }
+        """)
+
+    assert_eq(s.outcome.status, 0)

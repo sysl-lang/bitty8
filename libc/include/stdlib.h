@@ -1,7 +1,26 @@
-/* What the C library has of stdlib.h so far (docs/libc.md). */
+/* The general utilities (C99 §7.20, docs/libc.md). Each function is its own member of libc.b8a;
+   exit is assembly over TRAP service 0. */
 #ifndef _STDLIB_H
 #define _STDLIB_H
 
+#ifndef __B8_SIZE_T
+#define __B8_SIZE_T
+typedef unsigned int size_t;
+#endif
+
+#define NULL ((void *)0)
+
+#define EXIT_SUCCESS 0
+#define EXIT_FAILURE 1
+#define RAND_MAX 32767
+
+int abs(int j);
+int atoi(const char *s);
+int rand(void);
+void srand(unsigned int seed);
+void qsort(void *base, size_t nmemb, size_t size, int (*compar)(const void *, const void *));
+void *bsearch(const void *key, const void *base, size_t nmemb, size_t size,
+              int (*compar)(const void *, const void *));
 void exit(int status);
 
 #endif

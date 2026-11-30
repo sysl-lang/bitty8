@@ -38,6 +38,18 @@ show_expr(e: Expr) -> string = e.kind match
     Cast(ty, x) -> s"((${show_type_name(ty)})${show_expr(x)})"
     SizeofExpr(x) -> s"(sizeof ${show_expr(x)})"
     SizeofType(ty) -> s"(sizeof(${show_type_name(ty)}))"
+    Offsetof(ty, path) ->
+        var b = str_builder()
+
+        b.push(s"__builtin_offsetof(${show_type_name(ty)}, ")
+
+        for i in 0..<path.len()
+            path[i] match
+                Field(name) -> b.push(if i == 0 then name else s".${name}")
+                At(e) -> b.push(s"[${show_expr(e)}]")
+
+        b.push(")")
+        b.finish()
     Call(f, args) ->
         var b = str_builder()
 

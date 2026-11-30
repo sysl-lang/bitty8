@@ -101,6 +101,7 @@ impl Checker
         Cast(tn, x) -> self.cast(tn, x, e.span)
         SizeofExpr(x) -> self.size_of_value(self.expr(x), e.span)
         SizeofType(tn) -> self.size_of_value(einfo(self.type_name(tn)), e.span)
+        Offsetof(tn, path) -> self.offset_of(tn, path, e.span)
         Call(callee, args) -> self.call(callee, args, e.span)
         Index(base, index) -> self.index(base, index, e.span)
         Member(base, name, arrow) -> self.member(base, name, arrow, e.span)
@@ -543,6 +544,64 @@ impl Checker
                 self.err(at, s"'sizeof' of the incomplete type '${self.show(v.ty)}'")
                 bad()
     end size_of_value
+
+    // `__builtin_offsetof(tn, path)` (C99 §7.17p3): the byte offset of the designated member, a
+    // `size_t` integer constant. Each subscript must be an integer constant, since §7.17 asks that
+    // `&(t.member-designator)` be an address constant; like clang's, it may lie outside its array.
+    private offset_of(*self, tn: TypeName, path: Buf[Designator], at: Span) -> EInfo
+        var ty = self.type_name(tn)
+        var offset: i64 = 0
+
+        if is_error(ty) then return bad()
+
+        for i in 0..<path.len()
+            path[i] match
+                Field(name) ->
+                    val id = ty.kind match
+                        TRecord(id) -> id
+                        _ ->
+                            self.err(at, s"'__builtin_offsetof' needs a struct or union, not '${self.show(ty)}'")
+                            return bad()
+                    val rec = self.tables.records[id]
+
+                    if !rec.complete then
+                        self.err(at, s"'__builtin_offsetof' of the incomplete type '${self.show(ty)}'")
+                        return bad()
+
+                    var found: Option[Member] = None
+
+                    for k in 0..<rec.members.len()
+                        if rec.members[k].name == name then
+                            found = Some(rec.members[k])
+                            break
+
+                    val m = found match
+                        Some(m) -> m
+                        None ->
+                            self.err(at, s"'${self.show(ty)}' has no member '${name}'")
+                            return bad()
+
+                    if m.width.is_some() then
+                        self.err(at, s"'__builtin_offsetof' of the bit-field '${name}', which has no byte offset")
+                        return bad()
+
+                    offset += i64(m.offset)
+                    ty = m.ty
+                At(e) ->
+                    val of = ty.kind match
+                        TArray(of, _) -> of
+                        _ ->
+                            self.err(e.span, s"a subscript in '__builtin_offsetof' needs an array, not '${self.show(ty)}'")
+                            return bad()
+                    val n = self.constant(e, "a subscript in '__builtin_offsetof'") match
+                        Some(n) -> n
+                        None -> return bad()
+
+                    offset += n * i64(self.tables.size_of(of).unwrap_or(0))
+                    ty = of
+
+        int_value(t_uint(), offset & 0xFFFF)
+    end offset_of
 
     private call(*self, callee: Expr, args: Buf[Expr], at: Span) -> EInfo
         val f = self.rvalue(callee)
