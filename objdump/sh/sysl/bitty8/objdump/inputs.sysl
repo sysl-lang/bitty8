@@ -1,0 +1,61 @@
+module sh.sysl.bitty8.objdump
+
+// The files `b8nm` and `b8size` read, as the objects they report on: an object file is one, an archive
+// is each of its members in order. A file that cannot be read or is neither, and a member that is not
+// an object, is a complaint; the other members of its archive are still read.
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.read_bytes
+import obj.sh.sysl.bitty8.obj.{Object, read, read_archive}
+
+// One object a tool reports on, under the label its lines carry: the file's path, or for an archive's
+// member `lib.b8a(m.b8o)`, as the linker's map names one.
+struct Unit
+    label: string
+    object: Object
+
+// What one file holds: whether it is an archive, its objects, and a complaint for each part that did
+// not read, `label: message` (`cannot read 'path': why` for a file that could not be opened).
+struct Loaded
+    archive: bool
+    units: Buf[Unit]
+    errors: Buf[string]
+
+// Whether `bytes` begin with the archive magic `B8A`.
+is_archive(bytes: []const u8) -> bool =
+    bytes.len >= 3 && bytes[0] == u8('B') && bytes[1] == u8('8') && bytes[2] == u8('A')
+
+// The objects in the file at `path`.
+load(path: string) -> Loaded
+    var units: Buf[Unit] = buf()
+    var errors: Buf[string] = buf()
+
+    val bytes = read_bytes(path) match
+        Ok(b) -> b
+        Err(e) ->
+            errors.push(s"cannot read '${path}': ${e}")
+            return Loaded(false, units, errors)
+
+    if !is_archive(bytes) then
+        read(bytes) match
+            Ok(o) -> units.push(Unit(path, o))
+            Err(e) -> errors.push(s"${path}: ${e.message}")
+
+        return Loaded(false, units, errors)
+
+    val a = read_archive(bytes) match
+        Ok(a) -> a
+        Err(e) ->
+            errors.push(s"${path}: ${e.message}")
+            return Loaded(true, units, errors)
+
+    for i in 0..<a.members.len()
+        val m = a.members[i]
+        val label = s"${path}(${m.name})"
+
+        read(m.bytes.view()) match
+            Ok(o) -> units.push(Unit(label, o))
+            Err(e) -> errors.push(s"${label}: ${e.message}")
+
+    Loaded(true, units, errors)
+end load

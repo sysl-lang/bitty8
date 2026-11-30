@@ -1,0 +1,315 @@
+module sh.sysl.bitty8.objdump
+@tests
+
+// `b8nm` run as its binary would be, over objects the assembler made and archives the archiver made,
+// written to a scratch directory: every flag and their combinations, every type letter, archives,
+// several files, and every way a file can fail to read.
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{make_dir, read_bytes, remove_dir_all}
+import obj.sh.sysl.bitty8.obj.{ABSOLUTE, Member, Symbol, UNDEFINED, object, write}
+
+// `every_letter` sorted by name, byte order putting `K` first.
+val by_name = "0005 A K\n" +
+    "0000 B buf\n" +
+    "0002 d cnt\n" +
+    "0005 t helper\n" +
+    "0000 T main\n" +
+    "0003 t main.loop\n" +
+    "0000 r msg\n" +
+    "     U puts\n" +
+    "0000 D table\n" +
+    "0004 b tmp\n"
+
+// The same by value: the undefined `puts` first, then each value's names in order.
+val by_value = "     U puts\n" +
+    "0000 B buf\n" +
+    "0000 T main\n" +
+    "0000 r msg\n" +
+    "0000 D table\n" +
+    "0002 d cnt\n" +
+    "0003 t main.loop\n" +
+    "0004 b tmp\n" +
+    "0005 A K\n" +
+    "0005 t helper\n"
+
+@test
+nm_lists_every_symbol_by_name_with_its_letter()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", every_letter)
+
+    assert_ran(b8nm([p]), by_name)
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_n_sorts_by_value_undefined_first_ties_by_name()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", every_letter)
+
+    assert_ran(b8nm(["-n", p]), by_value)
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_u_keeps_only_the_undefined()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", every_letter)
+
+    assert_ran(b8nm(["-u", p]), "     U puts\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_g_keeps_only_the_globals_imports_included()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", every_letter)
+
+    assert_ran(b8nm(["-g", p]), "0005 A K\n0000 B buf\n0000 T main\n     U puts\n0000 D table\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_a_prefixes_every_line_with_the_file()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", every_letter)
+
+    assert_ran(b8nm(["-A", "-u", p]), s"${p}:      U puts\n")
+    assert_ran(b8nm(["-A", "-g", p]), s"${p}: 0005 A K\n${p}: 0000 B buf\n${p}: 0000 T main\n${p}:      U puts\n${p}: 0000 D table\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_flag_combinations()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", every_letter)
+    val globals_by_value = "     U puts\n0000 B buf\n0000 T main\n0000 D table\n0005 A K\n"
+
+    assert_ran(b8nm(["-n", "-g", p]), globals_by_value)
+    assert_ran(b8nm(["-gn", p]), globals_by_value)
+    assert_ran(b8nm(["-g", "-u", p]), "     U puts\n")
+    assert_ran(b8nm(["-ug", p]), "     U puts\n")
+    assert_ran(b8nm(["-n", "-u", p]), "     U puts\n")
+    assert_ran(b8nm(["-nugA", p]), s"${p}:      U puts\n")
+    assert_ran(b8nm(["-nA", p, "-g"]), s"${p}:      U puts\n${p}: 0000 B buf\n${p}: 0000 T main\n${p}: 0000 D table\n${p}: 0005 A K\n")
+    // A flag given twice is the flag once.
+    assert_ran(b8nm(["-n", "-n", p]), by_value)
+    assert_ran(b8nm(["-nn", p]), by_value)
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_an_archive_heads_each_member()
+    val dir = tool_scratch()
+    val p = put_archive(dir, "lib.b8a", ["a.b8o", "b.b8o"], [member_a, member_b])
+
+    assert_ran(b8nm([p]), s"\n${p}(a.b8o):\n0000 T f\n0001 t loc\n\n${p}(b.b8o):\n     U f\n0000 T g\n0003 t loc\n0000 d word\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_a_on_an_archive_names_the_member_on_each_line_and_drops_the_headers()
+    val dir = tool_scratch()
+    val p = put_archive(dir, "lib.b8a", ["a.b8o", "b.b8o"], [member_a, member_b])
+
+    assert_ran(b8nm(["-A", p]), s"${p}(a.b8o): 0000 T f\n${p}(a.b8o): 0001 t loc\n${p}(b.b8o):      U f\n${p}(b.b8o): 0000 T g\n${p}(b.b8o): 0003 t loc\n${p}(b.b8o): 0000 d word\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_duplicate_names_across_members_stay_with_their_member()
+    val dir = tool_scratch()
+    val p = put_archive(dir, "lib.b8a", ["a.b8o", "b.b8o"], [member_a, member_b])
+
+    // `f` is defined in one member and imported by the other; `loc` is a local in each.
+    assert_ran(b8nm(["-A", "-n", p]), s"${p}(a.b8o): 0000 T f\n${p}(a.b8o): 0001 t loc\n${p}(b.b8o):      U f\n${p}(b.b8o): 0000 T g\n${p}(b.b8o): 0000 d word\n${p}(b.b8o): 0003 t loc\n")
+    assert_ran(b8nm(["-u", p]), s"\n${p}(a.b8o):\n\n${p}(b.b8o):\n     U f\n")
+    assert_ran(b8nm(["-g", "-A", p]), s"${p}(a.b8o): 0000 T f\n${p}(b.b8o):      U f\n${p}(b.b8o): 0000 T g\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_several_files_are_each_headed()
+    val dir = tool_scratch()
+    val a = put_object(dir, "a.b8o", member_a)
+    val b = put_object(dir, "b.b8o", member_b)
+
+    assert_ran(b8nm(["-g", a, b]), s"\n${a}:\n0000 T f\n\n${b}:\n     U f\n0000 T g\n")
+    assert_ran(b8nm(["-g", "-A", a, b]), s"${a}: 0000 T f\n${b}:      U f\n${b}: 0000 T g\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_an_empty_object_and_one_with_no_symbols_print_nothing()
+    val dir = tool_scratch()
+    val empty = put_object(dir, "empty.b8o", "")
+    val bare = put_object(dir, "bare.b8o", "    NOP\n    .data\n    .byte 1, 2\n")
+
+    assert_ran(b8nm([empty]), "")
+    assert_ran(b8nm([bare]), "")
+    assert_ran(b8nm(["-A", "-n", bare]), "")
+    // Under several files the header is still printed, with nothing beneath it.
+    assert_ran(b8nm([empty, bare]), s"\n${empty}:\n\n${bare}:\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_a_local_absolute_symbol_is_lowercase_and_an_undefined_local_is_still_u()
+    val dir = tool_scratch()
+    var o = object()
+
+    o.symbols.push(Symbol("k", ABSOLUTE, false, 0x7))
+    o.symbols.push(Symbol("x", UNDEFINED, false, 0))
+    o.symbols.push(Symbol("top", ABSOLUTE, true, 0xFFFF))
+
+    val p = put_built(dir, "built.b8o", o)
+
+    assert_ran(b8nm([p]), "0007 a k\nFFFF A top\n     U x\n")
+    assert_ran(b8nm(["-n", p]), "     U x\n0007 a k\nFFFF A top\n")
+    // An undefined local is not global, so `-g` leaves it out and `-u` keeps it.
+    assert_ran(b8nm(["-g", p]), "FFFF A top\n")
+    assert_ran(b8nm(["-u", p]), "     U x\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_a_tie_on_name_falls_to_the_value_then_the_table_order()
+    val dir = tool_scratch()
+    var o = object()
+
+    o.symbols.push(Symbol("s", ABSOLUTE, true, 9))
+    o.symbols.push(Symbol("s", ABSOLUTE, false, 2))
+    o.symbols.push(Symbol("s", ABSOLUTE, true, 2))
+
+    val p = put_built(dir, "same.b8o", o)
+
+    assert_ran(b8nm([p]), "0002 a s\n0002 A s\n0009 A s\n")
+    assert_ran(b8nm(["-n", p]), "0002 a s\n0002 A s\n0009 A s\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_n_sorts_several_undefined_symbols_by_name()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", "    .global m\nm: CALL zz\n    CALL aa\n    JMP mm\n")
+
+    assert_ran(b8nm(["-n", p]), "     U aa\n     U mm\n     U zz\n0000 T m\n")
+    assert_ran(b8nm([p]), "     U aa\n0000 T m\n     U mm\n     U zz\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_a_file_named_twice_is_listed_twice()
+    val dir = tool_scratch()
+    val p = put_object(dir, "a.b8o", member_a)
+
+    assert_ran(b8nm(["-g", p, p]), s"\n${p}:\n0000 T f\n\n${p}:\n0000 T f\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_names_sort_by_their_bytes()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", "    .global b\n    .global B\n    .global _a\n    .global a_\nb: NOP\nB: NOP\n_a: NOP\na_: NOP\nab: NOP\na: NOP\n")
+
+    // `B` (0x42) < `_` (0x5F) < `a` < `b`; a prefix sorts before what extends it.
+    assert_ran(b8nm([p]), "0001 T B\n0002 T _a\n0005 t a\n0003 T a_\n0004 t ab\n0000 T b\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_a_missing_file_is_named_and_the_rest_still_listed()
+    val dir = tool_scratch()
+    val a = put_object(dir, "a.b8o", member_a)
+    val b = put_object(dir, "b.b8o", member_b)
+
+    assert_failed(b8nm([s"${dir}/none.b8o"]), s"b8nm: cannot read '${dir}/none.b8o': no such file or directory\n")
+    assert_failed(b8nm(["-g", a, s"${dir}/none.b8o", b]), s"b8nm: cannot read '${dir}/none.b8o': no such file or directory\n",
+        s"\n${a}:\n0000 T f\n\n${b}:\n     U f\n0000 T g\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_a_file_that_is_not_an_object()
+    val dir = tool_scratch()
+    val text = put_text(dir, "notes.txt", "this is not an object\n")
+    val short = put_text(dir, "short.txt", "hi\n")
+
+    assert_failed(b8nm([text]), s"b8nm: ${text}: not a Bitty8 object: the file does not begin with 'B8O'\n")
+    // Shorter than an object's header, it is refused for that before its magic is looked at.
+    assert_failed(b8nm([short]), s"b8nm: ${short}: the file ends inside the header\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_a_truncated_or_corrupt_object()
+    val dir = tool_scratch()
+    val whole = write(assembled(every_letter))
+    // The header is 12 bytes and the first section entry 5 more: cut inside that entry.
+    val cut = put_bytes(dir, "cut.b8o", whole.view()[0..<14])
+    var bumped = write(assembled(every_letter))
+
+    bumped[3] = 2
+
+    val version = put_bytes(dir, "version.b8o", bumped.view())
+
+    assert_failed(b8nm([cut]), s"b8nm: ${cut}: the file ends inside a section entry\n")
+    assert_failed(b8nm([version]), s"b8nm: ${version}: object format version 2; this reader knows version 1\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_a_truncated_archive()
+    val dir = tool_scratch()
+    val whole = read_bytes(put_archive(dir, "lib.b8a", ["a.b8o", "b.b8o"], [member_a, member_b])).unwrap()
+    val head = put_bytes(dir, "head.b8a", whole[0..<6])
+    // 8 bytes of header, two index entries of 4, a member entry of 4: 22 bytes is inside the first
+    // member's contents.
+    val body = put_bytes(dir, "body.b8a", whole[0..<22])
+
+    assert_failed(b8nm([head]), s"b8nm: ${head}: the file ends inside the header\n")
+    assert_failed(b8nm([body]), s"b8nm: ${body}: the file ends inside the contents of member 0\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_a_bad_member_is_named_and_the_others_still_listed()
+    val dir = tool_scratch()
+    var members: Buf[Member] = buf()
+
+    members.push(Member("a.b8o", write(assembled(member_a))))
+    var junk: Buf[u8] = buf()
+
+    junk.extend("xyz".bytes)
+    members.push(Member("bad.b8o", junk))
+    members.push(Member("b.b8o", write(assembled(member_b))))
+
+    val p = put_raw_archive(dir, "lib.b8a", members)
+
+    assert_failed(b8nm(["-g", p]), s"b8nm: ${p}(bad.b8o): the file ends inside the header\n",
+        s"\n${p}(a.b8o):\n0000 T f\n\n${p}(b.b8o):\n     U f\n0000 T g\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_an_empty_archive_prints_nothing()
+    val dir = tool_scratch()
+    val p = put_raw_archive(dir, "empty.b8a", buf())
+
+    assert_ran(b8nm([p]), "")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_a_directory_is_not_a_file()
+    val dir = tool_scratch()
+
+    make_dir(s"${dir}/sub").unwrap()
+    assert_failed(b8nm([s"${dir}/sub"]), s"b8nm: cannot read '${dir}/sub': is a directory\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_options_refused_and_help()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", every_letter)
+    val usage = "usage: b8nm [-n] [-u] [-g] [-A] <file.b8o|lib.b8a>...\n"
+
+    assert_failed(b8nm(["-x", p]), s"b8nm: unknown option '-x'\n${usage}")
+    // In a group, the letter refused is the one named, and nothing is listed.
+    assert_failed(b8nm(["-nqA", p]), s"b8nm: unknown option '-q'\n${usage}")
+    assert_failed(b8nm(["--size", p]), s"b8nm: unknown option '--size'\n${usage}")
+    assert_failed(b8nm([]), s"b8nm: no input files\n${usage}")
+    assert_failed(b8nm(["-n", "-g"]), s"b8nm: no input files\n${usage}")
+    assert_ran(b8nm(["-h"]), usage)
+    assert_ran(b8nm(["--help", p]), usage)
+    remove_dir_all(dir).unwrap()
+
+@test
+nm_double_dash_ends_the_options()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", every_letter)
+
+    assert_ran(b8nm(["-u", "--", p]), "     U puts\n")
+    // After `--`, `-g` is a file name; it is named in a header as one of two files.
+    assert_failed(b8nm(["-u", "--", "-g", p]), "b8nm: cannot read '-g': no such file or directory\n", s"\n${p}:\n     U puts\n")
+    // A lone `-` is a file name too.
+    assert_failed(b8nm(["-"]), "b8nm: cannot read '-': no such file or directory\n")
+    remove_dir_all(dir).unwrap()

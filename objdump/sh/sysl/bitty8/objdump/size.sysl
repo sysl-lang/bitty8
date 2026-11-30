@@ -1,0 +1,108 @@
+module sh.sysl.bitty8.objdump
+
+// What `b8size` prints, as a library: the text, data and bss sizes of an object or of every member of
+// an archive, with their sum in decimal and hex and the label, in the Berkeley layout of Unix `size`
+// (`docs/object-format.md` § Tools).
+//
+//        text    data     bss     dec     hex filename
+//          11       2       4      17      11 t.b8o
+//
+// The format's four section kinds fold into the three columns as Berkeley `size` folds read-only data
+// into text: **text** is every `text` and `rodata` section, **data** every `data` section, **bss**
+// every `bss` section. A member's label is `lib.b8a(m.b8o)`. `-t` adds a last line summing every row,
+// labelled `(TOTALS)`. The header is printed once, before the first row.
+
+import sysl.buf.{Buf, buf}
+import obj.sh.sysl.bitty8.obj.Object
+
+val SIZE_USAGE = "usage: b8size [-t] <file.b8o|lib.b8a>..."
+
+private val size_header = "   text    data     bss     dec     hex filename\n"
+
+// An object's sizes in Berkeley `size`'s three columns.
+struct Sizes
+    text: i64
+    data: i64
+    bss: i64
+
+// The sizes of `o`: `text` and `rodata` sections in text, `data` in data, `bss` in bss.
+sizes_of(o: Object) -> Sizes
+    var z = Sizes(0, 0, 0)
+
+    for i in 0..<o.sections.len()
+        val c = o.sections[i]
+        val n = i64(c.size)
+
+        c.kind match
+            Text -> z.text += n
+            Rodata -> z.text += n
+            Data -> z.data += n
+            Bss -> z.bss += n
+
+    z
+end sizes_of
+
+// One row: the three sizes, their sum in decimal and hex, and `label`.
+size_row(z: Sizes, label: string) -> string
+    val total = z.text + z.data + z.bss
+
+    f"${z.text}%7d ${z.data}%7d ${z.bss}%7d ${total}%7d ${total}%7x ${label}\n"
+
+// `b8size args…`, `args[0]` being the command's name: the table on `out`, every complaint on `err` as
+// `b8size: …`. Every file is read even after one fails; answers 0, or 1 when an option was refused,
+// no file was named, or any file or member did not read.
+run_size(args: []const string, out: *Writer, err: *Writer) -> int
+    var totals = false
+    var paths: Buf[string] = buf()
+    var options_done = false
+
+    for i in 1..<args.len
+        val a = args[i]
+
+        if options_done || !a.starts_with("-") || a == "-" then
+            paths.push(a)
+        elif a == "--" then
+            options_done = true
+        elif a == "-h" || a == "--help" then
+            out.write(s"${SIZE_USAGE}\n".bytes)
+            return 0
+        elif a == "-t" then
+            totals = true
+        else
+            err.write(s"b8size: unknown option '${a}'\n${SIZE_USAGE}\n".bytes)
+            return 1
+
+    if paths.len() == 0 then
+        err.write(s"b8size: no input files\n${SIZE_USAGE}\n".bytes)
+        return 1
+
+    var failed = false
+    var header = false
+    var sum = Sizes(0, 0, 0)
+
+    for p in 0..<paths.len()
+        val l = load(paths[p])
+
+        for i in 0..<l.errors.len()
+            err.write(s"b8size: ${l.errors[i]}\n".bytes)
+            failed = true
+
+        for i in 0..<l.units.len()
+            val z = sizes_of(l.units[i].object)
+
+            if !header then
+                out.write(size_header.bytes)
+                header = true
+
+            out.write(size_row(z, l.units[i].label).bytes)
+            sum.text += z.text
+            sum.data += z.data
+            sum.bss += z.bss
+
+    if totals then
+        if !header then out.write(size_header.bytes)
+
+        out.write(size_row(sum, "(TOTALS)").bytes)
+
+    if failed then 1 else 0
+end run_size

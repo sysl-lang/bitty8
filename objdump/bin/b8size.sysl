@@ -1,0 +1,12 @@
+// `b8size [-t] file.b8o|lib.b8a…`: the text (text and rodata sections), data and bss sizes of each
+// object or archive member, their sum in decimal and hex, in Unix `size`'s Berkeley layout; `-t` adds
+// a totals line (`docs/object-format.md` § Tools). Exit status 1 when an option is refused or any file
+// or member cannot be read.
+
+import sh.sysl.bitty8.objdump.run_size
+
+main(args: []string)
+    val code = run_size(args, stdout(), stderr())
+
+    flush()
+    exit(code)

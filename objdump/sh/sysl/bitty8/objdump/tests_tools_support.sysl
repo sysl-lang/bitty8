@@ -1,0 +1,147 @@
+module sh.sysl.bitty8.objdump
+@tests
+
+// What the `b8nm` and `b8size` tests share: the commands run as their binaries would be, and fixture
+// files written into a scratch directory — objects the assembler made and archives the archiver made
+// of them.
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{make_temp_dir, write_bytes, write_text}
+import sysl.io.bytes_writer
+import sysl.text.from_utf8_lossy
+import ar.sh.sysl.bitty8.ar.create
+import obj.sh.sysl.bitty8.obj.{Archive, Member, Object, write, write_archive}
+
+// A run of a command: its exit status and what it wrote on stdout and stderr.
+struct Ran
+    status: int
+    out: string
+    err: string
+
+// `b8nm args…`.
+b8nm(args: []const string) -> Ran
+    var all: Buf[string] = buf()
+    var out = bytes_writer()
+    var err = bytes_writer()
+
+    all.push("b8nm")
+
+    for a in args do all.push(a)
+
+    val status = run_nm(all.view(), &out, &err)
+
+    Ran(status, from_utf8_lossy(out.view()), from_utf8_lossy(err.view()))
+end b8nm
+
+// `b8size args…`.
+b8size(args: []const string) -> Ran
+    var all: Buf[string] = buf()
+    var out = bytes_writer()
+    var err = bytes_writer()
+
+    all.push("b8size")
+
+    for a in args do all.push(a)
+
+    val status = run_size(all.view(), &out, &err)
+
+    Ran(status, from_utf8_lossy(out.view()), from_utf8_lossy(err.view()))
+end b8size
+
+// That a run succeeded with `out` on stdout and nothing on stderr.
+assert_ran(r: Ran, out: string)
+    assert_eq(r.err, "")
+    assert_eq(r.out, out)
+    assert_eq(r.status, 0)
+
+// That a run failed with `err` on stderr and `out` on stdout.
+assert_failed(r: Ran, err: string, out: string = "")
+    assert_eq(r.err, err)
+    assert_eq(r.out, out)
+    assert_eq(r.status, 1)
+
+// A fresh scratch directory.
+tool_scratch() -> string = make_temp_dir("b8nm-size").unwrap()
+
+// The object `text` assembles to written to `dir/name`; answers the path.
+put_object(dir: string, name: string, text: string) -> string
+    val p = s"${dir}/${name}"
+
+    write_bytes(p, write(assembled(text)).view()).unwrap()
+    p
+
+// `o` written to `dir/name` as it is; answers the path.
+put_built(dir: string, name: string, o: Object) -> string
+    val p = s"${dir}/${name}"
+
+    write_bytes(p, write(o).view()).unwrap()
+    p
+
+// `bytes` written to `dir/name`; answers the path.
+put_bytes(dir: string, name: string, bytes: []const u8) -> string
+    val p = s"${dir}/${name}"
+
+    write_bytes(p, bytes).unwrap()
+    p
+
+// `text` written to `dir/name`; answers the path.
+put_text(dir: string, name: string, text: string) -> string
+    val p = s"${dir}/${name}"
+
+    write_text(p, text).unwrap()
+    p
+
+// The archive `b8ar` makes of the members `names`, assembled from `texts`, written to `dir/name`;
+// answers the path.
+put_archive(dir: string, name: string, names: []const string, texts: []const string) -> string
+    var files: Buf[string] = buf()
+    var contents: Buf[Buf[u8]] = buf()
+
+    for i in 0..<names.len
+        files.push(names[i])
+        contents.push(write(assembled(texts[i])))
+
+    put_bytes(dir, name, write_archive(create(files, contents).unwrap()).view())
+end put_archive
+
+// An archive of `members` as they are — not read, so one may be anything — with an empty index,
+// written to `dir/name`; answers the path.
+put_raw_archive(dir: string, name: string, members: Buf[Member]) -> string =
+    put_bytes(dir, name, write_archive(Archive(members, buf())).view())
+
+// An object with every type letter: a global and two locals in text, a local in rodata, a global and
+// a local in data and in bss, an exported constant and an import.
+val every_letter = """
+            .global main
+            .global table
+            .global buf
+            .global K
+    K       .equ 5
+    main:   CALL puts
+    .loop:  JR   .loop
+    helper: RET
+            .rodata
+    msg:    .byte 1
+            .data
+    table:  .word 0
+    cnt:    .byte 0
+            .bss
+    buf:    .space 4
+    tmp:    .space 1
+    """
+
+// The first member of the archive fixture: `f` and a local `loc`.
+val member_a = """
+            .global f
+    f:      RET
+    loc:    RET
+    """
+
+// The second: `g` calling `f`, which it imports, and its own local `loc`.
+val member_b = """
+            .global g
+    g:      CALL f
+    loc:    NOP
+            .data
+    word:   .word 1
+    """

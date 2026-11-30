@@ -1,7 +1,9 @@
 // What `b8objdump` prints, as a library: an object's sections, symbols and relocations, and the
 // disassembly of its `text` sections with `isa.format`, relocated operands marked with their symbols;
-// an archive's index and each member. Module `sh.sysl.bitty8.objdump`; the command is
-// `bin/b8objdump.sysl`.
+// an archive's index and each member; and what `b8nm` (each object's symbols, as Unix `nm`) and
+// `b8size` (text, data and bss sizes, as Berkeley `size`) print, as `run_nm` and `run_size`. Module
+// `sh.sysl.bitty8.objdump`; the commands are `bin/b8objdump.sysl`, `bin/b8nm.sysl` and
+// `bin/b8size.sysl`.
 
 package {
   name    = "objdump"
@@ -14,13 +16,14 @@ dependencies {
   obj { workspace = true }
 }
 
-// The tests dump objects the assembler made.
+// The tests dump objects the assembler made, and archives the archiver made of them.
 dev_dependencies {
   asm { workspace = true }
+  ar { workspace = true }
   parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
 }
 
-// **`os`** for `b8objdump` to read the file; **`heap`** for the text.
+// **`os`** for the commands to read their files; **`heap`** for the text.
 requires {
   os   = true
   heap = true

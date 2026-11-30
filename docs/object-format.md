@@ -178,3 +178,69 @@ absolute symbols or `__data_size`, which are numbers rather than places.
 | `b8ar` | create, list and extract `.b8a` |
 | `b8ld` | link to `.bin` + `.map` + `.sym` |
 | `b8objdump` | print an object's sections, symbols and relocations, and disassemble `.text` |
+| `b8nm` | list the symbols of objects and archive members, as Unix `nm` |
+| `b8size` | the text, data and bss sizes of objects and archive members, as Berkeley `size` |
+
+`b8nm` and `b8size` take any number of `.b8o` and `.b8a` files and report on each object, an archive
+member by member. Each reads every file even after one fails, names what did not read on stderr
+(`cannot read 'path': why`, or `path: ` or `lib.b8a(m.b8o): ` and the reader's complaint), and then
+exits 1; a bad member does not stop the archive's other members. Neither reads a linked image or a
+`.sym` file: an image has no sections and a `.sym` line has no section or binding, so neither carries
+what the tools print — the `.map` already gives each output section's size, and a `.sym` is sorted.
+
+### `b8nm`
+
+`b8nm [-n] [-u] [-g] [-A] file…` prints a line per symbol: its value as four hex digits (blank for an
+undefined symbol), a type letter, and its name (a local label under its qualified name `func.name`).
+
+| Letter | Symbol |
+| --- | --- |
+| `T` / `t` | in a `text` section |
+| `R` / `r` | in a `rodata` section |
+| `D` / `d` | in a `data` section |
+| `B` / `b` | in a `bss` section |
+| `A` / `a` | absolute (an exported `.equ`) |
+| `U` | undefined (an import) |
+
+Uppercase is global, lowercase local. The value is the symbol's offset within its section, as the
+object holds it, or an absolute symbol's number. Lines are sorted by name, byte by byte; `-n` sorts by
+value with the undefined symbols, which have none, first. Ties fall to the name, then the value, then
+the symbol table's order. `-u` lists only the undefined symbols and `-g` only the global ones, imports
+included. Options may be grouped (`-gn`) and given anywhere; `--` ends them. Each archive member, and
+each object when several files are named, is headed by a blank line and `label:` — the path, or
+`lib.b8a(m.b8o)` as the linker's map names a member; `-A` drops the headers and begins every line with
+`label: ` instead. An object with no symbols prints nothing.
+
+```
+$ b8nm libc.b8a
+
+libc.b8a(putchar.b8o):
+     U __b8_files
+     U fputc
+0000 T putchar
+000C t putchar.L1
+```
+
+### `b8size`
+
+`b8size [-t] file…` prints Berkeley `size`'s table: a header, then for each object or member its text,
+data and bss sizes, their sum in decimal and in hex, and its label (the path, or `lib.b8a(m.b8o)`).
+The format's four section kinds fold into the three columns as Berkeley `size` folds read-only data
+into text:
+
+| Column | Sections |
+| --- | --- |
+| text | every `text` and every `rodata` section |
+| data | every `data` section |
+| bss | every `bss` section |
+
+`-t` adds a last row summing every other, labelled `(TOTALS)`, printed even when no file read. The
+header is printed once, before the first row.
+
+```
+$ b8size -t libc.b8a
+   text    data     bss     dec     hex filename
+     13       0       0      13       d libc.b8a(putchar.b8o)
+      0     112     257     369     171 libc.b8a(__b8_files.b8o)
+   8846     114     265    9225    2409 (TOTALS)
+```

@@ -1,0 +1,143 @@
+module sh.sysl.bitty8.objdump
+
+// What `b8nm` prints, as a library: each symbol of an object or of every member of an archive, one
+// line of value, type letter and name, as Unix `nm` does (`docs/object-format.md` § Tools).
+//
+//     0000 T main
+//          U puts
+//     0004 r msg
+//
+// The value is four hex digits, blank for an undefined symbol. The letter is the symbol's section
+// kind: `T` text, `R` rodata, `D` data, `B` bss, `A` absolute, `U` undefined; lowercase for a local
+// symbol, except `U`, an import being global. Lines are sorted by name; `-n` sorts by value, the
+// undefined symbols, which have none, first. Ties fall to the name, then the value, then the order of
+// the symbol table. `-u` keeps only the undefined symbols, `-g` only the global ones, imports
+// included. An archive's members, and every object when several files are named, are each headed by
+// a blank line and `label:`; with `-A` there are no headers and each line begins `label: ` instead,
+// the label being the path or `lib.b8a(m.b8o)`. An object with no symbols prints nothing.
+
+import sysl.buf.{Buf, buf}
+import sysl.slices.sort_by
+import sysl.text.str_builder
+import obj.sh.sysl.bitty8.obj.{ABSOLUTE, Object, Symbol, UNDEFINED, kind_code}
+
+val NM_USAGE = "usage: b8nm [-n] [-u] [-g] [-A] <file.b8o|lib.b8a>..."
+
+// How `b8nm` was asked to list.
+struct NmOptions
+    by_value: bool
+    undefined_only: bool
+    globals_only: bool
+    prefix: bool
+
+// The type letter of symbol `y` of `o`.
+nm_letter(o: Object, y: Symbol) -> string
+    if y.section == UNDEFINED then return "U"
+
+    val k = if y.section == ABSOLUTE then 4 else usize(kind_code(o.sections[usize(y.section)].kind))
+    val letters = if y.global then "TRDBA" else "trdba"
+
+    letters[k..<k + 1]
+end nm_letter
+
+// Whether symbol `a` sorts before symbol `b`, they being at `ia` and `ib` in the symbol table.
+private nm_before(a: Symbol, ia: usize, b: Symbol, ib: usize, by_value: bool) -> bool
+    if by_value then
+        val ua = a.section == UNDEFINED
+        val ub = b.section == UNDEFINED
+
+        if ua != ub then return ua
+
+        if !ua && a.value != b.value then return a.value < b.value
+
+    if a.name != b.name then return a.name < b.name
+
+    if a.value != b.value then return a.value < b.value
+
+    ia < ib
+end nm_before
+
+// The lines `b8nm` prints for `o`, each begun with `prefix`.
+nm_lines(o: Object, opts: NmOptions, prefix: string = "") -> string
+    var keep: Buf[usize] = buf()
+
+    for i in 0..<o.symbols.len()
+        val y = o.symbols[i]
+
+        if opts.undefined_only && y.section != UNDEFINED then continue
+
+        if opts.globals_only && !y.global then continue
+
+        keep.push(i)
+
+    sort_by(keep.view_mut(), (a, b) -> nm_before(o.symbols[a], a, o.symbols[b], b, opts.by_value))
+
+    var s = str_builder()
+
+    for i in 0..<keep.len()
+        val y = o.symbols[keep[i]]
+        val value = if y.section == UNDEFINED then "    " else f"${y.value}%04X"
+
+        s.push(s"${prefix}${value} ${nm_letter(o, y)} ${y.name}\n")
+
+    s.finish()
+end nm_lines
+
+// `b8nm args…`, `args[0]` being the command's name: the listing on `out`, every complaint on `err`
+// as `b8nm: …`. Every file is read even after one fails; answers 0, or 1 when an option was refused,
+// no file was named, or any file or member did not read.
+run_nm(args: []const string, out: *Writer, err: *Writer) -> int
+    var opts = NmOptions(false, false, false, false)
+    var paths: Buf[string] = buf()
+    var options_done = false
+
+    for i in 1..<args.len
+        val a = args[i]
+
+        if options_done || !a.starts_with("-") || a == "-" then
+            paths.push(a)
+        elif a == "--" then
+            options_done = true
+        elif a == "-h" || a == "--help" then
+            out.write(s"${NM_USAGE}\n".bytes)
+            return 0
+        elif a.starts_with("--") then
+            err.write(s"b8nm: unknown option '${a}'\n${NM_USAGE}\n".bytes)
+            return 1
+        else
+            for j in 1..<a.len
+                val c = a.bytes[j]
+
+                if c == u8('n') then opts.by_value = true
+                elif c == u8('u') then opts.undefined_only = true
+                elif c == u8('g') then opts.globals_only = true
+                elif c == u8('A') then opts.prefix = true
+                else
+                    err.write(s"b8nm: unknown option '-${a[j..<j + 1]}'\n${NM_USAGE}\n".bytes)
+                    return 1
+
+    if paths.len() == 0 then
+        err.write(s"b8nm: no input files\n${NM_USAGE}\n".bytes)
+        return 1
+
+    var failed = false
+
+    for p in 0..<paths.len()
+        val l = load(paths[p])
+
+        for i in 0..<l.errors.len()
+            err.write(s"b8nm: ${l.errors[i]}\n".bytes)
+            failed = true
+
+        for i in 0..<l.units.len()
+            val u = l.units[i]
+
+            if opts.prefix then
+                out.write(nm_lines(u.object, opts, s"${u.label}: ").bytes)
+            else
+                if l.archive || paths.len() > 1 then out.write(s"\n${u.label}:\n".bytes)
+
+                out.write(nm_lines(u.object, opts).bytes)
+
+    if failed then 1 else 0
+end run_nm

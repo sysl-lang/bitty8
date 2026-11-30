@@ -1,0 +1,12 @@
+// `b8nm [-n] [-u] [-g] [-A] file.b8o|lib.b8a…`: list each object's symbols, an archive's member by
+// member, as value, type letter and name, sorted by name or with `-n` by value; `-u` only the
+// undefined ones, `-g` only the global ones, `-A` each line prefixed with its file (`docs/object-format.md`
+// § Tools). Exit status 1 when an option is refused or any file or member cannot be read.
+
+import sh.sysl.bitty8.objdump.run_nm
+
+main(args: []string)
+    val code = run_nm(args, stdout(), stderr())
+
+    flush()
+    exit(code)

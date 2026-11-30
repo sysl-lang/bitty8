@@ -13,6 +13,8 @@ emu/b8emu
 ld/b8ld
 ar/b8ar
 objdump/b8objdump
+objdump/b8nm
+objdump/b8size
 rtcheck/rtcheck
 cc/cc
 .gate.log

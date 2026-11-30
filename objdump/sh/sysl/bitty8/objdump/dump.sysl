@@ -169,7 +169,7 @@ end dump_archive
 // The dump of the bytes of a file: an archive when it begins with the magic `B8A`, an object
 // otherwise. What does not read is the reader's complaint.
 dump_bytes(bytes: []const u8) -> Result[string, string]
-    if bytes.len >= 3 && bytes[0] == u8('B') && bytes[1] == u8('8') && bytes[2] == u8('A') then
+    if is_archive(bytes) then
         return read_archive(bytes) match
             Ok(a) -> dump_archive(a)
             Err(e) -> Err(e.message)

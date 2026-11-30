@@ -1,0 +1,140 @@
+module sh.sysl.bitty8.objdump
+@tests
+
+// `b8size` run as its binary would be, over objects the assembler made and archives the archiver
+// made, written to a scratch directory: the section kinds folded into the three columns, archives,
+// several files, `-t`, and every way a file can fail to read.
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.remove_dir_all
+import obj.sh.sysl.bitty8.obj.{Member, write}
+
+val header = "   text    data     bss     dec     hex filename\n"
+
+@test
+size_folds_rodata_into_text()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", every_letter)
+
+    // text 6 + rodata 1, data 3, bss 5.
+    assert_ran(b8size([p]), s"${header}      7       3       5      15       f ${p}\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+size_counts_every_section_of_each_kind()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", "    NOP\n    .section .init, text\n    RET\n    RET\n    .rodata\n    .byte 1, 2\n    .section .tables, rodata\n    .word 3\n    .data\n    .byte 4\n    .section .more, data\n    .byte 5, 6\n    .bss\n    .space 7\n    .section .zero, bss\n    .space 9\n")
+
+    // text 1 + 2 + rodata 2 + 2; data 1 + 2; bss 7 + 9.
+    assert_ran(b8size([p]), s"${header}      7       3      16      26      1a ${p}\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+size_an_archive_has_a_row_per_member()
+    val dir = tool_scratch()
+    val p = put_archive(dir, "lib.b8a", ["a.b8o", "b.b8o"], [member_a, member_b])
+
+    assert_ran(b8size([p]), s"${header}      2       0       0       2       2 ${p}(a.b8o)\n      4       2       0       6       6 ${p}(b.b8o)\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+size_t_adds_a_totals_line()
+    val dir = tool_scratch()
+    val lib = put_archive(dir, "lib.b8a", ["a.b8o", "b.b8o"], [member_a, member_b])
+    val t = put_object(dir, "t.b8o", every_letter)
+
+    assert_ran(b8size(["-t", lib]), s"${header}      2       0       0       2       2 ${lib}(a.b8o)\n      4       2       0       6       6 ${lib}(b.b8o)\n      6       2       0       8       8 (TOTALS)\n")
+    assert_ran(b8size([t, "-t", lib]), s"${header}      7       3       5      15       f ${t}\n      2       0       0       2       2 ${lib}(a.b8o)\n      4       2       0       6       6 ${lib}(b.b8o)\n     13       5       5      23      17 (TOTALS)\n")
+    assert_ran(b8size(["-t", "-t", t]), s"${header}      7       3       5      15       f ${t}\n      7       3       5      15       f (TOTALS)\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+size_totals_past_sixteen_bits()
+    val dir = tool_scratch()
+    val a = put_object(dir, "a.b8o", "    .bss\n    .space 40000\n")
+    val b = put_object(dir, "b.b8o", "    .bss\n    .space 40000\n")
+
+    assert_ran(b8size(["-t", a, b]), s"${header}      0       0   40000   40000    9c40 ${a}\n      0       0   40000   40000    9c40 ${b}\n      0       0   80000   80000   13880 (TOTALS)\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+size_an_empty_object_and_one_with_no_symbols()
+    val dir = tool_scratch()
+    val empty = put_object(dir, "empty.b8o", "")
+    val bare = put_object(dir, "bare.b8o", "    NOP\n    .data\n    .byte 1, 2\n")
+
+    assert_ran(b8size([empty, bare]), s"${header}      0       0       0       0       0 ${empty}\n      1       2       0       3       3 ${bare}\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+size_an_empty_archive_prints_nothing_but_its_totals()
+    val dir = tool_scratch()
+    val p = put_raw_archive(dir, "empty.b8a", buf())
+
+    assert_ran(b8size([p]), "")
+    assert_ran(b8size(["-t", p]), s"${header}      0       0       0       0       0 (TOTALS)\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+size_a_bad_file_among_several_is_named_and_the_rest_still_sized()
+    val dir = tool_scratch()
+    val a = put_object(dir, "a.b8o", member_a)
+    val text = put_text(dir, "notes.txt", "this is not an object\n")
+    val b = put_object(dir, "b.b8o", member_b)
+
+    assert_failed(b8size(["-t", a, s"${dir}/none.b8o", text, b]),
+        s"b8size: cannot read '${dir}/none.b8o': no such file or directory\nb8size: ${text}: not a Bitty8 object: the file does not begin with 'B8O'\n",
+        s"${header}      2       0       0       2       2 ${a}\n      4       2       0       6       6 ${b}\n      6       2       0       8       8 (TOTALS)\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+size_only_bad_files_print_no_header_unless_totals_are_asked()
+    val dir = tool_scratch()
+
+    assert_failed(b8size([s"${dir}/none.b8o"]), s"b8size: cannot read '${dir}/none.b8o': no such file or directory\n")
+    assert_failed(b8size(["-t", s"${dir}/none.b8o"]), s"b8size: cannot read '${dir}/none.b8o': no such file or directory\n",
+        s"${header}      0       0       0       0       0 (TOTALS)\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+size_a_truncated_object_and_archive()
+    val dir = tool_scratch()
+    val whole = write(assembled(every_letter))
+    val cut = put_bytes(dir, "cut.b8o", whole.view()[0..<14])
+    val short = put_bytes(dir, "short.b8a", "B8A".bytes)
+
+    assert_failed(b8size([cut]), s"b8size: ${cut}: the file ends inside a section entry\n")
+    assert_failed(b8size([short]), s"b8size: ${short}: the file ends inside the header\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+size_a_bad_member_is_named_and_the_others_still_sized()
+    val dir = tool_scratch()
+    var members: Buf[Member] = buf()
+    var junk = write(assembled(member_a))
+
+    junk[3] = 2
+    members.push(Member("a.b8o", write(assembled(member_a))))
+    members.push(Member("bad.b8o", junk))
+
+    val p = put_raw_archive(dir, "lib.b8a", members)
+
+    assert_failed(b8size(["-t", p]), s"b8size: ${p}(bad.b8o): object format version 2; this reader knows version 1\n",
+        s"${header}      2       0       0       2       2 ${p}(a.b8o)\n      2       0       0       2       2 (TOTALS)\n")
+    remove_dir_all(dir).unwrap()
+
+@test
+size_options_refused_and_help()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", every_letter)
+    val usage = "usage: b8size [-t] <file.b8o|lib.b8a>...\n"
+
+    assert_failed(b8size(["-A", p]), s"b8size: unknown option '-A'\n${usage}")
+    // `-t` is not grouped with anything; a group is refused whole.
+    assert_failed(b8size(["-tt", p]), s"b8size: unknown option '-tt'\n${usage}")
+    assert_failed(b8size([]), s"b8size: no input files\n${usage}")
+    assert_failed(b8size(["-t"]), s"b8size: no input files\n${usage}")
+    assert_ran(b8size(["-h"]), usage)
+    assert_ran(b8size(["--help", p]), usage)
+    assert_failed(b8size(["--", "-t"]), "b8size: cannot read '-t': no such file or directory\n")
+    remove_dir_all(dir).unwrap()
