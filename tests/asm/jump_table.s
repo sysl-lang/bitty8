@@ -11,7 +11,9 @@ _start: LD   SP, #__stack_top
         CALL dispatch
         LD   B, #2
         CALL dispatch
-        TRAP                    ; exit(D)
+        PUSH D                  ; exit(D), the status pushed as its block
+        MOV  X, SP
+        TRAP
         .byte 0
 
 ; B = command 0–255; the handler's RET returns to dispatch's caller.
@@ -25,27 +27,37 @@ dispatch:
         JMP  X
 
 h0:     LD   B, #'a'
-        TRAP
-        .byte 1
+        CALL putc
         LD   D, #100
         RET
 
 h1:     LD   B, #'b'
-        TRAP
-        .byte 1
+        CALL putc
         LD   D, #101
         RET
 
 h2:     LD   B, #'c'
-        TRAP
-        .byte 1
+        CALL putc
         LD   D, #102
         RET
 
 h3:     LD   B, #'d'
-        TRAP
-        .byte 1
+        CALL putc
         LD   D, #103
+        RET
+
+; putc(B): writes the byte B to fd 1, its block (fd, buffer, length) built on the stack.
+putc:   CLR  A
+        PUSH D                  ; the byte, at [SP+0]
+        MOV  X, SP
+        LD   D, #1
+        PUSH D                  ; n
+        PUSH X                  ; buffer
+        PUSH D                  ; fd
+        MOV  X, SP
+        TRAP
+        .byte 3
+        ADD  SP, #8
         RET
 
 spurious:

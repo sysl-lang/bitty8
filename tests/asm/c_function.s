@@ -15,9 +15,18 @@ _start: LD   SP, #__stack_top
         ADD  SP, #4             ; drop arguments; D = 7
 
         PUSH D                  ; b of the last call
-        ADD  B, #'0'            ; putchar('0' + 7)
+        ADD  B, #'0'            ; write the digit '0' + 7 to fd 1, the block built on the stack
+        CLR  A
+        PUSH D                  ; the digit, at [SP+0]
+        MOV  X, SP
+        LD   D, #1
+        PUSH D                  ; n
+        PUSH X                  ; buffer
+        PUSH D                  ; fd
+        MOV  X, SP
         TRAP
-        .byte 1
+        .byte 3
+        ADD  SP, #8
 
         LD   D, #0x0020
         PUSH D
@@ -30,7 +39,9 @@ _start: LD   SP, #__stack_top
         CALL add
         ADD  SP, #4             ; D = 0x0217
 
-        TRAP                    ; exit(D)
+        PUSH D                  ; exit(D), the status pushed as its block
+        MOV  X, SP
+        TRAP
         .byte 0
 
 ; callee: [SP+0..1] = return address

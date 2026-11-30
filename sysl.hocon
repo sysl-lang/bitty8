@@ -15,8 +15,8 @@
 //   (`docs/asm.md`). Its command is `bin/b8as.sysl`: `b8as in.s [-o out.b8o]`.
 // - **`emu/`**, the library `emu` (module `sh.sysl.bitty8.emu`): the machine — registers, 64 KB of
 //   memory, the IRQ line — executing `isa`'s instructions a step at a time, with the ABI's system
-//   calls served by the emulator in hosted mode. Its command is `bin/b8emu.sysl`: `b8emu prog.bin
-//   [--base 0xNNNN] [--trace] [--max-steps N]`.
+//   calls served by the emulator in hosted mode, files only beneath a root directory. Its command is
+//   `bin/b8emu.sysl`: `b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]`.
 // - **`ld/`**, the library `ld` (module `sh.sysl.bitty8.ld`): the linker — objects and archives to a
 //   memory image, a map file and a symbol file, placed by a memory map (`docs/object-format.md`
 //   § Linking). Its tests assemble their inputs with `asm`. Its command is `bin/b8ld.sysl`:
@@ -31,7 +31,8 @@
 //   `run_program` assembles, archives, links and runs hosted — over the programs in `tests/asm/`.
 // - **`rtcheck/`**, the library `rtcheck` (module `sh.sysl.bitty8.rtcheck`): the runtime under `rt/`
 //   (`crt0` and the helpers of `libb8rt.b8a`, `docs/runtime.md`) linked with driver programs and run
-//   hosted, every helper result checked against host arithmetic.
+//   hosted, every helper result checked against host arithmetic; and the emulator's system stubs
+//   under `sys/hosted/`, archived as `libb8host.b8a` (`docs/abi.md` § Stubs).
 // - **`cc/`**, the library `cc` (module `sh.sysl.bitty8.cc`): the C compiler — the lexer, the
 //   preprocessor (`#include` through a file-reading interface, macros with hide sets, conditionals),
 //   the recursive-descent parser to a syntax tree with spans, the printer that writes the tree back

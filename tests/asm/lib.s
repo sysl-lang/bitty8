@@ -4,12 +4,18 @@
 
         .global puts, strlen
 
-; puts(X = string): writes it, then a newline.
+; puts(X = string): writes it to fd 1, then a newline. The first write's block is built on the
+; stack: fd, buffer, length.
 puts:   CALL strlen             ; D = length; X is kept
+        PUSH D
+        PUSH X
+        LD   D, #1
+        PUSH D
+        MOV  X, SP
         TRAP
         .byte 3
-        LD   X, #newline
-        LD   D, #1
+        ADD  SP, #6
+        LD   X, #nlblock
         TRAP
         .byte 3
         RET
@@ -17,6 +23,8 @@ puts:   CALL strlen             ; D = length; X is kept
         .rodata
 newline:
         .byte '\n'
+nlblock:
+        .word 1, newline, 1
 
         .section .text.more, text
 

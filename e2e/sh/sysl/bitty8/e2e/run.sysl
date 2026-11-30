@@ -6,7 +6,7 @@ module sh.sysl.bitty8.e2e
 // reader on the way, as it would between the commands.
 
 import sysl.buf.{Buf, buf}
-import sysl.io.{bytes_reader, bytes_writer}
+import sysl.io.{BytesWriter, bytes_reader, bytes_writer}
 import sysl.text.{from_utf8_lossy, str_builder}
 import asm.sh.sysl.bitty8.asm.assemble
 import ld.sh.sysl.bitty8.ld.{ArchiveInput, Input, ObjectInput, default_map, link}
@@ -28,16 +28,22 @@ enum Piece
     Obj(file: AsmFile)
     Lib(name: string, members: Buf[AsmFile])
 
-// A finished run: the status the program exited with (all of D), what it wrote, and how many
-// instructions it executed, the TRAP that exited included.
+// A finished run: the status the program exited with (its whole word; 0 when it aborted), whether
+// it ended by `abort` instead, what it wrote to fd 1 and to fd 2, and how many instructions it
+// executed, the TRAP that ended it included.
 struct Run
     status: u16
+    aborted: bool
     output: Buf[u8]
+    errors: Buf[u8]
     steps: u64
 
 impl Run
     // The output as text.
     text(self) -> string = from_utf8_lossy(self.output.view())
+
+    // What it wrote to fd 2, as text.
+    error_text(self) -> string = from_utf8_lossy(self.errors.view())
 
 // Why a run did not finish: the stage (`assemble main.s`, `archive lib.b8a`, `link`, `run`) and what
 // that stage said.
@@ -82,8 +88,11 @@ input_of(p: Piece) -> Result[Input, Failure]
 end input_of
 
 // Assembles and links `pieces` under the default map and runs the image hosted for at most
-// `max_steps` instructions, with `input` as what it reads.
-run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS, input: []const u8 = []) -> Result[Run, Failure]
+// `max_steps` instructions, with `input` as what it reads on fd 0, `root`, where given, the
+// directory its file paths are served beneath, and `ttys` the console fds it is told are terminals
+// (bit `fd`).
+run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS, input: []const u8 = [],
+        root: Option[string] = None, ttys: u8 = 0) -> Result[Run, Failure]
     var inputs: Buf[Input] = buf()
 
     for p in pieces do inputs.push(input_of(p)?)
@@ -101,25 +110,41 @@ run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS, input: []cons
             return Err(Failure("link", all.finish()))
 
     var out = bytes_writer()
+    var err = bytes_writer()
     var reader = bytes_reader(input)
-    var m = machine(&out, &reader)
+    var m = machine(&out, &err, &reader)
+
+    m.ttys = ttys
+
+    root match
+        Some(dir) ->
+            m.set_root(dir) match
+                Ok(_) -> ()
+                Err(msg) -> return Err(Failure("run", s"the root: ${msg}"))
+        None -> ()
 
     m.load(linked.image.view(), 0)
     m.reset()
 
     while m.instructions < max_steps
         m.step() match
-            Event.Exited(status) ->
-                var bytes: Buf[u8] = buf()
-
-                bytes.extend(out.view())
-                return Ok(Run(status, bytes, m.instructions))
+            Event.Exited(status) -> return Ok(finished(status, false, &out, &err, m.instructions))
+            Event.Aborted(_) -> return Ok(finished(0, true, &out, &err, m.instructions))
             Event.Halted -> return Err(Failure("run", f"halted at PC 0x${m.pc}%04X with no interrupt source to wake it"))
             Event.UnknownService(k, at) -> return Err(Failure("run", f"TRAP at 0x${at}%04X names service ${k}, which is not a system call"))
             _ -> ()
 
     Err(Failure("run", f"step limit ${max_steps} reached at PC 0x${m.pc}%04X"))
 end run_program
+
+// The run that ended with `status` (or by `abort`), keeping copies of what it wrote.
+private finished(status: u16, aborted: bool, out: *BytesWriter, err: *BytesWriter, steps: u64) -> Run
+    var o: Buf[u8] = buf()
+    var e: Buf[u8] = buf()
+
+    o.extend(out.view())
+    e.extend(err.view())
+    Run(status, aborted, o, e, steps)
 
 // A run of the sources `files`, each an object of its own.
 run_sources(files: []const AsmFile, max_steps: u64 = DEFAULT_STEPS) -> Result[Run, Failure]

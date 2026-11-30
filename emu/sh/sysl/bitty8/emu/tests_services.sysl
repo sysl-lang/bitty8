@@ -1,0 +1,839 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// The hosted system calls (`docs/abi.md` § "System calls" and § "The sandbox"): each service's
+// success and each of its failures, one TRAP at a time with its block at `BLOCK`, against a scratch
+// directory of its own as the root wherever files are reached.
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{make_dir, make_temp_dir, metadata, read_text, remove_dir_all, size_of, symlink, write_text}
+import sysl.text.from_utf8_lossy
+
+// Where a call's argument block, its paths and its buffers sit.
+private val BLOCK: u16 = 0x5000
+private val TEXT: u16 = 0x6000
+private val TEXT2: u16 = 0x6100
+private val BUFFER: u16 = 0x7000
+
+// −e in D.
+private neg(e: u16) -> u16 = 0 -% e
+
+// A bench for single TRAPs, reading `input` on fd 0.
+private bench(t: *Bench, input: []const u8) = setup_bytes(t, [], input)
+
+// A bench with a fresh scratch directory as its root; answers the directory's real path.
+private rooted(t: *Bench) -> string
+    bench(t, [])
+
+    val dir = make_temp_dir("b8emu-svc").unwrap()
+
+    t.m.set_root(dir).unwrap()
+    t.m.root.unwrap()
+
+// One `TRAP service` at ORIGIN with the words `block` at `BLOCK` and X pointing at them; it must just
+// run. Answers D.
+private call(t: *Bench, service: u8, block: []const u16) -> u16
+    for i in 0..<block.len do t.m.write16(BLOCK + u16(2 * i), block[i])
+
+    t.m.write(ORIGIN, 0xF6)
+    t.m.write(ORIGIN + 1, service)
+    t.m.pc = ORIGIN
+    t.m.x = BLOCK
+    assert_eq(t.m.step(), Ran)
+    assert_eq(t.m.pc, ORIGIN + 2)
+    t.m.d()
+
+// `text`'s bytes at `at`, then a NUL.
+private put_path(t: *Bench, at: u16, text: string)
+    assert(t.m.load(text.bytes, at))
+    t.m.write(at + u16(text.len), 0)
+
+// `bytes` at BUFFER.
+private put(t: *Bench, bytes: []const u8) = assert(t.m.load(bytes, BUFFER))
+
+// The `n` bytes at BUFFER as text.
+private got(t: *Bench, n: u16) -> string = from_utf8_lossy(t.m.mem.view()[usize(BUFFER)..<usize(BUFFER) + usize(n)])
+
+private open(t: *Bench, path: string, flags: u16, mode: u16 = 0o644) -> u16
+    put_path(t, TEXT, path)
+    call(t, SERVICE_OPEN, [TEXT, flags, mode])
+
+private read(t: *Bench, fd: u16, n: u16) -> u16 = call(t, SERVICE_READ, [fd, BUFFER, n])
+
+private write(t: *Bench, fd: u16, text: string) -> u16
+    put(t, text.bytes)
+    call(t, SERVICE_WRITE, [fd, BUFFER, u16(text.len)])
+
+private close(t: *Bench, fd: u16) -> u16 = call(t, SERVICE_CLOSE, [fd])
+
+// lseek: D, and the position the block then holds.
+private lseek(t: *Bench, fd: u16, offset: i64, whence: u16) -> (u16, i64)
+    val bits = u32.wrap(offset)
+    val d = call(t, SERVICE_LSEEK, [fd, u16.wrap(bits), u16.wrap(bits >> 16), whence])
+
+    (d, i64(i32.wrap(u32(t.m.read16(BLOCK + 2)) | (u32(t.m.read16(BLOCK + 4)) << 16))))
+
+private unlink(t: *Bench, path: string) -> u16
+    put_path(t, TEXT, path)
+    call(t, SERVICE_UNLINK, [TEXT])
+
+private rename_to(t: *Bench, from: string, to: string) -> u16
+    put_path(t, TEXT, from)
+    put_path(t, TEXT2, to)
+    call(t, SERVICE_RENAME, [TEXT, TEXT2])
+
+// -- exit, abort, and what every service leaves alone ------------------------------------------------
+
+@test
+exit_answers_the_status_word_at_x()
+    var t = blank()
+
+    bench(&t, [])
+    t.m.write16(BLOCK, 0x012C)
+    t.m.write(ORIGIN, 0xF6)
+    t.m.write(ORIGIN + 1, SERVICE_EXIT)
+    t.m.x = BLOCK
+    t.m.set_d(0x7777)
+    assert_eq(t.m.step(), Exited(0x012C))
+
+    // The whole word, not D.
+    t.m.write16(BLOCK, 0xFFFF)
+    t.m.pc = ORIGIN
+    assert_eq(t.m.step(), Exited(0xFFFF))
+
+@test
+abort_is_an_outcome_of_its_own()
+    var t = blank()
+
+    bench(&t, [])
+    t.m.write(ORIGIN, 0xBF)
+    t.m.write(ORIGIN + 1, 0xF6)
+    t.m.write(ORIGIN + 2, SERVICE_ABORT)
+    // X is not read: it points nowhere in particular.
+    t.m.x = 0xFFFF
+    assert_eq(t.m.run(10), Aborted(ORIGIN + 1))
+    assert_eq(t.m.pc, ORIGIN + 3)
+
+@test
+run_stops_at_exit_or_the_limit()
+    var t = blank()
+
+    bench(&t, [])
+    t.m.write(ORIGIN, 0xBF)
+    t.m.write(ORIGIN + 1, 0xBF)
+    t.m.write(ORIGIN + 2, 0xF6)
+    t.m.write(ORIGIN + 3, SERVICE_EXIT)
+    t.m.write16(BLOCK, 5)
+    t.m.x = BLOCK
+    assert_eq(t.m.run(1), Ran)
+    assert_eq(t.m.pc, ORIGIN + 1)
+    assert_eq(t.m.run(100), Exited(5))
+    assert_eq(t.m.instructions, 3)
+
+// Every service but exit and abort changes D and nothing else: the other registers, the flags (each
+// edge of F), SP and the stack are as they were, and PC is past the service byte.
+@test
+every_service_preserves_everything_but_d()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/f", "abc").unwrap()
+
+    val services: [8]u8 = [SERVICE_READ, SERVICE_WRITE, SERVICE_OPEN, SERVICE_CLOSE, SERVICE_LSEEK, SERVICE_ISATTY,
+        SERVICE_UNLINK, SERVICE_RENAME]
+
+    for s in services
+        for f in F_EDGES
+            put_path(&t, TEXT, "f")
+            put_path(&t, TEXT2, "f")
+            t.m.y = 0x9ABC
+            t.m.sp = STACK
+            t.m.f = f
+            t.m.set_d(0x1234)
+
+            // The path "f" for the services taking one (open reading it, rename to itself), and fd 9
+            // for the others.
+            val block: [4]u16 = if s == SERVICE_OPEN || s == SERVICE_UNLINK
+                [TEXT, O_RDONLY, 0, 0]
+            elif s == SERVICE_RENAME
+                [TEXT, TEXT2, 0, 0]
+            else
+                [9, BUFFER, 0, 0]
+            val d = call(&t, s, block[..])
+
+            assert(d != 0x1234)
+            assert_eq(t.m.x, BLOCK)
+            assert_eq(t.m.y, 0x9ABC)
+            assert_eq(t.m.sp, STACK)
+            assert_eq(t.m.f, f)
+
+            if s == SERVICE_OPEN then assert_eq(close(&t, d), 0)
+            if s == SERVICE_UNLINK then write_text(dir + "/f", "abc").unwrap()
+
+    remove_dir_all(dir).unwrap()
+end every_service_preserves_everything_but_d
+
+// -- the console -----------------------------------------------------------------------------------
+
+@test
+write_sends_fd_1_to_out_and_fd_2_to_err()
+    var t = blank()
+
+    bench(&t, [])
+    assert_eq(write(&t, 1, "out\n"), 4)
+    assert_eq(write(&t, 2, "err\n"), 4)
+    assert_eq(write(&t, 1, ""), 0)
+    assert_eq(from_utf8_lossy(t.out.view()), "out\n")
+    assert_eq(from_utf8_lossy(t.err.view()), "err\n")
+
+@test
+write_of_more_than_a_chunk_wraps_past_the_top()
+    var t = blank()
+
+    bench(&t, [])
+
+    // 600 bytes, crossing the emulator's 256-byte chunks, wrapping past 0xFFFF.
+    for i in 0..<600 do t.m.write(u16.wrap(0xFF00 + i), u8(u8('a') + u8(i % 26)))
+
+    assert_eq(call(&t, SERVICE_WRITE, [1, 0xFF00, 600]), 600)
+
+    val out = t.out.view()
+
+    assert_eq(out.len, 600)
+    assert_eq(out[0], u8('a'))
+    assert_eq(out[255], u8('a') + u8(255 % 26))
+    assert_eq(out[256], u8('a') + u8(256 % 26))
+    assert_eq(out[599], u8('a') + u8(599 % 26))
+
+// A count above 0x7FFF is a transfer of 0x7FFF, so the answer is never negative.
+@test
+a_transfer_is_at_most_0x7fff_bytes()
+    var t = blank()
+
+    bench(&t, [])
+    assert_eq(call(&t, SERVICE_WRITE, [1, 0x0000, 0xFFFF]), 0x7FFF)
+    assert_eq(t.out.view().len, 0x7FFF)
+    assert_eq(call(&t, SERVICE_WRITE, [2, 0x0000, 0x8000]), 0x7FFF)
+
+@test
+read_of_the_console_until_the_end()
+    var t = blank()
+
+    bench(&t, "hi".bytes)
+    assert_eq(read(&t, 0, 1), 1)
+    assert_eq(got(&t, 1), "h")
+    // A short read answers what there was.
+    assert_eq(read(&t, 0, 5), 1)
+    assert_eq(got(&t, 1), "i")
+    // 0 at the end of input, and again after.
+    assert_eq(read(&t, 0, 5), 0)
+    assert_eq(read(&t, 0, 5), 0)
+    assert_eq(read(&t, 0, 0), 0)
+
+@test
+read_of_the_console_past_a_chunk()
+    var t = blank()
+    var input: Buf[u8] = buf()
+
+    for i in 0..<600 do input.push(u8(u8('a') + u8(i % 26)))
+
+    bench(&t, input.view())
+    assert_eq(read(&t, 0, 600), 600)
+    assert_eq(t.m.read(BUFFER + 599), u8('a') + u8(599 % 26))
+    assert_eq(t.m.read(BUFFER + 256), u8('a') + u8(256 % 26))
+
+@test
+the_console_fds_have_one_direction_each()
+    var t = blank()
+
+    bench(&t, "x".bytes)
+    assert_eq(write(&t, 0, "no"), neg(EBADF))
+    assert_eq(read(&t, 1, 1), neg(EBADF))
+    assert_eq(read(&t, 2, 1), neg(EBADF))
+    assert_eq(t.out.view().len, 0)
+
+@test
+a_bad_fd_is_ebadf_for_every_service()
+    var t = blank()
+
+    bench(&t, [])
+
+    for fd in [u16(3), 7, 8, 0x0100, 0xFFFF]
+        assert_eq(read(&t, fd, 1), neg(EBADF))
+        assert_eq(write(&t, fd, "x"), neg(EBADF))
+        assert_eq(close(&t, fd), neg(EBADF))
+        assert_eq(call(&t, SERVICE_ISATTY, [fd]), neg(EBADF))
+        assert_eq(lseek(&t, fd, 0, SEEK_SET).0, neg(EBADF))
+
+    // The check comes before an empty transfer is answered.
+    assert_eq(call(&t, SERVICE_WRITE, [5, BUFFER, 0]), neg(EBADF))
+
+@test
+a_closed_console_fd_is_ebadf_and_closing_twice_is_too()
+    var t = blank()
+
+    bench(&t, [])
+    assert_eq(close(&t, 1), 0)
+    assert_eq(write(&t, 1, "gone"), neg(EBADF))
+    assert_eq(close(&t, 1), neg(EBADF))
+    assert_eq(call(&t, SERVICE_ISATTY, [1]), neg(EBADF))
+    assert_eq(write(&t, 2, "still"), 5)
+    assert_eq(t.out.view().len, 0)
+
+@test
+isatty_answers_what_the_host_says_of_the_console()
+    var t = blank()
+
+    bench(&t, [])
+    // A machine starts with no terminals.
+    for fd in [u16(0), 1, 2] do assert_eq(call(&t, SERVICE_ISATTY, [fd]), neg(ENOTTY))
+
+    t.m.ttys = 0b010
+
+    assert_eq(call(&t, SERVICE_ISATTY, [1]), 1)
+    assert_eq(call(&t, SERVICE_ISATTY, [0]), neg(ENOTTY))
+    assert_eq(call(&t, SERVICE_ISATTY, [2]), neg(ENOTTY))
+
+    t.m.ttys = 0b101
+
+    assert_eq(call(&t, SERVICE_ISATTY, [0]), 1)
+    assert_eq(call(&t, SERVICE_ISATTY, [2]), 1)
+
+@test
+isatty_of_a_file_is_enotty()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/f", "").unwrap()
+    t.m.ttys = 0b111
+
+    val fd = open(&t, "f", O_RDONLY)
+
+    assert_eq(fd, 3)
+    assert_eq(call(&t, SERVICE_ISATTY, [fd]), neg(ENOTTY))
+    remove_dir_all(dir).unwrap()
+
+@test
+lseek_on_the_console_is_espipe()
+    var t = blank()
+
+    bench(&t, [])
+
+    for fd in [u16(0), 1, 2] do assert_eq(lseek(&t, fd, 0, SEEK_CUR).0, neg(ESPIPE))
+
+// -- without a root ---------------------------------------------------------------------------------
+
+@test
+without_a_root_no_path_is_served()
+    var t = blank()
+
+    bench(&t, [])
+    assert_eq(open(&t, "f", O_RDONLY), neg(EACCES))
+    assert_eq(open(&t, "f", O_WRONLY | O_CREAT), neg(EACCES))
+    // Before anything else is looked at.
+    assert_eq(open(&t, "f", 0x4000), neg(EACCES))
+    assert_eq(open(&t, "/etc/passwd", O_RDONLY), neg(EACCES))
+    assert_eq(unlink(&t, "f"), neg(EACCES))
+    assert_eq(rename_to(&t, "f", "g"), neg(EACCES))
+
+@test
+set_root_refuses_what_is_not_a_directory()
+    var t = blank()
+    val dir = make_temp_dir("b8emu-svc").unwrap()
+
+    write_text(dir + "/f", "").unwrap()
+    bench(&t, [])
+    assert(t.m.set_root(dir + "/f").is_err())
+    assert(t.m.set_root(dir + "/missing").is_err())
+    assert(t.m.root.is_none())
+    assert(t.m.set_root(dir).is_ok())
+    remove_dir_all(dir).unwrap()
+
+// -- open, read, write and close over files ----------------------------------------------------------
+
+@test
+open_reads_a_file_to_its_end()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/in.txt", "hello").unwrap()
+
+    val fd = open(&t, "in.txt", O_RDONLY)
+
+    assert_eq(fd, 3)
+    assert_eq(read(&t, fd, 3), 3)
+    assert_eq(got(&t, 3), "hel")
+    assert_eq(read(&t, fd, 100), 2)
+    assert_eq(got(&t, 2), "lo")
+    // 0 at the end, and again.
+    assert_eq(read(&t, fd, 100), 0)
+    assert_eq(read(&t, fd, 100), 0)
+    assert_eq(close(&t, fd), 0)
+    assert_eq(read(&t, fd, 1), neg(EBADF))
+    assert_eq(close(&t, fd), neg(EBADF))
+    remove_dir_all(dir).unwrap()
+
+@test
+a_file_read_past_a_chunk()
+    var t = blank()
+    val dir = rooted(&t)
+    var text = ""
+
+    for i in 0..<700 do text = text + (if i % 2 == 0 then "a" else "b")
+
+    write_text(dir + "/big", text).unwrap()
+
+    val fd = open(&t, "big", O_RDONLY)
+
+    assert_eq(read(&t, fd, 700), 700)
+    assert_eq(got(&t, 700), text)
+    remove_dir_all(dir).unwrap()
+
+@test
+open_without_creat_needs_the_file()
+    var t = blank()
+    val dir = rooted(&t)
+
+    assert_eq(open(&t, "missing", O_RDONLY), neg(ENOENT))
+    assert_eq(open(&t, "missing", O_RDWR), neg(ENOENT))
+    assert_eq(open(&t, "no/such/dir", O_WRONLY | O_CREAT), neg(ENOENT))
+    remove_dir_all(dir).unwrap()
+
+@test
+open_creat_makes_the_file_with_the_mode_and_keeps_one_there()
+    var t = blank()
+    val dir = rooted(&t)
+    val fd = open(&t, "new", O_WRONLY | O_CREAT, 0o600)
+
+    assert_eq(fd, 3)
+    assert_eq(write(&t, fd, "made"), 4)
+    assert_eq(close(&t, fd), 0)
+    assert_eq(read_text(dir + "/new").unwrap(), "made")
+    assert_eq(metadata(dir + "/new").unwrap().permissions() & 0o777, 0o600)
+
+    // A file already there is opened as it is: not emptied, its mode kept.
+    val again = open(&t, "new", O_WRONLY | O_CREAT, 0o666)
+
+    assert_eq(write(&t, again, "M"), 1)
+    assert_eq(close(&t, again), 0)
+    assert_eq(read_text(dir + "/new").unwrap(), "Made")
+    assert_eq(metadata(dir + "/new").unwrap().permissions() & 0o777, 0o600)
+    remove_dir_all(dir).unwrap()
+
+@test
+open_excl_refuses_anything_there()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/f", "x").unwrap()
+    symlink("nowhere", dir + "/dangling").unwrap()
+    assert_eq(open(&t, "f", O_WRONLY | O_CREAT | O_EXCL), neg(EEXIST))
+    assert_eq(open(&t, "dangling", O_WRONLY | O_CREAT | O_EXCL), neg(EEXIST))
+
+    val fd = open(&t, "g", O_RDWR | O_CREAT | O_EXCL)
+
+    assert_eq(fd, 3)
+    assert_eq(read_text(dir + "/f").unwrap(), "x")
+    assert_eq(size_of(dir + "/g").unwrap(), 0)
+    remove_dir_all(dir).unwrap()
+
+@test
+open_trunc_empties_the_file()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/f", "old contents").unwrap()
+
+    val fd = open(&t, "f", O_WRONLY | O_TRUNC)
+
+    assert_eq(size_of(dir + "/f").unwrap(), 0)
+    assert_eq(write(&t, fd, "new"), 3)
+    assert_eq(close(&t, fd), 0)
+    assert_eq(read_text(dir + "/f").unwrap(), "new")
+    remove_dir_all(dir).unwrap()
+
+@test
+open_append_writes_at_the_end_whatever_the_position()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/log", "one\n").unwrap()
+
+    val fd = open(&t, "log", O_RDWR | O_APPEND)
+
+    assert_eq(write(&t, fd, "two\n"), 4)
+    assert_eq(lseek(&t, fd, 0, SEEK_SET), (0, 0))
+    assert_eq(write(&t, fd, "three\n"), 6)
+    assert_eq(read_text(dir + "/log").unwrap(), "one\ntwo\nthree\n")
+    // The position is after what was appended.
+    assert_eq(lseek(&t, fd, 0, SEEK_CUR), (0, 14))
+    remove_dir_all(dir).unwrap()
+
+@test
+open_access_modes_allow_one_direction_or_both()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/f", "data").unwrap()
+
+    val ro = open(&t, "f", O_RDONLY)
+    val wo = open(&t, "f", O_WRONLY)
+    val rw = open(&t, "f", O_RDWR)
+
+    assert_eq((ro, wo, rw), (3, 4, 5))
+    assert_eq(write(&t, ro, "x"), neg(EBADF))
+    assert_eq(read(&t, wo, 1), neg(EBADF))
+    assert_eq(read(&t, ro, 4), 4)
+    assert_eq(write(&t, rw, "DA"), 2)
+    assert_eq(read(&t, rw, 4), 2)
+    assert_eq(got(&t, 2), "ta")
+    assert_eq(lseek(&t, rw, 0, SEEK_SET).0, 0)
+    assert_eq(read(&t, rw, 4), 4)
+    assert_eq(got(&t, 4), "DAta")
+    assert_eq(read_text(dir + "/f").unwrap(), "DAta")
+    remove_dir_all(dir).unwrap()
+
+@test
+open_refuses_flags_it_does_not_have()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/f", "data").unwrap()
+    // Access mode 3.
+    assert_eq(open(&t, "f", O_ACCMODE), neg(EINVAL))
+    // A bit with no meaning.
+    assert_eq(open(&t, "f", O_RDONLY | 0x0040), neg(EINVAL))
+    assert_eq(open(&t, "f", O_RDONLY | 0x8000), neg(EINVAL))
+    // O_TRUNC needs write access; O_EXCL needs O_CREAT.
+    assert_eq(open(&t, "f", O_RDONLY | O_TRUNC), neg(EINVAL))
+    assert_eq(open(&t, "f", O_WRONLY | O_EXCL), neg(EINVAL))
+    // Nothing was touched.
+    assert_eq(read_text(dir + "/f").unwrap(), "data")
+    remove_dir_all(dir).unwrap()
+
+@test
+open_of_a_directory_is_eisdir()
+    var t = blank()
+    val dir = rooted(&t)
+
+    make_dir(dir + "/sub").unwrap()
+    assert_eq(open(&t, "sub", O_RDONLY), neg(EISDIR))
+    assert_eq(open(&t, "sub", O_WRONLY | O_CREAT), neg(EISDIR))
+    // The root itself.
+    assert_eq(open(&t, ".", O_RDONLY), neg(EISDIR))
+    assert_eq(open(&t, "sub/..", O_RDONLY), neg(EISDIR))
+    remove_dir_all(dir).unwrap()
+
+@test
+the_fd_table_holds_eight_and_reuses_the_lowest()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/f", "").unwrap()
+
+    for want in [u16(3), 4, 5, 6, 7] do assert_eq(open(&t, "f", O_RDONLY), want)
+
+    assert_eq(open(&t, "f", O_RDONLY), neg(EMFILE))
+    // Even a creating open makes nothing then.
+    assert_eq(open(&t, "made", O_WRONLY | O_CREAT), neg(EMFILE))
+    assert(!metadata(dir + "/made").is_ok())
+
+    assert_eq(close(&t, 5), 0)
+    assert_eq(open(&t, "f", O_RDONLY), 5)
+
+    // A closed console fd is the lowest free one.
+    assert_eq(close(&t, 0), 0)
+    assert_eq(open(&t, "f", O_RDONLY), 0)
+    assert_eq(call(&t, SERVICE_ISATTY, [0]), neg(ENOTTY))
+    remove_dir_all(dir).unwrap()
+
+// -- lseek ------------------------------------------------------------------------------------------
+
+@test
+lseek_from_the_start_the_position_and_the_end()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/f", "0123456789").unwrap()
+
+    val fd = open(&t, "f", O_RDWR)
+
+    assert_eq(lseek(&t, fd, -2, SEEK_END), (0, 8))
+    assert_eq(read(&t, fd, 5), 2)
+    assert_eq(got(&t, 2), "89")
+    assert_eq(lseek(&t, fd, 3, SEEK_SET), (0, 3))
+    assert_eq(lseek(&t, fd, 1, SEEK_CUR), (0, 4))
+    assert_eq(read(&t, fd, 1), 1)
+    assert_eq(got(&t, 1), "4")
+    assert_eq(lseek(&t, fd, -5, SEEK_CUR), (0, 0))
+    assert_eq(lseek(&t, fd, 0, SEEK_END), (0, 10))
+    remove_dir_all(dir).unwrap()
+
+// A 32-bit position beyond 64 KB: written back whole, and a write there extends the file with zeroes.
+@test
+lseek_past_64_kb_and_a_write_there()
+    var t = blank()
+    val dir = rooted(&t)
+    val fd = open(&t, "sparse", O_RDWR | O_CREAT)
+
+    assert_eq(lseek(&t, fd, 70000, SEEK_SET), (0, 70000))
+    assert_eq(write(&t, fd, "Z"), 1)
+    assert_eq(size_of(dir + "/sparse").unwrap(), 70001)
+    assert_eq(lseek(&t, fd, 0, SEEK_CUR), (0, 70001))
+    assert_eq(lseek(&t, fd, -1, SEEK_END), (0, 70000))
+    assert_eq(read(&t, fd, 4), 1)
+    assert_eq(got(&t, 1), "Z")
+    assert_eq(lseek(&t, fd, 0x10000, SEEK_SET), (0, 0x10000))
+    assert_eq(read(&t, fd, 2), 2)
+    assert_eq(t.m.read16(BUFFER), 0)
+    // The highest position there is.
+    assert_eq(lseek(&t, fd, 0x7FFF_FFFF, SEEK_SET), (0, 0x7FFF_FFFF))
+    remove_dir_all(dir).unwrap()
+
+@test
+lseek_refuses_a_negative_position_and_an_unknown_whence()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/f", "0123456789").unwrap()
+
+    val fd = open(&t, "f", O_RDONLY)
+
+    assert_eq(lseek(&t, fd, 4, SEEK_SET), (0, 4))
+    assert_eq(lseek(&t, fd, -1, SEEK_SET).0, neg(EINVAL))
+    assert_eq(lseek(&t, fd, -5, SEEK_CUR).0, neg(EINVAL))
+    assert_eq(lseek(&t, fd, -11, SEEK_END).0, neg(EINVAL))
+    assert_eq(lseek(&t, fd, 0, 3).0, neg(EINVAL))
+    assert_eq(lseek(&t, fd, 0, 0xFFFF).0, neg(EINVAL))
+    // Past the highest position.
+    assert_eq(lseek(&t, fd, 0x7FFF_FFFF, SEEK_CUR).0, neg(EINVAL))
+    // None of them moved it, and a refused one leaves its block as it was.
+    assert_eq(lseek(&t, fd, -1, SEEK_SET), (neg(EINVAL), -1))
+    assert_eq(lseek(&t, fd, 0, SEEK_CUR), (0, 4))
+    remove_dir_all(dir).unwrap()
+
+// -- the sandbox ------------------------------------------------------------------------------------
+
+@test
+paths_are_taken_apart_on_their_components()
+    var t = blank()
+    val dir = rooted(&t)
+
+    make_dir(dir + "/a").unwrap()
+    write_text(dir + "/f", "top").unwrap()
+    write_text(dir + "/a/g", "in a").unwrap()
+
+    for p in ["f", "./f", "a/../f", "a//../f", "a/./g", "a//g", "a/g/", "nothing/../f"]
+        val fd = open(&t, p, O_RDONLY)
+
+        assert(fd < 8)
+        assert_eq(close(&t, fd), 0)
+
+    remove_dir_all(dir).unwrap()
+
+@test
+an_absolute_path_is_eacces()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/f", "").unwrap()
+    assert_eq(open(&t, "/etc/passwd", O_RDONLY), neg(EACCES))
+    assert_eq(open(&t, dir + "/f", O_RDONLY), neg(EACCES))
+    assert_eq(open(&t, "/", O_RDONLY), neg(EACCES))
+    assert_eq(unlink(&t, dir + "/f"), neg(EACCES))
+    assert_eq(rename_to(&t, "f", dir + "/g"), neg(EACCES))
+    assert_eq(rename_to(&t, dir + "/f", "g"), neg(EACCES))
+    assert(metadata(dir + "/f").is_ok())
+    remove_dir_all(dir).unwrap()
+
+@test
+a_dotdot_climbing_out_is_eacces()
+    var t = blank()
+    val dir = rooted(&t)
+
+    make_dir(dir + "/a").unwrap()
+
+    for p in ["..", "../x", "a/../../x", "a/../..", "./../x"]
+        assert_eq(open(&t, p, O_RDONLY), neg(EACCES))
+        assert_eq(open(&t, p, O_WRONLY | O_CREAT), neg(EACCES))
+        assert_eq(unlink(&t, p), neg(EACCES))
+
+    remove_dir_all(dir).unwrap()
+
+@test
+a_link_out_of_the_root_is_eacces()
+    var t = blank()
+    val outside = make_temp_dir("b8emu-out").unwrap()
+    val dir = rooted(&t)
+
+    write_text(outside + "/secret", "secret").unwrap()
+    symlink(outside + "/secret", dir + "/file_link").unwrap()
+    symlink(outside, dir + "/dir_link").unwrap()
+    assert_eq(open(&t, "file_link", O_RDONLY), neg(EACCES))
+    assert_eq(open(&t, "file_link", O_WRONLY | O_TRUNC), neg(EACCES))
+    assert_eq(open(&t, "dir_link/secret", O_RDONLY), neg(EACCES))
+    // Nothing is made through a link either.
+    assert_eq(open(&t, "dir_link/made", O_WRONLY | O_CREAT), neg(EACCES))
+    assert(!metadata(outside + "/made").is_ok())
+    assert_eq(unlink(&t, "dir_link/secret"), neg(EACCES))
+    assert_eq(rename_to(&t, "dir_link/secret", "here"), neg(EACCES))
+    assert_eq(read_text(outside + "/secret").unwrap(), "secret")
+
+    // A relative link climbing out.
+    symlink("..", dir + "/up").unwrap()
+    assert_eq(open(&t, "up", O_RDONLY), neg(EACCES))
+    assert_eq(open(&t, "up/made", O_WRONLY | O_CREAT), neg(EACCES))
+    remove_dir_all(dir).unwrap()
+    remove_dir_all(outside).unwrap()
+
+@test
+a_link_that_stays_beneath_the_root_is_followed()
+    var t = blank()
+    val dir = rooted(&t)
+
+    make_dir(dir + "/a").unwrap()
+    write_text(dir + "/a/f", "through").unwrap()
+    symlink("a/f", dir + "/to_file").unwrap()
+    symlink("a", dir + "/to_dir").unwrap()
+
+    val fd = open(&t, "to_file", O_RDONLY)
+
+    assert_eq(read(&t, fd, 10), 7)
+    assert_eq(got(&t, 7), "through")
+    assert_eq(close(&t, fd), 0)
+
+    val d = open(&t, "to_dir/f", O_RDONLY)
+
+    assert(d < 8)
+    assert_eq(close(&t, d), 0)
+    assert_eq(open(&t, "to_dir/new", O_WRONLY | O_CREAT), 3)
+    assert(metadata(dir + "/a/new").is_ok())
+    remove_dir_all(dir).unwrap()
+
+@test
+a_link_to_nothing_is_eacces()
+    var t = blank()
+    val dir = rooted(&t)
+
+    symlink("missing", dir + "/dangling").unwrap()
+    assert_eq(open(&t, "dangling", O_RDONLY), neg(EACCES))
+    assert_eq(open(&t, "dangling", O_WRONLY | O_CREAT), neg(EACCES))
+    assert(!metadata(dir + "/missing").is_ok())
+    remove_dir_all(dir).unwrap()
+
+@test
+a_path_without_a_nul_in_128_bytes_is_enametoolong()
+    var t = blank()
+    val dir = rooted(&t)
+    var long = ""
+
+    for _ in 0..<127 do long = long + "a"
+
+    // 127 bytes and the NUL: a path, which is not there.
+    assert_eq(open(&t, long, O_RDONLY), neg(ENOENT))
+
+    // 128 bytes, the NUL the 129th.
+    assert_eq(open(&t, long + "b", O_RDONLY), neg(ENAMETOOLONG))
+    assert_eq(unlink(&t, long + "b"), neg(ENAMETOOLONG))
+    assert_eq(rename_to(&t, "x", long + "b"), neg(ENAMETOOLONG))
+    remove_dir_all(dir).unwrap()
+
+@test
+an_empty_path_is_enoent_and_bytes_not_utf8_are_einval()
+    var t = blank()
+    val dir = rooted(&t)
+
+    assert_eq(open(&t, "", O_RDONLY), neg(ENOENT))
+    assert_eq(unlink(&t, ""), neg(ENOENT))
+
+    t.m.write(TEXT, 0xFF)
+    t.m.write(TEXT + 1, 0)
+    assert_eq(call(&t, SERVICE_OPEN, [TEXT, O_RDONLY, 0]), neg(EINVAL))
+    remove_dir_all(dir).unwrap()
+
+// -- unlink and rename ------------------------------------------------------------------------------
+
+@test
+unlink_removes_a_name()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/f", "").unwrap()
+    assert_eq(unlink(&t, "f"), 0)
+    assert(!metadata(dir + "/f").is_ok())
+    assert_eq(unlink(&t, "f"), neg(ENOENT))
+    assert_eq(unlink(&t, "no/such"), neg(ENOENT))
+    remove_dir_all(dir).unwrap()
+
+@test
+unlink_refuses_a_directory_and_the_root()
+    var t = blank()
+    val dir = rooted(&t)
+
+    make_dir(dir + "/sub").unwrap()
+    assert_eq(unlink(&t, "sub"), neg(EISDIR))
+    assert_eq(unlink(&t, "."), neg(EACCES))
+    assert_eq(unlink(&t, "sub/.."), neg(EACCES))
+    assert(metadata(dir + "/sub").is_ok())
+    remove_dir_all(dir).unwrap()
+
+// A link is removed itself, even one leading out: what it names is not touched.
+@test
+unlink_of_a_link_removes_the_link()
+    var t = blank()
+    val outside = make_temp_dir("b8emu-out").unwrap()
+    val dir = rooted(&t)
+
+    write_text(outside + "/kept", "kept").unwrap()
+    symlink(outside + "/kept", dir + "/link").unwrap()
+    assert_eq(unlink(&t, "link"), 0)
+    assert_eq(read_text(outside + "/kept").unwrap(), "kept")
+    remove_dir_all(dir).unwrap()
+    remove_dir_all(outside).unwrap()
+
+@test
+rename_moves_and_replaces()
+    var t = blank()
+    val dir = rooted(&t)
+
+    make_dir(dir + "/sub").unwrap()
+    write_text(dir + "/a", "A").unwrap()
+    write_text(dir + "/b", "B").unwrap()
+    assert_eq(rename_to(&t, "a", "sub/c"), 0)
+    assert_eq(read_text(dir + "/sub/c").unwrap(), "A")
+    assert(!metadata(dir + "/a").is_ok())
+    // Over a file already there.
+    assert_eq(rename_to(&t, "b", "sub/c"), 0)
+    assert_eq(read_text(dir + "/sub/c").unwrap(), "B")
+    assert_eq(rename_to(&t, "missing", "x"), neg(ENOENT))
+    assert_eq(rename_to(&t, "sub/c", "no/such/d"), neg(ENOENT))
+    remove_dir_all(dir).unwrap()
+
+@test
+rename_refuses_a_way_out_and_the_root()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/f", "").unwrap()
+    assert_eq(rename_to(&t, "f", "../f"), neg(EACCES))
+    assert_eq(rename_to(&t, "../f", "f"), neg(EACCES))
+    assert_eq(rename_to(&t, ".", "g"), neg(EACCES))
+    assert_eq(rename_to(&t, "f", "."), neg(EACCES))
+    assert(metadata(dir + "/f").is_ok())
+    remove_dir_all(dir).unwrap()
+
+// An open file read after it is renamed and after it is unlinked: the fd holds the file, not its name.
+@test
+an_open_file_outlives_its_name()
+    var t = blank()
+    val dir = rooted(&t)
+
+    write_text(dir + "/f", "kept").unwrap()
+
+    val fd = open(&t, "f", O_RDONLY)
+
+    assert_eq(rename_to(&t, "f", "g"), 0)
+    assert_eq(unlink(&t, "g"), 0)
+    assert_eq(read(&t, fd, 10), 4)
+    assert_eq(got(&t, 4), "kept")
+    remove_dir_all(dir).unwrap()

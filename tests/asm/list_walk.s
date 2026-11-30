@@ -12,6 +12,8 @@ _start: LD   SP, #__stack_top
         LD   X, #first
         CALL total
         LD   A, [count]         ; D = count : total
+        PUSH D                  ; exit(D), the status pushed as its block
+        MOV  X, SP
         TRAP
         .byte 0
 

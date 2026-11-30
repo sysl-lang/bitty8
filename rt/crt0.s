@@ -45,7 +45,9 @@ _start: LD   SP, #__stack_top
 .cdone: ADD  SP, #2
 
 .main:  CALL main
-        TRAP                    ; exit(D)
+        PUSH D                  ; exit(D): the status word pushed is the call's block
+        MOV  X, SP
+        TRAP
         .byte 0
 
         .section .vectors, rodata

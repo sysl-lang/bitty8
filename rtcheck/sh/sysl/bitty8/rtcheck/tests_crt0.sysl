@@ -164,7 +164,7 @@ rt_the_default_irq_handler_halts_with_interrupts_off()
     val l = linked("        .global main\nmain:   EI\n        NOP\n        LD   D, #0\n        RET\n", default_map())
     var out = bytes_writer()
     var input = bytes_reader([])
-    var m = machine(&out, &input)
+    var m = machine(&out, &out, &input)
 
     m.load(l.image.view(), 0)
     m.reset()

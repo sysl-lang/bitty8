@@ -9,7 +9,9 @@ _start: LD   SP, #__stack_top
         CALL puts
         LD   X, #msg
         CALL strlen
-        TRAP                    ; exit(strlen(msg))
+        PUSH D                  ; exit(strlen(msg)), the status pushed as its block
+        MOV  X, SP
+        TRAP
         .byte 0
 
 spurious:

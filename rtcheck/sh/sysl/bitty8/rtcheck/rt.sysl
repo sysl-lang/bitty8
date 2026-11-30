@@ -67,8 +67,10 @@ end assembled
 object_name(name: string) -> string = s"${name[0..<name.len - 2]}.b8o"
 
 // `libb8rt.b8a` as `b8ar c` builds it, read back from its bytes.
-library() -> Archive
-    val sources = library_sources()
+library() -> Archive = archive_named("libb8rt.b8a", library_sources())
+
+// The archive `name` of `sources`, each assembled, as `b8ar c` builds it, read back from its bytes.
+archive_named(name: string, sources: Buf[Source]) -> Archive
     var names: Buf[string] = buf()
     var contents: Buf[Buf[u8]] = buf()
 
@@ -78,12 +80,12 @@ library() -> Archive
 
     val a = create(names, contents) match
         Ok(a) -> a
-        Err(e) -> panic(s"libb8rt.b8a: ${e}")
+        Err(e) -> panic(s"${name}: ${e}")
 
     read_archive(write_archive(a).view()) match
         Ok(back) -> back
-        Err(e) -> panic(s"libb8rt.b8a does not read back: ${e}")
-end library
+        Err(e) -> panic(s"${name} does not read back: ${e}")
+end archive_named
 
 // The member `name` of `a`, read as an object.
 member_object(a: Archive, name: string) -> Object
@@ -96,12 +98,18 @@ member_object(a: Archive, name: string) -> Object
     panic(s"libb8rt.b8a has no member ${name}")
 
 // `program` linked as `crt0.b8o prog.b8o libb8rt.b8a` under the map `m`; a link error panics.
-linked(program: string, m: MemoryMap) -> Linked
+linked(program: string, m: MemoryMap) -> Linked = linked_with(program, m, false)
+
+// The same, with `libb8host.b8a` before `libb8rt.b8a` when `hosted`.
+linked_with(program: string, m: MemoryMap, hosted: bool) -> Linked
     val lib = library()
     var inputs: Buf[Input] = buf()
 
     inputs.push(ObjectInput("crt0.b8o", member_object(lib, "crt0.b8o")))
     inputs.push(ObjectInput("prog.b8o", assembled("prog.s", program)))
+
+    if hosted then inputs.push(ArchiveInput("libb8host.b8a", host_library()))
+
     inputs.push(ArchiveInput("libb8rt.b8a", lib))
 
     link(inputs, m) match
@@ -114,7 +122,7 @@ linked(program: string, m: MemoryMap) -> Linked
                 all.push(es[i])
 
             panic(s"the link failed:${all.finish()}")
-end linked
+end linked_with
 
 // Where the link put the symbol `name`.
 address_of(l: Linked, name: string) -> u16
@@ -139,7 +147,7 @@ struct Finished
 run_linked(l: Linked, pokes: []const Poke, max_steps: u64) -> Finished
     var out = bytes_writer()
     var input = bytes_reader([])
-    var m = machine(&out, &input)
+    var m = machine(&out, &out, &input)
 
     m.load(l.image.view(), 0)
 

@@ -3,23 +3,26 @@ module sh.sysl.bitty8.emu
 // The `b8emu` command line: load a flat image, reset, run hosted until the program exits, and answer
 // the program's status. It is here rather than in the program so the suite can run it.
 //
-//     b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]
+//     b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]
 //
 // Without `--base` the image is the whole 64 KB memory, vectors included. With it the image is
 // placed at that address, and when it does not reach the RESET vector the vector is pointed at the
-// base, so a bare code image runs from its first byte.
+// base, so a bare code image runs from its first byte. `--root` is the directory the program's file
+// paths are served beneath (`docs/abi.md` § "The sandbox"); without it the program opens no file.
 
 import isa.sh.sysl.bitty8.isa.{format, instruction}
 import sysl.fs.read_bytes
 import sysl.io.Reader
 import sysl.text.parse_int_base
 
-val USAGE = "usage: b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]"
+val USAGE = "usage: b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]"
 
 // Exit statuses of the emulator itself, as opposed to the program's: a bad command line or image,
-// and a run that did not end by `exit`.
+// a run that did not end by `exit`, and a program that called `abort` (the host's status for
+// `SIGABRT`).
 val STATUS_USAGE = 2
 val STATUS_FAULT = 3
+val STATUS_ABORTED = 134
 
 // What the command line asked for.
 struct Options derives Eq, Display
@@ -28,6 +31,8 @@ struct Options derives Eq, Display
     trace: bool
     // The most steps to run; 0 for no limit.
     max_steps: u64
+    // The sandbox's directory, as given.
+    root: Option[string]
 
 // A number written in decimal or, after `0x`, in hex.
 private number(s: string) -> Option[int]
@@ -39,7 +44,7 @@ private number(s: string) -> Option[int]
 
 // The options `args` (program name first) give, or what is wrong with them.
 parse_args(args: []string) -> Result[Options, string]
-    var opts = Options("", None, false, 0)
+    var opts = Options("", None, false, 0, None)
     var have_file = false
     var i = 1
 
@@ -48,6 +53,11 @@ parse_args(args: []string) -> Result[Options, string]
 
         if a == "--trace"
             opts.trace = true
+        elif a == "--root"
+            if i + 1 >= args.len then return Err("--root needs a directory")
+
+            i += 1
+            opts.root = Some(args[i])
         elif a == "--base" || a == "--max-steps"
             if i + 1 >= args.len then return Err(s"$a needs a value")
 
@@ -87,11 +97,23 @@ trace_line(m: *Machine) -> string
 
     f"${at}%04X  ${format(inst)}%-14s A=${m.a}%02X B=${m.b}%02X X=${m.x}%04X Y=${m.y}%04X SP=${m.sp}%04X F=${m.f}%02X"
 
-// Runs `image` as `opts` says, the program writing to `out` and reading `input`, the emulator's own
-// complaints and the trace going to `err`. Answers the program's exit status (the low byte of D), or
-// `STATUS_USAGE` / `STATUS_FAULT`.
-run_image(image: []const u8, opts: Options, out: *Writer, err: *Writer, input: *Reader) -> int
-    var m = machine(out, input)
+// Runs `image` as `opts` says, the program's console being `out`, `err` and `input` (`ttys` saying
+// which of fds 0–2 are terminals, bit `fd`), the emulator's own complaints and the trace going to
+// `err` too. Answers the program's exit status (the low byte of its status), or `STATUS_USAGE`,
+// `STATUS_FAULT` or `STATUS_ABORTED`.
+run_image(image: []const u8, opts: Options, out: *Writer, err: *Writer, input: *Reader, ttys: u8 = 0) -> int
+    var m = machine(out, err, input)
+
+    m.ttys = ttys
+
+    opts.root match
+        Some(dir) ->
+            m.set_root(dir) match
+                Ok(_) -> ()
+                Err(msg) ->
+                    err.write(s"b8emu: --root: $msg\n".bytes)
+                    return STATUS_USAGE
+        None -> ()
 
     opts.base match
         None ->
@@ -120,6 +142,9 @@ run_image(image: []const u8, opts: Options, out: *Writer, err: *Writer, input: *
 
         m.step() match
             Exited(status) -> return int(status & 0xFF)
+            Aborted(at) ->
+                err.write(f"b8emu: the program aborted (TRAP at 0x${at}%04X)\n".bytes)
+                return STATUS_ABORTED
             Halted ->
                 err.write(f"b8emu: halted at PC 0x${m.pc}%04X with no interrupt source to wake it\n".bytes)
                 return STATUS_FAULT
@@ -130,7 +155,7 @@ run_image(image: []const u8, opts: Options, out: *Writer, err: *Writer, input: *
 end run_image
 
 // The whole command line: `args` with the program name first. Answers the process's exit status.
-run_cli(args: []string, out: *Writer, err: *Writer, input: *Reader) -> int
+run_cli(args: []string, out: *Writer, err: *Writer, input: *Reader, ttys: u8 = 0) -> int
     val opts = parse_args(args) match
         Ok(o) -> o
         Err(msg) ->
@@ -138,7 +163,7 @@ run_cli(args: []string, out: *Writer, err: *Writer, input: *Reader) -> int
             return STATUS_USAGE
 
     read_bytes(opts.file) match
-        Ok(image) -> run_image(image, opts, out, err, input)
+        Ok(image) -> run_image(image, opts, out, err, input, ttys)
         Err(e) ->
             err.write(s"b8emu: cannot read ${opts.file}: $e\n".bytes)
             STATUS_USAGE

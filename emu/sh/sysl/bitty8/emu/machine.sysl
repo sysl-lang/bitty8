@@ -9,7 +9,7 @@ module sh.sysl.bitty8.emu
 //
 // In **hosted mode** a TRAP is served by the emulator itself, not through the TRAP vector: the byte
 // after it names one of the ABI's system calls (`docs/abi.md` § "System calls"), PC skips it, and
-// every register and flag but the call's result is left as it was.
+// every register and flag but D, the call's result, is left as it was (`services.sysl`).
 
 import isa.sh.sysl.bitty8.isa.{Inst, Reg, Word, WordMem, Ptr, AddReg, StackReg, Mem8, Src, RegMem, Mem16,
     AluOp, UnaryOp, Cond, instruction, length}
@@ -29,12 +29,6 @@ val TRAP_VECTOR: u16 = 0xFFFA
 val RESET_VECTOR: u16 = 0xFFFC
 val IRQ_VECTOR: u16 = 0xFFFE
 
-// The ABI's system calls (`docs/abi.md`), the byte after a TRAP.
-val SERVICE_EXIT: u8 = 0
-val SERVICE_PUTCHAR: u8 = 1
-val SERVICE_GETCHAR: u8 = 2
-val SERVICE_WRITE: u8 = 3
-
 // What one `step` did.
 enum Event derives Eq, Display
     // Executed one instruction.
@@ -43,8 +37,10 @@ enum Event derives Eq, Display
     Interrupted
     // Waiting in HLT for the IRQ line; nothing executed.
     Halted
-    // The program called hosted `exit` with D as its status.
+    // The program called hosted `exit` with this status.
     Exited(status: u16)
+    // The program called hosted `abort`, with the TRAP at `at`.
+    Aborted(at: u16)
     // A hosted TRAP at `at` named service `n`, which the ABI does not define.
     UnknownService(n: u8, at: u16)
 end Event
@@ -76,15 +72,24 @@ struct Machine
     // Interrupt entries.
     interrupts: u64
 
-    // Where hosted `putchar` and `write` send their bytes, and where `getchar` reads.
+    // The console: fd 1 writes to `out`, fd 2 to `err`, and fd 0 reads `input`.
     out: *Writer
+    err: *Writer
     input: *Reader
+
+    // The directory file paths are served beneath, its real path; none refuses every path.
+    root: Option[string]
+    // Which console fds are terminals, bit `fd` for fd 0, 1 and 2, as `isatty` answers.
+    ttys: u8
+    // The program's file descriptors, `MAX_FDS` of them.
+    files: Buf[Handle]
 end Machine
 
-// A hosted machine with zeroed memory and registers, writing to `out` and reading from `input`. Call
-// `reset` once the image is loaded.
-machine(out: *Writer, input: *Reader) -> Machine =
-    Machine(0, 0, 0, 0, 0, 0, 0, buf_filled(65536, u8(0)), false, false, false, true, 0, 0, out, input)
+// A hosted machine with zeroed memory and registers, its console writing to `out` and `err` and
+// reading from `input`, with no root and no terminals. Call `reset` once the image is loaded.
+machine(out: *Writer, err: *Writer, input: *Reader) -> Machine =
+    Machine(0, 0, 0, 0, 0, 0, 0, buf_filled(65536, u8(0)), false, false, false, true, 0, 0, out, err, input,
+        None, 0, console_files())
 
 // The sign extension of an 8-bit offset to a 16-bit addend.
 private widen(o: i8) -> u16 = u16.wrap(i16(o))
@@ -456,42 +461,4 @@ impl Machine
 
         Ran
     end execute
-
-    // A hosted system call: the TRAP at `at`, its service byte at PC.
-    service(*self, at: u16) -> Event
-        val n = self.read(self.pc)
-
-        self.pc +%= 1
-
-        if n == SERVICE_EXIT
-            return Exited(self.d())
-        elif n == SERVICE_PUTCHAR
-            val one: [1]u8 = [self.b]
-
-            self.out.write(one[..])
-        elif n == SERVICE_GETCHAR
-            var one: [1]u8 = [0]
-
-            self.set_d(if self.input.read(one[..]).len == 0 then 0xFFFF else u16(one[0]))
-        elif n == SERVICE_WRITE
-            var chunk: [256]u8 = [0; 256]
-            var left = self.d()
-            var from = self.x
-
-            while left > 0
-                var k: usize = 0
-
-                while k < 256 && left > 0
-                    chunk[k] = self.read(from)
-                    from +%= 1
-                    left -= 1
-                    k += 1
-
-                self.out.write(chunk[0..<k])
-        else
-            self.pc = at
-            return UnknownService(n, at)
-
-        Ran
-    end service
 end Machine

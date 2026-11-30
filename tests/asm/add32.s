@@ -16,12 +16,11 @@ _start: LD   SP, #__stack_top
         ADC  A, [b+3]
         ST   [c+2], D
 
-        LD   X, #c              ; write(c, 4)
-        LD   D, #4
+        LD   X, #wblock         ; write(1, c, 4)
         TRAP
         .byte 3
 
-        LD   D, [c+2]           ; exit(high word of c)
+        LD   X, #c+2            ; exit(high word of c): the word itself is the block
         TRAP
         .byte 0
 
@@ -31,6 +30,9 @@ spurious:
         .data
 a:      .word 0xFF80, 0x01FF
 b:      .word 0x0090, 0x0200
+
+        .rodata
+wblock: .word 1, c, 4           ; fd, buffer, length
 
         .bss
 c:      .space 4

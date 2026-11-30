@@ -3,41 +3,45 @@ module sh.sysl.bitty8.emu
 
 // Whole programs, and the `b8emu` command line over them.
 
-import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, Mem8, AluOp, UnaryOp, Cond, Ptr, Word}
+import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, Mem8, Mem16, AluOp, UnaryOp, Cond, Ptr, Word, WordMem, StackReg}
 import sysl.buf.{Buf, buf, buf_filled}
-import sysl.fs.{make_temp_dir, remove_dir_all, write_bytes}
+import sysl.fs.{make_dir, make_temp_dir, metadata, read_text, remove_dir_all, remove_file, write_bytes}
 import sysl.io.{bytes_reader, bytes_writer}
+import sysl.process.{Status, Stdio, capture}
 import sysl.text.{Search, from_utf8_lossy}
 
-// Sums 1..10 and exits with the sum:
+// Sums 1..10 and exits with the sum, the exit's block the word D pushes:
 //
-//     CLR A / LD B, #10 / loop: ADD A, B / DEC B / JNZ loop / EXG / TRAP 0
+//     CLR A / LD B, #10 / loop: ADD A, B / DEC B / JNZ loop / EXG / PUSH D / MOV X, SP / TRAP 0
 private sum_program() -> Buf[u8]
-    var code = assemble([Unary(Clr, A), Ld(B, Imm(10)), Alu(Add, A, Other), Unary(Dec, B), Branch(NZ, -4), Exg, Trap])
+    var code = assemble([Unary(Clr, A), Ld(B, Imm(10)), Alu(Add, A, Other), Unary(Dec, B), Branch(NZ, -4), Exg,
+        Push(StackReg.D), MovXSp, Trap])
 
     code.push(0)
     code
 
-// Prints "Hi!\n" a byte at a time through `putchar`, then exits 0; assembled for `base`.
+// Writes "Hi!\n" to fd 1 in one `write`, then exits 0; assembled for `base`. The code is 10 bytes,
+// then the write's block (fd, buffer, length), the text, and the exit's status word.
 private hello_program(base: u16) -> Buf[u8]
     var code: Buf[u8] = buf()
 
-    emit(&code, LdImm16(X, base + 16))
-    // loop:
-    emit(&code, Ld(B, Mem(IndX)))
-    emit(&code, Branch(Z, 5))
+    emit(&code, LdImm16(X, base + 10))
     emit(&code, Trap)
-    code.push(1)
-    emit(&code, IncPtr(X))
-    emit(&code, Jr(-8))
-    // done:
-    emit(&code, LdImm16(D, 0))
+    code.push(SERVICE_WRITE)
+    emit(&code, LdImm16(X, base + 20))
     emit(&code, Trap)
-    code.push(0)
-    assert_eq(code.len(), 16)
+    code.push(SERVICE_EXIT)
+    assert_eq(code.len(), 10)
+
+    for w in [u16(1), base + 16, 4]
+        code.push(u8.wrap(w))
+        code.push(u8.wrap(w >> 8))
+
     code.extend("Hi!\n".bytes)
     code.push(0)
+    code.push(0)
     code
+end hello_program
 
 @test
 sum_of_one_to_ten_exits_55()
@@ -45,11 +49,11 @@ sum_of_one_to_ten_exits_55()
 
     setup_bytes(&t, sum_program().view(), [])
     assert_eq(t.m.run(1000), Exited(55))
-    // CLR, LD, then ten rounds of ADD / DEC / JNZ, EXG, TRAP.
-    assert_eq(t.m.instructions, 2 + 30 + 2)
+    // CLR, LD, then ten rounds of ADD / DEC / JNZ, EXG, PUSH, MOV, TRAP.
+    assert_eq(t.m.instructions, 2 + 30 + 4)
 
 @test
-hello_prints_through_putchar()
+hello_prints_through_write()
     var t = blank()
 
     setup_bytes(&t, hello_program(ORIGIN).view(), [])
@@ -57,7 +61,7 @@ hello_prints_through_putchar()
     assert_eq(output(&t), "Hi!\n")
 
 // Options for an image placed at `base`.
-private at_base(base: u16) -> Options = Options("prog.bin", Some(base), false, 0)
+private at_base(base: u16) -> Options = Options("prog.bin", Some(base), false, 0, None)
 
 // `run_image` over `image` with `opts`: its status, what the program wrote and what the emulator
 // said.
@@ -97,17 +101,17 @@ run_image_of_the_whole_memory_uses_its_reset_vector()
     image[0xFFFC] = 0x00
     image[0xFFFD] = 0x10
 
-    val r = run(image.view(), Options("prog.bin", None, false, 0))
+    val r = run(image.view(), Options("prog.bin", None, false, 0, None))
 
     assert_eq(r.status, 55)
 
 @test
 a_base_image_reaching_the_vectors_keeps_its_own()
-    // 16 bytes at 0xFFF0: HLT, NOP, the sum program at 0xFFF2, and a RESET vector of its own pointing
+    // 32 bytes at 0xFFE0: HLT, NOP, the sum program at 0xFFE2, and a RESET vector of its own pointing
     // there. Were the vector pointed at the base instead, the run would halt.
     var image: Buf[u8] = buf()
 
-    for _ in 0..<16 do image.push(0)
+    for _ in 0..<32 do image.push(0)
 
     image[0] = 0xEF
     image[1] = 0xBF
@@ -116,28 +120,55 @@ a_base_image_reaching_the_vectors_keeps_its_own()
 
     for i in 0..<code.len() do image[2 + i] = code[i]
 
-    image[12] = 0xF2
-    image[13] = 0xFF
+    image[28] = 0xE2
+    image[29] = 0xFF
 
-    val r = run(image.view(), at_base(0xFFF0))
+    val r = run(image.view(), at_base(0xFFE0))
 
     assert_eq(r.status, 55)
 
+// The program that exits with `status`, its block the word D pushes.
+private exit_with(status: u16) -> Buf[u8]
+    var code = assemble([LdImm16(D, status), Push(StackReg.D), MovXSp, Trap])
+
+    code.push(SERVICE_EXIT)
+    code
+
 @test
-exit_status_is_the_low_byte_of_d()
-    var code = assemble([LdImm16(D, 0x0101), Trap])
+exit_status_is_the_low_byte_of_the_status()
+    assert_eq(run(exit_with(0x0101).view(), at_base(0x0200)).status, 1)
+    assert_eq(run(exit_with(0xFFFF).view(), at_base(0x0200)).status, 255)
+    assert_eq(run(exit_with(0x0086).view(), at_base(0x0200)).status, 134)
 
-    code.push(0)
-    assert_eq(run(code.view(), at_base(0x0200)).status, 1)
+// `abort` is an outcome of its own, said on stderr, with the host's status for SIGABRT; nothing the
+// program wrote before it is lost.
+@test
+abort_exits_134_and_says_so()
+    var code = assemble([Nop, Trap])
 
-    var minus = assemble([LdImm16(D, 0xFFFF), Trap])
+    code.push(SERVICE_ABORT)
 
-    minus.push(0)
-    assert_eq(run(minus.view(), at_base(0x0200)).status, 255)
+    val r = run(code.view(), at_base(0x0200))
+
+    assert_eq(r.status, STATUS_ABORTED)
+    assert_eq(r.status, 134)
+    assert_eq(r.err, "b8emu: the program aborted (TRAP at 0x0201)\n")
+    assert_eq(r.out, "")
+
+    // Written, then aborted.
+    var hello = hello_program(0x0200)
+
+    hello[9] = SERVICE_ABORT
+
+    val h = run(hello.view(), at_base(0x0200))
+
+    assert_eq(h.status, 134)
+    assert_eq(h.out, "Hi!\n")
+    assert_eq(h.err, "b8emu: the program aborted (TRAP at 0x0208)\n")
 
 @test
 the_step_limit_is_a_fault_naming_the_pc()
-    val r = run(assemble([Nop, Jr(-3)]).view(), Options("prog.bin", Some(0x0200), false, 51))
+    val r = run(assemble([Nop, Jr(-3)]).view(), Options("prog.bin", Some(0x0200), false, 51, None))
 
     assert_eq(r.status, STATUS_FAULT)
     assert_eq(r.err, "b8emu: step limit 51 reached at PC 0x0201\n")
@@ -153,52 +184,60 @@ halting_with_nothing_to_wake_it_is_a_fault()
 an_unknown_service_is_a_fault()
     var code = assemble([Trap])
 
-    code.push(7)
+    code.push(0x77)
 
     val r = run(code.view(), at_base(0x0200))
 
     assert_eq(r.status, STATUS_FAULT)
-    assert_eq(r.err, "b8emu: TRAP at 0x0200 names service 7, which is not a system call\n")
+    assert_eq(r.err, "b8emu: TRAP at 0x0200 names service 119, which is not a system call\n")
+
+    // The first number past the table.
+    var ten = assemble([Trap])
+
+    ten.push(10)
+    assert_eq(run(ten.view(), at_base(0x0200)).err, "b8emu: TRAP at 0x0200 names service 10, which is not a system call\n")
 
 @test
 images_that_do_not_fit_are_refused()
-    val r = run(sum_program().view(), Options("prog.bin", None, false, 0))
+    val r = run(sum_program().view(), Options("prog.bin", None, false, 0, None))
 
     assert_eq(r.status, STATUS_USAGE)
-    assert_eq(r.err, "b8emu: prog.bin is 10 bytes; a flat image is 65536 bytes, or give --base\n")
+    assert_eq(r.err, "b8emu: prog.bin is 12 bytes; a flat image is 65536 bytes, or give --base\n")
 
     val s = run(sum_program().view(), at_base(0xFFF8))
 
     assert_eq(s.status, STATUS_USAGE)
-    assert_eq(s.err, "b8emu: prog.bin is 10 bytes, which does not fit at 0xFFF8\n")
+    assert_eq(s.err, "b8emu: prog.bin is 12 bytes, which does not fit at 0xFFF8\n")
 
 @test
 trace_prints_each_instruction_with_the_registers()
-    val r = run(sum_program().view(), Options("prog.bin", Some(0x0200), true, 0))
+    val r = run(sum_program().view(), Options("prog.bin", Some(0x0200), true, 0, None))
 
     assert_eq(r.status, 55)
     assert(r.err.starts_with("0200  CLR A"))
     assert(r.err.contains("\n0201  LD B, #0x0A"))
     assert(r.err.contains("\n0203  ADD A, B       A=00 B=0A X=0000 Y=0000 SP=0000 F="))
-    assert(r.err.contains("\n0208  TRAP"))
+    assert(r.err.contains("\n020A  TRAP"))
 
     var lines = 0
 
     for b in r.err.bytes do if b == u8('\n') then lines += 1
 
-    assert_eq(lines, 34)
+    assert_eq(lines, 36)
 
 @test
 parse_args_reads_every_option()
-    assert_eq(parse_args(["b8emu", "p.bin"]), Ok(Options("p.bin", None, false, 0)))
+    assert_eq(parse_args(["b8emu", "p.bin"]), Ok(Options("p.bin", None, false, 0, None)))
     assert_eq(parse_args(["b8emu", "--trace", "p.bin", "--base", "0x0200", "--max-steps", "1000"]),
-        Ok(Options("p.bin", Some(0x0200), true, 1000)))
-    assert_eq(parse_args(["b8emu", "--base", "512", "p.bin"]), Ok(Options("p.bin", Some(512), false, 0)))
-    assert_eq(parse_args(["b8emu", "--base", "0XFFFF", "p.bin"]), Ok(Options("p.bin", Some(0xFFFF), false, 0)))
+        Ok(Options("p.bin", Some(0x0200), true, 1000, None)))
+    assert_eq(parse_args(["b8emu", "--base", "512", "p.bin"]), Ok(Options("p.bin", Some(512), false, 0, None)))
+    assert_eq(parse_args(["b8emu", "--base", "0XFFFF", "p.bin"]), Ok(Options("p.bin", Some(0xFFFF), false, 0, None)))
+    assert_eq(parse_args(["b8emu", "p.bin", "--root", "files"]), Ok(Options("p.bin", None, false, 0, Some("files"))))
 
 @test
 parse_args_refuses_what_it_cannot_read()
     assert_eq(parse_args(["b8emu"]), Err("no image given"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--root"]), Err("--root needs a directory"))
     assert_eq(parse_args(["b8emu", "a.bin", "b.bin"]), Err("more than one image: 'a.bin' and 'b.bin'"))
     assert_eq(parse_args(["b8emu", "p.bin", "--base"]), Err("--base needs a value"))
     assert_eq(parse_args(["b8emu", "p.bin", "--base", "0x10000"]), Err("--base: '0x10000' is not an address (0 to 0xFFFF)"))
@@ -228,3 +267,113 @@ run_cli_reads_the_file()
     assert_eq(from_utf8_lossy(err.view()), s"b8emu: no image given\n$USAGE\n")
 
     remove_dir_all(dir).unwrap()
+
+// An image for `--base 0x0200` that opens `out` (write-only, created, emptied), writes "ok\n" to it,
+// and exits 7 whether or not the open succeeded:
+//
+//     LD X, #open_block / TRAP 4 / ST [write_block], D / LD X, #write_block / TRAP 3 /
+//     LD X, #status / TRAP 0
+private file_program() -> Buf[u8]
+    var image = buf_filled(0x0144, u8(0))
+    var code: Buf[u8] = buf()
+
+    emit(&code, LdImm16(X, 0x0300))
+    emit(&code, Trap)
+    code.push(SERVICE_OPEN)
+    emit(&code, StMem16(Mem16.Abs(0x0310), WordMem.D))
+    emit(&code, LdImm16(X, 0x0310))
+    emit(&code, Trap)
+    code.push(SERVICE_WRITE)
+    emit(&code, LdImm16(X, 0x0320))
+    emit(&code, Trap)
+    code.push(SERVICE_EXIT)
+
+    for i in 0..<code.len() do image[i] = code[i]
+
+    val words: [7]u16 = [0x0330, O_WRONLY | O_CREAT | O_TRUNC, 0o644, 0, 0x0340, 3, 0]
+    val at: [7]usize = [0x100, 0x102, 0x104, 0x110, 0x112, 0x114, 0x120]
+
+    for i in 0..<7
+        image[at[i]] = u8.wrap(words[i])
+        image[at[i] + 1] = u8.wrap(words[i] >> 8)
+
+    image[0x120] = 7
+
+    for i in 0..<3 do image[0x130 + i] = "out".bytes[i]
+    for i in 0..<3 do image[0x140 + i] = "ok\n".bytes[i]
+
+    image
+end file_program
+
+@test
+run_cli_serves_files_beneath_the_root()
+    val dir = make_temp_dir("b8emu-test").unwrap()
+    val root = s"$dir/root"
+    val file = s"$dir/files.bin"
+
+    make_dir(root).unwrap()
+    write_bytes(file, file_program().view()).unwrap()
+
+    var out = bytes_writer()
+    var err = bytes_writer()
+    var input = bytes_reader([])
+
+    assert_eq(run_cli(["b8emu", file, "--base", "0x0200", "--root", root], &out, &err, &input), 7)
+    assert_eq(err.len(), 0)
+    assert_eq(read_text(s"$root/out").unwrap(), "ok\n")
+
+    // Without a root the open is refused, so nothing is made where the image is either.
+    remove_file(s"$root/out").unwrap()
+    assert_eq(run_cli(["b8emu", file, "--base", "0x0200"], &out, &err, &input), 7)
+    assert(!metadata(s"$root/out").is_ok())
+    assert(!metadata(s"$dir/out").is_ok())
+
+    // A root that is not a directory is the command line's mistake.
+    assert_eq(run_cli(["b8emu", file, "--base", "0x0200", "--root", s"$dir/none"], &out, &err, &input), STATUS_USAGE)
+    assert(from_utf8_lossy(err.view()).starts_with(s"b8emu: --root: $dir/none: "))
+    err.clear()
+    assert_eq(run_cli(["b8emu", file, "--base", "0x0200", "--root", file], &out, &err, &input), STATUS_USAGE)
+    assert_eq(from_utf8_lossy(err.view()), s"b8emu: --root: $file is not a directory\n")
+    remove_dir_all(dir).unwrap()
+end run_cli_serves_files_beneath_the_root
+
+// The emulator's own directory: the test runs from the member or from the workspace above it.
+private emu_dir() -> string
+    if metadata("bin/b8emu.sysl").is_ok() then return "."
+    if metadata("emu/bin/b8emu.sysl").is_ok() then return "emu"
+
+    panic("cannot find the emu member from this directory")
+
+// The built `b8emu` itself: `--root` serves a file, and `abort` exits 134 saying so on stderr.
+@test
+the_b8emu_binary_serves_a_root_and_exits_134_on_abort()
+    val dir = make_temp_dir("b8emu-bin").unwrap()
+    val root = s"$dir/root"
+    val exe = s"$dir/b8emu"
+
+    make_dir(root).unwrap()
+
+    val built = capture("sysl", ["build", "-o", exe, emu_dir()], stderr = true).unwrap()
+
+    if built.status != Status.Exited(0) then panic(s"sysl build failed:\n${built.err.unwrap_or("")}${built.text}")
+
+    write_bytes(s"$dir/files.bin", file_program().view()).unwrap()
+
+    val ran = capture(exe, [s"$dir/files.bin", "--base", "0x0200", "--root", root], stderr = true,
+        stdin = Stdio.FromPath("/dev/null")).unwrap()
+
+    assert_eq(ran.status, Status.Exited(7))
+    assert_eq(read_text(s"$root/out").unwrap(), "ok\n")
+
+    var abort = assemble([Nop, Trap])
+
+    abort.push(SERVICE_ABORT)
+    write_bytes(s"$dir/abort.bin", abort.view()).unwrap()
+
+    val aborted = capture(exe, [s"$dir/abort.bin", "--base", "0x0200"], stderr = true,
+        stdin = Stdio.FromPath("/dev/null")).unwrap()
+
+    assert_eq(aborted.status, Status.Exited(134))
+    assert_eq(aborted.err.unwrap_or(""), "b8emu: the program aborted (TRAP at 0x0201)\n")
+    remove_dir_all(dir).unwrap()
+end the_b8emu_binary_serves_a_root_and_exits_134_on_abort

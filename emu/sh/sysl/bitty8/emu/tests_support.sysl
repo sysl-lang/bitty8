@@ -29,24 +29,26 @@ assemble(prog: []const Inst) -> Buf[u8]
 
     code
 
-// A test bench: a machine with its output captured and its input given.
+// A test bench: a machine with its output and error output captured and its input given.
 struct Bench
     out: BytesWriter
+    err: BytesWriter
     input: BytesReader
     m: Machine
 
 var no_input: BytesReader = bytes_reader([])
 
 // A bench that has not been set up.
-blank() -> Bench = Bench(bytes_writer(), bytes_reader([]), machine(stdout(), &no_input))
+blank() -> Bench = Bench(bytes_writer(), bytes_writer(), bytes_reader([]), machine(stdout(), stderr(), &no_input))
 
 // A hosted machine over captured output and `input`, with `code` at `ORIGIN`, the RESET vector
 // pointing there, reset, and SP at `STACK`. `bench` must stay where it is while the machine runs,
 // since the machine holds pointers into it.
 setup_bytes(bench: *Bench, code: []const u8, input: []const u8)
     bench.out = bytes_writer()
+    bench.err = bytes_writer()
     bench.input = bytes_reader(input)
-    bench.m = machine(&bench.out, &bench.input)
+    bench.m = machine(&bench.out, &bench.err, &bench.input)
     bench.m.write16(RESET_VECTOR, ORIGIN)
     assert(bench.m.load(code, ORIGIN))
     bench.m.reset()

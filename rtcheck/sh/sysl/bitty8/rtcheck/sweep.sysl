@@ -93,9 +93,11 @@ driver(helper: string, k: Kind) -> string
     s.push(s"        ST   [Y+${out + 2}], D\n")
     s.push(s"        ADD  Y, #${size}\n")
     s.push("        JMP  .next\n")
-    s.push(".bad_y: LD   D, #1\n        TRAP\n        .byte 0\n")
-    s.push(".bad_sp: LD  D, #2\n        TRAP\n        .byte 0\n")
-    s.push(".bad_i: LD   D, #3\n        TRAP\n        .byte 0\n")
+    s.push(".bad_y: LD   D, #1\n        JMP  .fail\n")
+    s.push(".bad_sp: LD  D, #2\n        JMP  .fail\n")
+    s.push(".bad_i: LD   D, #3\n")
+    // exit(D), the status pushed as the call's block.
+    s.push(".fail:  PUSH D\n        MOV  X, SP\n        TRAP\n        .byte 0\n")
     s.push("        .data\n")
     s.push("tend:   .word 0\n")
     s.push("ysave:  .word 0\n")
@@ -118,7 +120,7 @@ results(helper: string, k: Kind, cases: []const Case) -> Buf[u32]
     var got: Buf[u32] = buf()
     var out = bytes_writer()
     var input = bytes_reader([])
-    var m = machine(&out, &input)
+    var m = machine(&out, &out, &input)
     var start: usize = 0
 
     while start < cases.len

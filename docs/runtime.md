@@ -34,8 +34,11 @@ per 32-bit one), checking after each call that Y, SP and the I flag came back un
 the archive (`b8ar x libb8rt.b8a crt0.b8o` extracts it):
 
 ```
-b8ld -o prog.bin crt0.b8o prog.b8o libc.b8a libb8rt.b8a
+b8ld -o prog.bin crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a
 ```
+
+`libb8host.b8a` is the emulator's system stubs (`abi.md` § Stubs), built the same way from
+`sys/hosted/*.s`; a program for a board links that board's stubs in its place.
 
 RESET lands on `_start`, which:
 
@@ -44,7 +47,8 @@ RESET lands on `_start`, which:
 3. copies `__data_size` bytes from `__data_load` to `__data_start`, unless the two are equal
    (`.data` loaded in place);
 4. calls `main` (no `argc`/`argv`);
-5. exits with `main`'s D as the status: `TRAP` with service 0 (`abi.md` § System calls).
+5. exits with `main`'s D as the status: pushes it and makes it service 0's block (`abi.md`
+   § System calls).
 
 Its `.vectors` section is `__trap`, `_start`, `__irq`. The archive's `__trap` and `__irq` are each
 `DI` then `HLT` for ever; each is its own member, pulled only when the program does not define the

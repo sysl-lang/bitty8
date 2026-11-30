@@ -27,12 +27,13 @@ A sysl workspace of several projects:
 | `asm/` | the assembler library; `bin/b8as.sysl` is its command, `b8as in.s [-o out.b8o]` |
 | `ld/` | the linker library; `bin/b8ld.sysl` is its command, `b8ld [-T map] [-o prog.bin] [--base] input…` |
 | `ar/` | the archiver library; `bin/b8ar.sysl` is its command, `b8ar c\|t\|x lib.b8a [file…]` |
-| `emu/` | the emulator library; `bin/b8emu.sysl` is its command, `b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]`, which runs an image hosted and exits with its status |
+| `emu/` | the emulator library; `bin/b8emu.sysl` is its command, `b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]`, which runs an image hosted, serving its system calls (files only beneath `--root`, `docs/abi.md` § System calls), and exits with its status, or 134 when it aborts |
 | `objdump/` | the object dumper library; `bin/b8objdump.sysl` is its command, `b8objdump file.b8o\|lib.b8a` |
 | `e2e/` | the whole toolchain in-process, from assembly source to a checked run, over `tests/asm/` |
 | `cc/` | the C compiler — lexer, preprocessor, parser to a syntax tree with spans and diagnostics, a printer back to C, the type checker and the code generator to Bitty8 assembly (`docs/cc.md`); `bin/b8cc.sysl` is its command, `b8cc in.c [-o out.s] [-I dir]…` |
 | `rt/` | the runtime in assembly: `crt0` and the compiler's helpers, built into `libb8rt.b8a` (`docs/runtime.md`) |
-| `rtcheck/` | builds `libb8rt.b8a` from `rt/` in-process and runs every helper and `crt0` in the emulator against host arithmetic |
+| `rtcheck/` | builds `libb8rt.b8a` from `rt/` and `libb8host.b8a` from `sys/hosted/` in-process and runs every helper, `crt0` and `_sbrk` in the emulator against host arithmetic |
+| `sys/hosted/` | the emulator's system stubs in assembly — `_read`, `_write`, `_open`, `_close`, `_isatty`, `_unlink`, `_rename`, `_exit`, `_abort`, `_sbrk` and `__b8_errno` — built into `libb8host.b8a` (`docs/abi.md` § Stubs) |
 | `libc/` | the C library, `libc.b8a` (`docs/libc.md`): so far `include/` with `stddef.h`, `stdint.h`, `stdbool.h`, `limits.h`, `string.h`, `ctype.h`, `stdio.h` and `stdlib.h`, and `src/` with `string.h`'s, `ctype.h`'s and part of `stdlib.h`'s functions in C, one file each, and the I/O stubs `putchar`, `getchar` and `exit` in assembly |
 | `docs/` | the ISA, the C ABI, the object format, the runtime helpers, the C library and the C compiler |
 | `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; `tests/c/`, the C corpus, checked against host clang |

@@ -99,18 +99,133 @@ preserve Y like any function.
 
 ## System calls
 
-`TRAP` followed by one service byte (`bitty8.md` §7). The trap handler skips the service byte
-on return. All registers are preserved except the result.
+`TRAP` followed by one service byte (`bitty8.md` §7). The handler skips the service byte on
+return. **Every register and flag is preserved except D**, which holds the result.
 
-| Service | Name | In | Out |
+**A service with arguments takes X = the address of its argument block**, and the block is laid out
+exactly as the matching C stub's arguments sit on the stack (§ Calls): one word per `int` or
+pointer, four bytes for a `long`, first argument at the lowest address, every word little-endian. A
+stub therefore passes the address of its own arguments, `MOV X, SP` / `ADD X, #2`, and nothing is
+copied. **D answers the result, ≥ 0, or −errno** (a number from the table below). A transfer moves
+at most 0x7FFF bytes, so a count is never mistaken for an error. Addresses in a block wrap past
+0xFFFF, as every address does.
+
+| Service | Name | Block at X | D |
 | --- | --- | --- | --- |
-| 0 | exit | D = status | does not return |
-| 1 | putchar | B = character | — |
-| 2 | getchar | — | D = character, or −1 at end of input |
-| 3 | write | X = buffer, D = length | — |
+| 0 | exit | `+0` status | does not return |
+| 1 | abort | — (X is not read) | does not return |
+| 2 | read | `+0` fd, `+2` buffer, `+4` n | bytes read, 0 at end of file |
+| 3 | write | `+0` fd, `+2` buffer, `+4` n | bytes written |
+| 4 | open | `+0` path, `+2` flags, `+4` mode | the new fd |
+| 5 | close | `+0` fd | 0 |
+| 6 | lseek | `+0` fd, `+2..+5` offset (signed 32-bit), `+6` whence | 0; the new position replaces `+2..+5` |
+| 7 | isatty | `+0` fd | 1; −ENOTTY for an open fd that is not a terminal |
+| 8 | unlink | `+0` path | 0 |
+| 9 | rename | `+0` old path, `+2` new path | 0 |
 
-The emulator implements these itself in hosted mode (no TRAP handler needed in the program). On
+Any other service byte is not a system call: the emulator stops and reports it.
+
+- **exit** ends the program with the whole 16-bit status (a process's exit status on the host is its
+  low byte). **abort** ends it abnormally, an outcome distinct from any exit: `b8emu` says so on
+  stderr and exits 134, the host's status for `SIGABRT`.
+- **File descriptors** 0, 1 and 2 are open from the start onto the host's stdin, stdout and stderr; 0 is
+  read-only, 1 and 2 write-only. At most **8** descriptors are open at once (0–7); `open` answers the
+  lowest free one, and EMFILE when there is none. Any of the three may be closed, and its number is
+  then free for `open`.
+- **read** and **write** move up to n bytes; a shorter count is not an error. Reading or writing an
+  fd that is not open, or not open for that direction, is EBADF; n = 0 answers 0 once the fd checks.
+  A read of the console answers what one read of the host's stdin gave.
+- **open** takes the address of a NUL-terminated path, the flags below, and `mode`, the permission
+  bits (`mode & 0o777`) a file it creates is born with, narrowed by the host's umask. A directory is
+  refused with EISDIR.
+- **lseek** moves an open file's position to `offset` from the start (`SEEK_SET`), the current
+  position (`SEEK_CUR`) or the end (`SEEK_END`), and writes the new position back into the block.
+  A position below 0 or above 0x7FFFFFFF is EINVAL and moves nothing; any other whence is EINVAL; a
+  console fd is ESPIPE. A position past the end is allowed, and a write there leaves zeroes behind.
+  Its C stub, `long _lseek(int fd, long offset, int whence)`, arrives with the compiler's `long`.
+- **isatty** answers about the console fds as the host's own are (a pipe is not a terminal); a file
+  is never one.
+- **unlink** removes a name, never a directory (EISDIR); a link is removed itself, not what it names.
+  **rename** moves a name, replacing what the new name held, as the host's `rename` does.
+
+| Flag (open) | Value |
+| --- | --- |
+| `O_RDONLY`, `O_WRONLY`, `O_RDWR` | 0, 1, 2 (the access mode, bits 0–1; 3 is EINVAL) |
+| `O_CREAT` | 0x0004: create the file where it is missing |
+| `O_TRUNC` | 0x0008: empty it (needs write access; with `O_RDONLY` it is EINVAL) |
+| `O_APPEND` | 0x0010: every write goes to the end of the file |
+| `O_EXCL` | 0x0020: with `O_CREAT`, EEXIST where anything is there, a link included (alone, EINVAL) |
+
+Any other bit is EINVAL. `SEEK_SET`, `SEEK_CUR` and `SEEK_END` are 0, 1 and 2.
+
+| errno | Value | errno | Value |
+| --- | --- | --- | --- |
+| `EPERM` | 1 | `EINVAL` | 22 |
+| `ENOENT` | 2 | `EMFILE` | 24 |
+| `EIO` | 5 | `ENOTTY` | 25 |
+| `EBADF` | 9 | `ENOSPC` | 28 |
+| `ENOMEM` | 12 | `ESPIPE` | 29 |
+| `EACCES` | 13 | `ENAMETOOLONG` | 36 |
+| `EEXIST` | 17 | `ENOSYS` | 38 |
+| `ENOTDIR` | 20 | `ENOTEMPTY` | 39 |
+| `EISDIR` | 21 | | |
+
+They are Bitty8's own numbers, chosen to be the traditional Unix ones, all below 128. A host failure
+none of them names is EIO. ENOSYS is for a target's stubs, answering a service the target does not
+have (a board with no files); the emulator serves every service.
+
+### The sandbox
+
+A program reaches host files only beneath one directory, `b8emu --root <dir>` (the `emu` library's
+`set_root`). Without one, `open`, `unlink` and `rename` answer EACCES. A path is refused with:
+
+| Path | errno |
+| --- | --- |
+| no NUL within its first 128 bytes (a path is at most 127 bytes) | ENAMETOOLONG |
+| empty | ENOENT |
+| not UTF-8 | EINVAL |
+| absolute (starting with `/`) | EACCES |
+| a `..` that climbs above the root, counted on the path's own components | EACCES |
+| leading through a symbolic link, at any component, to a real location outside the root | EACCES |
+| ending in a link to nothing (where it would lead cannot be checked); `O_CREAT \| O_EXCL` answers EEXIST | EACCES |
+| the root itself, for `unlink` and `rename` | EACCES |
+
+`.` and empty components are dropped and `..` takes away the component before it, then the
+directory the path names is resolved on the host, links and all, and must still lie beneath the
+root; `open` resolves the last component too, since it opens what a link names, while `unlink`,
+`rename` and an `O_CREAT | O_EXCL` open act on the name itself. A link that stays beneath the root is followed. The program has no
+service that makes a link or a directory, so the paths it is checked against are the host's own.
+
+The emulator serves these itself in hosted mode (no TRAP handler needed in the program). On
 hardware, a TRAP handler at the vector implements them over memory-mapped devices.
+
+### Stubs
+
+C reaches the services through **system stubs**, as newlib reaches its libgloss: portable C over a
+small set of functions a target supplies. `libb8host.b8a` (sources `sys/hosted/`) is the set for
+the emulator, each stub a TRAP; a board supplies its own.
+
+| Stub | Service |
+| --- | --- |
+| `int _read(int fd, void *buf, unsigned n)` | 2 |
+| `int _write(int fd, const void *buf, unsigned n)` | 3 |
+| `int _open(const char *path, int flags, int mode)` | 4 |
+| `int _close(int fd)` | 5 |
+| `int _isatty(int fd)` | 7 |
+| `int _unlink(const char *path)` | 8 |
+| `int _rename(const char *old, const char *new)` | 9 |
+| `void _exit(int status)` | 0 |
+| `void _abort(void)` | 1 |
+| `void *_sbrk(int incr)` | none |
+
+A stub answers what the service did; on a negative D it stores −D in `int __b8_errno` and answers
+−1, except `_isatty`, which answers 0 then (C's `isatty`). `_exit` and `_abort` do not return.
+
+`_sbrk` is memory, not a service: the break starts at the linker's `__heap_start` (the end of
+`.bss`) and moves by `incr` bytes, answering the old break. It refuses, answering `(void *)-1`
+with ENOMEM and moving nothing, a break that would pass 0xFFFF, fall below `__heap_start`, or come
+within **256 bytes** of SP at the call (the stack's room to grow below the frame that asked). It
+assumes the heap lies below the stack, as the default map places them.
 
 ## Interrupt handlers
 

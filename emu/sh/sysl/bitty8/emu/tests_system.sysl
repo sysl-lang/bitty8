@@ -39,19 +39,26 @@ trap_enters_through_the_vector_whatever_i()
         assert_eq(t.m.read(STACK - 3), f)
         assert_eq(t.m.read16(STACK - 2), ORIGIN + 1)
 
-// Hosted, a known service skips its byte and leaves every register and flag as it was.
+// Hosted, a known service skips its byte and leaves every register and flag but D as it was: a write
+// of one byte to fd 1 from a block at X (0x5678), D answering the count.
 @test
 hosted_trap_skips_the_service_byte()
     var t = blank()
 
     for f in F_EDGES
         system_bench(&t, [Inst.Trap], f)
-        t.m.write(ORIGIN + 1, SERVICE_PUTCHAR)
+        t.m.write(ORIGIN + 1, SERVICE_WRITE)
+        t.m.write16(0x5678, 1)
+        t.m.write16(0x567A, 0x6000)
+        t.m.write16(0x567C, 1)
+        t.m.write(0x6000, u8('4'))
 
         var want = regs(&t.m)
 
         assert_eq(t.m.step(), Ran)
         want.pc = ORIGIN + 2
+        want.a = 0
+        want.b = 1
         assert_eq(regs(&t.m), want)
         assert_eq(output(&t), "4")
 

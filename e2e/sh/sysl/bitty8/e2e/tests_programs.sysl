@@ -49,8 +49,8 @@ e2e_block_copy_copies_and_sums_the_bytes()
 
     assert_eq(r.text(), "Bitty8!")
     assert_eq(r.status, 0x65)
-    // 5 to the call, 6 × 7 + RET in `copy`, 6 to the sum loop, 4 × 7 in it, 3 to the exit.
-    assert_eq(r.steps, 85)
+    // 5 to the call, 6 × 7 + RET in `copy`, 5 to the sum loop, 4 × 7 in it, 5 to the exit.
+    assert_eq(r.steps, 86)
 
 @test
 e2e_table_lookup_reads_the_entries_it_is_asked_for()
@@ -87,10 +87,10 @@ e2e_list_walk_counts_and_sums_the_nodes()
     assert_eq(r.status, 0x0464)
 
 @test
-e2e_hello_prints_through_write_and_putchar()
+e2e_hello_prints_in_one_write_and_a_byte_at_a_time()
     val r = ran("hello.s", hello_s)
 
-    assert_eq(r.text(), "hello, world\nand hello by putchar\n")
+    assert_eq(r.text(), "hello, world\nand hello a byte at a time\n")
     assert_eq(r.status, 0)
 
 @test

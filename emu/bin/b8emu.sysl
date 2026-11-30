@@ -1,14 +1,19 @@
 // b8emu: the Bitty8 emulator. Runs a flat image hosted until the program calls `exit`, and exits
-// with the program's status.
+// with the program's status; 134 when it calls `abort`.
 //
-//     b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]
+//     b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]
 
 import sh.sysl.bitty8.emu.run_cli
 import sysl.io.stdin
+import sysl.posix.tty.is_tty
 
 main(args: []string)
     var input = stdin()
-    val code = run_cli(args, stdout(), stderr(), &input)
+    var ttys: u8 = 0
+
+    for fd in 0..<3 do if is_tty(fd) then ttys |= u8(1) << u8(fd)
+
+    val code = run_cli(args, stdout(), stderr(), &input, ttys)
 
     flush()
     exit(code)

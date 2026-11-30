@@ -1,9 +1,15 @@
-; void __write(const char *buf, size_t n): writes n bytes at buf to the console through TRAP
-; service 3, X = buffer and D = length (docs/abi.md § System calls). The printf family's one way out.
+; void __write(const char *buf, size_t n): writes n bytes at buf to fd 1 through TRAP service 3,
+; write (docs/abi.md § System calls). The printf family's one way out.
 
         .global __write
-__write:  LD   X, [SP+2]     ; buf
-          LD   D, [SP+4]     ; n
+__write:  LD   D, [SP+4]
+          PUSH D             ; n; buf is now at [SP+4]
+          LD   D, [SP+4]
+          PUSH D             ; buf
+          LD   D, #1
+          PUSH D             ; fd = 1
+          MOV  X, SP
           TRAP
-          .byte 3            ; writes; registers preserved
+          .byte 3            ; D = the count
+          ADD  SP, #6
           RET

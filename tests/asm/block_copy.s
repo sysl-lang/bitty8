@@ -10,8 +10,7 @@ _start: LD   SP, #__stack_top
         LD   B, #7
         CALL copy
 
-        LD   X, #dst            ; write(dst, 7)
-        LD   D, #7
+        LD   X, #wblock         ; write(1, dst, 7)
         TRAP
         .byte 3
 
@@ -23,8 +22,10 @@ _start: LD   SP, #__stack_top
         DEC  B
         JNZ  .sum
 
-        LD   B, A               ; exit(sum)
+        LD   B, A               ; exit(sum), the status pushed as its block
         CLR  A
+        PUSH D
+        MOV  X, SP
         TRAP
         .byte 0
 
@@ -43,6 +44,7 @@ spurious:
 
         .rodata
 src:    .ascii "Bitty8!"
+wblock: .word 1, dst, 7         ; fd, buffer, length
 
         .bss
 dst:    .space 7

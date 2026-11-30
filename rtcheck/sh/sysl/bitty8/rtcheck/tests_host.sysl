@@ -1,0 +1,147 @@
+module sh.sysl.bitty8.rtcheck
+@tests
+
+// `libb8host.b8a`: every stub indexed from its own member, and `_sbrk`, which is memory rather than a
+// service, driven from assembly to each edge of the break: the margin below SP exactly, a growth
+// past 0xFFFF, a shrink below 0 and below `__heap_start`. The stubs over services are run from C in
+// `cc`'s `tests_hosted.sysl`.
+
+import sysl.buf.{Buf, buf}
+import sysl.text.str_builder
+import ld.sh.sysl.bitty8.ld.default_map
+import obj.sh.sysl.bitty8.obj.read
+
+@test
+rt_host_library_indexes_every_stub_from_its_member()
+    val a = host_library()
+    val names: [12]string = ["__b8_errno", "__b8_result", "_read", "_write", "_open", "_close", "_isatty",
+        "_unlink", "_rename", "_exit", "_abort", "_sbrk"]
+    val members: [12]string = ["__b8_errno.b8o", "__b8_errno.b8o", "_read.b8o", "_write.b8o", "_open.b8o",
+        "_close.b8o", "_isatty.b8o", "_unlink.b8o", "_rename.b8o", "_exit.b8o", "_abort.b8o", "_sbrk.b8o"]
+
+    assert_eq(a.index.len(), 12)
+
+    for k in 0..<12
+        var from = ""
+
+        for i in 0..<a.index.len()
+            if a.index[i].name == names[k] then from = a.members[usize(a.index[i].member)].name
+
+        assert_eq(s"${names[k]} in ${from}", s"${names[k]} in ${members[k]}")
+end rt_host_library_indexes_every_stub_from_its_member
+
+// The bytes of `.text`, `.data` and `.bss` each member holds.
+@test
+rt_host_library_member_sizes()
+    val a = host_library()
+    var s = str_builder()
+
+    for i in 0..<a.members.len()
+        val o = read(a.members[i].bytes.view()).unwrap()
+
+        s.push(a.members[i].name)
+
+        for j in 0..<o.sections.len() do s.push(s" ${o.sections[j].name}=${o.sections[j].size}")
+
+        s.push("\n")
+
+    assert_eq(s.finish(), "__b8_errno.b8o .text=14 .bss=2\n_read.b8o .text=9\n_write.b8o .text=9\n_open.b8o .text=9\n" +
+        "_close.b8o .text=9\n_isatty.b8o .text=20\n_unlink.b8o .text=9\n_rename.b8o .text=9\n_exit.b8o .text=6\n" +
+        "_abort.b8o .text=2\n_sbrk.b8o .text=64 .data=2 .rodata=2\n")
+
+// One `_sbrk(incr)` per entry of `incrs`, from `main`, each with `__b8_errno` cleared first; the
+// answer and `__b8_errno` after it are stored as two words at `r` + 4 × the entry's place. Every call
+// is made with SP at 0xFEFC, so `_sbrk` is entered with SP at 0xFEFA and the most the break may reach
+// is 0xFEFA − 256 = 0xFDFA. `bss` more bytes of `.bss` push `__heap_start` up.
+private sbrk_program(incrs: []const u16, bss: usize) -> string
+    var s = str_builder()
+
+    s.push("        .global main\nmain:\n")
+
+    for i in 0..<incrs.len
+        s.push("        LD   D, #0\n        ST   [__b8_errno], D\n")
+        s.push(s"        LD   D, #${incrs[i]}\n        PUSH D\n        CALL _sbrk\n        ADD  SP, #2\n")
+        s.push(s"        ST   [r+${4 * i}], D\n        LD   D, [__b8_errno]\n        ST   [r+${4 * i + 2}], D\n")
+
+    s.push("        LD   D, #0\n        RET\n        .bss\n")
+    s.push(s"r:      .space ${4 * incrs.len}\n")
+
+    if bss > 0 then s.push(s"pad:    .space ${bss}\n")
+
+    s.finish()
+end sbrk_program
+
+// What each call answered and the errno after it.
+struct Sbrk derives Eq, Display
+    answer: u16
+    errno: u16
+
+// `incrs` run as `sbrk_program` lays them out; answers each call and `__heap_start`.
+private sbrk_run(incrs: []const u16, bss: usize = 0) -> (Buf[Sbrk], u16)
+    val l = linked_with(sbrk_program(incrs, bss), default_map(), true)
+    val r = address_of(l, "r")
+    val f = run_linked(l, [], 2_000_000)
+    var out: Buf[Sbrk] = buf()
+    val word = (at: u16) -> u16(f.mem[usize(at)]) | (u16(f.mem[usize(at) + 1]) << 8)
+
+    for i in 0..<incrs.len do out.push(Sbrk(word(r + u16(4 * i)), word(r + u16(4 * i + 2))))
+
+    (out, address_of(l, "__heap_start"))
+end sbrk_run
+
+// (void *)-1 with ENOMEM.
+private val REFUSED: Sbrk = Sbrk(0xFFFF, 12)
+private val LIMIT: u16 = 0xFDFA
+
+// The break grows from `__heap_start` to exactly 256 bytes below SP at the call, a byte more is
+// refused and moves nothing, and it shrinks back to `__heap_start` and no further.
+@test
+rt_sbrk_grows_to_the_margin_below_sp_and_no_further()
+    // Learn `__heap_start` first: the program's size does not depend on the numbers in it.
+    val (_, h) = sbrk_run([u16(0), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+    val total = LIMIT - h
+    val half = total / 2
+    // Two growths and two shrinks, each a count an int holds, reaching the limit and coming back.
+    val incrs: [13]u16 = [0, half, total - half + 1, total - half, 0, 1, 0, 0 -% half, 0 -% (total - half), 0xFFFF, 0,
+        16, 0 -% 16]
+    val (got, h2) = sbrk_run(incrs[..])
+
+    assert_eq(h2, h)
+    assert(total - half + 1 <= 0x7FFF)
+    assert_eq(got[0], Sbrk(h, 0))
+    assert_eq(got[1], Sbrk(h, 0))
+    // One byte past the limit.
+    assert_eq(got[2], REFUSED)
+    assert_eq(got[3], Sbrk(h + half, 0))
+    assert_eq(got[4], Sbrk(LIMIT, 0))
+    assert_eq(got[5], REFUSED)
+    assert_eq(got[6], Sbrk(LIMIT, 0))
+    // All the way back down.
+    assert_eq(got[7], Sbrk(LIMIT, 0))
+    assert_eq(got[8], Sbrk(LIMIT - half, 0))
+    // Below `__heap_start`.
+    assert_eq(got[9], REFUSED)
+    assert_eq(got[10], Sbrk(h, 0))
+    assert_eq(got[11], Sbrk(h, 0))
+    assert_eq(got[12], Sbrk(h + 16, 0))
+end rt_sbrk_grows_to_the_margin_below_sp_and_no_further
+
+// With `__heap_start` high, a growth that would pass 0xFFFF wraps to a small address that is below
+// the limit: refused all the same. A small growth there is still served.
+@test
+rt_sbrk_refuses_a_break_past_0xffff()
+    val (got, h) = sbrk_run([u16(0x7FFF), 0x0100, 0], 0xE000)
+
+    assert(h > 0xE000)
+    assert_eq(got[0], REFUSED)
+    assert_eq(got[1], Sbrk(h, 0))
+    assert_eq(got[2], Sbrk(h + 0x0100, 0))
+
+// A shrink of 0x8000 from a low break would wrap to a high address above `__heap_start`: refused.
+@test
+rt_sbrk_refuses_a_break_below_0()
+    val (got, h) = sbrk_run([u16(0x8000), 0])
+
+    assert(h < 0x8000)
+    assert_eq(got[0], REFUSED)
+    assert_eq(got[1], Sbrk(h, 0))

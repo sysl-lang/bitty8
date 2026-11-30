@@ -3,6 +3,8 @@ module sh.sysl.bitty8.e2e
 
 // `run_program` itself: each stage's failure comes back naming the stage, and the step limit holds.
 
+import sysl.fs.{make_temp_dir, remove_dir_all, size_of, write_text}
+
 // The prologue and vectors every small program here shares, around `body`.
 program(body: string) -> string =
     "        .global _start\n_start: LD SP, #__stack_top\n" + body +
@@ -13,15 +15,78 @@ failure(r: Result[Run, Failure]) -> Failure = r match
     Err(f) -> f
 
 @test
-e2e_the_smallest_program_exits_with_d()
-    val r = run_sources([AsmFile("t.s", program("        LD D, #0x1234\n        TRAP\n        .byte 0\n"))])
+e2e_the_smallest_program_exits_with_its_status_word()
+    val r = run_sources([AsmFile("t.s", program("        LD D, #0x1234\n        PUSH D\n        MOV X, SP\n        TRAP\n        .byte 0\n"))])
 
     r match
         Ok(run) ->
             assert_eq(run.status, 0x1234)
-            // LD SP, LD D, TRAP.
+            assert(!run.aborted)
+            // LD SP, LD D, PUSH, MOV, TRAP.
+            assert_eq(run.steps, 5)
+        Err(f) -> panic(s"${f}")
+
+@test
+e2e_an_abort_is_a_finished_run_that_says_so()
+    val r = run_sources([AsmFile("t.s", program("        NOP\n        TRAP\n        .byte 1\n"))])
+
+    r match
+        Ok(run) ->
+            assert(run.aborted)
+            assert_eq(run.status, 0)
             assert_eq(run.steps, 3)
         Err(f) -> panic(s"${f}")
+
+// fd 2 is captured apart from fd 1, and a root given to the run serves its files.
+@test
+e2e_a_run_keeps_fd_2_apart_and_serves_its_root()
+    val dir = make_temp_dir("b8e2e").unwrap()
+
+    write_text(dir + "/in", "file!").unwrap()
+
+    val body = "        LD X, #oblk\n        TRAP\n        .byte 4\n        ST [rblk], D\n        LD X, #rblk\n" +
+        "        TRAP\n        .byte 2\n        LD X, #eblk\n        TRAP\n        .byte 3\n        LD X, #zero\n" +
+        "        TRAP\n        .byte 0\n        .data\noblk: .word path, 0, 0\nrblk: .word 0, buf, 5\n" +
+        "eblk: .word 2, buf, 5\nzero: .word 0\npath: .asciz \"in\"\nbuf: .space 5\n        .text\n"
+    val run = run_program([Piece.Obj(AsmFile("t.s", program(body)))], root = Some(dir)) match
+        Ok(r) -> r
+        Err(f) -> panic(s"${f}")
+
+    assert_eq(run.error_text(), "file!")
+    assert_eq(run.text(), "")
+
+    // Without the root the open is refused, so nothing is read and the buffer's zeroes are written.
+    val bare = run_program([Piece.Obj(AsmFile("t.s", program(body)))]) match
+        Ok(r) -> r
+        Err(f) -> panic(s"${f}")
+
+    assert_eq(bare.error_text(), "\0\0\0\0\0")
+
+    // A root that is not there is the run's failure.
+    assert_eq(failure(run_program([Piece.Obj(AsmFile("t.s", program(body)))], root = Some(dir + "/none"))).stage, "run")
+    remove_dir_all(dir).unwrap()
+end e2e_a_run_keeps_fd_2_apart_and_serves_its_root
+
+// lseek from assembly: its 32-bit offset in the block, past 64 KB, and the new position written back
+// into the block. The program seeks to 70000, writes a byte, asks where it is, and exits with the low
+// word of the answer, 70001 & 0xFFFF.
+@test
+e2e_lseek_from_assembly_past_64_kb()
+    val dir = make_temp_dir("b8e2e").unwrap()
+    val body = "        LD X, #oblk\n        TRAP\n        .byte 4\n        ST [sblk], D\n        ST [wblk], D\n" +
+        "        ST [cblk], D\n        LD X, #sblk\n        TRAP\n        .byte 6\n        LD X, #wblk\n" +
+        "        TRAP\n        .byte 3\n        LD X, #cblk\n        TRAP\n        .byte 6\n" +
+        "        LD X, #cblk+2\n        TRAP\n        .byte 0\n        .data\n" +
+        "oblk: .word path, 6, 0x1A4\nsblk: .word 0, 70000 & 0xFFFF, 70000 >> 16, 0\nwblk: .word 0, z, 1\n" +
+        "cblk: .word 0, 0, 0, 1\npath: .asciz \"f\"\nz: .ascii \"Z\"\n        .text\n"
+    val run = run_program([Piece.Obj(AsmFile("t.s", program(body)))], root = Some(dir)) match
+        Ok(r) -> r
+        Err(f) -> panic(s"${f}")
+
+    assert_eq(run.status, 0x1171)
+    assert_eq(size_of(dir + "/f").unwrap(), 70001)
+    remove_dir_all(dir).unwrap()
+end e2e_lseek_from_assembly_past_64_kb
 
 @test
 e2e_an_assembler_error_names_the_assemble_stage_and_the_file()
@@ -53,10 +118,10 @@ e2e_a_program_that_never_exits_stops_at_the_step_limit()
 
 @test
 e2e_a_trap_naming_no_system_call_names_the_run_stage()
-    val f = failure(run_sources([AsmFile("t.s", program("        TRAP\n        .byte 9\n"))]))
+    val f = failure(run_sources([AsmFile("t.s", program("        TRAP\n        .byte 10\n"))]))
 
     assert_eq(f.stage, "run")
-    assert(f.message.contains("service 9"))
+    assert(f.message.contains("service 10"))
 
 @test
 e2e_a_halt_with_nothing_to_wake_it_names_the_run_stage()

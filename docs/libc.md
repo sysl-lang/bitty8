@@ -59,7 +59,7 @@ comparisons on any input, no recursion, no memory beyond its frame — so equal 
 any order; `bsearch` passes the key as the first argument of every comparison (C99 §7.20.5.1).
 Not yet in it: `labs`, `atol`, `strtol` and `strtoul`, which take or answer a `long`, wait for the
 compiler's `long`; `malloc`, `free`, `calloc` and `realloc` are their own piece of work (§ Memory
-allocation); `abort` waits on its exit status, which § System calls of `abi.md` does not yet give.
+allocation); `abort` is still to be written over the `_abort` stub (`abi.md` § Stubs).
 
 The tests build `libc.b8a` from every source,
 link each test program as `crt0.b8o prog.b8o libc.b8a libb8rt.b8a`, and hold it to the same program
@@ -68,22 +68,23 @@ locales, wide characters, time, signals, `errno` beyond what `strtol` needs.
 
 ## I/O
 
-`putchar`, `getchar` and `exit` are assembly stubs over the TRAP services in `abi.md`:
+`putchar`, `getchar` and `exit` are assembly stubs over the TRAP services in `abi.md`: `putchar`
+writes one byte to fd 1 with service 3 (`write`), `getchar` reads one from fd 0 with service 2
+(`read`), and `exit` hands service 0 its own argument as the block:
 
 ```
-putchar:  LD   D, [SP+2]     ; int putchar(int c)
+exit:     MOV  X, SP
+          ADD  X, #2         ; X = &status
           TRAP
-          .byte 1            ; prints B; registers preserved
-          CLR  A             ; D = (unsigned char)c
-          RET
+          .byte 0            ; does not return
 ```
 
 `putchar` answers the byte it wrote, `(unsigned char)c` (C99 §7.19.7.3), so `putchar(-1)` is 255,
 never `EOF`.
 
 `puts` and `printf` write through service 3 (`write`) in chunks, so output is one trap per
-chunk rather than one per character: the assembly stub `__write` (X = buffer, D = length) is the
-family's one way out. `puts` is two writes, the string and the newline, and answers 0. `printf` and
+chunk rather than one per character: the assembly stub `__write(buf, n)`, which writes to fd 1, is
+the family's one way out. `puts` is two writes, the string and the newline, and answers 0. `printf` and
 `vprintf` gather their output in a 32-byte buffer on their own frame and write it each time it
 fills and once at the end, so their output and `putchar`'s interleave in program order. Every
 function of the family answers the number of bytes it produced (for `snprintf` and `vsnprintf`, the

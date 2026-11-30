@@ -1,0 +1,256 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// The emulator's system stubs, `libb8host.b8a` (`docs/abi.md` § Stubs), called from C: each stub's
+// answer, `__b8_errno` after each failure, and what the program did to the files beneath its root.
+// A program is linked as `crt0.b8o t.b8o libc.b8a libb8host.b8a libb8rt.b8a` and run in a scratch
+// root of its own.
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{make_temp_dir, read_text, remove_dir_all, write_text}
+import e2e.sh.sysl.bitty8.e2e.{AsmFile, Piece, Run, run_program}
+import rtcheck.sh.sysl.bitty8.rtcheck.{host_sources, library_sources}
+
+// The stubs' prototypes, as a program declares them; `O_*` and the errno numbers it compares with.
+val stubs_prelude = raw"""
+    extern int __b8_errno;
+    int _read(int fd, void *buf, unsigned n);
+    int _write(int fd, const void *buf, unsigned n);
+    int _open(const char *path, int flags, int mode);
+    int _close(int fd);
+    int _isatty(int fd);
+    int _unlink(const char *path);
+    int _rename(const char *old, const char *new);
+    void _exit(int status);
+    void _abort(void);
+    void *_sbrk(int incr);
+    #define O_RDONLY 0
+    #define O_WRONLY 1
+    #define O_RDWR 2
+    #define O_CREAT 4
+    #define O_TRUNC 8
+    #define O_APPEND 16
+    #define O_EXCL 32
+    """ + "\n"
+
+// `body` after both preludes, compiled and run hosted with `root` (when given) and `ttys`.
+private hosted_run(body: string, root: Option[string], ttys: u8 = 0, input: string = "") -> Run
+    var t = test_files()
+
+    t.add("t.c", prelude + stubs_prelude + body)
+
+    val g = b8_compile_files(t)
+    var rt: Buf[AsmFile] = buf()
+    var host: Buf[AsmFile] = buf()
+    var crt0 = AsmFile("crt0.s", "")
+    val sources = library_sources()
+    val hs = host_sources()
+
+    for i in 0..<sources.len()
+        if sources[i].name == "crt0.s" then
+            crt0 = AsmFile("crt0.s", sources[i].text)
+        else
+            rt.push(AsmFile(sources[i].name, sources[i].text))
+
+    for i in 0..<hs.len() do host.push(AsmFile(hs[i].name, hs[i].text))
+
+    var pieces: Buf[Piece] = buf()
+
+    pieces.push(Piece.Obj(crt0))
+    pieces.push(Piece.Obj(AsmFile("t.s", g.text)))
+    pieces.push(Piece.Lib("libc.b8a", libc_stubs()))
+    pieces.push(Piece.Lib("libb8host.b8a", host))
+    pieces.push(Piece.Lib("libb8rt.b8a", rt))
+
+    run_program(pieces.view(), STEPS, input.bytes, root, ttys) match
+        Ok(r) -> r
+        Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}\n${g.text}")
+end hosted_run
+
+@test
+hosted_write_and_read_over_the_console()
+    val r = hosted_run(raw"""
+        int main(void) {
+            char buf[4];
+            pd(_write(1, "out ", 4));
+            pd(_write(2, "err", 3));
+            pd(_write(1, "", 0));
+            nl();
+            pd(_read(0, buf, 4)); putchar(buf[0]); putchar(buf[1]); nl();
+            pd(_read(0, buf, 4)); pd(_read(0, buf, 4)); nl();
+            return 3;
+        }
+        """, None, input = "ab")
+
+    assert_eq(r.text(), "out 4 3 0 \n2 ab\n0 0 \n")
+    assert_eq(r.error_text(), "err")
+    assert_eq(r.status, 3)
+
+// A failing stub answers -1 and leaves the error number in `__b8_errno`; a call that succeeds does not
+// touch it.
+@test
+hosted_a_failing_stub_answers_minus_one_and_sets_errno()
+    val r = hosted_run(raw"""
+        int main(void) {
+            char c;
+            __b8_errno = 0;
+            pd(_write(9, "x", 1)); pd(__b8_errno); nl();
+            pd(_write(0, "x", 1)); pd(__b8_errno); nl();
+            pd(_read(1, &c, 1)); pd(__b8_errno); nl();
+            pd(_close(7)); pd(__b8_errno); nl();
+            __b8_errno = 77;
+            pd(_write(1, "", 0)); pd(__b8_errno); nl();
+            return 0;
+        }
+        """, None)
+
+    assert_eq(r.text(), "-1 9 \n-1 9 \n-1 9 \n-1 9 \n0 77 \n")
+
+@test
+hosted_without_a_root_no_file_opens()
+    val r = hosted_run(raw"""
+        int main(void) {
+            pd(_open("f", O_RDONLY, 0)); pd(__b8_errno);
+            pd(_unlink("f")); pd(__b8_errno);
+            pd(_rename("f", "g")); pd(__b8_errno); nl();
+            return 0;
+        }
+        """, None)
+
+    assert_eq(r.text(), "-1 13 -1 13 -1 13 \n")
+
+@test
+hosted_files_open_write_read_and_close()
+    val dir = make_temp_dir("b8host").unwrap()
+
+    write_text(dir + "/in.txt", "from the host").unwrap()
+
+    val r = hosted_run(raw"""
+        int main(void) {
+            char buf[16];
+            int fd = _open("out.txt", O_WRONLY | O_CREAT | O_TRUNC, 0x1A4);
+            pd(fd); pd(_write(fd, "written", 7)); pd(_close(fd)); pd(_close(fd)); pd(__b8_errno); nl();
+            fd = _open("in.txt", O_RDONLY, 0);
+            pd(fd); pd(_read(fd, buf, 4)); pd(_read(fd, buf + 4, 16)); pd(_read(fd, buf, 16)); nl();
+            buf[13] = 0; ps(buf); nl();
+            pd(_write(fd, "x", 1)); pd(__b8_errno); nl();
+            pd(_open("missing", O_RDONLY, 0)); pd(__b8_errno);
+            pd(_open("/etc/passwd", O_RDONLY, 0)); pd(__b8_errno);
+            pd(_open("../x", O_RDONLY, 0)); pd(__b8_errno);
+            pd(_open("in.txt", O_WRONLY | O_CREAT | O_EXCL, 0)); pd(__b8_errno);
+            pd(_open("in.txt", 3, 0)); pd(__b8_errno); nl();
+            fd = _open("out.txt", O_WRONLY | O_APPEND, 0);
+            pd(_write(fd, "+more", 5)); nl();
+            return 0;
+        }
+        """, Some(dir))
+
+    assert_eq(r.text(), "3 7 0 -1 9 \n3 4 9 0 \nfrom the host\n-1 9 \n-1 2 -1 13 -1 13 -1 17 -1 22 \n5 \n")
+    assert_eq(read_text(dir + "/out.txt").unwrap(), "written+more")
+    remove_dir_all(dir).unwrap()
+end hosted_files_open_write_read_and_close
+
+// `_isatty` answers 1 for a terminal, and 0 -- not -1 -- with `__b8_errno` set otherwise.
+@test
+hosted_isatty_answers_one_or_zero()
+    val dir = make_temp_dir("b8host").unwrap()
+
+    write_text(dir + "/f", "").unwrap()
+
+    val body = raw"""
+        int main(void) {
+            int fd = _open("f", O_RDONLY, 0);
+            __b8_errno = 0;
+            pd(_isatty(0)); pd(__b8_errno);
+            pd(_isatty(1)); pd(__b8_errno); nl();
+            pd(_isatty(fd)); pd(__b8_errno);
+            pd(_isatty(6)); pd(__b8_errno); nl();
+            return 0;
+        }
+        """
+    val plain = hosted_run(body, Some(dir))
+
+    assert_eq(plain.text(), "0 25 0 25 \n0 25 0 9 \n")
+
+    // fd 1 a terminal; fd 0 still not one.
+    val tty = hosted_run(body, Some(dir), 0b010)
+
+    assert_eq(tty.text(), "0 25 1 25 \n0 25 0 9 \n")
+    remove_dir_all(dir).unwrap()
+end hosted_isatty_answers_one_or_zero
+
+@test
+hosted_unlink_and_rename()
+    val dir = make_temp_dir("b8host").unwrap()
+
+    write_text(dir + "/a", "A").unwrap()
+
+    val r = hosted_run(raw"""
+        int main(void) {
+            pd(_rename("a", "b")); pd(_open("a", O_RDONLY, 0)); pd(__b8_errno); nl();
+            pd(_rename("b", "../b")); pd(__b8_errno); pd(_rename("missing", "c")); pd(__b8_errno); nl();
+            pd(_unlink("b")); pd(_unlink("b")); pd(__b8_errno); pd(_unlink(".")); pd(__b8_errno); nl();
+            return 0;
+        }
+        """, Some(dir))
+
+    assert_eq(r.text(), "0 -1 2 \n-1 13 -1 2 \n0 -1 2 -1 13 \n")
+    remove_dir_all(dir).unwrap()
+
+// `_exit` ends the program from anywhere with its status, nothing after it running; what was written
+// before stays written.
+@test
+hosted_exit_ends_the_program_with_its_status()
+    val r = hosted_run(raw"""
+        static void deep(int n) { if (n == 0) _exit(0x1234); deep(n - 1); }
+        int main(void) {
+            ps("before");
+            deep(5);
+            ps("after");
+            return 1;
+        }
+        """, None)
+
+    assert_eq(r.text(), "before")
+    assert_eq(r.status, 0x1234)
+    assert(!r.aborted)
+
+@test
+hosted_abort_is_an_abnormal_end()
+    val r = hosted_run(raw"""
+        int main(void) {
+            ps("before");
+            _abort();
+            ps("after");
+            return 1;
+        }
+        """, None)
+
+    assert(r.aborted)
+    assert_eq(r.text(), "before")
+
+// The heap from C: `_sbrk(0)` is the break, a growth answers the old one, the memory is the program's
+// to use, a shrink gives it back, and a break below the start or past 0xFFFF is refused with ENOMEM.
+@test
+hosted_sbrk_from_c()
+    val r = hosted_run(raw"""
+        extern char __heap_start;
+        int main(void) {
+            char *p = _sbrk(0);
+            char *q;
+            pu(p == &__heap_start);
+            q = _sbrk(10);
+            pu(q == p); pu((char *)_sbrk(0) == p + 10);
+            q[0] = 'h'; q[9] = 'i'; putchar(q[0]); putchar(q[9]); nl();
+            pu((char *)_sbrk(-10) == p + 10); pu((char *)_sbrk(0) == p); nl();
+            __b8_errno = 0;
+            pd((int)_sbrk(-1)); pd(__b8_errno); pu((char *)_sbrk(0) == p); nl();
+            q = _sbrk(0x7FFF);
+            pu(q == p);
+            __b8_errno = 0;
+            pd((int)_sbrk(0x7FFF)); pd(__b8_errno); pu((char *)_sbrk(0) == p + 0x7FFF); nl();
+            return 0;
+        }
+        """, None)
+
+    assert_eq(r.text(), "1 1 1 hi\n1 1 \n-1 12 1 \n1 -1 12 1 \n")
