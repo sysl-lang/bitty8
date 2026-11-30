@@ -584,6 +584,10 @@ impl Gen
 
         b.push("; Bitty8 assembly from b8cc\n\n        .text\n")
 
+        // A unit compiled for a 32-bit `int` imports the symbol only such a library defines, so a link
+        // with a 16-bit `int` one is refused (`docs/abi.md` § The 32-bit int).
+        if self.target().int_size == 4 then b.push(s"        .global ${INT32_MARK}\n")
+
         for i in 0..<self.files.len() do b.push(s"        .file ${i}, ${asm_string(self.files[i])}\n")
 
         for i in 0..<self.text.len() do b.push(self.text[i])
@@ -731,7 +735,7 @@ impl Gen
         // C99 §5.1.2.2.3: reaching the `}` of `main` returns 0. A `return` jumps past that to the way
         // out, which is marked again so that it too begins the `}`'s line.
         if name == "main" && ret.kind is TInt(IInt)
-            self.load_const(0)
+            if self.is_long(ret) then self.load_long_const(0) else self.load_const(0)
 
             if closing then self.mark(Span(f.body.span.end - 1, f.body.span.end))
 
@@ -960,7 +964,7 @@ impl Gen
 
             sw.cases.push(l)
 
-            if long then self.load_place(Place.Frame(held), t_int())
+            if long then self.load_place(Place.Frame(held), t_word())
 
             self.alu_imm(Cmp, Reg.B, v & 0xFF)
             self.br("NZ", next)
@@ -968,7 +972,7 @@ impl Gen
 
             if long then
                 self.br("NZ", next)
-                self.load_place(Place.Frame(held + 2), t_int())
+                self.load_place(Place.Frame(held + 2), t_word())
                 self.alu_imm(Cmp, Reg.B, (v >> 16) & 0xFF)
                 self.br("NZ", next)
                 self.alu_imm(Cmp, Reg.A, (v >> 24) & 0xFF)

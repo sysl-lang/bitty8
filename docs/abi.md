@@ -30,6 +30,8 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
   layout and the calling convention are the same either way, so units compiled each way link
   together; the C library is built unsigned and answers the same under either (`cc.md` § The
   target). These sizes and choices are the compiler's target description (`cc.md` § The target).
+- `b8cc -mint32` makes `int` 32 bits, with `size_t` and `ptrdiff_t` `unsigned short` and `short`:
+  § The 32-bit int. The table above is the default, `-mint16`.
 
 ## Registers
 
@@ -243,6 +245,42 @@ C declares the stubs in `sys/b8stubs.h` and reads `__b8_errno` as `errno.h`'s `e
 with ENOMEM and moving nothing, a break that would pass 0xFFFF, fall below `__heap_start`, or come
 within **256 bytes** of SP at the call (the stack's room to grow below the frame that asked). It
 assumes the heap lies below the stack, as the default map places them.
+
+**The stubs take and answer words whatever `int` is.** The table is the default's spelling;
+`sys/b8stubs.h` declares them with `__b8_word` and `__b8_uword`, which are `int` and `unsigned int`
+with a 16-bit `int` and `short` and `unsigned short` with a 32-bit one, so the same assembly serves
+both libraries. Beside a 32-bit-`int` library, `__b8_errno` is four bytes and a failure stores the
+error number with its high word cleared (`sys/hosted/int32/`'s `__b8_errno.s` and `_sbrk.s`, the
+two members of that `libb8host.b8a` that differ).
+
+## The 32-bit int
+
+`b8cc -mint32` compiles for a second ABI, the default's in every respect but these:
+
+| C type | Size (bytes) | Notes |
+| --- | --- | --- |
+| `int`, `unsigned int`, an enumeration | 4 | as `long` is: little-endian, low word first |
+| `short`, `long`, pointers | 2, 4, 2 | unchanged |
+| `size_t` / `ptrdiff_t` | 2 | `unsigned short` / `short`, still a pointer wide (as GCC's H8/300 port has them with `-mint32` and 16-bit pointers) |
+
+- **Conversions.** Every type narrower than `int`, `unsigned short` and `size_t` among them, promotes
+  to `int`. `int` and `long` have one width, so `unsigned int` meeting `long` is `unsigned long`
+  (C99 §6.3.1.8). `int` arithmetic wraps at 32 bits.
+- **Calls.** An `int` argument takes 4 bytes, low word first, as a `long` does; a `char` or `short`
+  travels as such an `int` (its value in the low bytes), so `va_arg(ap, int)` steps 4 bytes and
+  `va_arg` of a pointer 2. Named parameters of type `char` or `short` still take 2. An `int` is
+  returned in X:D, high word in X, as a `long` is; `char`, `short` and pointers in D.
+- **Conditions** test all 32 bits; `!`, `&&`, `||` and the comparisons answer an `int` 0 or 1 in X:D.
+- **Bit-fields** of `int` and `unsigned int` are up to 32 bits wide; one of 31 bits or fewer promotes
+  to `int`, an `unsigned : 32` to `unsigned int`.
+- **The library** is built for it as a whole (`b8cc --make-sysroot <dir> -mint32`): its C members
+  compiled so, `setjmp` and `longjmp` from `libc/src/int32/` (they answer in X:D, and a `jmp_buf` of
+  three `int`s is 12 bytes, the fourth word `longjmp`'s scratch), and `libb8host.b8a`'s `errno` four
+  bytes wide. `libb8rt.b8a` and `crt0.b8o` are the same: the helpers work on words and `long`s.
+- **Mixing is refused one way.** Every unit compiled with `-mint32` imports `__b8_abi_int32`,
+  defined only by the 32-bit library's member `__b8_int32.s`, so such a unit linked with a 16-bit
+  library is an undefined-symbol error naming it. A 16-bit unit carries no mark (its objects are
+  what they always were), so one linked with a 32-bit library is not caught: do not mix them.
 
 ## Interrupt handlers
 

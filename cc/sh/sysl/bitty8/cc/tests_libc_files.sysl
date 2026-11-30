@@ -54,11 +54,12 @@ files_in(dir: string, names: []const string) -> string
 
 // `body` after the preludes, run by this compiler over `libc.b8a` with a root holding `fixtures`,
 // reading `input`, with `ttys` marked terminals; `names` are the files reported. With `merged`, the
-// output is fd 1's and fd 2's bytes in the order they were written.
+// output is fd 1's and fd 2's bytes in the order they were written. The program and the library are
+// compiled for `target`.
 b8_files_run(body: string, fixtures: []const Fixture, names: []const string, input: string = "",
-    ttys: u8 = 0, merged: bool = false) -> FilesOutcome
+    ttys: u8 = 0, merged: bool = false, target: Target = default_target()) -> FilesOutcome
     val dir = root_with(fixtures)
-    val r = hosted_run(files_prelude + body, Some(dir), ttys, input, libc_members(), merged)
+    val r = hosted_run(files_prelude + body, Some(dir), ttys, input, libc_members(true, target), merged, target)
 
     FilesOutcome(r.text(), r.error_text(), r.status & 0xFF, files_in(dir, names))
 
@@ -86,7 +87,8 @@ host_files_run(body: string, fixtures: []const Fixture, names: []const string, i
     FilesOutcome(ran.text, ran.err.unwrap_or(""), status, files_in(dir, names))
 end host_files_run
 
-// `body` run both ways; the outcomes must match, and the output must be `expected` when it is given.
+// `body` run both ways, and here for a 32-bit `int` too (`-mint32`); the outcomes must match, and the
+// output must be `expected` when it is given.
 files_same(body: string, fixtures: []const Fixture, names: []const string, expected: string = "",
     input: string = "") -> FilesOutcome
     val host = host_files_run(body, fixtures, names, input)
@@ -95,6 +97,10 @@ files_same(body: string, fixtures: []const Fixture, names: []const string, expec
     if expected != "" then assert_eq(host.output, expected)
 
     if host != b8 then panic(s"host: ${host}\nb8:   ${b8}")
+
+    val wide = b8_files_run(body, fixtures, names, input, target = int32_target())
+
+    if host != wide then panic(s"-mint32\nhost: ${host}\nb8:   ${wide}")
 
     b8
 

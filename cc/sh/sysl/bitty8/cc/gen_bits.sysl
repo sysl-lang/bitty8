@@ -308,7 +308,7 @@ impl Gen
                 self.gen(value)
 
                 if shift then
-                    self.convert(vt, t_int())
+                    self.convert(vt, t_word())
                     self.push_d()
                 else
                     self.convert(vt, ct)

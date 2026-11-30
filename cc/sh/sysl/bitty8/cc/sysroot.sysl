@@ -4,7 +4,7 @@ import sysl.buf.{Buf, buf}
 import e2e.sh.sysl.bitty8.e2e.{AsmFile, Piece, input_of}
 import ld.sh.sysl.bitty8.ld.Input
 import obj.sh.sysl.bitty8.obj.{write, write_archive}
-import rtcheck.sh.sysl.bitty8.rtcheck.{host_sources, library_sources}
+import rtcheck.sh.sysl.bitty8.rtcheck.{host_sources_for, library_sources}
 
 // What a hosted program is linked with, and the sysroot that holds it (`docs/cc.md` § The sysroot).
 // Every hosted link, the tests' and `b8cc`'s, is
@@ -30,14 +30,15 @@ crt0_source() -> AsmFile
 // `libc.b8a` of the members `libc`, `libb8host.b8a` of the emulator's system stubs, and `libb8rt.b8a`
 // of every runtime source, `crt0` among them (`docs/runtime.md`): nothing refers to `_start`, so the
 // member is never pulled, and a link names `crt0.b8o` first as an object.
-hosted_archives(libc: Buf[AsmFile]) -> Buf[Piece]
+// The stubs are the ones beside a library built for `target`'s `int` (`host_sources_for`).
+hosted_archives(libc: Buf[AsmFile], target: Target = default_target()) -> Buf[Piece]
     var rt: Buf[AsmFile] = buf()
     val sources = library_sources()
 
     for i in 0..<sources.len() do rt.push(AsmFile(sources[i].name, sources[i].text))
 
     var host: Buf[AsmFile] = buf()
-    val hs = host_sources()
+    val hs = host_sources_for(target.int_size == 4)
 
     for i in 0..<hs.len() do host.push(AsmFile(hs[i].name, hs[i].text))
 
@@ -56,16 +57,17 @@ val LIBHOST = "libb8host.b8a"
 val LIBRT = "libb8rt.b8a"
 val INCLUDE = "include"
 
-// Every file of a sysroot whose `libc.b8a` is compiled with the peephole pass when `optimize`, by its
-// path under the sysroot's directory: `crt0.b8o`, the three archives and the C library's headers under
-// `include/`, in that order.
-sysroot_files(optimize: bool) -> Buf[OutputFile]
+// Every file of a sysroot whose `libc.b8a` is compiled for `target` with the peephole pass when
+// `optimize`, by its path under the sysroot's directory: `crt0.b8o`, the three archives and the C
+// library's headers under `include/`, in that order. The headers are the same for every target: they
+// test the predefined macros where it matters.
+sysroot_files(optimize: bool, target: Target = default_target()) -> Buf[OutputFile]
     var files: Buf[OutputFile] = buf()
     var pieces: Buf[Piece] = buf()
 
     pieces.push(Piece.Obj(crt0_source()))
 
-    val archives = hosted_archives(libc_members(optimize))
+    val archives = hosted_archives(libc_members(optimize, target), target)
 
     for i in 0..<archives.len() do pieces.push(archives[i])
 

@@ -65,11 +65,21 @@ static int find(const char *set, char c)
 
 /* The next argument, as the word every argument the set converts without l is (docs/abi.md § Calls):
    an int, an unsigned int or a pointer. One call in place of a va_arg at each use keeps the code
-   small. */
+   small. With a 32-bit int (-mint32) an int is two words and a pointer one, so a pointer is read by
+   ptr_arg. */
 static unsigned arg(void)
 {
     return va_arg(args, unsigned);
 }
+
+#if __SIZEOF_INT__ != __SIZEOF_POINTER__
+static const char *ptr_arg(void)
+{
+    return va_arg(args, const char *);
+}
+#else
+#define ptr_arg() ((const char *)arg())
+#endif
 
 /* A width or a precision at *f — a decimal number, or * and the next argument — and *f moved past
    it. */
@@ -100,6 +110,9 @@ int __format(struct __sink *s, const char *f, va_list ap)
         const char *prefix = lead;
         int width, prec = -1, len = 1, pre = 0, zeros = 0, pad, i;
         unsigned flags = 0, hh = 0, l = 0, w;
+#if __SIZEOF_INT__ != __SIZEOF_SHORT__
+        unsigned h = 0;
+#endif
         unsigned long v;
         char c = *f;
 
@@ -118,7 +131,7 @@ int __format(struct __sink *s, const char *f, va_list ap)
             f++;
             prec = field(&f);
         }
-        /* h changes nothing, int being as wide as short. */
+        /* h changes nothing where int is as wide as short. */
         if (*f == 'l') {
             l = 1;
             f++;
@@ -126,6 +139,11 @@ int __format(struct __sink *s, const char *f, va_list ap)
             hh = 1;
             f++;
         }
+#if __SIZEOF_INT__ != __SIZEOF_SHORT__
+        /* One h, which the test above stepped past: the value is converted to a short. */
+        else if (f[-1] == 'h')
+            h = 1;
+#endif
         c = *f;
         i = find(int_chars, c);
         /* l before anything but d i o x X u is outside the set; c = 1 sends it there. */
@@ -141,7 +159,15 @@ int __format(struct __sink *s, const char *f, va_list ap)
             if (l)
                 v = va_arg(args, unsigned long);
             else {
+#if __SIZEOF_INT__ != __SIZEOF_POINTER__
+                w = i == 6 ? (unsigned)ptr_arg() : arg();
+#else
                 w = arg();
+#endif
+#if __SIZEOF_INT__ != __SIZEOF_SHORT__
+                if (h && i < 6)
+                    w = i < 2 ? (unsigned)(short)w : (unsigned short)w;
+#endif
                 if (hh && i < 6)
                     w = i < 2 ? (unsigned)(signed char)w : (unsigned char)w;
                 /* A signed int is sign-extended, so one walk of the digits serves both widths. */
@@ -183,7 +209,7 @@ int __format(struct __sink *s, const char *f, va_list ap)
         } else if (c == 'c')
             digits[0] = (char)arg();
         else if (c == 's') {
-            body = (const char *)arg();
+            body = ptr_arg();
             if (!body)
                 body = "(null)";
             for (len = 0; len != prec && body[len]; len++)

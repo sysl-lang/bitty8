@@ -99,6 +99,9 @@ private[cc] val vsnprintf_c = from_utf8_lossy(embed("../../../../../libc/src/vsn
 private[cc] val assert_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_assert.c"))
 private[cc] val setjmp_s = from_utf8_lossy(embed("../../../../../libc/src/setjmp.s"))
 private[cc] val longjmp_s = from_utf8_lossy(embed("../../../../../libc/src/longjmp.s"))
+private[cc] val setjmp32_s = from_utf8_lossy(embed("../../../../../libc/src/int32/setjmp.s"))
+private[cc] val longjmp32_s = from_utf8_lossy(embed("../../../../../libc/src/int32/longjmp.s"))
+private[cc] val int32_mark_s = from_utf8_lossy(embed("../../../../../libc/src/int32/__b8_int32.s"))
 
 private[cc] val stdint_h = from_utf8_lossy(embed("../../../../../libc/include/stdint.h"))
 private[cc] val stdio_h = from_utf8_lossy(embed("../../../../../libc/include/stdio.h"))
@@ -242,13 +245,21 @@ libc_c_sources() -> Buf[CSource]
 end libc_c_sources
 
 // The library's assembly members, `setjmp.h`'s two functions, which no C can write: they read and set
-// SP and the return address (`docs/libc.md` § Non-local jumps).
-libc_asm_members() -> Buf[AsmFile]
+// SP and the return address (`docs/libc.md` § Non-local jumps). For a 32-bit `int` they are
+// `libc/src/int32/`'s, which answer in X:D, and a third member defines `INT32_MARK`.
+libc_asm_members(target: Target = default_target()) -> Buf[AsmFile]
     var m: Buf[AsmFile] = buf()
+
+    if target.int_size == 4 then
+        m.push(AsmFile("setjmp.s", setjmp32_s))
+        m.push(AsmFile("longjmp.s", longjmp32_s))
+        m.push(AsmFile("__b8_int32.s", int32_mark_s))
+        return m
 
     m.push(AsmFile("setjmp.s", setjmp_s))
     m.push(AsmFile("longjmp.s", longjmp_s))
     m
+end libc_asm_members
 
 // What the compiler makes of the library source `s`, with the library's headers as `<…>` and the
 // internal `__stdio.h` and `__heap.h` beside it, as they are under `libc/src/`; the peephole pass runs
@@ -283,15 +294,20 @@ asm_name_of(c_name: string) -> string = s"${c_name[0..<c_name.len - 2]}.s"
 // The members of `libc.b8a`: every C source compiled, then the assembly members.
 libc_members(optimize: bool = true, target: Target = default_target()) -> Buf[AsmFile]
     var m = compiled_members(libc_c_sources(), optimize, target)
-    val a = libc_asm_members()
+    val a = libc_asm_members(target)
 
     for i in 0..<a.len() do m.push(a[i])
 
     m
 
-// The console members alone, which is what a program that calls nothing else links of `libc.b8a`.
-libc_console(optimize: bool = true, target: Target = default_target()) -> Buf[AsmFile] =
-    compiled_members(libc_console_sources(), optimize, target)
+// The console members alone, which is what a program that calls nothing else links of `libc.b8a`,
+// with the member defining `INT32_MARK` for a 32-bit `int`.
+libc_console(optimize: bool = true, target: Target = default_target()) -> Buf[AsmFile]
+    var m = compiled_members(libc_console_sources(), optimize, target)
+
+    if target.int_size == 4 then m.push(AsmFile("__b8_int32.s", int32_mark_s))
+
+    m
 
 // Each of `sources` compiled for `target`, as the member it becomes.
 private compiled_members(sources: Buf[CSource], optimize: bool, target: Target) -> Buf[AsmFile]

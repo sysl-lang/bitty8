@@ -9,8 +9,9 @@ import sysl.text.str_builder
 //
 // **`default_target()` is the ABI as it stands**: `char` 8 bits and unsigned, `short` and `int` 16,
 // `long` 32, pointers 16, every alignment 1, `size_t` `unsigned int`, `ptrdiff_t` `int`, a variadic
-// argument in a slot of whole words. `-fsigned-char` makes plain `char` signed; every other field is
-// there for the options to come, and `target_problem` refuses a value the compiler does not handle yet.
+// argument in a slot of whole words. `-fsigned-char` makes plain `char` signed and `-mint32` makes
+// `int` 32 bits (`with_int_size`); every other field is there for the options to come, and
+// `target_problem` refuses a value the compiler does not handle yet.
 struct Target derives Eq
     // Whether plain `char` is signed (`-fsigned-char`) or unsigned (`-funsigned-char`, the default).
     char_signed: bool
@@ -34,14 +35,30 @@ struct Target derives Eq
     arg_slot: u64
 end Target
 
+// The symbol every unit compiled for a 32-bit `int` imports and only a C library built for one
+// defines (its member `__b8_int32.s`): a link of such a unit with a 16-bit `int` library names it as
+// undefined.
+val INT32_MARK = "__b8_abi_int32"
+
 // The ABI of `docs/abi.md`.
 default_target() -> Target = Target(false, 2, 2, 4, 2, 1, 1, 1, 1, UInt, IInt, 2)
+
+// `t` with `int` and `unsigned int` 32 bits wide (`-mint32`) or 16 (`-mint16`). Pointers stay 16 bits,
+// so `size_t` and `ptrdiff_t` stay the 16-bit types: `unsigned short` and `short` beside a 32-bit
+// `int`, `unsigned int` and `int` beside a 16-bit one (`docs/abi.md` § The 32-bit int).
+with_int_size(t: Target, n: u64) -> Target
+    var r = t
+
+    r.int_size = n
+    r.size_type = if n == r.ptr_size then UInt else UShort
+    r.ptrdiff_type = if n == r.ptr_size then IInt else Short
+    r
+end with_int_size
 
 // Why the compiler cannot generate for `t`, or `None` when it can. Every field is checked, the first
 // refused named; a value C allows but this compiler does not handle yet says so.
 target_problem(t: Target) -> Option[string]
-    if t.int_size == 4 then return Some("32-bit int is not supported yet")
-    if t.int_size != 2 then return Some(s"${t.int_size * 8}-bit int is not supported")
+    if t.int_size != 2 && t.int_size != 4 then return Some(s"${t.int_size * 8}-bit int is not supported")
     if t.short_size != 2 then return Some(s"${t.short_size * 8}-bit short is not supported")
     if t.long_size != 4 then return Some(s"${t.long_size * 8}-bit long is not supported")
     if t.ptr_size != 2 then return Some(s"${t.ptr_size * 8}-bit pointers are not supported: the address space is 16 bits")

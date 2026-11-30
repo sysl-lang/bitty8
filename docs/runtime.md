@@ -136,6 +136,11 @@ sign-filled byte), then X counts the remaining bits down, one `SHL B`/`ROL A` (o
 | `__mod32` | Pushes a copy of its arguments, calls `__div32`, returns the copy's b slot. |
 | `__shl32`, `__shr32`, `__sar32` | The value shifts in its argument slot: by a word when the count is 16 or more, by a byte when 8 or more, then one bit at a time through `LD`/`ROL`/`ST` chains. |
 
+With a 32-bit `int` (`b8cc -mint32`, `abi.md` § The 32-bit int) the same helpers serve `int` and
+`unsigned int`, which are held and passed as `long` is; nothing here changes, and `libb8rt.b8a` is
+the same file in either sysroot. A shift of a 32-bit value by a constant from 1 to 15 calls a shift
+helper too, as it does for a `long`.
+
 ## Soft float
 
 Single-precision `float` arrives after `long`. The compiler calls libgcc-named helpers

@@ -18,16 +18,16 @@ val stubs_prelude = raw"""
 
 // `body` after both preludes, compiled and run hosted with `root` (when given) and `ttys`, over
 // `libc`'s members (the console ones unless it says); with `merged`, fd 2's bytes join fd 1's in the
-// order they were written.
+// order they were written. The program is compiled for `target`, and `libc` must be built for it.
 hosted_run(body: string, root: Option[string], ttys: u8 = 0, input: string = "",
-    libc: Buf[AsmFile] = libc_console(), merged: bool = false) -> Run
+    libc: Buf[AsmFile] = libc_console(), merged: bool = false, target: Target = default_target()) -> Run
     var t = test_files()
 
     t.add("t.c", prelude + stubs_prelude + body)
 
-    val g = b8_compile_files(t)
+    val g = b8_compile_named(t, "t.c", true, target)
 
-    run_program(pieces_with(g.text, libc).view(), STEPS, input.bytes, root, ttys, merged) match
+    run_program(pieces_with(g.text, libc, target).view(), STEPS, input.bytes, root, ttys, merged) match
         Ok(r) -> r
         Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}\n${g.text}")
 end hosted_run
@@ -55,21 +55,26 @@ hosted_write_and_read_over_the_console()
 // touch it.
 @test
 hosted_a_failing_stub_answers_minus_one_and_sets_errno()
-    val r = hosted_run(raw"""
-        int main(void) {
-            char c;
-            __b8_errno = 0;
-            pd(_write(9, "x", 1)); pd(__b8_errno); nl();
-            pd(_write(0, "x", 1)); pd(__b8_errno); nl();
-            pd(_read(1, &c, 1)); pd(__b8_errno); nl();
-            pd(_close(7)); pd(__b8_errno); nl();
-            __b8_errno = 77;
-            pd(_write(1, "", 0)); pd(__b8_errno); nl();
-            return 0;
-        }
-        """, None)
+    // From a unit compiled for a 32-bit `int` too, whose `errno` is four bytes: a failure clears its
+    // high word.
+    for target in [default_target(), int32_target()]
+        val r = hosted_run(raw"""
+            int main(void) {
+                char c;
+                __b8_errno = 0;
+                pd(_write(9, "x", 1)); pd(__b8_errno); nl();
+                pd(_write(0, "x", 1)); pd(__b8_errno); nl();
+                pd(_read(1, &c, 1)); pd(__b8_errno); nl();
+                __b8_errno = -1;
+                pd(_close(7)); pd(__b8_errno); pd(__b8_errno > 0); nl();
+                __b8_errno = 77;
+                pd(_write(1, "", 0)); pd(__b8_errno); nl();
+                return 0;
+            }
+            """, None, libc = libc_console(true, target), target = target)
 
-    assert_eq(r.text(), "-1 9 \n-1 9 \n-1 9 \n-1 9 \n0 77 \n")
+        assert_eq(r.text(), "-1 9 \n-1 9 \n-1 9 \n-1 9 1 \n0 77 \n")
+end hosted_a_failing_stub_answers_minus_one_and_sets_errno
 
 @test
 hosted_without_a_root_no_file_opens()
@@ -86,6 +91,10 @@ hosted_without_a_root_no_file_opens()
 
 @test
 hosted_files_open_write_read_and_close()
+    for target in [default_target(), int32_target()] do hosted_files_for(target)
+
+// The same from a unit compiled for `target`.
+private hosted_files_for(target: Target)
     val dir = make_temp_dir("b8host").unwrap()
 
     write_text(dir + "/in.txt", "from the host").unwrap()
@@ -108,12 +117,12 @@ hosted_files_open_write_read_and_close()
             pd(_write(fd, "+more", 5)); nl();
             return 0;
         }
-        """, Some(dir))
+        """, Some(dir), libc = libc_console(true, target), target = target)
 
     assert_eq(r.text(), "3 7 0 -1 9 \n3 4 9 0 \nfrom the host\n-1 9 \n-1 2 -1 13 -1 13 -1 17 -1 22 \n5 \n")
     assert_eq(read_text(dir + "/out.txt").unwrap(), "written+more")
     remove_dir_all(dir).unwrap()
-end hosted_files_open_write_read_and_close
+end hosted_files_for
 
 // `_isatty` answers 1 for a terminal, and 0 -- not -1 -- with `__b8_errno` set otherwise.
 @test
@@ -198,24 +207,27 @@ hosted_abort_is_an_abnormal_end()
 // to use, a shrink gives it back, and a break below the start or past 0xFFFF is refused with ENOMEM.
 @test
 hosted_sbrk_from_c()
-    val r = hosted_run(raw"""
-        extern char __heap_start;
-        int main(void) {
-            char *p = _sbrk(0);
-            char *q;
-            pu(p == &__heap_start);
-            q = _sbrk(10);
-            pu(q == p); pu((char *)_sbrk(0) == p + 10);
-            q[0] = 'h'; q[9] = 'i'; putchar(q[0]); putchar(q[9]); nl();
-            pu((char *)_sbrk(-10) == p + 10); pu((char *)_sbrk(0) == p); nl();
-            __b8_errno = 0;
-            pd((int)_sbrk(-1)); pd(__b8_errno); pu((char *)_sbrk(0) == p); nl();
-            q = _sbrk(0x7FFF);
-            pu(q == p);
-            __b8_errno = 0;
-            pd((int)_sbrk(0x7FFF)); pd(__b8_errno); pu((char *)_sbrk(0) == p + 0x7FFF); nl();
-            return 0;
-        }
-        """, None)
+    // From a unit compiled for a 32-bit `int` too, whose `errno` is four bytes, all of them set.
+    for target in [default_target(), int32_target()]
+        val r = hosted_run(raw"""
+            extern char __heap_start;
+            int main(void) {
+                char *p = _sbrk(0);
+                char *q;
+                pu(p == &__heap_start);
+                q = _sbrk(10);
+                pu(q == p); pu((char *)_sbrk(0) == p + 10);
+                q[0] = 'h'; q[9] = 'i'; putchar(q[0]); putchar(q[9]); nl();
+                pu((char *)_sbrk(-10) == p + 10); pu((char *)_sbrk(0) == p); nl();
+                __b8_errno = -1;
+                pd((short)(int)_sbrk(-1)); pd(__b8_errno); pd(__b8_errno == 12); pu((char *)_sbrk(0) == p); nl();
+                q = _sbrk(0x7FFF);
+                pu(q == p);
+                __b8_errno = 0;
+                pd((short)(int)_sbrk(0x7FFF)); pd(__b8_errno); pu((char *)_sbrk(0) == p + 0x7FFF); nl();
+                return 0;
+            }
+            """, None, libc = libc_console(true, target), target = target)
 
-    assert_eq(r.text(), "1 1 1 hi\n1 1 \n-1 12 1 \n1 -1 12 1 \n")
+        assert_eq(r.text(), "1 1 1 hi\n1 1 \n-1 12 1 1 \n1 -1 12 1 \n")
+end hosted_sbrk_from_c

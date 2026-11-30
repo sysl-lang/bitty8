@@ -13,19 +13,21 @@ import sh.sysl.parsing.source_of
 // the program so the suite can run it.
 //
 //     b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g]
-//          [-fsigned-char|-funsigned-char] [-T map] [--base] [-nostdlib] [--sysroot dir] [-v] file…
-//     b8cc --make-sysroot dir [-O0|-O1] [-v]
+//          [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-T map] [--base] [-nostdlib]
+//          [--sysroot dir] [-v] file…
+//     b8cc --make-sysroot dir [-O0|-O1] [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-v]
 //
 // A `.c` file is compiled, a `.s` file assembled, and `.b8o` and `.b8a` files go to the linker as they
 // are. C sources are compiled for one target description (`target.sysl`), the default with plain
-// `char` as the `-f` options say; the sysroot is always built for the default. Every intermediate stays in memory: a file is written only when it is what was asked for (the
+// `char` as the `-f` options say and `int` as the `-m` ones do; a sysroot's library is built for the
+// same target. Every intermediate stays in memory: a file is written only when it is what was asked for (the
 // image and its map and symbol files, or one `.b8o` per input for `-c`, one `.s` for `-S`, the text of
 // `-E`), and only once every stage has succeeded, so an error leaves nothing behind.
 
 val USAGE = "usage: b8cc [-c|-S|-E] [-o <out>] [-I <dir>] [-D <name>[=<value>]] [-U <name>] [-O0|-O1] [-g]\n" +
-    "            [-fsigned-char|-funsigned-char] [-T <map>] [--base] [-nostdlib] [--sysroot <dir>] [-v]\n" +
-    "            <file.c|file.s|file.b8o|file.b8a>...\n" +
-    "       b8cc --make-sysroot <dir> [-O0|-O1] [-v]"
+    "            [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-T <map>] [--base] [-nostdlib]\n" +
+    "            [--sysroot <dir>] [-v] <file.c|file.s|file.b8o|file.b8a>...\n" +
+    "       b8cc --make-sysroot <dir> [-O0|-O1] [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-v]"
 
 // The image a link writes when `-o` names none.
 val DEFAULT_IMAGE = "a.out.bin"
@@ -64,8 +66,10 @@ struct Invocation
     // `-g`: C sources compiled with line entries and function ranges, which the link gathers into
     // the `.dbg` file.
     debug: bool
-    // The target C sources are preprocessed and compiled for: the default, with plain `char` signed
-    // after `-fsigned-char` and unsigned after `-funsigned-char`, the last of them winning.
+    // The target C sources are preprocessed and compiled for, and `--make-sysroot`'s library built
+    // for: the default, with plain `char` signed after `-fsigned-char` and unsigned after
+    // `-funsigned-char`, and `int` 32 bits after `-mint32` and 16 after `-mint16`, the last of each
+    // pair winning.
     target: Target
 end Invocation
 
@@ -136,6 +140,8 @@ parse_args(args: []const string) -> Result[Invocation, string]
             inv.debug = true
         elif a == "-fsigned-char" || a == "-funsigned-char"
             inv.target.char_signed = a == "-fsigned-char"
+        elif a == "-mint32" || a == "-mint16"
+            inv.target = with_int_size(inv.target, if a == "-mint32" then 4 else 2)
         elif a == "-v"
             inv.verbose = true
         elif a == "-h" || a == "--help"
@@ -520,9 +526,12 @@ private make_sysroot(d: *Driver, inv: Invocation) -> int
         d.fail(s"--make-sysroot takes no input files, and '${inv.inputs[0]}' is one")
         return 1
 
-    d.step(s"build the sysroot ${inv.make_sysroot} (-O${if inv.optimize then 1 else 0})")
+    val signed = if inv.target.char_signed then " -fsigned-char" else ""
+    val int32 = if inv.target.int_size == 4 then " -mint32" else ""
 
-    val files = sysroot_files(inv.optimize)
+    d.step(s"build the sysroot ${inv.make_sysroot} (-O${if inv.optimize then 1 else 0}${signed}${int32})")
+
+    val files = sysroot_files(inv.optimize, inv.target)
 
     for i in 0..<files.len() do d.outputs.push(OutputFile(s"${inv.make_sysroot}/${files[i].path}", files[i].bytes))
 

@@ -15,8 +15,9 @@ b8emu prog.bin
 
 ```
 b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g]
-     [-fsigned-char|-funsigned-char] [-T map] [--base] [-nostdlib] [--sysroot dir] [-v] file…
-b8cc --make-sysroot dir [-O0|-O1] [-v]
+     [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-T map] [--base] [-nostdlib]
+     [--sysroot dir] [-v] file…
+b8cc --make-sysroot dir [-O0|-O1] [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-v]
 ```
 
 A `.c` file is compiled, a `.s` file assembled, and `.b8o` objects and `.b8a` archives go to the
@@ -42,7 +43,8 @@ information, as `b8ld` does (`object-format.md` § Outputs).
 | `-U name` | `#undef name`, in its place among the `-D`s |
 | `-O1`, `-O0` | the peephole pass on (the default) or off (§ The peephole pass), which is also `compile_file(…, optimize = false)` in the library; for `--make-sysroot`, the `-O` of `libc.b8a` |
 | `-g` | line entries and function ranges for every `.c` input (§ Debug information), which `-S` shows as directives, `-c` keeps in the object's debug section and a link gathers into `prog.dbg`; the instructions are the same as without it. `.s` inputs keep whatever `.loc` directives they hold. `--make-sysroot` builds `libc.b8a` without it |
-| `-fsigned-char`, `-funsigned-char` | plain `char` signed, or unsigned (the default), for every `.c` input: the target description's one option (§ The target); the last of them wins. `--make-sysroot` builds `libc.b8a` unsigned |
+| `-fsigned-char`, `-funsigned-char` | plain `char` signed, or unsigned (the default), for every `.c` input (§ The target); the last of them wins. `--make-sysroot` builds `libc.b8a` with it |
+| `-mint32`, `-mint16` | `int` 32 bits, with `size_t` and `ptrdiff_t` `unsigned short` and `short`, or 16 (the default), for every `.c` input (§ The target, `abi.md` § The 32-bit int); the last of them wins. `--make-sysroot` builds its whole library for it, and the sysroot must then be one built with the same option |
 | `-T map`, `--base` | the linker's memory map and stored-range image, as `b8ld` takes them; `--base` prints `base 0xNNNN` |
 | `-nostdlib` | a bare link: no `crt0.b8o` and no archive, so the inputs bring their own start code (and a `-T` map) |
 | `--sysroot dir` | where `crt0.b8o`, the three archives and `include/` are (§ The sysroot) |
@@ -81,6 +83,11 @@ sysroot, with no checkout. The archives are built by the code the tests link wit
 (`crt0_source`, `hosted_archives` and `libc_members` in the library), so a test's program and a
 `b8cc` program link the same bytes; the runtime and stub archives are byte for byte the ones
 `b8ar c` makes of their sources.
+
+The sysroot is built for the target its options give (`-fsigned-char`, `-mint32`). With `-mint32`,
+`libc.b8a` takes its `setjmp`, `longjmp` and `__b8_int32` members from `libc/src/int32/` and
+`libb8host.b8a` its `__b8_errno` and `_sbrk` from `sys/hosted/int32/` (`abi.md` § The 32-bit int);
+`crt0.b8o`, `libb8rt.b8a` and the headers are the same for every target.
 
 A link finds the sysroot from `--sysroot`, then from the environment variable `B8_SYSROOT`; with
 neither, a hosted link is an error naming both. A compile needs none, but uses its `include/` when
@@ -150,19 +157,49 @@ to it.
 | Field | Default | What reads it |
 | --- | --- | --- |
 | `char_signed` | false | `-fsigned-char`/`-funsigned-char`: plain `char`'s values, promotion and extension, a character constant's value, a plain `char` bit-field's sign, `#if`, `__CHAR_UNSIGNED__` |
-| `short_size`, `int_size`, `long_size` | 2, 2, 4 | every integer width and size, the integer promotions (to `int` when it holds every value), the usual arithmetic conversions (`unsigned int` meeting `long` is `long` when `long` is wider), an integer constant's type, an enumerator's range, the widest bit-field of a type, constant folding |
+| `short_size`, `int_size`, `long_size` | 2, 2, 4 | `-mint32`/`-mint16` (`int_size` 4 or 2): every integer width and size, the integer promotions (to `int` when it holds every value), the usual arithmetic conversions (`unsigned int` meeting `long` is `long` when `long` is wider, `unsigned long` when not), an integer constant's type, an enumerator's range, the widest bit-field of a type, constant folding; the generator holds every 4-byte integer in X:D |
 | `ptr_size` | 2 | a pointer's size; the largest object, and the address space a too-large one is refused for |
 | `short_align`, `int_align`, `long_align`, `ptr_align` | 1, 1, 1, 1 | held for layout to come; anything but 1 is refused |
-| `size_type`, `ptrdiff_type` | `unsigned int`, `int` | the type of `sizeof` and `__builtin_offsetof`, and of a pointer difference; the comparison of two pointers |
-| `arg_slot` | 2 | an argument's slot on the stack, named or variadic (its size rounded up to it), and `va_arg`'s step |
+| `size_type`, `ptrdiff_type` | `unsigned int`, `int` | the type of `sizeof` and `__builtin_offsetof`, and of a pointer difference; the comparison of two pointers. `-mint32` makes them `unsigned short` and `short` |
+| `arg_slot` | 2 | an argument's slot on the stack, named or variadic (its size rounded up to it), and `va_arg`'s step (the size of the type's promotion, rounded up) |
 
 `target_problem(t)` says why the compiler cannot generate for `t`, naming the first field it refuses,
 and `check_parsed` gives a unit with such a target that one diagnostic, `this target is refused: …`,
-and generates nothing. Today it refuses: `int` of 4 bytes (`32-bit int is not supported yet`) or any
-other size but 2; `short` other than 2 and `long` other than 4; pointers other than 2 (`the address
-space is 16 bits`); any alignment but 1; a `size_t` that is not the unsigned type, or a `ptrdiff_t`
-that is not the signed type, as wide as a pointer; an argument slot other than 2. The driver's only
-option is plain `char`'s sign, which every value of allows.
+and generates nothing. Today it refuses: `int` of any size but 2 or 4; `short` other than 2 and
+`long` other than 4; pointers other than 2 (`the address space is 16 bits`); any alignment but 1; a
+`size_t` that is not the unsigned type, or a `ptrdiff_t` that is not the signed type, as wide as a
+pointer (so a 4-byte `int` beside the default's `unsigned int` `size_t` is refused); an argument slot
+other than 2. The driver's options are plain `char`'s sign and `int`'s width, `with_int_size(t, n)`
+setting `int_size` and the `size_t` and `ptrdiff_t` that go with it; every combination is allowed.
+
+**A 32-bit `int` (`-mint32`)** is `abi.md` § The 32-bit int. `short` stays 16 bits, `long` 32 and
+pointers 16, so `int` and `long` have one width: `unsigned int` meeting `long` is `unsigned long`
+(C99 §6.3.1.8, `long` not holding every `unsigned int`), and every narrower type, `unsigned short`
+among them, promotes to `int`. **`size_t` is `unsigned short` and `ptrdiff_t` `short`**: both must
+be as wide as a pointer, which C99 allows (§7.17 asks only for an unsigned and a signed integer type,
+§7.18.3 for a `SIZE_MAX` of 65535 or more), and which is what GCC's H8/300 port gives `-mint32` in
+its 16-bit-pointer mode. So `sizeof` answers an `unsigned short`, which promotes to `int`:
+`sizeof(a) - 5 > 0` is false for a 4-byte `a`. An integer constant's type follows the widths: `40000`
+and `'a'` are `int`, `0x80000000` `unsigned int`.
+
+The generator needed no new code paths for it: `is_long` is "an integer type 4 bytes wide", so an
+`int` is loaded, stored, passed, returned, compared, switched on and computed exactly as a `long` is
+(X:D, `gen_long.sysl`), and a 16-bit-wide type works in D as before. What changed is where the
+16-bit code had used `int` as "a word": the operand of unary `-`, `~` and `+` is converted to its
+promotion first (a `short` is widened into X:D); `++`/`--` of a type narrower than 32 bits steps in D
+and converts the word back; a truth value (`!`, `&&`, `||`, a comparison) clears X; `main`'s implicit
+0 is X:D; a shift count is converted to a word (`t_word()`, `unsigned short`), not to `int`; a
+`long` switch reloads its words as words; `va_arg` of a type narrower than `int` steps by its
+promotion's slot. Every one of these generates the same instructions as before for the default
+target, which is how the default's output stays byte for byte what it was.
+
+Each unit compiled with `-mint32` imports `__b8_abi_int32` (a `.global` with no definition), which
+only a library built for a 32-bit `int` defines (its member `__b8_int32.s`), so linking such a unit
+with a 16-bit library is refused: `'__b8_abi_int32' is undefined; it is used by t.b8o`. The other way
+is not caught: a 16-bit unit carries nothing (its output is what it always was), so nothing tells it
+from hand-written assembly, and a 16-bit unit linked with a 32-bit library links and misreads its
+`int` arguments. `--make-sysroot` builds its library for the target its options give, `-fsigned-char`
+and `-mint32` alike; a sysroot holds one library, so each target gets its own sysroot.
 
 **The predefined macros** are gcc's and clang's names with the values clang gives `--target=msp430`,
 which has the default's widths (the tests hold each one to it, both ways): `__CHAR_UNSIGNED__` (only
@@ -172,7 +209,7 @@ when plain `char` is unsigned), `__CHAR_BIT__`, `__SIZEOF_SHORT__`, `__SIZEOF_IN
 `__PTRDIFF_TYPE__`. Before the target there were none (`__FILE__` and `__LINE__` are the
 preprocessor's own). `limits.h` gives `CHAR_MIN` and `CHAR_MAX` by `__CHAR_UNSIGNED__`.
 
-**The C library is built for the default target and is right under either `char`.** The members
+**The C library is built for the sysroot's target and is right under either `char`.** The members
 whose code differs when compiled signed are those that load a plain `char`; each only tests it
 against zero, compares it for equality with another `char` or an ASCII constant, hands it to a ctype
 function (where a negative value is in no class, as a byte from 0x80 up is), copies it or converts
@@ -182,7 +219,18 @@ host clang with the same option.
 
 **With the default target the output is what it was before there was one**: both sysroots, and
 `-S` and `-c` of every `tests/c` program, byte for byte against the previous compiler, apart from
-`limits.h`'s text. The suite pins the library's bytes at `-O0` and `-O1`.
+the headers' text (`limits.h`, `stdint.h`, `stddef.h`, `sys/b8stubs.h`, a comment in `setjmp.h`, and `size_t`'s typedef,
+now `__SIZE_TYPE__`, in `stdio.h`, `stdlib.h` and `string.h`). The suite pins the library's bytes at
+`-O0` and `-O1`.
+
+**Every program the suite holds to host clang also runs with `-mint32`**, with the peephole pass on
+and off over a library built the same way (`int32_same`, called by `same`, `libc_same`,
+`char_same`, `files_same` and the corpus). The host's `int` is 32 bits as well, so it is the oracle
+there too; its `long` is 64, so where the two `long`s would answer differently — `unsigned int`
+meeting `long`, a `long` printed after a 32-bit overflow — and where only Bitty8's widths decide —
+16-bit pointers, `size_t` and addresses — `tests_int32.sysl` holds the program to the text instead.
+What that cannot see: a program the host and the emulator both get wrong the same way, and the
+`long`-width cases beyond the ones written out.
 
 The peephole pass and the emitter work on instructions and read no field: a signed `char` is
 sign-extended by the generator (`CLR A / CMP B, #0 / JNN / DEC A`), which `char_test` (the fold of

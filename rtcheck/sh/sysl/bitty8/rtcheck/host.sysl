@@ -22,11 +22,20 @@ val exit_s = from_utf8_lossy(embed("../../../../../sys/hosted/_exit.s"))
 val abort_s = from_utf8_lossy(embed("../../../../../sys/hosted/_abort.s"))
 val sbrk_s = from_utf8_lossy(embed("../../../../../sys/hosted/_sbrk.s"))
 
+// The two members that differ beside a C library built for a 32-bit `int` (`b8cc -mint32`), whose
+// `errno` is four bytes: `sys/hosted/int32/`.
+val errno32_s = from_utf8_lossy(embed("../../../../../sys/hosted/int32/__b8_errno.s"))
+val sbrk32_s = from_utf8_lossy(embed("../../../../../sys/hosted/int32/_sbrk.s"))
+
 // The sources of `libb8host.b8a`, in member order.
-host_sources() -> Buf[Source]
+host_sources() -> Buf[Source] = host_sources_for(false)
+
+// The same beside a C library built for a 32-bit `int` when `int32`: the same members, under the same
+// names, two of them `sys/hosted/int32/`'s.
+host_sources_for(int32: bool) -> Buf[Source]
     var b: Buf[Source] = buf()
 
-    b.push(Source("__b8_errno.s", errno_s))
+    b.push(Source("__b8_errno.s", if int32 then errno32_s else errno_s))
     b.push(Source("_read.s", read_s))
     b.push(Source("_write.s", write_s))
     b.push(Source("_open.s", open_s))
@@ -37,9 +46,9 @@ host_sources() -> Buf[Source]
     b.push(Source("_rename.s", rename_s))
     b.push(Source("_exit.s", exit_s))
     b.push(Source("_abort.s", abort_s))
-    b.push(Source("_sbrk.s", sbrk_s))
+    b.push(Source("_sbrk.s", if int32 then sbrk32_s else sbrk_s))
     b
-end host_sources
+end host_sources_for
 
 // `libb8host.b8a` as `b8ar c` builds it, read back from its bytes.
 host_library() -> Archive = archive_named("libb8host.b8a", host_sources())

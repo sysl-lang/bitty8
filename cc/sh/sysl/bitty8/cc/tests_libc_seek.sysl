@@ -21,7 +21,7 @@ alphabet() -> string = repeated("abcdefghijklmnopqrstuvwxyz", 12)
 // move nothing, an fd not open is EBADF, and a console fd is ESPIPE — each failure -1L in both words.
 @test
 seek_lseek_stub_from_c()
-    val r = b8_files_run(seek_prelude + raw"""
+    val body = seek_prelude + raw"""
         static char chunk[512];
         int main(void) {
             int fd = _open("f", O_RDWR | O_CREAT | O_TRUNC, 0x1B6), i;
@@ -41,9 +41,12 @@ seek_lseek_stub_from_c()
             errno = 0; pl(_lseek(2, 5L, SEEK_END)); pd(errno == ESPIPE); nl();
             return 0;
         }
-        """, [], [])
+        """
+    val expected = "66560 65540 e 65551 66559 \n-1 1 66559 -1 1 2147483647 -1 1 \n-1 1 -1 1 -1 1 -1 1 \n"
 
-    assert_eq(r.output, "66560 65540 e 65551 66559 \n-1 1 66559 -1 1 2147483647 -1 1 \n-1 1 -1 1 -1 1 -1 1 \n")
+    assert_eq(b8_files_run(body, [], []).output, expected)
+    // The stubs take words whatever `int` is: the same calls from a unit compiled with `-mint32`.
+    assert_eq(b8_files_run(body, [], [], target = int32_target()).output, expected)
 end seek_lseek_stub_from_c
 
 // `ftell` across buffered reads: at the start, mid-buffer, right at the end of the first buffer and

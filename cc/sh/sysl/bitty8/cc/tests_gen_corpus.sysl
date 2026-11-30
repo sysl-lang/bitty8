@@ -63,6 +63,7 @@ corpus_same(name: string, text: string, main_c: string) -> B8Run
     if h != r.outcome then panic(s"host: ${h}\nb8:   ${r.outcome}")
 
     unoptimized_same(b8, libc_console(false), r)
+    int32_same(b8, h, "", true)
     r
 end corpus_same
 

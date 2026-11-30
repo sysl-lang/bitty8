@@ -44,9 +44,6 @@ int_name(k: IntKind) -> string = k match
 
 // Its width, size and signedness are the target's (`Target.bits`, `size`, `signed`, `wrap`).
 
-// Whether it is `long` or `unsigned long`, which the generator holds in X:D.
-int_long(k: IntKind) -> bool = k == Long || k == ULong
-
 struct CType
     kind: &TypeKind
     q: Quals
@@ -72,6 +69,8 @@ t_void() -> CType = ctype(TVoid)
 t_int_of(k: IntKind) -> CType = ctype(TInt(k))
 t_int() -> CType = t_int_of(IInt)
 t_uint() -> CType = t_int_of(UInt)
+// A 16-bit word, whatever `int` is: `unsigned short`, which every target has 16 bits wide.
+t_word() -> CType = t_int_of(UShort)
 t_char() -> CType = t_int_of(Char)
 t_error() -> CType = ctype(TError)
 ptr_to(t: CType) -> CType = ctype(TPtr(t))

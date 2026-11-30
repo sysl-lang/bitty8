@@ -47,5 +47,6 @@ libc_same(body: string, expected: string = "") -> B8Run
     if host != b8.outcome then panic(s"host: ${host}\nb8:   ${b8.outcome}")
 
     unoptimized_same(t, libc_members(false), b8)
+    int32_same(t, host, "", false)
     b8
 end libc_same

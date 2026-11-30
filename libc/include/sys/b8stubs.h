@@ -13,16 +13,26 @@
 #define O_APPEND 0x0010
 #define O_EXCL 0x0020
 
-int _read(int fd, void *buf, unsigned n);
-int _write(int fd, const void *buf, unsigned n);
-int _open(const char *path, int flags, int mode);
-int _close(int fd);
-long _lseek(int fd, long offset, int whence);
-int _isatty(int fd);
-int _unlink(const char *path);
-int _rename(const char *old, const char *new);
-void _exit(int status);
+/* A stub takes and answers words, whatever int is: int and unsigned int where int is 16 bits, short
+   and unsigned short where it is 32 (-mint32), so the same stubs serve both libraries. */
+#if __SIZEOF_INT__ == 2
+typedef int __b8_word;
+typedef unsigned int __b8_uword;
+#else
+typedef short __b8_word;
+typedef unsigned short __b8_uword;
+#endif
+
+__b8_word _read(__b8_word fd, void *buf, __b8_uword n);
+__b8_word _write(__b8_word fd, const void *buf, __b8_uword n);
+__b8_word _open(const char *path, __b8_word flags, __b8_word mode);
+__b8_word _close(__b8_word fd);
+long _lseek(__b8_word fd, long offset, __b8_word whence);
+__b8_word _isatty(__b8_word fd);
+__b8_word _unlink(const char *path);
+__b8_word _rename(const char *old, const char *new);
+void _exit(__b8_word status);
 void _abort(void);
-void *_sbrk(int incr);
+void *_sbrk(__b8_word incr);
 
 #endif

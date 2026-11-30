@@ -2,7 +2,8 @@ module sh.sysl.bitty8.cc
 
 import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, Src, UnaryOp, Word, WordMem}
 
-// `long` and `unsigned long`: a 32-bit value is held in X:D — the high word in X, the low word in D —
+// `long` and `unsigned long`, and with `-mint32` `int`, `unsigned int` and enumerations, every integer
+// type four bytes wide (`is_long`): a 32-bit value is held in X:D — the high word in X, the low word in D —
 // which is where a function returns one (`docs/abi.md` § Calls), so a call's result needs no moving,
 // and a conversion to a narrower type finds the low word already in D.
 //
@@ -16,8 +17,9 @@ import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, Src, UnaryOp, Word
 // subexpression's code is never run while a 32-bit value is held in registers.
 
 impl Gen
-    // Whether `t` is `long` or `unsigned long`.
-    is_long(self, t: CType) -> bool = is_integer(t) && int_long(self.c.checker.tables.int_kind(t))
+    // Whether `t` is an integer type of 32 bits: `long` and `unsigned long`, and with `-mint32` `int`,
+    // `unsigned int` and an enumeration too, which are held, passed and returned as `long` is.
+    is_long(self, t: CType) -> bool = is_integer(t) && self.size(t) == 4
 
     // The bytes an argument or a parameter of `t` takes: its size rounded up to the target's slot (a
     // word, a `long`'s four, a struct rounded up to an even size), and one slot at least.
@@ -147,7 +149,7 @@ impl Gen
     // -- arithmetic -------------------------------------------------------------------------------
 
     // `l op r` computed in the 32-bit type `ct`: each operand converted to it (a shift's count to
-    // `int`) and pushed, the right one first, so the left is at `[SP+0]` as a helper's first argument.
+    // a word, whatever `int` is) and pushed, the right one first, so the left is at `[SP+0]` as a helper's first argument.
     long_binary(*self, op: string, l: Expr, r: Expr, ct: CType)
         val signed = self.signed(ct)
         val shift = op == "<<" || op == ">>"
@@ -162,7 +164,7 @@ impl Gen
                 None -> ()
 
             self.gen(r)
-            self.convert(self.rtype(r), t_int())
+            self.convert(self.rtype(r), t_word())
             self.push_d()
         else
             self.gen(r)
@@ -325,12 +327,12 @@ impl Gen
         self.store_mem(MemRef.IdxX(0), tt)
     end assign_long
 
-    // `e` converted to `ct` and pushed, or to `int` and pushed as a word for a shift count.
+    // `e` converted to `ct` and pushed, or to a word and pushed for a shift count.
     push_operand(*self, e: Expr, ct: CType, shift: bool)
         self.gen(e)
 
         if shift then
-            self.convert(self.rtype(e), t_int())
+            self.convert(self.rtype(e), t_word())
             self.push_d()
         else
             self.convert(self.rtype(e), ct)

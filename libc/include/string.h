@@ -5,7 +5,7 @@
 
 #ifndef __B8_SIZE_T
 #define __B8_SIZE_T
-typedef unsigned int size_t;
+typedef __SIZE_TYPE__ size_t;
 #endif
 
 #define NULL ((void *)0)

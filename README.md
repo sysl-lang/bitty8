@@ -68,7 +68,14 @@ b8emu prog.bin
 
 `B8_SYSROOT=sysroot` does for `--sysroot`; `-c`, `-S` and `-E` stop early, and `-nostdlib` with
 `-T map` links a bare program (`docs/cc.md` § The driver). Plain `char` is unsigned, or signed with
-`-fsigned-char`, the one option of the compiler's target description (`docs/cc.md` § The target).
+`-fsigned-char`, and `int` is 16 bits, or 32 with `-mint32` — the options of the compiler's target
+description (`docs/cc.md` § The target). A 32-bit `int` is a second ABI (`docs/abi.md` § The 32-bit
+int) with a library of its own, so it gets a sysroot of its own:
+
+```
+b8cc --make-sysroot sysroot32 -mint32
+b8cc -mint32 --sysroot sysroot32 main.c -o prog.bin
+```
 
 ## Debugging a program
 

@@ -27,7 +27,7 @@ private both(body: string, unsigned_out: string, signed_out: string, input: stri
 // `body` after the prelude, compiled by host clang with `-fsigned-char` when `signed` and
 // `-funsigned-char` when not, and here for the matching target over `libc.b8a`'s members compiled
 // for it too; the outcomes must match, with the peephole pass on (program and library) and off, and
-// the host's output must be `expected`.
+// the host's output must be `expected`. The same runs with `int` 32 bits (`-mint32`) as well.
 private char_same(body: string, signed: bool, expected: string, input: string = "")
     val target = with_char(signed)
     var t = test_files()
@@ -45,6 +45,14 @@ private char_same(body: string, signed: bool, expected: string, input: string = 
     val off = b8_run_with(t, libc_members(false, target), input, false, target)
 
     if off.outcome != on.outcome then panic(s"signed ${signed}\nwith the peephole pass: ${on.outcome}\nwithout it:            ${off.outcome}")
+
+    // And with a 32-bit `int` (`-mint32`) beside the same plain `char`.
+    val wide = with_int_size(target, 4)
+
+    for optimize in [true, false]
+        val r = b8_run_with(t, libc_members(optimize, wide), input, optimize, wide)
+
+        if host != r.outcome then panic(s"signed ${signed}, -mint32, peephole pass ${optimize}\nhost: ${host}\nb8:   ${r.outcome}")
 end char_same
 
 // -- the description ------------------------------------------------------------------------------
@@ -127,10 +135,19 @@ end target_promotions_and_conversions
 target_refuses_what_is_not_supported_yet()
     var t = default_target()
 
+    // A 32-bit `int` is accepted with the 16-bit `size_t` and `ptrdiff_t` that `with_int_size` gives
+    // it, and refused beside the default's, which would then be 32 bits wide.
+    assert(target_problem(with_int_size(t, 4)).is_none())
+    assert(target_problem(with_int_size(with_int_size(t, 4), 2)).is_none())
+    assert_eq(with_int_size(with_int_size(t, 4), 2), t)
     t.int_size = 4
-    assert_eq(target_problem(t).unwrap(), "32-bit int is not supported yet")
+    assert_eq(target_problem(t).unwrap(), "size_t cannot be 'unsigned int': it must be the unsigned integer type as wide as a pointer")
+    t.size_type = UShort
+    assert_eq(target_problem(t).unwrap(), "ptrdiff_t cannot be 'int': it must be the signed integer type as wide as a pointer")
     t.int_size = 1
     assert_eq(target_problem(t).unwrap(), "8-bit int is not supported")
+    t.int_size = 8
+    assert_eq(target_problem(t).unwrap(), "64-bit int is not supported")
 
     t = default_target()
     t.short_size = 4
@@ -179,9 +196,9 @@ target_refuses_what_is_not_supported_yet()
 
     // The first refused field is the one named.
     t = default_target()
-    t.int_size = 4
+    t.int_size = 1
     t.ptr_size = 4
-    assert_eq(target_problem(t).unwrap(), "32-bit int is not supported yet")
+    assert_eq(target_problem(t).unwrap(), "8-bit int is not supported")
 end target_refuses_what_is_not_supported_yet
 
 // A unit compiled for a refused target gets that one diagnostic and no code, however good its C.
@@ -196,7 +213,10 @@ target_a_refused_target_compiles_nothing()
     assert(!g.ok())
     assert_eq(g.text, "")
     assert_eq(g.report.render_in(c.parsed.sources.set),
-        "error: this target is refused: 32-bit int is not supported yet\n --> t.c:1:1\n  |\n1 | int main(void) { return 0; }\n  | ^\n")
+        "error: this target is refused: size_t cannot be 'unsigned int': it must be the unsigned integer type as wide as a pointer\n --> t.c:1:1\n  |\n1 | int main(void) { return 0; }\n  | ^\n")
+
+    // The same with the types `-mint32` gives compiles.
+    assert(compile_text("t.c", "int main(void) { return 0; }\n", true, false, with_int_size(default_target(), 4)).0.ok())
 
     // The same C for the default target compiles.
     assert(compile_text("t.c", "int main(void) { return 0; }\n").0.ok())

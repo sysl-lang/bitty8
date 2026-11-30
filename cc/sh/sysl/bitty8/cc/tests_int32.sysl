@@ -1,0 +1,533 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.remove_dir_all
+import e2e.sh.sysl.bitty8.e2e.run_program
+
+// A 32-bit `int` (`-mint32`, `docs/abi.md` § The 32-bit int). Every program the suite holds to host
+// clang through `same`, `libc_same`, `char_same` and the corpus also runs compiled this way
+// (`int32_same`); the programs here are the edges of the width itself, each held to host clang, whose
+// `int` is 32 bits too, with the peephole pass on and off over the whole C library built for the same
+// target (`wide_same`). Host clang's `long` is 64 bits, so what a 32-bit `long` beside a 32-bit `int`
+// changes — `unsigned int` meeting `long` — and what is Bitty8's own — 16-bit pointers and `size_t`
+// — are held to the text instead (`wide_only`).
+
+// What every program here may call besides the prelude's helpers: `pl` prints a `long` in decimal and
+// `pul` an `unsigned long`, each followed by a space, at either width of `long`.
+val wide_prelude = raw"""
+    #include <limits.h>
+    #include <string.h>
+    static void put_ul(unsigned long v) { if (v >= 10) put_ul(v / 10); putchar('0' + (int)(v % 10)); }
+    static void pul(unsigned long v) { put_ul(v); putchar(' '); }
+    static void pl(long v) { if (v < 0) { putchar('-'); put_ul(0ul - (unsigned long)v); } else put_ul((unsigned long)v); putchar(' '); }
+    """ + "\n"
+
+// `body` after the preludes, run by host clang and by this compiler for a 32-bit `int`, with the
+// peephole pass on and off, over the whole C library built the same way; the host must print
+// `expected`, and both runs end as it did.
+private wide_same(body: string, expected: string)
+    var t = test_files()
+
+    t.add("t.c", prelude + wide_prelude + body)
+
+    val host = host_run_files(t)
+
+    assert_eq(host.output, expected)
+    int32_same(t, host, "", false)
+end wide_same
+
+// `body` after the preludes, compiled for a 32-bit `int` alone, with the peephole pass on and off,
+// over the whole C library built the same way: both must print `expected` and exit with 0.
+private wide_only(body: string, expected: string)
+    var t = test_files()
+
+    t.add("t.c", prelude + wide_prelude + body)
+
+    for optimize in [true, false]
+        val r = b8_run_with(t, libc_members(optimize, int32_target()), "", optimize, int32_target())
+
+        assert_eq(r.outcome.output, expected)
+        assert_eq(r.outcome.status, 0)
+end wide_only
+
+// -- arithmetic ------------------------------------------------------------------------------------
+
+// `INT_MAX` and `INT_MIN` and the arithmetic next to them, `unsigned int` wrapping modulo 2^32, and
+// products that a 16-bit `int` would have lost.
+@test
+int32_limits_and_unsigned_wraparound()
+    wide_same(raw"""
+        int main(void) {
+            volatile int max = INT_MAX, min = INT_MIN, one = 1, big = 100000, k = 70000, n = -70000;
+            volatile unsigned umax = UINT_MAX, top = 0x80000000u, uk = 70000u;
+            pl(max); pl(min); pl(max - one); pl(min + one); pl(-max); pl(max / 2); pl(min / 2); nl();
+            pul(umax); pul(umax + 1u); pul(top * 2u); pul(0u - uk); pul(uk * uk); pul((unsigned)k * (unsigned)n); pul(top - 1u); pul(umax / 3u); nl();
+            pl(big * 3); pl(k + n); pl(k - n); pl(n * 3); pl(k * 30000); pl(-k * 30000); pl(min + max); nl();
+            pl(sizeof(int)); pl(sizeof(unsigned)); pl(sizeof max); pl(INT_MAX > 32767); pl(UINT_MAX == 0xFFFFFFFFu); pl((unsigned)max + 1u > 0); pl((int)(umax >> 1) == INT_MAX);
+            pl(max > min); pl(min < -max); pl(top > umax - 1u); pl(k > 65535); pl(n < -65536); nl();
+            return 0;
+        }
+        """, "2147483647 -2147483648 2147483646 -2147483647 -2147483647 1073741823 -1073741824 \n" +
+        "4294967295 0 0 4294897296 605032704 3689934592 2147483647 1431655765 \n" +
+        "300000 0 140000 -210000 2100000000 -2100000000 -1 \n4 4 4 1 1 1 1 1 1 0 1 1 \n")
+
+// `char`, `short`, `int` and `long` mixed: every narrower type promotes to `int`, an `unsigned short`
+// too, so `short` against `unsigned short` compares as `int`; casts narrow and widen.
+@test
+int32_mixed_char_short_int_and_long()
+    wide_same(raw"""
+        int main(void) {
+            volatile unsigned char c = 200; volatile signed char sc = -100; volatile short s = -300; volatile unsigned short us = 65000;
+            volatile int i = 100000; volatile long l = 3; volatile unsigned u = 7;
+            pl(c * s); pl(s * s); pl((short)(s * s)); pl(us * 2); pl(us + us); pul((unsigned)us * us); pl(c + sc); pl(sc * i); nl();
+            pl(i / s); pl(i % s); pl(i + l); pl(i * l); pl(-s); pl(~s); pl(~c); pl(-c); pl(-us); pl(~us); pl(+c); nl();
+            pl(i - c * 1000); pl(u - 8 < 0); pl(-1 > u); pl(sc < u); pl(s < us); pl(us > s); pl(c > sc); pl(us == 65000); nl();
+            pul((unsigned)us << 16); pl(s >> 1); pl(c << 16); pl(us >> 8); pl((long)i * l * 1000); pl(i / l); pl(i % l); nl();
+            pl((short)i); pl((unsigned short)i); pl((signed char)i); pl((unsigned char)i); pl((int)(short)-i); pl((long)(unsigned short)-1); nl();
+            return 0;
+        }
+        """, "-60000 90000 24464 130000 130000 4225000000 100 -10000000 \n" +
+        "-333 100 100003 300000 300 299 -201 -200 -65000 -65001 200 \n-100000 0 1 0 1 1 1 1 \n" +
+        "4259840000 -150 13107200 253 300000000 33333 1 \n-31072 34464 -96 160 31072 65535 \n")
+
+// Shifts by 16 to 31, constant and variable, left, right logically and right arithmetically, and by
+// a count of another type.
+@test
+int32_shifts_by_sixteen_to_thirty_one()
+    wide_same(raw"""
+        int main(void) {
+            volatile unsigned u = 0x89ABCDEFu; volatile int s = -100000, p = 0x12345678; volatile int n; volatile unsigned char c = 1;
+            for (n = 16; n < 32; n += 5) { pul(u << n); pul(u >> n); pl(s >> n); pl(p >> n); }
+            nl();
+            pul(u << 16); pul(u << 17); pul(u << 24); pul(u << 31); pul(u >> 16); pul(u >> 20); pul(u >> 31); nl();
+            pl(s >> 16); pl(s >> 17); pl(s >> 31); pl(p >> 16); pl((p & 0xFFFFFFF) << 3); pl(p >> 1); pl(p >> 24); nl();
+            pul(u << 1); pul(u >> 1); pul(u << 15); pul(u >> 15); pul(u << 0); pul(u >> 8); pul(u << 8); nl();
+            n = 20;
+            pl(c << 20); pul((unsigned)c << 31); pl(c << n - 2); pl(p >> (long)(n - 10)); pl((p & 0x7FFFFFF) << (unsigned char)4); nl();
+            { volatile int x = 1; x <<= 30; pl(x); x >>= 13; pl(x); x = -x; x >>= 4; pl(x); }
+            nl();
+            return 0;
+        }
+        """, "3454992384 35243 -2 4660 3185573888 1101 -1 145 3154116608 34 -1 4 2147483648 1 -1 0 \n" +
+        "3454992384 2615017472 4009754624 2147483648 35243 2202 1 \n-2 -1 -1 4660 295875520 152709948 18 \n" +
+        "324508638 1154868983 3874979840 70487 2309737967 9022413 2882400000 \n" +
+        "1048576 2147483648 262144 298261 591751040 \n1073741824 131072 -8192 \n")
+
+// Division and remainder round toward zero with either sign, by constants and variables, powers of
+// two among them, and unsigned beyond 16 bits.
+@test
+int32_division_and_modulus_with_negatives()
+    wide_same(raw"""
+        int main(void) {
+            volatile int a = -100000, b = 7, c = 100000, d = -7, m = INT_MIN, w = 65536;
+            volatile unsigned u = 4000000000u, v = 65536;
+            pl(a / b); pl(a % b); pl(c / d); pl(c % d); pl(a / d); pl(a % d); pl(c / b); pl(c % b); nl();
+            pl(m / 2); pl(m % 3); pl(m / 65536); pl(m / w); pl(a / 4); pl(a % 4); pl(a / 65536); pl(a % 65536); pl(a / w); pl(a % w); nl();
+            pul(u / v); pul(u % v); pul(u / 7u); pul(u % 7u); pul(u / 16u); pul(u % 16u); pul(u / 65536u); pul(u % 65536u); nl();
+            pl(-a / 3); pl(c % 3); pl(a / 1); pl(m / -2); pl(INT_MAX / -1); nl();
+            return 0;
+        }
+        """, "-14285 -5 -14285 5 14285 -5 14285 5 \n-1073741824 -2 -32768 -32768 -25000 0 -1 -34464 -1 -34464 \n" +
+        "61035 10240 571428571 3 250000000 0 61035 10240 \n33333 1 -100000 1073741824 -2147483647 \n")
+
+// -- control ---------------------------------------------------------------------------------------
+
+// Conditions whose only set bits are above the low word, in `if`, `while`, `do`, `for`, `!`, `&&`,
+// `||`, `?:` and a conversion to `_Bool`, from variables and from calls.
+@test
+int32_conditions_logic_bool_and_the_conditional()
+    wide_same(raw"""
+        static int hi(void) { return 0x10000; }
+        static unsigned topbit(void) { return 0x80000000u; }
+        int main(void) {
+            volatile int h = 0x10000, z = 0, lo = 1; volatile unsigned t = 0x80000000u;
+            _Bool b;
+            if (h) ps("h "); if (!h) ps("!h "); if (hi()) ps("hi "); if (topbit()) ps("top "); if (h - 0x10000) ps("zero ");
+            nl();
+            pl(!h); pl(!!h); pl(h && lo); pl(h && z); pl(z || h); pl(z || z); pl((_Bool)h); pl((_Bool)t); pl((_Bool)(h - 0x10000)); nl();
+            pl(h ? 1 : 2); pl(z ? 1 : 2); pl(t ? h : z); pl(h == 0x10000); pl(h != 65536); pl(h > 65535); pl(h < 0); pl(t > 0); pl(-h < h); nl();
+            b = h; pl(b); b = t; pl(b); b = h & 0xFFFF; pl(b); b = !t; pl(b); nl();
+            { int n = 0; volatile int w = 0x30000; while (w) { w -= 0x10000; n++; } pl(n); }
+            { int n = 0; volatile int w = -0x20000; do n++; while (w += 0x10000); pl(n); }
+            for (h = 0x20000; h; h >>= 8) pl(h);
+            nl();
+            pl(h > 1 ? h : -h); pl((h = 70000, h + 1)); pl(lo ? 0x10000 : (short)1); pl(z ? (char)1 : 70000); pl(h && t ? 3 : 4); nl();
+            { int k = 0; volatile unsigned c = 0x10000; for (; c && k < 5; k++) c <<= 4; pl(k); pl(c); }
+            nl();
+            return 0;
+        }
+        """, "h hi top \n0 1 1 0 1 0 1 1 0 \n1 2 65536 1 0 1 0 1 1 \n1 1 0 0 \n3 2 131072 512 2 \n0 70001 65536 70000 3 \n4 0 \n")
+
+// A `switch` on values beyond 16 bits, some sharing a low word with another case; on an enumeration
+// whose constants are beyond 16 bits (C99 §6.7.2.2: they are `int`); on a `long`, an `unsigned int`
+// and a promoted `short`.
+@test
+int32_switch_and_enum_constants_beyond_sixteen_bits()
+    wide_same(raw"""
+        enum big { NEG = -70000, SMALL = 3, BIG = 100000, NEXT, HUGE = 0x7FFFFFFF };
+        static int classify(int v) {
+            switch (v) {
+            case 70000: return 1;
+            case -100000: return 2;
+            case 0x10001: return 3;
+            case 1: return 4;
+            case INT_MIN: return 5;
+            case INT_MAX: return 6;
+            case 0x10004: return 7;
+            case 4: return 8;
+            case -1: return 9;
+            case 0xFFFF: return 10;
+            default: return 0;
+            }
+        }
+        static const char *name(enum big e) {
+            switch (e) {
+            case NEG: return "neg ";
+            case BIG: return "big ";
+            case NEXT: return "next ";
+            case HUGE: return "huge ";
+            default: return "other ";
+            }
+        }
+        int main(void) {
+            int vs[] = { 70000, 4464, -100000, 0x10001, 1, INT_MIN, INT_MAX, 0x10004, 4, 5, -1, 0xFFFF, 0x1FFFF };
+            int i;
+            enum big e = BIG;
+            for (i = 0; i < 13; i++) pl(classify(vs[i]));
+            nl();
+            pl(e); pl(NEXT); pl(NEG); pl(HUGE); pl(SMALL); pl(sizeof(enum big)); pl(sizeof(NEG)); pl(NEXT - NEG); pl(e > 65535); nl();
+            ps(name(e)); ps(name(NEXT)); ps(name(NEG)); ps(name(HUGE)); ps(name(SMALL)); ps(name((enum big)(BIG - 65536))); nl();
+            e++; pl(e); e = NEG; e--; pl(e); nl();
+            { long l = 0x10002L; switch (l) { case 2: ps("two "); break; case 0x10002L: ps("big two "); break; } }
+            { unsigned u = 0x80000000u; switch (u) { case 0: ps("zero "); break; case 0x80000000u: ps("top "); break; } }
+            { short s = -2; switch (s) { case 65534: ps("wrong "); break; case -2: ps("minus two "); break; } }
+            nl();
+            return 0;
+        }
+        """, "1 0 2 3 4 5 6 7 8 0 9 10 0 \n100000 100001 -70000 2147483647 3 4 4 170001 1 \n" +
+        "big next neg huge other other \n100001 -70001 \nbig two top minus two \n")
+
+// -- calls, memory and bit-fields ------------------------------------------------------------------
+
+// Arguments of every width in one call, through a pointer too; an `int` takes a four-byte slot, so
+// `va_arg(ap, int)` steps four bytes, and a pointer between them two; a struct of `int`s passed and
+// returned; returns of `int`, `unsigned`, `short` and recursion.
+@test
+int32_calls_arguments_varargs_and_returns()
+    wide_same(raw"""
+        #include <stdarg.h>
+        static int mix(int a, short b, int c, long d, char e, int f) { return a + b * c - (int)d + e + f; }
+        static int (*fp)(int, short, int, long, char, int) = mix;
+        static int sum(int n, ...) { va_list ap; int s = 0; va_start(ap, n); while (n--) s += va_arg(ap, int); va_end(ap); return s; }
+        static void mixed(int n, ...) {
+            va_list ap; va_start(ap, n);
+            pl(va_arg(ap, int)); ps(va_arg(ap, char *)); pl(va_arg(ap, long)); pl(va_arg(ap, int)); pl(va_arg(ap, int)); pl(va_arg(ap, int)); pul(va_arg(ap, unsigned));
+            va_end(ap);
+        }
+        struct pair { int a; short b; int c; };
+        static struct pair swap(struct pair p) { struct pair q; q.a = p.c; q.b = p.b; q.c = p.a; return q; }
+        static int fact(int n) { return n <= 1 ? 1 : n * fact(n - 1); }
+        static unsigned uret(void) { return 4000000000u; }
+        static short sret(void) { return -2; }
+        static int many(int a, int b, int c, int d, int e, int f, int g, int h) { return a - b + c - d + e - f + g - h; }
+        static int widen(short s) { return s; }
+        static int narrow_ret(void) { return (char)300; }
+        int main(void) {
+            struct pair p = { 70000, -7, -100000 };
+            pl(mix(100000, -3, 70000, 5L, 'A', -1)); pl(fp(1, 2, 3, 4L, 5, 6)); nl();
+            pl(sum(4, 70000, -1, 100000, INT_MIN + 1)); pl(sum(0)); pl(sum(1, (short)-5)); pl(sum(2, (char)250, 'a')); nl();
+            mixed(0, 70000, "str ", 123456L, -5, (char)200, (short)-300, 4000000000u); nl();
+            p = swap(p); pl(p.a); pl(p.b); pl(p.c); nl();
+            pl(fact(12)); pul(uret()); pl(sret()); pl(sret() * 70000); pl(many(1000000, 2, 300000, 4, 50000, 6, 7000, 8)); pl(widen(-32768)); pl(narrow_ret()); nl();
+            return 0;
+        }
+        """, "-109941 14 \n-2147313648 0 -5 347 \n70000 str 123456 -5 200 -300 4000000000 \n-100000 -7 70000 \n" +
+        "479001600 4000000000 -2 -140000 1356980 -32768 44 \n")
+
+// Arrays indexed by `int`, `long`, `short` and `unsigned char`; pointer arithmetic and differences;
+// compound assignments through a pointer and to narrower types; static and automatic initializers.
+@test
+int32_arrays_pointers_and_compound_assignments()
+    wide_same(raw"""
+        static int arr[] = { 70000, -1, INT_MIN, 3 };
+        static int *p = &arr[1];
+        static struct { short s; int i; char c; unsigned u; } st = { -2, -100000, 'q', 0xFFFF0000u };
+        int main(void) {
+            int a[5] = { 1, 2, 3, 4, 5 };
+            volatile int i = 3; volatile long li = 2; volatile short si = 1; volatile unsigned char ci = 4;
+            int *q = a;
+            char c = 10; short s = 1; unsigned char uc = 5;
+            pl(a[i]); pl(a[li]); pl(a[si]); pl(a[ci]); pl(*(a + i)); pl(*(i + a)); pl(p[-1]); pl(p[1]); pl(arr[i - 1]); nl();
+            q += i; pl(*q); q -= si; pl(*q); pl(q - a); pl((int)(q - a) * 70000); pl(&a[4] - &a[0]); pl((char *)&a[4] - (char *)&a[0]); pl(q[-ci / 2]); nl();
+            *p += 70000; pl(*p); *p <<= 3; pl(*p); *p *= -3; pl(*p); *p /= 7; pl(*p); *p %= 1000; pl(*p); *p >>= 2; pl(*p); *p ^= 0x10001; pl(*p); pl((*p)++); pl(++*p); pl((*p)--); pl(*p); nl();
+            c += 70000; pl(c); s *= 70000; pl(s); uc -= 70000; pl(uc); s = -s; pl(s); c <<= 9; pl(c); nl();
+            pl(st.s); pl(st.i); pl(st.c); pul(st.u); st.i += st.s; pl(st.i); st.u >>= 16; pul(st.u); nl();
+            { int m[2][3] = { { 1, 2, 3 }, { 70000, 80000, 90000 } }; volatile int r = 1, k = 2; pl(m[r][k]); pl(m[r][0] + m[0][k]); }
+            { int *w = a; w++; ++w; pl(*w); w--; pl(*w--); pl(*w); pl(w == a); pl(w < a + i); }
+            nl();
+            return 0;
+        }
+        """, "4 3 2 5 4 4 70000 -2147483648 -2147483648 \n4 3 2 140000 4 16 1 \n" +
+        "69999 559992 -1679976 -239996 -996 -249 -65786 -65786 -65784 -65784 -65785 \n122 4464 149 -4464 0 \n" +
+        "-2 -100000 113 4294901760 -100002 65535 \n90000 70003 3 2 1 1 1 \n")
+
+// `int` bit-fields of 17 to 32 bits, signed and unsigned: read, initialized, assigned, stepped and
+// compounded, each promoting by its width (one of 31 bits or fewer to `int`, `unsigned : 32` to
+// `unsigned int`).
+@test
+int32_bit_fields_of_seventeen_to_thirty_two_bits()
+    wide_same(raw"""
+        struct bf { int a : 17; unsigned b : 20; int c : 32; unsigned d : 31; int e : 3; unsigned f : 32; int g : 24; };
+        int main(void) {
+            struct bf x = { -65536, 1000000, INT_MIN, 0x7FFFFFFFu, -3, 0xFFFFFFFFu, -8388608 };
+            static struct bf y = { 65535, 0xFFFFF, -1, 0x40000000u, 3, 0x80000000u, 8388607 };
+            struct bf *p = &x;
+            pl(x.a); pul(x.b); pl(x.c); pul(x.d); pl(x.e); pul(x.f); pl(x.g); nl();
+            pl(y.a); pul(y.b); pl(y.c); pul(y.d); pl(y.e); pul(y.f); pl(y.g); nl();
+            x.a = 65535; pl(x.a);
+            x.a++; pl(x.a);
+            x.b += 100000; pul(x.b);
+            x.c += 5; pl(x.c);
+            x.d = (unsigned)x.d << 1; pul(x.d);
+            x.f >>= 4; pul(x.f);
+            x.g = x.a * 100; pl(x.g);
+            pl(x.b * 4096); pl(x.d + 1 > 0); pl(sizeof(x.a + 0)); pl(sizeof(x.b + 0));
+            pl(x.e--); pl(x.e); pl(--x.e); pl(x.e); nl();
+            p->g = -1; pl(p->g); p->c = p->a; pl(p->c); p->d = 0xFFFFFFFFu; pul(p->d); p->b |= 0x80000; pul(p->b); p->f ^= 0x0F0F0F0Fu; pul(p->f);
+            pl(p->a < 0); pl(y.f > 0x7FFFFFFFu); pl(y.d > 0); pl(-y.b); nl();
+            return 0;
+        }
+        """, "-65536 1000000 -2147483648 2147483647 -3 4294967295 -8388608 \n" +
+        "65535 1048575 -1 1073741824 3 2147483648 8388607 \n" +
+        "65535 -65536 51424 -2147483643 2147483646 268435455 -6553600 210632704 1 4 4 -3 -4 3 3 \n" +
+        "-1 -65536 2147483647 575712 15790320 1 1 1 -1048575 \n")
+
+// -- the C library ---------------------------------------------------------------------------------
+
+// The printf family with 32-bit `int`s: `%d` and `%i` at the limits, `%u`, `%x`, `%X` and `%o` beyond
+// 16 bits, `%hd`, `%hu`, `%hx` and `%ho` converting to `short`, `%hhd`, widths and precisions from
+// `*`, `%s` and `%c` between `int`s, which are four bytes where a pointer is two.
+@test
+int32_printf_of_large_ints()
+    wide_same(raw"""
+        int main(void) {
+            char buf[64];
+            int n = printf("%d %d %u %x %X %hd %hu %hhd %o %i %+d %08x %-11d| %11d %ld %lu %c %s %%\n",
+                INT_MAX, INT_MIN, UINT_MAX, 0xDEADBEEFu, 0xBEEFu, 70000, 70000, 300, 0777777, -1, 70000, 0x1234u, -5, 123456789, -100000L, 4000000000ul, 'A', "ok");
+            pl(n); nl();
+            n = printf("%*d|%-*d|%.7d|%hx|%hX|%ho|%#x|%5.3s|%c%c\n", 8, 70000, -8, 5, 70000, 0x12345678u, 0xABCDEFu, 0x10007u, 0x10000u, "abcdef", 'x', 'y');
+            pl(n); nl();
+            n = snprintf(buf, sizeof buf, "%s=%d,%u,%x", "k", -70000, 70000u, 0xFFFFFu);
+            ps(buf); nl(); pl(n); nl();
+            n = sprintf(buf, "%hhu %hd %d %s %ld", 0x1FFu, -70000, (short)-2, "z", 70000L);
+            ps(buf); nl(); pl(n); nl();
+            return 0;
+        }
+        """, "2147483647 -2147483648 4294967295 deadbeef BEEF 4464 4464 44 777777 -1 +70000 00001234 -5         |   123456789 -100000 4000000000 A ok %\n" +
+        "138 \n   70000|5       |0070000|5678|CDEF|7|0x10000|  abc|xy\n55 \nk=-70000,70000,fffff\n20 \n255 -4464 -2 z 70000\n20 \n")
+
+// `atoi`, `abs` and `strtol` at the limits of a 32-bit `int`; `qsort` and `bsearch` over `int`s
+// beyond 16 bits; the memory functions sized by `sizeof(int)`; the allocator.
+@test
+int32_stdlib_at_the_limits()
+    wide_same(raw"""
+        static int cmp(const void *a, const void *b) { int x = *(const int *)a, y = *(const int *)b; return (x > y) - (x < y); }
+        int main(void) {
+            char *e;
+            int arr[] = { 70000, -1, INT_MIN, 3, INT_MAX, -70000, 65536, 65535 };
+            int key = 65536;
+            int *found;
+            int i;
+            pl(atoi("2147483647")); pl(atoi("-2147483648")); pl(atoi("  70000x")); pl(atoi("-65536")); nl();
+            pl(abs(-2147483647)); pl(abs(INT_MIN + 1)); pl(abs(70000)); pl(abs(-70000)); pl(abs(INT_MAX)); nl();
+            pl(strtol("2147483647", &e, 10)); pl(strtol("-2147483648", &e, 10)); pl(strtol("7fffffff", &e, 16)); pl(strtol("-70000", &e, 0)); pl(strtol("0x10000", &e, 0)); nl();
+            pul(strtoul("4294967295", &e, 10)); pl(labs(-2147483647L)); nl();
+            { ldiv_t r = ldiv(-100000L, 7L); pl(r.quot); pl(r.rem); }
+            nl();
+            qsort(arr, sizeof arr / sizeof arr[0], sizeof arr[0], cmp);
+            for (i = 0; i < 8; i++) pl(arr[i]);
+            nl();
+            found = bsearch(&key, arr, 8, sizeof arr[0], cmp);
+            pl(found ? (int)(found - arr) : -1); nl();
+            { int b[3]; memset(b, 0xFF, sizeof b); pl(b[1]); memcpy(b, arr, sizeof b); pl(b[0]); pl(b[2]); pl(memcmp(b, arr, sizeof b)); pl((int)strlen("hello")); }
+            nl();
+            { int *h = malloc(4 * sizeof(int)); h[0] = 70000; h[3] = -70000; h = realloc(h, 100 * sizeof(int)); pl(h[0] + h[3]); free(h); h = calloc(5, sizeof(int)); pl(h[4]); free(h); }
+            nl();
+            return 0;
+        }
+        """, "2147483647 -2147483648 70000 -65536 \n2147483647 2147483647 70000 70000 2147483647 \n" +
+        "2147483647 -2147483648 2147483647 -70000 65536 \n4294967295 2147483647 \n-14285 -5 \n" +
+        "-2147483648 -70000 -1 3 65535 65536 70000 2147483647 \n5 \n-1 -2147483648 -1 0 5 \n0 0 \n")
+
+// `setjmp` answers 0 and then what `longjmp` passes, all 32 bits of it; 0 answers 1, and so does
+// nothing else, `0x10000`, whose low word is 0, among them.
+@test
+int32_setjmp_and_longjmp()
+    wide_same(raw"""
+        #include <setjmp.h>
+        static jmp_buf env;
+        static void jump(int v) { longjmp(env, v); }
+        int main(void) {
+            volatile int step = 0;
+            int r;
+            r = setjmp(env);
+            pl(r);
+            if (step == 0) { step = 1; jump(0x12345); }
+            else if (step == 1) { step = 2; jump(0); }
+            else if (step == 2) { step = 3; jump(0x10000); }
+            else if (step == 3) { step = 4; jump(-70000); }
+            else if (step == 4) { step = 5; jump(INT_MIN); }
+            nl();
+            if (setjmp(env) == 0) { pl(1); longjmp(env, 0x20000); } else pl(2);
+            nl();
+            return 0;
+        }
+        """, "0 74565 1 65536 -70000 -2147483648 \n1 2 \n")
+
+// -- what the host cannot show ---------------------------------------------------------------------
+
+// What only Bitty8's widths decide, held to the text: an index of 65536 or more wraps with the
+// 16-bit address; a pointer converts to an `int` zero-extended and an `int` to a pointer by its low
+// word; the sizes, `size_t` and `ptrdiff_t` among them, which are `unsigned short` and `short`; the
+// usual conversions where `long` is no wider than `unsigned int` (C99 §6.3.1.8: `unsigned long`);
+// `%p` between `int`s; the limits; `errno`, four bytes, set by C and by a failing stub.
+@test
+int32_what_the_widths_alone_decide()
+    wide_only(raw"""
+        #include <errno.h>
+        #include <stddef.h>
+        #include <sys/b8stubs.h>
+        int main(void) {
+            char a[4] = { 10, 20, 30, 40 };
+            volatile int big = 65536 + 2; volatile long lb = 0x10003L; volatile int neg = -65536 + 1;
+            pl(a[big]); pl(*(a + big)); pl(a[lb]); pl(a[neg]); nl();
+            pl((int)(char *)0x1234); pl((unsigned)(char *)0xFFFF); pl((short)(char *)0x8000); pl((int)(char *)(int)0x12345); pl((long)(char *)0xFFFF); pul((unsigned long)(char *)0x8001); nl();
+            pl(sizeof(int)); pl(sizeof(long)); pl(sizeof(short)); pl(sizeof(size_t)); pl(sizeof(ptrdiff_t)); pl(sizeof(sizeof(int))); pl(sizeof('a')); pl(sizeof(40000));
+            pl(sizeof(0xFFFFFFFF)); pl(sizeof((char)1 + (char)1)); pl(sizeof(1 ? (short)1 : (char)1)); pl(sizeof(&a[1] - &a[0])); pl(sizeof(1u + 1L)); pl(sizeof(errno)); pl(sizeof(enum { E = 1 })); nl();
+            pl((1u + -2L) < 0); pl((long)-1 < 1u); pl((short)-1 < (unsigned short)1); pl(-1 < 1u); pl(sizeof(a) - 5 > 0); pl((unsigned short)65535 + 1); pl(-(unsigned short)1); pl(1u + -2L == 0xFFFFFFFFul); nl();
+            printf("%p %s %d %hd %p|\n", (void *)0x1234, "ok", 70000, 70000, (void *)0);
+            pl(INT_MAX); pl(INT_MIN); pul(UINT_MAX); pl(USHRT_MAX); pl(SIZE_MAX); pl(UINT16_MAX); pl(sizeof(USHRT_MAX)); pl(sizeof(SIZE_MAX)); pl(sizeof(UINT16_MAX)); pl(sizeof(INT_MAX));
+            pl(__SIZEOF_INT__); pl(__INT_MAX__); pl(sizeof(int16_t)); pl(sizeof(intptr_t)); pl(PTRDIFF_MAX); nl();
+            errno = 0; pl(strtol("99999999999", 0, 10) == LONG_MAX); pl(errno == ERANGE); errno = -70000; pl(errno); nl();
+            errno = -1; pl(remove("no-such-file") == -1); pl(errno > 0 && errno < 128);
+            errno = -1; pl(_sbrk(-30000) == (void *)-1); pl(errno); nl();
+            return 0;
+        }
+        """, "30 30 40 20 \n4660 65535 -32768 9029 65535 32769 \n4 4 2 2 2 2 4 4 4 4 4 2 4 4 4 \n0 0 1 0 0 65536 -1 1 \n" +
+        "0x1234 ok 70000 4464 0x0000|\n2147483647 -2147483648 4294967295 65535 65535 65535 4 4 4 4 4 2147483647 2 2 32767 \n" +
+        "1 1 -70000 \n1 1 1 12 \n")
+
+// `rand` gives the same sequence whatever `int` is, its state being 16 bits either way.
+@test
+int32_rand_is_the_same_sequence_either_width()
+    var t = test_files()
+
+    t.add("t.c", prelude + raw"""
+        int main(void) {
+            int i;
+            for (i = 0; i < 6; i++) pd((int16_t)rand());
+            srand(70001);
+            for (i = 0; i < 3; i++) pd((int16_t)rand());
+            srand(4465);
+            pd((int16_t)rand());
+            nl();
+            return 0;
+        }
+        """)
+
+    val narrow = b8_run_with(t, libc_members()).outcome
+    val wide = b8_run_with(t, libc_members(true, int32_target()), "", true, int32_target()).outcome
+
+    assert_eq(narrow, wide)
+    // The first is (1 * 25173 + 13849) / 2, and seeding 70001 is seeding its low 16 bits, 4465.
+    assert(narrow.output.starts_with("19511 "))
+    assert(narrow.output.ends_with("8527 \n"))
+end int32_rand_is_the_same_sequence_either_width
+
+// -- the toolchain ---------------------------------------------------------------------------------
+
+// A unit compiled for a 32-bit `int` imports `__b8_abi_int32`, which only a library built for one
+// defines: linked with the 16-bit library it is refused, naming the symbol; a unit compiled for the
+// default imports nothing of the kind.
+@test
+int32_a_unit_will_not_link_with_a_sixteen_bit_library()
+    var t = test_files()
+
+    t.add("t.c", "int main(void) { return 0; }\n")
+
+    val wide = b8_compile_named(t, "t.c", true, int32_target())
+    val narrow = b8_compile_named(t, "t.c")
+
+    assert(wide.text.contains("        .global __b8_abi_int32\n"))
+    assert(!narrow.text.contains("__b8_abi_int32"))
+
+    run_program(pieces_with(wide.text, libc_console()).view(), STEPS, "".bytes) match
+        Ok(_) -> panic("an int32 unit linked with the 16-bit library")
+        Err(f) -> if !f.message.contains("'__b8_abi_int32' is undefined; it is used by t.b8o") then panic(f.message)
+
+    // The 32-bit library links it, and the 16-bit stubs are not what it needs: their `errno` is two
+    // bytes.
+    run_program(pieces_with(wide.text, libc_console(true, int32_target()), int32_target()).view(), STEPS, "".bytes) match
+        Ok(r) -> assert_eq(r.status, 0)
+        Err(f) -> panic(f.message)
+end int32_a_unit_will_not_link_with_a_sixteen_bit_library
+
+// `b8cc -mint32` and `-mint16`, the last winning; `--make-sysroot` builds its library for the target
+// the options give, `-fsigned-char` included, and says so with `-v`; a program built with `-mint32`
+// over that sysroot runs, and its object linked over the default sysroot is refused.
+@test
+int32_the_driver_options_and_sysroot()
+    assert_eq(parse_args(["b8cc", "-mint32", "t.c"]).unwrap().target, int32_target())
+    assert_eq(parse_args(["b8cc", "-mint32", "-mint16", "t.c"]).unwrap().target, default_target())
+    assert_eq(parse_args(["b8cc", "-mint16", "-mint32", "-fsigned-char", "t.c"]).unwrap().target.char_signed, true)
+    assert_eq(parse_args(["b8cc", "-mint64", "t.c"]).unwrap_err(), "unknown option '-mint64'")
+
+    val dir = scratch()
+    val root = s"${dir}/root32"
+    var signed32 = int32_target()
+
+    signed32.char_signed = true
+
+    val made = b8cc_ok(["--make-sysroot", root, "-mint32", "-fsigned-char", "-v"])
+
+    assert(made.err.contains(s"b8cc: build the sysroot ${root} (-O1 -fsigned-char -mint32)\n"))
+    assert(same_bytes(bytes_of(s"${root}/libc.b8a"), archive_bytes(libc_members(true, signed32))))
+    assert(!same_bytes(bytes_of(s"${root}/libc.b8a"), archive_bytes(libc_members(true, int32_target()))))
+
+    val src = put(dir, "t.c", "#include <stdio.h>\n#include <limits.h>\nint main(void) { printf(\"%d %d %u\\n\", INT_MAX, (int)sizeof(int), (unsigned)sizeof(size_t)); return 0; }\n")
+
+    val _ = b8cc_ok(["-mint32", "--sysroot", root, "-o", s"${dir}/t.bin", src])
+
+    assert_eq(run_bin(s"${dir}/t.bin").output, "2147483647 4 2\n")
+
+    val plain = sysroot_in(dir)
+    val _ = b8cc_ok(["-mint32", "--sysroot", root, "-c", "-o", s"${dir}/t.b8o", src])
+    val refused = b8cc(["--sysroot", plain, "-o", s"${dir}/u.bin", s"${dir}/t.b8o"])
+
+    assert(refused.status != 0)
+    assert(refused.err.contains("'__b8_abi_int32' is undefined"))
+    remove_dir_all(dir).unwrap()
+end int32_the_driver_options_and_sysroot
+
+// The bytes of `.text` each member of `libc.b8a` takes built for a 32-bit `int`, beside the 16-bit
+// build's, printed for `docs/libc.md`; there is no budget for them.
+@test
+int32_library_sizes()
+    val sources = libc_c_sources()
+    var narrow_total: i64 = 0
+    var wide_total: i64 = 0
+
+    for i in 0..<sources.len()
+        val narrow = libc_compiled(sources[i])
+        val wide = libc_compiled(sources[i], true, false, int32_target())
+        val n = text_size(narrow.text, narrow.text_bytes)
+        val w = text_size(wide.text, wide.text_bytes)
+
+        narrow_total += n
+        wide_total += w
+        print(s"libc size: ${sources[i].name} ${n} bytes, ${w} with -mint32")
+
+    print(s"libc size: every C member ${narrow_total} bytes, ${wide_total} with -mint32")
+    assert(wide_total > narrow_total)
+end int32_library_sizes

@@ -66,6 +66,17 @@ and `uint32_t` are `long` and `unsigned long`, as clang's are; `limits.h` has `L
 `LONG_MAX` and `ULONG_MAX`, and `stdint.h` `INT32_MIN`, `INT32_MAX` and `UINT32_MAX`. `offsetof` is the compiler's `__builtin_offsetof` (`cc.md` § The type
 checker), so it is an integer constant expression, as C99 §7.17 asks.
 
+**With a 32-bit `int`** (`b8cc -mint32`, `abi.md` § The 32-bit int) the same headers answer by the
+predefined macros: `size_t` and `ptrdiff_t` are `__SIZE_TYPE__` and `__PTRDIFF_TYPE__` (`unsigned
+short` and `short` then); `limits.h`'s `INT_MIN`, `INT_MAX` and `UINT_MAX` and `stdint.h`'s
+`int16_t`, `uint16_t`, `intptr_t` and `uintptr_t` follow `__SIZEOF_INT__`, and a limit of a type
+that then promotes to `int` (`USHRT_MAX`, `UINT16_MAX`, `UINTPTR_MAX`, `SIZE_MAX`) is an `int`
+constant, 65535, as C99 §5.2.4.2.1 and §7.18.2 ask. A sysroot built with `-mint32` holds a library
+compiled so. The sources are the same for both widths; where one must differ it tests the macros:
+`__format.c` reads a pointer (`%s`, `%p`) as the one word it is, apart from an `int`'s two, and
+converts an `h` argument to `short`; `rand`'s state is an `unsigned short`, so its sequence is the
+same at either width. `stdlib.h` keeps `RAND_MAX` 32767 and `div` is not provided at either width.
+
 `string.h`, `ctype.h` and `stdlib.h` are written in C, one function to a file under `libc/src/`, and
 compiled by `cc`. `string.h` compares bytes as `unsigned char`; `strchr` and `strrchr` look for `(char)c`,
 the terminating NUL included. `ctype.h` is the "C" locale, which is ASCII: an argument is `EOF` or an
@@ -321,6 +332,10 @@ the return address back into the word SP points at, restores Y and returns there
 1 when `val` is 0 (C99 §7.13.2.1) — so the `setjmp` call returns a second time, from any depth, to a
 frame that is still active.
 
+With a 32-bit `int` the two are `libc/src/int32/`'s: a `jmp_buf` is then twelve bytes, `setjmp`
+answers its 0 in X:D, and `longjmp` reads all four bytes of `val`, answering 1 only when all of them
+are 0 (`0x10000` answers itself), its high word kept in the buffer's fourth word while X moves SP.
+
 A, B, X and the flags are what any call leaves undefined, and nothing else need be restored: the
 compiler keeps no variable in a register across a call, so every automatic object is in memory
 and holds the value it had when `longjmp` was called. C99 promises that only for a `volatile` one,
@@ -365,7 +380,8 @@ rand() = next >> 1            (0 … RAND_MAX)
 
 The constants satisfy Hull–Dobell (13849 is odd, 25173 − 1 is a multiple of 4), so the state runs
 through all 65536 values before it repeats. `rand` answers the top 15 bits, the better ones of a
-power-of-two modulus. `srand(seed)` sets `next` to `seed`, and before any `srand` the state is 1, as
+power-of-two modulus. The state is an `unsigned short`, so the sequence is the same with a 32-bit
+`int`. `srand(seed)` sets `next` to `seed` (its low 16 bits), and before any `srand` the state is 1, as
 if `srand(1)` had been called (C99 §7.20.2.2). The sequence is fixed: the tests hold it to a host
 program computing the same formula, since the host's `rand` is a different generator. The C
 standard's example generator needs a 32-bit `long` of state, which the compiler does not yet have.
@@ -490,6 +506,14 @@ by a program that positions; `ftell` is the largest, its corrections being 32-bi
 position, and `fopen` carries the marking of an appending stream. Positioning is outside the stream
 core. `__b8_files` is data: the table, 8 slots of 14 bytes in `.data`, and the console buffers, 257
 bytes of `.bss`.
+
+**Built with `-mint32`** the library's C comes to 18966 bytes with the pass, against 8253: every
+`int` local, argument and result is four bytes, held in X:D and computed in memory a byte at a time,
+and multiplication, division and variable shifts of an `int` call the 32-bit helpers. `__format` is
+3559 bytes (1394), `__b8_strto` 1205 (554), `malloc` 1124 (459), `qsort` 823 (322), `fopen` 914
+(335), the stream core's `__b8_put` 759 (239); the ctype functions grow most for their size
+(`isalpha` 151 against 40), each now comparing a 32-bit argument. No budget holds them
+(`int32_library_sizes` prints every member both ways).
 
 The stubs these call are `libb8host.b8a`'s, not counted here (`rt_host_library_member_sizes`):
 `_write`, `_read`, `_open` and `_close` are 9 bytes each, sharing `__b8_errno`'s 14-byte tail,
