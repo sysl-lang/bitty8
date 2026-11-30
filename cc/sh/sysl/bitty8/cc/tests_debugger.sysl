@@ -1,14 +1,20 @@
 module sh.sysl.bitty8.cc
 @tests
 
-// The debugger over a C program the driver built against a sysroot it made: `b8emu --debug` finds the
-// `.sym` the driver wrote beside the image, a breakpoint on a C function stops at its first
-// instruction each time it is called, `finish` returns to the caller with the function's value in D,
-// and a global is printed by name. It lives here because `emu` cannot reach the compiler.
+// The debugger over C programs the driver built against a sysroot it made. Without `-g`, `b8emu
+// --debug` finds the `.sym` the driver wrote beside the image, a breakpoint on a C function stops at
+// its first instruction each time it is called, `finish` returns to the caller with the function's
+// value in D, and a global is printed by name. With `-g` it also finds the `.dbg` and works by source
+// line: `FILE:LINE` and `LINE` locations, every stop placed and its line shown, `step` and `next` by
+// line, `list`, `info line`, `info source`, `bt` and `disas`'s line headers — over recursion, a loop
+// on one line, a statement over two lines, a function in an `#include`d file, a call into the C
+// library (built without `-g`), lines with no code and a line the peephole pass took the code of,
+// and a `longjmp`. It lives here because `emu` cannot reach the compiler.
 
-import sysl.fs.remove_dir_all
+import sysl.buf.{Buf, buf}
+import sysl.fs.{make_dir, remove_dir_all, rename, write_text}
 import sysl.io.{bytes_reader, bytes_writer}
-import sysl.text.from_utf8_lossy
+import sysl.text.{from_utf8_lossy, join, lines}
 import emu.sh.sysl.bitty8.emu.run_cli
 
 val DEBUGGED_C =
@@ -44,3 +50,479 @@ debugger_c_breaks_in_a_function_and_finishes_to_its_caller()
     assert(text.ends_with("(b8) quit\n"))
     remove_dir_all(dir).unwrap()
 end debugger_c_breaks_in_a_function_and_finishes_to_its_caller
+
+// -- source lines ---------------------------------------------------------------------------------
+
+// The program most source-level tests debug. `fact` recurses; line 14 is a loop on one line (four
+// line entries: the first clause, the test, the third clause and the body); lines 15 and 16 are one
+// statement calling `fact` and the library's `strlen`; `twice` is in the `#include`d `util.h`; line
+// 18's `return` has no code of its own at `-O1`. It exits with 66.
+val SOURCE_C =
+    "#include <string.h>\n" +
+    "#include \"util.h\"\n" +
+    "\n" +
+    "int total;\n" +
+    "\n" +
+    "int fact(int n) {\n" +
+    "    if (n <= 1)\n" +
+    "        return 1;\n" +
+    "    return n * fact(n - 1);\n" +
+    "}\n" +
+    "\n" +
+    "int main(void) {\n" +
+    "    int i;\n" +
+    "    for (i = 1; i <= 3; i++) total += i;\n" +
+    "    total = total + fact(4)\n" +
+    "        + (int)strlen(\"abc\");\n" +
+    "    total = twice(total);\n" +
+    "    return total;\n" +
+    "}\n"
+
+val UTIL_H =
+    "static int twice(int x) {\n" +
+    "    return x + x;\n" +
+    "}\n"
+
+// A program built with `-g`: its scratch directory, `main.c` and `util.h` as the `.dbg` names them,
+// and the image.
+private struct Built
+    dir: string
+    main: string
+    util: string
+    bin: string
+
+// `dir/main.c`, already written, built with `-g` at `-O1`, or `-O0` unless `optimize`, against a
+// sysroot built in `dir`.
+private build(dir: string, optimize: bool = true) -> Built
+    val root = sysroot_in(dir)
+    val bin = s"$dir/prog.bin"
+
+    val _ = b8cc_ok(["-g", if optimize then "-O1" else "-O0", "--sysroot", root, s"$dir/main.c", "-o", bin])
+
+    Built(dir, s"$dir/main.c", s"$dir/util.h", bin)
+
+// `SOURCE_C` and `UTIL_H` built in a fresh scratch directory.
+private build_source() -> Built
+    val dir = scratch()
+    val _ = put(dir, "main.c", SOURCE_C)
+    val _ = put(dir, "util.h", UTIL_H)
+
+    build(dir)
+
+// `text` as `main.c` built in a fresh scratch directory.
+private build_main(text: string, optimize: bool = true) -> Built
+    val dir = scratch()
+    val _ = put(dir, "main.c", text)
+
+    build(dir, optimize)
+
+// A debugging session: its status and what it wrote on stdout and stderr.
+private struct Debugged
+    status: int
+    out: string
+    err: string
+
+// `b8emu --debug bin` with `extra` options, running `cmds`, one command a line, then quitting.
+private debug(bin: string, cmds: string, extra: []const string = []) -> Debugged
+    val script = s"$bin.cmds"
+
+    write_text(script, cmds).unwrap()
+
+    var args: Buf[string] = buf()
+
+    for a in ["b8emu", "--debug", bin, "--commands", script] do args.push(a)
+
+    for a in extra do args.push(a)
+
+    var out = bytes_writer()
+    var err = bytes_writer()
+    var stdin = bytes_reader("quit\n".bytes)
+    val status = run_cli(args.view_mut(), &out, &err, &stdin)
+
+    Debugged(status, from_utf8_lossy(out.view()), from_utf8_lossy(err.view()))
+
+// `text` holds `piece`, or the test fails showing both.
+private has(text: string, piece: string)
+    if !text.contains(piece) then panic(s"missing:\n$piece\n--- from:\n$text")
+
+// `text` does not hold `piece`.
+private lacks(text: string, piece: string)
+    if text.contains(piece) then panic(s"unexpected:\n$piece\n--- in:\n$text")
+
+// A stop for `reason` in `func` at line `line` of `file`, whose text is `src`, up to PC's listing.
+private stopped(reason: string, func: string, file: string, line: int, src: string) -> string =
+    s"$reason\n$func ($file:$line)\n$line\t$src\n=> "
+
+// The `.dbg` beside the image is loaded and the startup line says so; a bare line is in `main`'s
+// file, a `FILE:LINE` matches by basename and breaks on every statement of the line; `info break`
+// shows each breakpoint's place and hits; `next` runs a loop on one line to its end.
+@test
+srcdebug_loads_the_dbg_and_breaks_on_lines()
+    val b = build_source()
+    val d = debug(b.bin, "break main.c:14\nbreak 15\ninfo break\ncontinue\ninfo break\ndelete 1\nnext\ninfo break\ncontinue\n")
+
+    assert_eq(d.err, "")
+    assert_eq(d.status, 66)
+    has(d.out, s"b8emu: debugging ${b.bin}; ")
+    has(d.out, s" symbols from ${b.dir}/prog.sym; line information from ${b.dir}/prog.dbg (2 files, 3 functions, 14 lines)\nentry\n=> ")
+    has(d.out, s"(b8) break main.c:14\nbreakpoint 1 at ${b.main}:14, 4 locations: 0x")
+    has(d.out, "(b8) break 15\nbreakpoint 2 at 0x")
+    has(d.out, s": main (${b.main}:15)\n(b8) info break\n1  break  ${b.main}:14, 4 locations, hit 0\n     0x")
+    has(d.out, "\n2  break  0x")
+    has(d.out, s"  main (${b.main}:15), hit 0\n(b8) continue\n")
+    has(d.out, "(b8) continue\n" + stopped("breakpoint 1", "main", b.main, 14, "    for (i = 1; i <= 3; i++) total += i;"))
+    has(d.out, s"(b8) info break\n1  break  ${b.main}:14, 4 locations, hit 1\n")
+    // The rest of the loop runs on line 14, so `next` ends at line 15, where breakpoint 2 also is.
+    has(d.out, "(b8) delete 1\ndeleted 1\n(b8) next\n" + stopped("next", "main", b.main, 15, "    total = total + fact(4)"))
+    has(d.out, "(b8) info break\n2  break  0x")
+    has(d.out, "(b8) continue\nexited with status 66\n=> ")
+    remove_dir_all(b.dir).unwrap()
+end srcdebug_loads_the_dbg_and_breaks_on_lines
+
+// `step` enters `fact`, which has line information, and runs through `strlen`, which has none;
+// `finish` shows the line it returned to, mid-statement; a statement over two lines stops on its
+// first; `step` enters `twice` in the included `util.h`; `bt` names each frame's line; `next` at a
+// function's closing brace ends back in its caller.
+@test
+srcdebug_step_enters_lined_calls_and_runs_through_the_library()
+    val b = build_source()
+    val d = debug(b.bin, "break 15\ncontinue\nstep\nfinish\nstep\nstep\nbt\nnext\nnext\nnext\n")
+
+    assert_eq(d.err, "")
+    has(d.out, "(b8) step\n" + stopped("step", "fact", b.main, 7, "    if (n <= 1)"))
+    has(d.out, "(b8) finish\n" + stopped("finish: returned, D = 0x0018", "main", b.main, 15, "    total = total + fact(4)"))
+    has(d.out, "(b8) step\n" + stopped("step", "main", b.main, 17, "    total = twice(total);"))
+    has(d.out, "(b8) step\n" + stopped("step", "twice", b.util, 2, "    return x + x;"))
+    has(d.out, s"(b8) bt\n#0  0x0041 <twice+0>  twice (${b.util}:2)\n#1  0x")
+    has(d.out, s"  main (${b.main}:17)\n#2  0x003D <_start.main+3>\n(b8) next\n")
+    has(d.out, "(b8) next\n" + stopped("next", "twice", b.util, 3, "}"))
+    has(d.out, "(b8) next\n" + stopped("next", "main", b.main, 17, "    total = twice(total);"))
+    // Line 18's `return` has no code of its own at -O1: the next line is the closing brace.
+    has(d.out, "(b8) next\n" + stopped("next", "main", b.main, 19, "}"))
+    lacks(d.out, "<strlen+")
+    remove_dir_all(b.dir).unwrap()
+end srcdebug_step_enters_lined_calls_and_runs_through_the_library
+
+// Recursion: a breakpoint inside `fact` is hit at each depth and `bt` shows every open call; `next`
+// over the recursive call returns to the same depth, not to the deeper call's lines; `finish` returns
+// one level.
+@test
+srcdebug_next_and_finish_keep_the_depth_in_recursion()
+    val b = build_source()
+    val d = debug(b.bin, "break 9\ncontinue\nbt\ncontinue\nbt\ndelete\nnext\nbt\nfinish\nbt\n")
+    val nine = "    return n * fact(n - 1);"
+
+    assert_eq(d.err, "")
+    has(d.out, "(b8) continue\n" + stopped("breakpoint 1", "fact", b.main, 9, nine))
+    has(d.out, s"(b8) bt\n#0  0x0054 <fact.L3+0>  fact (${b.main}:9)\n#1  0x")
+    has(d.out, s"  main (${b.main}:15)\n#2  0x003D <_start.main+3>\n(b8) continue\n")
+    has(d.out, s"(b8) bt\n#0  0x0054 <fact.L3+0>  fact (${b.main}:9)\n#1  0x005B <fact.L3+7>  fact (${b.main}:9)\n#2  0x")
+    has(d.out, "(b8) next\n" + stopped("next", "fact", b.main, 10, "}"))
+    has(d.out, s"(b8) bt\n#0  0x0063 <fact.L2+0>  fact (${b.main}:10)\n#1  0x005B <fact.L3+7>  fact (${b.main}:9)\n#2  0x")
+    has(d.out, "(b8) finish\n" + stopped("finish: returned, D = 0x0006", "fact", b.main, 9, nine))
+    has(d.out, s"(b8) bt\n#0  0x005B <fact.L3+7>  fact (${b.main}:9)\n#1  0x")
+    remove_dir_all(b.dir).unwrap()
+end srcdebug_next_and_finish_keep_the_depth_in_recursion
+
+// `list` around `main` before anything has run, on to the file's end and past it; around a line at
+// the file's start, a function, a line of the included file; an empty line goes on; PC's line is
+// marked.
+@test
+srcdebug_lists_source()
+    val b = build_source()
+    val d = debug(b.bin, "list\nlist\nlist\nlist 2\n\nlist util.h:2\nlist fact\nbreak twice\ncontinue\nlist\nlist 0\nlist 0x0000\n")
+
+    assert_eq(d.err, "")
+    has(d.out, "(b8) list\n   7\t    if (n <= 1)\n   8\t        return 1;\n   9\t    return n * fact(n - 1);\n   10\t}\n   11\t\n" +
+        "   12\tint main(void) {\n   13\t    int i;\n   14\t    for (i = 1; i <= 3; i++) total += i;\n" +
+        "   15\t    total = total + fact(4)\n   16\t        + (int)strlen(\"abc\");\n(b8) list\n" +
+        "   17\t    total = twice(total);\n   18\t    return total;\n   19\t}\n(b8) list\n" +
+        s"error: line 20 is past the end of ${b.main} (19 lines)\n")
+    has(d.out, "(b8) list 2\n   1\t#include <string.h>\n   2\t#include \"util.h\"\n   3\t\n   4\tint total;\n   5\t\n" +
+        "   6\tint fact(int n) {\n   7\t    if (n <= 1)\n   8\t        return 1;\n   9\t    return n * fact(n - 1);\n   10\t}\n" +
+        "(b8) \n   11\t\n   12\tint main(void) {\n")
+    has(d.out, "(b8) list util.h:2\n   1\tstatic int twice(int x) {\n   2\t    return x + x;\n   3\t}\n(b8) list fact\n" +
+        "   2\t#include \"util.h\"\n")
+    has(d.out, "(b8) list\n   1\tstatic int twice(int x) {\n=> 2\t    return x + x;\n   3\t}\n")
+    has(d.out, "(b8) list 0\nerror: bad line in '0': lines count from 1\n")
+    has(d.out, "(b8) list 0x0000\nerror: 0x0000 <_start+0> has no line information\n")
+    remove_dir_all(b.dir).unwrap()
+end srcdebug_lists_source
+
+// `info line` for a line, a line with no code, a function, a library function and PC; `info source`;
+// `disas` heads each statement with its line.
+@test
+srcdebug_info_line_info_source_and_disas()
+    val b = build_source()
+    val d = debug(b.bin, "info source\ninfo line 7\ninfo line 16\ninfo line 99\ninfo line fact\ninfo line strlen\ninfo line\n" +
+        "disas fact 6\ninfo line nowhere.c:3\n")
+
+    assert_eq(d.err, "")
+    has(d.out, s"(b8) info source\nline information from ${b.dir}/prog.dbg: 2 files, 3 functions, 14 lines\n" +
+        s"current source file: ${b.main}\nread from ${b.main}, 19 lines\n")
+    has(d.out, s"(b8) info line 7\n${b.main}:7 starts at 0x0048 <fact+0> and ends at 0x0050 <fact+8>\n")
+    has(d.out, s"(b8) info line 16\n${b.main}:16 has no code; using ${b.main}:17\n${b.main}:17 starts at 0x")
+    has(d.out, s"(b8) info line 99\nerror: no code at or after ${b.main}:99\n")
+    has(d.out, s"(b8) info line fact\n0x0048 <fact+0> is in fact (${b.main}:7), whose statement starts at 0x0048 <fact+0> and ends at 0x0050 <fact+8>\n")
+    has(d.out, "(b8) info line strlen\n0x00F0 <strlen+0> has no line information\n")
+    has(d.out, "(b8) info line\n0x0000 <_start+0> has no line information\n")
+    has(d.out, s"(b8) disas fact 6\n; ${b.main}:7\n   0x0048 <fact+0>  LD D, [SP+2]\n   0x004A <fact+2>  ADD B, #0xFF\n" +
+        s"   0x004C <fact+4>  ADC A, #0xFF\n   0x004E <fact+6>  JGT +4  ; 0x0054 <fact.L3+0>\n; ${b.main}:8\n" +
+        "   0x0050 <fact+8>  LD D, #0x0001\n   0x0053 <fact+11>  RET\n")
+    has(d.out, "(b8) info line nowhere.c:3\nerror: no file 'nowhere.c' in the line information\n")
+    remove_dir_all(b.dir).unwrap()
+end srcdebug_info_line_info_source_and_disas
+
+// A loop the peephole pass takes a line's code from: at `-O1` the `continue` is the `if`'s branch
+// and line 5 has no entry, so a breakpoint there moves to line 6 and stepping never stops on it; at
+// `-O0` it has its own.
+val SKIP_C =
+    "int main(void) {\n" +
+    "    int i, n = 0;\n" +
+    "    for (i = 0; i < 5; i++) {\n" +
+    "        if (i == 2)\n" +
+    "            continue;\n" +
+    "        n += i;\n" +
+    "    }\n" +
+    "    return n;\n" +
+    "}\n"
+
+// The lines of `main` the stops in `text` show, in order.
+private stopped_lines(text: string) -> string
+    var out: Buf[string] = buf()
+
+    for ln in lines(text)
+        if ln.starts_with("main (") then out.push(ln[ln.last_index_of(":").unwrap() + 1..<ln.len - 1])
+
+    join(out.view(), " ")
+
+@test
+srcdebug_a_line_without_code_at_o1()
+    val fast = build_main(SKIP_C)
+    val slow = build_main(SKIP_C, optimize = false)
+    var steps = ""
+
+    for _ in 0..<30 do steps = steps + "step\n"
+
+    val f = debug(fast.bin, s"break 5\ninfo line 5\ndelete\n$steps")
+    val s = debug(slow.bin, s"break 5\ninfo line 5\ndelete\n$steps")
+
+    has(f.out, s"(b8) break 5\n${fast.main}:5 has no code; using ${fast.main}:6\nbreakpoint 1 at 0x")
+    has(f.out, s": main (${fast.main}:6)\n")
+    has(s.out, "(b8) break 5\nbreakpoint 1 at 0x")
+    has(s.out, s": main (${slow.main}:5)\n")
+    has(s.out, s"(b8) info line 5\n${slow.main}:5 starts at 0x")
+    assert_eq(f.status, 8)
+    assert_eq(s.status, 8)
+    // The same walk through the loop, but for the `continue` when i is 2; each `for` line stop is its
+    // third clause, the test on the same line running on.
+    assert_eq(stopped_lines(f.out), "1 2 3 4 6 3 4 6 3 4 3 4 6 3 4 6 3 8 9")
+    assert_eq(stopped_lines(s.out), "1 2 3 4 6 3 4 6 3 4 5 3 4 6 3 4 6 3 8 9")
+    remove_dir_all(fast.dir).unwrap()
+    remove_dir_all(slow.dir).unwrap()
+end srcdebug_a_line_without_code_at_o1
+
+// A `longjmp` four calls down: `finish` from the innermost call ends where `setjmp` returns the
+// second time, the abandoned frames gone from `bt`; `next` over the call that jumps stops at the
+// first line begun after `setjmp` returns; `step` at `longjmp` itself, which has no line information,
+// ends in `main`.
+val JUMP_C =
+    "#include <setjmp.h>\n" +
+    "\n" +
+    "jmp_buf jb;\n" +
+    "int depth;\n" +
+    "\n" +
+    "void dive(int n) {\n" +
+    "    depth = n;\n" +
+    "    if (n == 3)\n" +
+    "        longjmp(jb, 7);\n" +
+    "    dive(n + 1);\n" +
+    "}\n" +
+    "\n" +
+    "int main(void) {\n" +
+    "    int r = setjmp(jb);\n" +
+    "    if (r == 0)\n" +
+    "        dive(0);\n" +
+    "    return r + depth;\n" +
+    "}\n"
+
+@test
+srcdebug_longjmp_closes_the_frames_it_abandons()
+    val b = build_main(JUMP_C)
+    val fourteen = "    int r = setjmp(jb);"
+    val f = debug(b.bin, "break 9\ncontinue\nbt\nfinish\nbt\nnext\nnext\ncontinue\n")
+
+    assert_eq(f.err, "")
+    assert_eq(f.status, 10)
+    has(f.out, "(b8) continue\n" + stopped("breakpoint 1", "dive", b.main, 9, "        longjmp(jb, 7);"))
+    has(f.out, s"(b8) bt\n#0  0x004E <dive+13>  dive (${b.main}:9)\n#1  0x0062 <dive.L2+7>  dive (${b.main}:10)\n" +
+        s"#2  0x0062 <dive.L2+7>  dive (${b.main}:10)\n#3  0x0062 <dive.L2+7>  dive (${b.main}:10)\n" +
+        s"#4  0x0078 <main+20>  main (${b.main}:16)\n#5  0x003D <_start.main+3>\n")
+    has(f.out, "(b8) finish\n" + stopped("finish: returned, D = 0x0007", "main", b.main, 14, fourteen))
+    has(f.out, s"(b8) bt\n#0  0x006C <main+8>  main (${b.main}:14)\n#1  0x003D <_start.main+3>\n")
+    has(f.out, "(b8) next\n" + stopped("next", "main", b.main, 15, "    if (r == 0)"))
+    has(f.out, "(b8) next\n" + stopped("next", "main", b.main, 17, "    return r + depth;"))
+
+    val n = debug(b.bin, "break 16\ncontinue\nnext\nbt\n")
+
+    has(n.out, "(b8) next\n" + stopped("next", "main", b.main, 15, "    if (r == 0)"))
+    has(n.out, s"(b8) bt\n#0  0x006F <main+11>  main (${b.main}:15)\n#1  0x003D <_start.main+3>\n")
+
+    val s = debug(b.bin, "break 9\ncontinue\nstep\nbt\n")
+
+    has(s.out, "(b8) step\n" + stopped("step", "main", b.main, 14, fourteen))
+    has(s.out, s"(b8) bt\n#0  0x006C <main+8>  main (${b.main}:14)\n#1  0x003D <_start.main+3>\n")
+    remove_dir_all(b.dir).unwrap()
+end srcdebug_longjmp_closes_the_frames_it_abandons
+
+// A source file found nowhere: a stop shows its place without text, and `list` and `info source`
+// say where it was looked for; `--source-dir` finds it under its last component.
+@test
+srcdebug_a_missing_source_file_and_source_dir()
+    val b = build_source()
+    val elsewhere = s"${b.dir}/elsewhere"
+
+    make_dir(elsewhere).unwrap()
+    rename(b.main, s"$elsewhere/main.c").unwrap()
+
+    val d = debug(b.bin, "break 15\ncontinue\nlist\ninfo source\n")
+
+    assert_eq(d.err, "")
+    has(d.out, s"(b8) continue\nbreakpoint 1\nmain (${b.main}:15)\n=> ")
+    has(d.out, s"(b8) list\nerror: cannot find ${b.main}; looked for ${b.main}\n")
+    has(d.out, s"(b8) info source\nline information from ${b.dir}/prog.dbg: 2 files, 3 functions, 14 lines\n" +
+        s"current source file: ${b.main}\nnot found; looked for ${b.main}\n")
+
+    val found = debug(b.bin, "break 15\ncontinue\ninfo source\n", ["--source-dir", elsewhere])
+
+    has(found.out, "(b8) continue\n" + stopped("breakpoint 1", "main", b.main, 15, "    total = total + fact(4)"))
+    has(found.out, s"current source file: ${b.main}\nread from $elsewhere/main.c, 19 lines\n")
+
+    // A source shorter than the line information says: the place without text, and `list` refuses.
+    write_text(b.main, "int x;\n").unwrap()
+
+    val short = debug(b.bin, "break 15\ncontinue\nlist\n")
+
+    has(short.out, s"(b8) continue\nbreakpoint 1\nmain (${b.main}:15)\n=> ")
+    has(short.out, s"(b8) list\nerror: line 15 is past the end of ${b.main} (1 line)\n")
+    remove_dir_all(b.dir).unwrap()
+end srcdebug_a_missing_source_file_and_source_dir
+
+// Edges: `next` from the entry, where there is no line information, ends at `main`'s first line; a
+// line's breakpoint at an address a breakpoint already has is refused; a watchpoint's stop is placed;
+// a breakpoint in the library has no place, `bt` from there names the caller's line, and `step` out
+// of it ends in the caller mid-statement; `next` repeats on an empty line; `next 2` counts lines,
+// and running off `main` into the start-up code runs to the end.
+@test
+srcdebug_edges()
+    val b = build_source()
+    val d = debug(b.bin, "next\nbreak fact\nbreak 7\ndelete 1\nwatch total 2\ncontinue\ndelete\nbreak strlen\ncontinue\nbt\nstep\n" +
+        "next\n\nnext 2\n")
+
+    assert_eq(d.err, "")
+    assert_eq(d.status, 66)
+    has(d.out, "entry\n=> 0x0000 <_start+0>  LD SP, #0xFF00\n(b8) next\n" + stopped("next", "main", b.main, 12, "int main(void) {"))
+    has(d.out, s"(b8) break fact\nbreakpoint 1 at 0x0048 <fact+0>: fact (${b.main}:7)\n")
+    has(d.out, "(b8) break 7\nerror: breakpoint 1 is already at 0x0048 <fact+0>\n")
+    has(d.out, "(b8) watch total 2\nwatchpoint 2 on 0x")
+    has(d.out, ", now 01 00\n" + s"main (${b.main}:14)\n14\t    for (i = 1; i <= 3; i++) total += i;\n=> ")
+    has(d.out, "(b8) delete\ndeleted every breakpoint and watchpoint (1)\n(b8) break strlen\nbreakpoint 3 at 0x00F0 <strlen+0>\n")
+    has(d.out, "(b8) continue\nbreakpoint 3\n=> 0x00F0 <strlen+0>  ")
+    has(d.out, s"(b8) bt\n#0  0x00F0 <strlen+0>\n#1  0x")
+    has(d.out, s"  main (${b.main}:15)\n#2  0x003D <_start.main+3>\n(b8) step\n")
+    has(d.out, "(b8) step\n" + stopped("step", "main", b.main, 15, "    total = total + fact(4)"))
+    has(d.out, "(b8) next\n" + stopped("next", "main", b.main, 17, "    total = twice(total);"))
+    has(d.out, "(b8) \n" + stopped("next", "main", b.main, 19, "}"))
+    has(d.out, "(b8) next 2\nexited with status 66\n=> ")
+    remove_dir_all(b.dir).unwrap()
+end srcdebug_edges
+
+// Without a `.dbg` the session is the instruction-level one, the startup line as before; a `.dbg`
+// beside the image that does not parse is named with the reader's message and the session goes on by
+// instruction; a `--dbg` that does not read or parse is an error, as a `--sym` is; a `--dbg` under
+// another name is used.
+@test
+srcdebug_without_or_with_a_bad_dbg()
+    val dir = scratch()
+    val root = sysroot_in(dir)
+    val main = put(dir, "main.c", SOURCE_C)
+    val _ = put(dir, "util.h", UTIL_H)
+    val bin = s"$dir/prog.bin"
+    val dbg = s"$dir/prog.dbg"
+    val cmds = "step\nnext\nlist\nbreak 15\ninfo line\ninfo source\n"
+
+    val _ = b8cc_ok(["--sysroot", root, main, "-o", bin])
+    val plain = debug(bin, cmds)
+
+    assert_eq(plain.err, "")
+    has(plain.out, s"b8emu: debugging $bin; ")
+    has(plain.out, s" symbols from $dir/prog.sym\nentry\n=> 0x0000 <_start+0>  LD SP, #0xFF00\n(b8) step\nstep\n=> 0x0003 <_start+3>  ")
+    has(plain.out, "(b8) list\nerror: list: no line information is loaded\n")
+    has(plain.out, "(b8) break 15\nerror: '15' is a line number, and no line information is loaded\n")
+    has(plain.out, "(b8) info line\nerror: info line: no line information is loaded\n")
+    has(plain.out, "(b8) info source\nno line information is loaded\n")
+
+    write_text(dbg, "file 0 main.c\nline 0041 1 3\n").unwrap()
+
+    val corrupt = debug(bin, cmds)
+
+    assert_eq(corrupt.err, s"b8emu: $dbg: line 2: 'line 0041 1 3' names file 1, which no earlier line gives; debugging by instruction\n")
+    assert_eq(corrupt.out, plain.out)
+
+    val missing = debug(bin, cmds, ["--dbg", s"$dir/none.dbg"])
+
+    assert_eq(missing.status, 2)
+    assert(missing.err.starts_with(s"b8emu: cannot read $dir/none.dbg: "))
+    assert_eq(missing.out, "")
+
+    val refused = debug(bin, cmds, ["--dbg", dbg])
+
+    assert_eq(refused.status, 2)
+    assert_eq(refused.err, s"b8emu: $dbg: line 2: 'line 0041 1 3' names file 1, which no earlier line gives\n")
+
+    // The `-g` build's table under another name, given by `--dbg`.
+    val _ = b8cc_ok(["-g", "--sysroot", root, main, "-o", s"$dir/g.bin"])
+
+    rename(s"$dir/g.dbg", s"$dir/other.dbg").unwrap()
+
+    val other = debug(bin, "break 15\ncontinue\n", ["--dbg", s"$dir/other.dbg"])
+
+    has(other.out, s"; line information from $dir/other.dbg (2 files, 3 functions, 14 lines)\n")
+    has(other.out, "(b8) continue\n" + stopped("breakpoint 1", "main", main, 15, "    total = total + fact(4)"))
+    remove_dir_all(dir).unwrap()
+end srcdebug_without_or_with_a_bad_dbg
+
+// Two headers of one basename in different directories.
+val TWO_HEADERS_C =
+    "#include \"a/x.h\"\n" +
+    "#include \"b/x.h\"\n" +
+    "int main(void) { return fa() + fb(); }\n"
+
+// Location errors with line information: line 0, a line past 65535, no code at or after a line, an
+// unknown file, a basename two files share (the full name then chosen), a `:` with no file; and a
+// line with no code given to `x`, which says where it went.
+@test
+srcdebug_location_errors()
+    val b = build_source()
+    val d = debug(b.bin, "break main.c:0\nbreak main.c:65536\nbreak util.h:9\nbreak nowhere.c:1\nbreak :5\nx 16 2\n")
+
+    has(d.out, "(b8) break main.c:0\nerror: bad line in 'main.c:0': lines count from 1\n")
+    has(d.out, "(b8) break main.c:65536\nerror: bad line in 'main.c:65536': past 65535\n")
+    has(d.out, s"(b8) break util.h:9\nerror: no code at or after ${b.util}:9\n")
+    has(d.out, "(b8) break nowhere.c:1\nerror: no file 'nowhere.c' in the line information\n")
+    has(d.out, "(b8) break :5\nerror: no symbol ':5'\n")
+    has(d.out, s"(b8) x 16 2\n${b.main}:16 has no code; using ${b.main}:17\n0x")
+    remove_dir_all(b.dir).unwrap()
+
+    val dir = scratch()
+    val _ = put(dir, "a/x.h", "static int fa(void) {\n    return 1;\n}\n")
+    val _ = put(dir, "b/x.h", "static int fb(void) {\n    return 2;\n}\n")
+    val _ = put(dir, "main.c", TWO_HEADERS_C)
+    val two = build(dir)
+    val t = debug(two.bin, s"break x.h:2\nbreak $dir/b/x.h:2\ncontinue\n")
+
+    has(t.out, s"(b8) break x.h:2\nerror: 'x.h' names 2 files: $dir/a/x.h, $dir/b/x.h\n")
+    has(t.out, s"(b8) break $dir/b/x.h:2\nbreakpoint 1 at 0x")
+    has(t.out, "(b8) continue\n" + stopped("breakpoint 1", "fb", s"$dir/b/x.h", 2, "    return 2;"))
+    remove_dir_all(dir).unwrap()
+end srcdebug_location_errors

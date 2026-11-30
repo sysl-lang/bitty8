@@ -718,10 +718,16 @@ impl Gen
         self.stmt(f.body)
 
         // The closing `}`: what runs on falling off the end, and every `return`'s way out.
-        if f.body.span.end > f.body.span.start then self.mark(Span(f.body.span.end - 1, f.body.span.end))
+        val closing = f.body.span.end > f.body.span.start
 
-        // C99 §5.1.2.2.3: reaching the `}` of `main` returns 0.
-        if name == "main" && ret.kind is TInt(IInt) then self.load_const(0)
+        if closing then self.mark(Span(f.body.span.end - 1, f.body.span.end))
+
+        // C99 §5.1.2.2.3: reaching the `}` of `main` returns 0. A `return` jumps past that to the way
+        // out, which is marked again so that it too begins the `}`'s line.
+        if name == "main" && ret.kind is TInt(IInt)
+            self.load_const(0)
+
+            if closing then self.mark(Span(f.body.span.end - 1, f.body.span.end))
 
         self.label(self.ret_label)
     end body

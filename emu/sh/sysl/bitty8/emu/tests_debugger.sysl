@@ -168,13 +168,21 @@ debugger_symbol_file_sits_beside_the_image()
 @test
 debugger_options_are_read_with_debug_and_refused_without()
     assert_eq(parse_args(["b8emu", "--debug", "p.bin", "--sym", "p.s", "--input", "in", "--commands", "c"]),
-        Ok(Options("p.bin", None, false, 0, None, Some(DebugOptions(Some("p.s"), Some("in"), Some("c"))))))
+        Ok(Options("p.bin", None, false, 0, None, Some(DebugOptions(Some("p.s"), Some("in"), Some("c"), None, None)))))
     assert_eq(parse_args(["b8emu", "p.bin", "--debug", "--max-steps", "9"]),
-        Ok(Options("p.bin", None, false, 9, None, Some(DebugOptions(None, None, None)))))
+        Ok(Options("p.bin", None, false, 9, None, Some(DebugOptions(None, None, None, None, None)))))
     assert_eq(parse_args(["b8emu", "p.bin", "--sym", "p.s"]), Err("--sym needs --debug"))
     assert_eq(parse_args(["b8emu", "p.bin", "--input", "i", "--commands", "c"]), Err("--input needs --debug"))
     assert_eq(parse_args(["b8emu", "--debug", "p.bin", "--trace"]), Err("--trace and --debug do not go together"))
     assert_eq(parse_args(["b8emu", "--debug", "p.bin", "--input"]), Err("--input needs a file"))
+    assert_eq(parse_args(["b8emu", "--debug", "p.bin", "--dbg", "p.d", "--source-dir", "src"]),
+        Ok(Options("p.bin", None, false, 0, None, Some(DebugOptions(None, None, None, Some("p.d"), Some("src"))))))
+    assert_eq(parse_args(["b8emu", "p.bin", "--source-dir", "src"]), Err("--source-dir needs --debug"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--dbg", "p.d"]), Err("--dbg needs --debug"))
+    assert_eq(parse_args(["b8emu", "--debug", "p.bin", "--source-dir"]), Err("--source-dir needs a directory"))
+    assert_eq(parse_args(["b8emu", "--debug", "p.bin", "--dbg"]), Err("--dbg needs a file"))
+    assert_eq(default_dbg("dir/prog.bin"), "dir/prog.dbg")
+    assert_eq(default_dbg("prog"), "prog.dbg")
 
 @test
 debugger_opens_at_the_entry_and_shows_the_registers()
@@ -286,6 +294,35 @@ debugger_steps_into_an_irq()
     assert_eq(s.d.m.interrupts, 1)
 end debugger_steps_into_an_irq
 
+// Without line information `bt` lists PC and each open frame's return address: an interrupt's is
+// the instruction it came in before, marked; at the top level only PC.
+@test
+debugger_bt_lists_the_open_frames_without_line_information()
+    var s = blank_session()
+
+    irq_prog(&s)
+    assert_eq(run(&s, ["bt"]), "#0  0x0200 <start+0>\n")
+    s.d.m.irq = true
+    assert_eq(run(&s, ["step 3", "bt"]), "step\n=> 0x0204 <handler+0>  CLR A\n#0  0x0204 <handler+0>\n#1  0x0202 <body+1>  [interrupted]\n")
+    assert_eq(run(&s, ["finish", "bt"]), "finish: returned, D = 0x0000\n=> 0x0202 <body+1>  NOP\n#0  0x0202 <body+1>\n")
+
+// `stepi`/`si` and `nexti`/`ni` are the instruction steps, which `step` and `next` are without line
+// information; an empty line repeats them.
+@test
+debugger_stepi_and_nexti_step_by_instruction()
+    var s = blank_session()
+    var p = sum_prog()
+
+    open(&s, &p)
+    assert_eq(run(&s, ["stepi 2", "si", ""]),
+        "step\n=> 0x0203 <loop+0>  ADD A, B\nstep\n=> 0x0204 <loop+1>  DEC B\nstep\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n")
+    assert_eq(run(&s, ["nexti", "ni 2", "si x", "ni 1 2"]),
+        "next\n=> 0x0203 <loop+0>  ADD A, B\nnext\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n" +
+        "error: si: 'x' is not a positive count\nerror: nexti takes one count: nexti [N]\n")
+    assert_eq(run(&s, ["list", "info line", "info source", "info line 0x0200 1"]),
+        "error: list: no line information is loaded\nerror: info line: no line information is loaded\n" +
+        "no line information is loaded\nerror: info line takes one location: info line [LOC]\n")
+
 // `next` at a boundary that takes an interrupt runs the handler to its return, and stops where the
 // interrupt came in.
 @test
@@ -385,18 +422,18 @@ debugger_a_bad_command_is_an_error_and_the_session_goes_on()
     var p = sum_prog()
 
     open(&s, &p)
-    assert_eq(run(&s, ["frob", "step", "bt", "break", "continue now", "step 0", "next x", "step 1 2", "info", "info frames",
+    assert_eq(run(&s, ["frob", "step", "bt now", "break", "continue now", "step 0", "next x", "step 1 2", "info", "info frames",
             "delete 1 2", "delete q", "regs now", "finish now", "watch", "x", "print", "disas a b c"]),
         "error: unknown command 'frob'; help lists the commands\n" +
         "step\n=> 0x0201 <start+1>  LD B, #0x0A\n" +
-        "error: unknown command 'bt'; help lists the commands\n" +
+        "error: bt takes nothing\n" +
         "error: break takes one location: break LOC\n" +
         "error: continue takes nothing\n" +
         "error: step: '0' is not a positive count\n" +
         "error: next: 'x' is not a positive count\n" +
         "error: step takes one count: step [N]\n" +
-        "error: info takes 'break': info break\n" +
-        "error: info takes 'break': info break\n" +
+        "error: info takes 'break', 'line' or 'source': info break, info line [LOC], info source\n" +
+        "error: info takes 'break', 'line' or 'source': info break, info line [LOC], info source\n" +
         "error: delete takes one number: delete [N]\n" +
         "error: delete: 'q' is not a number\n" +
         "error: regs takes nothing\n" +
@@ -462,14 +499,14 @@ debugger_a_bad_address()
         "error: bad address '0x10000': past 0xFFFF\n" +
         "error: bad address '0xZZ'\n" +
         "error: bad address '0x'\n" +
-        "error: bad address '512': an address is written 0xNNNN\n" +
+        "error: '512' is a line number, and no line information is loaded\n" +
         "error: bad offset in 'loop+q'\n" +
         "error: bad offset in 'loop+'\n" +
         "error: bad address 'loop+0xFFFF': past 0xFFFF\n" +
         "error: x: 16 bytes from 0xFFF8 <done+65009> run past 0xFFFF\n" +
-        "error: bad address '0': an address is written 0xNNNN\n" +
+        "error: '0' is a line number, and no line information is loaded\n" +
         "error: watch: 2 bytes from 0xFFFF <done+65016> run past 0xFFFF\n" +
-        "error: bad address '0': an address is written 0xNNNN\n" +
+        "error: '0' is a line number, and no line information is loaded\n" +
         "error: disas: '0' is not a positive count\n")
     assert_eq(run(&s, ["x 0xFFF8 8"]), "0xFFF8 <done+65009>:  00 00 00 00 00 02 00 00" + repeat(" ", 26) + "|........|\n")
 end debugger_a_bad_address

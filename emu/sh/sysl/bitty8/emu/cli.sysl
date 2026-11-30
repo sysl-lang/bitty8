@@ -4,7 +4,8 @@ module sh.sysl.bitty8.emu
 // the program's status. It is here rather than in the program so the suite can run it.
 //
 //     b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]
-//     b8emu --debug prog.bin [--sym FILE] [--input FILE] [--commands FILE] [other options]
+//     b8emu --debug prog.bin [--sym FILE] [--dbg FILE] [--source-dir DIR] [--input FILE] [--commands FILE]
+//           [other options]
 //
 // Without `--base` the image is the whole 64 KB memory, vectors included. With it the image is
 // placed at that address, and when it does not reach the RESET vector the vector is pointed at the
@@ -13,12 +14,14 @@ module sh.sysl.bitty8.emu
 // `--debug` runs the image under the debugger (`debugger.sysl`, `docs/debugger.md`).
 
 import isa.sh.sysl.bitty8.isa.{format, instruction}
+import obj.sh.sysl.bitty8.obj.parse_dbg
 import sysl.fs.{exists, read_bytes, read_text}
 import sysl.io.{Reader, bytes_reader, lines}
 import sysl.text.parse_int_base
 
 val USAGE = "usage: b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]\n" +
-    "       b8emu --debug prog.bin [--sym FILE] [--input FILE] [--commands FILE] [--base 0xNNNN] [--root DIR] [--max-steps N]"
+    "       b8emu --debug prog.bin [--sym FILE] [--dbg FILE] [--source-dir DIR] [--input FILE] [--commands FILE]\n" +
+    "             [--base 0xNNNN] [--root DIR] [--max-steps N]"
 
 // Exit statuses of the emulator itself, as opposed to the program's: a bad command line or image,
 // a run that did not end by `exit`, and a program that called `abort` (the host's status for
@@ -40,11 +43,14 @@ struct Options derives Eq, Display
     debug: Option[DebugOptions]
 
 // What `--debug` was given: the symbol file (`--sym`), the file the program reads on fd 0
-// (`--input`), and a file of commands run before stdin's (`--commands`).
+// (`--input`), a file of commands run before stdin's (`--commands`), the line information
+// (`--dbg`), and a directory source files are also looked for under (`--source-dir`).
 struct DebugOptions derives Eq, Display
     sym: Option[string]
     input: Option[string]
     commands: Option[string]
+    dbg: Option[string]
+    source_dir: Option[string]
 
 // A number written in decimal or, after `0x`, in hex.
 private number(s: string) -> Option[int]
@@ -59,7 +65,7 @@ parse_args(args: []string) -> Result[Options, string]
     var opts = Options("", None, false, 0, None, None)
     var have_file = false
     var debug = false
-    var given = DebugOptions(None, None, None)
+    var given = DebugOptions(None, None, None, None, None)
     var debug_only = ""
     var i = 1
 
@@ -70,12 +76,19 @@ parse_args(args: []string) -> Result[Options, string]
             opts.trace = true
         elif a == "--debug"
             debug = true
-        elif a == "--sym" || a == "--input" || a == "--commands"
-            if i + 1 >= args.len then return Err(s"$a needs a file")
+        elif a == "--sym" || a == "--input" || a == "--commands" || a == "--dbg" || a == "--source-dir"
+            if i + 1 >= args.len then return Err(if a == "--source-dir" then s"$a needs a directory" else s"$a needs a file")
 
             i += 1
 
-            if a == "--sym" then given.sym = Some(args[i]) elif a == "--input" then given.input = Some(args[i]) else given.commands = Some(args[i])
+            val v = Some(args[i])
+
+            a match
+                "--sym" -> given.sym = v
+                "--input" -> given.input = v
+                "--commands" -> given.commands = v
+                "--dbg" -> given.dbg = v
+                _ -> given.source_dir = v
 
             if debug_only == "" then debug_only = a
         elif a == "--root"
@@ -196,6 +209,9 @@ end run_image
 // The symbol file beside image `file`: its `.bin` replaced by `.sym`, or `.sym` added.
 default_sym(file: string) -> string = if file.ends_with(".bin") then s"${file[0..<file.len - 4]}.sym" else s"${file}.sym"
 
+// The line information beside image `file`: its `.bin` replaced by `.dbg`, or `.dbg` added.
+default_dbg(file: string) -> string = if file.ends_with(".bin") then s"${file[0..<file.len - 4]}.dbg" else s"${file}.dbg"
+
 // Runs debugger commands, one per line of `commands`, until `quit` or the end of the input; answers
 // whether it was `quit`. With `prompt` each read is preceded by the prompt (and stdout flushed, so
 // the prompt shows); without it each line is echoed after the prompt, so a transcript reads as the
@@ -251,6 +267,42 @@ debug_image(image: []const u8, opts: Options, d: DebugOptions, out: *Writer, err
 
         note = s"${symbols.len()} symbols from $sym_file"
 
+    // The line information: a `--dbg` file must read, as `--sym` must; a `.dbg` beside the image that
+    // is not one is reported and the session goes on by instruction, as with none there.
+    val dbg_file = d.dbg match
+        Some(f) -> f
+        None -> default_dbg(opts.file)
+
+    var lines = no_line_info()
+
+    if d.dbg != None || exists(dbg_file)
+        val table = read_text(dbg_file) match
+            Ok(text) ->
+                parse_dbg(text) match
+                    Ok(t) -> Some(t)
+                    Err(msg) ->
+                        if d.dbg != None
+                            err.write(s"b8emu: $dbg_file: $msg\n".bytes)
+                            return STATUS_USAGE
+
+                        err.write(s"b8emu: $dbg_file: $msg; debugging by instruction\n".bytes)
+                        None
+            Err(e) ->
+                if d.dbg != None
+                    err.write(s"b8emu: cannot read $dbg_file: $e\n".bytes)
+                    return STATUS_USAGE
+
+                err.write(s"b8emu: cannot read $dbg_file: $e; debugging by instruction\n".bytes)
+                None
+
+        table match
+            Some(t) ->
+                lines = line_info(t, dbg_file, d.source_dir)
+                val what = if lines.has_lines() then s"line information from $dbg_file (${lines.summary()})" else s"$dbg_file has no line entries"
+
+                note = s"$note; $what"
+            None -> ()
+
     val program_bytes: []const u8 = d.input match
         Some(f) ->
             read_bytes(f) match
@@ -269,6 +321,8 @@ debug_image(image: []const u8, opts: Options, d: DebugOptions, out: *Writer, err
     if !prepare(&m, image, opts, err) then return STATUS_USAGE
 
     var dbg = debugger(m, symbols, out, opts.max_steps)
+
+    dbg.use_lines(lines)
 
     out.write(s"b8emu: debugging ${opts.file}; $note\n".bytes)
     dbg.start()

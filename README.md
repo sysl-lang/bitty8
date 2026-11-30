@@ -72,8 +72,8 @@ b8emu prog.bin
 ## Debugging a program
 
 `b8emu --debug prog.bin` stops before the first instruction and reads commands from stdin — `break`,
-`watch`, `continue`, `step`, `next`, `finish`, `regs`, `set`, `x`, `print`, `disas` — naming places
-by the symbols in the `prog.sym` beside the image:
+`watch`, `continue`, `step`, `next`, `finish`, `bt`, `regs`, `set`, `x`, `print`, `disas` — naming
+places by the symbols in the `prog.sym` beside the image:
 
 ```
 b8emu --debug prog.bin --input in.txt
@@ -83,9 +83,27 @@ b8emu --debug prog.bin --input in.txt
 ```
 
 The program's own input comes from `--input`, its output is interleaved with the debugger's, and
-`--commands FILE` runs a script of commands first. Debugging is at the instruction level: the object
-format carries no line information. The commands and what each stop reports are in
-[`docs/debugger.md`](docs/debugger.md).
+`--commands FILE` runs a script of commands first.
+
+A program built with `b8cc -g` has a `prog.dbg` beside it, and the debugger then works by source line:
+locations are also `FILE:LINE` or a bare `LINE`, every stop shows its function, `file:line` and the
+line's text, `step` and `next` go a line at a time (`stepi` and `nexti` an instruction), and `list`,
+`info line`, `info source` and `bt` are there:
+
+```
+b8cc -g --sysroot sysroot main.c -o prog.bin
+b8emu --debug prog.bin
+(b8) break main.c:9
+(b8) continue
+breakpoint 1
+fact (main.c:9)
+9	    return n * fact(n - 1);
+=> 0x0054 <fact.L3+0>  LD X, [SP+2]
+(b8) bt
+```
+
+Without a `.dbg` debugging is at the instruction level. The commands and what each stop reports are
+in [`docs/debugger.md`](docs/debugger.md).
 
 ## Status
 

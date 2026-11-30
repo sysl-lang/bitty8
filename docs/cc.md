@@ -390,7 +390,7 @@ over lines has the line of the token each statement begins with.
 | `while` | the test, at the top of each iteration |
 | `do … while` | the test, after the body |
 | `for` | the first clause, the test at the top, the third clause after the body: three entries, often on one line |
-| the closing `}` | what falling off the end runs and every `return` jumps to: `main`'s implicit 0 and the frame's give-back |
+| the closing `}` | what falling off the end runs and every `return` jumps to: `main`'s implicit 0 and the frame's give-back — in `main`, whose `return` jumps past the implicit 0, two entries, one at each |
 
 An empty statement, a label (its statement has the entry) and a compound statement (its items do)
 have none. A line past 65535 gets none; a line entry holds 16 bits.

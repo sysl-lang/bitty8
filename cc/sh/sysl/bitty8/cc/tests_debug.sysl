@@ -196,8 +196,9 @@ dbg_cc_functions_and_loops()
         // instruction of its own left, so no entry.
         val o1 = "main.c:2 main.c:3 main.c:5 main.c:6 main.c:8 main.c:8 main.c:9 main.c:11 main.c:8 main.c:13 main.c:14 main.c:16 " +
             "main.c:17 main.c:18 main.c:19"
+        // `main`'s `}` twice: at its implicit 0 and at the way out `return s;` jumps to.
         val o0 = "main.c:2 main.c:3 main.c:5 main.c:6 main.c:8 main.c:8 main.c:9 main.c:10 main.c:11 main.c:8 main.c:13 main.c:14 " +
-            "main.c:16 main.c:17 main.c:18 main.c:19"
+            "main.c:16 main.c:17 main.c:18 main.c:19 main.c:19"
 
         assert_eq(line_table(d), if optimize then o1 else o0)
 end dbg_cc_functions_and_loops
@@ -241,8 +242,9 @@ dbg_cc_included_code_and_macros()
         val d = debug_records(t, optimize)
 
         assert_eq(func_names(d), "twice main")
-        assert_eq(line_table(d), "inc/util.h:2 inc/util.h:3 main.c:3 main.c:4 main.c:6 main.c:8 main.c:8 main.c:9 main.c:9 " +
-            "main.c:12 main.c:13")
+        val common = "inc/util.h:2 inc/util.h:3 main.c:3 main.c:4 main.c:6 main.c:8 main.c:8 main.c:9 main.c:9 main.c:12 main.c:13"
+
+        assert_eq(line_table(d), if optimize then common else s"$common main.c:13")
 end dbg_cc_included_code_and_macros
 
 // `goto`, a label, `break`, `switch` and an empty statement; a `static` function.
@@ -271,8 +273,20 @@ dbg_cc_jumps_and_a_one_line_function()
         // At -O1 the `break` and the `goto` are jumps to the next instruction, which the pass removes:
         // their statements keep no code.
         assert_eq(line_table(d), if optimize then "main.c:2 main.c:4 main.c:11 main.c:12 main.c:13 main.c:13" else
-            "main.c:2 main.c:4 main.c:6 main.c:9 main.c:11 main.c:12 main.c:13 main.c:13")
+            "main.c:2 main.c:4 main.c:6 main.c:9 main.c:11 main.c:12 main.c:13 main.c:13 main.c:13")
 end dbg_cc_jumps_and_a_one_line_function
+
+// The way out every `return` jumps to begins the `}`'s line: in `main` a second entry after the
+// implicit 0, which a `return` jumps past (so a debugger stepping from the `return` stops at the
+// `}`); in another function the one entry is already there.
+@test
+dbg_cc_main_marks_its_way_out_past_the_implicit_zero()
+    val text = compiled(one_file("int f(void) {\n    return 1;\n}\nint main(void) {\n    return f();\n}\n"), "main.c", false, true)
+
+    assert(text.contains("        LD D, #0x0001\n        JR   .L1\n        .loc 0, 3\n.L1:\n        RET\n"))
+    assert(text.contains("        JR   .L2\n        .loc 0, 6\n        LD D, #0x0000\n        .loc 0, 6\n.L2:\n        RET\n"))
+    assert_eq(text.count_of(".loc 0, 3"), 1)
+    assert_eq(text.count_of(".loc 0, 6"), 2)
 
 // The text `-g` writes: the files after `.text`, `.func` after the label, `.loc` before the first
 // instruction of each statement, `.endfunc` after the last.

@@ -1,0 +1,269 @@
+module sh.sysl.bitty8.emu
+
+// The debugger's line information (`docs/debugger.md` § Source lines): a linked program's `.dbg`
+// table, read by `obj`'s `parse_dbg`, with the source files it names found and read when a stop, a
+// `list` or `info source` first wants one.
+//
+// **A source file is looked for in order**: beside the `.dbg` file (under its name when that is
+// relative, then under its last component), at its name as given, then under `--source-dir` (its
+// name when relative, then its last component). The first that reads is used; a file found nowhere
+// is remembered with the places looked, and a stop then shows its location without text.
+
+import obj.sh.sysl.bitty8.obj.{DebugTable, debug_table}
+import sysl.buf.{Buf, buf}
+import sysl.fs.{exists, read_text}
+import sysl.path.{file_name, is_relative, join, parent}
+import sysl.text.{join as join_with, lines}
+
+// Line `line` of the link's file number `file`.
+struct FileLine derives Eq
+    file: u16
+    line: u16
+
+// A source file as the debugger found it: looked for once (`tried`), read from `path` ("" when found
+// nowhere) as `text`, one entry a line, or else the places it was looked for.
+struct SourceText
+    tried: bool
+    path: string
+    text: Buf[string]
+    looked: Buf[string]
+
+// The addresses a `FILE:LINE` names: the statements of `line` (`asked`, or the next line of the file
+// with code when `asked` has none), in address order.
+struct LineCode
+    file: u16
+    asked: u16
+    line: u16
+    addrs: Buf[u16]
+
+// A program's line information: the table, the `.dbg` file it came from, `--source-dir`, and the
+// source files as found, one per file number.
+struct LineInfo
+    table: DebugTable
+    dbg: string
+    source_dir: Option[string]
+    texts: Buf[SourceText]
+
+// No line information: the debugger works by instruction, as without a `.dbg`.
+no_line_info() -> LineInfo = LineInfo(debug_table(), "", None, buf())
+
+// `table`, read from `dbg`, with source files also looked for under `source_dir`.
+line_info(table: DebugTable, dbg: string, source_dir: Option[string] = None) -> LineInfo
+    var texts: Buf[SourceText] = buf()
+
+    for _ in 0..<table.files.len() do texts.push(SourceText(false, "", buf(), buf()))
+
+    LineInfo(table, dbg, source_dir, texts)
+
+// `n thing` or `n things`.
+counted(n: usize, thing: string) -> string = if n == 1 then s"1 $thing" else s"$n ${thing}s"
+
+impl LineInfo
+    // Line entries are loaded: the debugger steps by line and shows places.
+    has_lines(self) -> bool = !self.table.lines.is_empty()
+
+    // What the table holds, as the startup line and `info source` say it.
+    summary(self) -> string =
+        s"${counted(self.table.files.len(), "file")}, ${counted(self.table.funcs.len(), "function")}, ${counted(self.table.lines.len(), "line")}"
+
+    // File number `f`'s name, as the `.dbg` gives it.
+    name(self, f: u16) -> string = self.table.files[usize(f)]
+
+    // `main.c:3`.
+    file_line(self, fl: FileLine) -> string = s"${self.name(fl.file)}:${fl.line}"
+
+    // The index of the line entry that begins at `at`, if one does.
+    entry_at(self, at: u16) -> Option[usize]
+        var lo: usize = 0
+        var hi = self.table.lines.len()
+
+        while lo < hi
+            val mid = (lo + hi) / 2
+            val a = self.table.lines[mid].address
+
+            if a == at then return Some(mid)
+
+            if a < at then lo = mid + 1 else hi = mid
+
+        None
+    end entry_at
+
+    // The line of the statement `at` is in, as `DebugTable.line_at` answers it — except that an
+    // address in no function has no line when the entry below it is in one: it is past that
+    // function's end, in code linked without line information (a library built without `-g`).
+    line_of(self, at: u16) -> Option[FileLine]
+        val l = self.table.line_at(at) match
+            Some(l) -> l
+            None -> return None
+
+        if self.table.function_at(at).is_none() && self.table.function_at(l.address).is_some() then return None
+
+        Some(FileLine(l.file, l.line))
+    end line_of
+
+    // The line entry `k`'s file and line.
+    entry_line(self, k: usize) -> FileLine = FileLine(self.table.lines[k].file, self.table.lines[k].line)
+
+    // The index of the line entry the statement `at` is in.
+    entry_of(self, at: u16) -> Option[usize]
+        if self.line_of(at).is_none() then return None
+
+        self.entry_at(self.table.line_at(at).unwrap().address)
+
+    // Where the statement of entry `k` ends: the next entry, or its function's end where that is
+    // sooner; nothing for a last entry outside every function.
+    entry_end(self, k: usize) -> Option[u16]
+        val at = self.table.lines[k].address
+        val next: Option[u32] = if k + 1 < self.table.lines.len() then Some(u32(self.table.lines[k + 1].address)) else None
+
+        val fend: Option[u32] = self.table.function_at(at) match
+            Some(f) -> Some(u32(f.address) + u32(f.size))
+            None -> None
+
+        val e = (next, fend) match
+            (Some(a), Some(b)) -> if a < b then a else b
+            (Some(a), None) -> a
+            (None, Some(b)) -> b
+            (None, None) -> return None
+
+        if e > 0xFFFF then None else Some(u16(e))
+    end entry_end
+
+    // `add (main.c:2)`: the function `at` is in and its line; either alone where only it is known;
+    // nothing where neither is.
+    place(self, at: u16) -> Option[string]
+        val f = self.table.function_at(at)
+
+        self.line_of(at) match
+            Some(fl) ->
+                f match
+                    Some(func) -> Some(s"${func.name} (${self.file_line(fl)})")
+                    None -> Some(self.file_line(fl))
+            None ->
+                f match
+                    Some(func) -> Some(func.name)
+                    None -> None
+    end place
+
+    // The file a location's `FILE` names: the one of that full name, else the one whose last
+    // component it is; or why there is none.
+    find_file(self, given: string) -> Result[u16, string]
+        var found: Buf[u16] = buf()
+
+        for i in 0..<self.table.files.len()
+            if self.table.files[i] == given then return Ok(u16(i))
+
+        for i in 0..<self.table.files.len()
+            if file_name(self.table.files[i]) == Some(given) then found.push(u16(i))
+
+        if found.len() == 1 then return Ok(found[0])
+
+        if found.is_empty() then return Err(s"no file '$given' in the line information")
+
+        var names: Buf[string] = buf()
+
+        for f in found.view() do names.push(self.name(f))
+
+        Err(s"'$given' names ${found.len()} files: ${join_with(names.view(), ", ")}")
+    end find_file
+
+    // The code of line `line` of file `f`, or of the first line after it that has some; or why there
+    // is none.
+    code_of(self, f: u16, line: u16) -> Result[LineCode, string]
+        var best: Option[u16] = None
+
+        for l in self.table.lines.view()
+            if l.file == f && l.line >= line
+                best = best match
+                    Some(b) -> if l.line < b then Some(l.line) else Some(b)
+                    None -> Some(l.line)
+
+        val at = best match
+            Some(b) -> b
+            None -> return Err(s"no code at or after ${self.name(f)}:$line")
+
+        var addrs: Buf[u16] = buf()
+
+        for l in self.table.lines.view()
+            if l.file == f && l.line == at then addrs.push(l.address)
+
+        Ok(LineCode(f, line, at, addrs))
+    end code_of
+
+    // The line `main` begins on, where a function of that name has line information.
+    main_line(self) -> Option[FileLine]
+        for f in self.table.funcs.view()
+            if f.name == "main" then return self.line_of(f.address)
+
+        None
+
+    // Where file `name` is looked for, in order (the module's opening comment).
+    private candidates(self, name: string) -> Buf[string]
+        var all: Buf[string] = buf()
+        val last = file_name(name) match
+            Some(n) -> n
+            None -> name
+
+        val dir = parent(self.dbg) match
+            Some(d) -> d
+            None -> ""
+
+        if is_relative(name) then all.push(join(dir, name))
+
+        all.push(join(dir, last))
+        all.push(name)
+
+        self.source_dir match
+            Some(d) ->
+                if is_relative(name) then all.push(join(d, name))
+
+                all.push(join(d, last))
+            None -> ()
+
+        var out: Buf[string] = buf()
+
+        for c in all.view()
+            var seen = false
+
+            for o in out.view()
+                if o == c then seen = true
+
+            if !seen then out.push(c)
+
+        out
+    end candidates
+
+    // File `f`'s source, looked for the first time it is wanted.
+    source(*self, f: u16) -> SourceText
+        val k = usize(f)
+
+        if self.texts[k].tried then return self.texts[k]
+
+        val looked = self.candidates(self.name(f))
+        var found = SourceText(true, "", buf(), looked)
+
+        for c in looked.view()
+            if !exists(c) then continue
+
+            read_text(c) match
+                Ok(t) ->
+                    var text: Buf[string] = buf()
+
+                    for ln in lines(t) do text.push(ln)
+
+                    found = SourceText(true, c, text, looked)
+                    break
+                Err(_) -> ()
+
+        self.texts[k] = found
+        found
+    end source
+
+    // The text of line `fl`, where its file was found and has that line.
+    text_of(*self, fl: FileLine) -> Option[string]
+        val s = self.source(fl.file)
+
+        if s.path == "" || fl.line == 0 || usize(fl.line) > s.text.len() then return None
+
+        Some(s.text[usize(fl.line) - 1])
+end LineInfo

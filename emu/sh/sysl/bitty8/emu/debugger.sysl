@@ -4,31 +4,53 @@ module sh.sysl.bitty8.emu
 // command lines, its answers written to a writer, so the command line only feeds it lines.
 //
 // **Every step goes through `tick`**, which keeps the open call frames — the SP just after each CALL
-// and interrupt entry not yet returned from — and the watchpoints' hits. `next` and `finish` are
-// counted against those frames, never against an unwinding of the stack, which the ABI does not
-// make possible (no frame pointer, no frame sizes in the image). A RET or RETI closes the frame whose
-// SP it pops from, and any deeper ones a `longjmp` left behind.
+// and interrupt entry not yet returned from, with the address it returns to — and the watchpoints'
+// hits. `next`, `finish` and `bt` are counted against those frames, never against an unwinding of the
+// stack, which the ABI does not make possible (no frame pointer, no frame sizes in the image). A RET
+// or RETI closes the frame whose SP it pops from, and any deeper ones a `longjmp` left behind.
+//
+// With line information (`source.sysl`) `step` and `next` run by source line: a line step ends at the
+// start of a line entry of another line at the depth it began, at the first line entry inside a call
+// for `step`, or back in a caller with line information once the frame it began in closes.
 
 import isa.sh.sysl.bitty8.isa.{Inst, format, instruction, length}
 import sysl.buf.{Buf, buf}
 import sysl.text.{fields, from_utf8_lossy, join, parse_int_base, to_lower}
 
 // A breakpoint, or a watchpoint over `len` bytes from `at`; numbered from 1 in the order they were
-// made, with the number of times it stopped the program.
+// made, with the number of times it stopped the program. A breakpoint on a line with several
+// statements is a point per address under one number, `label` naming the line (`main.c:3`); it is
+// "" for every other point.
 struct Point
     id: int
     watch: bool
     at: u16
     len: int
     hits: int
+    label: string
+
+// An open call: the SP just after the CALL or interrupt entry, the address it returns to, and
+// whether an interrupt opened it.
+struct Frame
+    sp: u16
+    ret: u16
+    irq: bool
+
+// Where a location names: a place in memory, or a line of a file (which may have no code).
+private enum Spec
+    Addr(at: u16)
+    InFile(file: u16, line: u16)
 
 // What ends a run unless something else stops it first.
 private enum Mode
-    // `step N`: N steps, each an instruction or an interrupt entry.
+    // `stepi N`, and `step N` without line information: N steps, each an instruction or an interrupt
+    // entry.
     Steps(n: int)
-    // `next N`: N steps, a step that opens a frame (a CALL, an interrupt entry) lasting until the
-    // frame closes.
+    // `nexti N`, and `next N` without line information: N steps, a step that opens a frame (a CALL, an
+    // interrupt entry) lasting until the frame closes.
     Over(n: int)
+    // `step N` (`into`) and `next N` with line information: N source lines.
+    Source(into: bool, n: int)
     // `finish`: the innermost open frame closing.
     Finish
     // `continue`: nothing.
@@ -45,10 +67,16 @@ val DEBUGGER_HELP =
     "watch LOC [LEN]        stop after a write to LEN bytes (1) from LOC\n" +
     "delete [N]       d     delete breakpoint or watchpoint N, or every one\n" +
     "info break       i b   list breakpoints and watchpoints\n" +
+    "info line [LOC]        where the code of LOC's line is\n" +
+    "info source            the current source file and the line information\n" +
     "continue         c     run until something stops the program\n" +
-    "step [N]         s     run N instructions (1)\n" +
-    "next [N]         n     as step, running a CALL or interrupt to its return\n" +
+    "step [N]         s     run N source lines (1), into calls with line information\n" +
+    "next [N]         n     as step, running calls to their return\n" +
+    "stepi [N]        si    run N instructions (1)\n" +
+    "nexti [N]        ni    as stepi, running a CALL or interrupt to its return\n" +
     "finish           fin   run until the current call returns\n" +
+    "bt                     the open calls, innermost first\n" +
+    "list [LOC]       l     ten source lines around LOC, or the next ten\n" +
     "regs             r     the registers and the flags\n" +
     "set REG VALUE          set A, B, D, X, Y, SP, PC or F\n" +
     "x LOC [LEN]            dump LEN bytes (16) from LOC, hex and ASCII\n" +
@@ -56,7 +84,8 @@ val DEBUGGER_HELP =
     "disas [LOC [N]]        N instructions (8) from LOC, or around PC\n" +
     "help             h     this table\n" +
     "quit             q     leave the debugger\n" +
-    "LOC is 0xNNNN, a symbol, or symbol+offset; an empty line repeats a step or next."
+    "LOC is 0xNNNN, a symbol, symbol+offset, FILE:LINE or LINE (in the current file).\n" +
+    "Without line information step and next run instructions. An empty line repeats a step, next or list."
 
 // The name of hosted system call `n` (`docs/abi.md` § "System calls"), as a TRAP's listing shows it.
 private service_name(n: u8) -> string = n match
@@ -84,11 +113,39 @@ private value_of(s: string) -> Option[int]
 // `n byte` or `n bytes`.
 private bytes_text(n: int) -> string = if n == 1 then "1 byte" else s"$n bytes"
 
+// `s` is one or more decimal digits.
+private all_digits(s: string) -> bool
+    if s.len == 0 then return false
+
+    for b in s.bytes
+        if b < u8('0') || b > u8('9') then return false
+
+    true
+
+// The line number `s`, all digits, in location `whole`; or why it is none.
+private line_number(s: string, whole: string) -> Result[u16, string]
+    val n = parse_int_base(s, 10) match
+        Ok(n) -> n
+        Err(_) -> return Err(s"bad line in '$whole': past 65535")
+
+    if n == 0 then return Err(s"bad line in '$whole': lines count from 1")
+
+    if n > 65535 then return Err(s"bad line in '$whole': past 65535")
+
+    Ok(u16(n))
+
+// The addresses a location names, the note to say first ("" for none), and the line they are, as
+// `main.c:3` ("" when the location is not a line).
+private struct Target
+    addrs: Buf[u16]
+    note: string
+    label: string
+
 // The debugger over machine `m`, reset and loaded, with `symbols` and its answers going to `out`;
 // `max_steps` bounds the steps it runs, 0 for no bound. The machine's console should write to `out`
 // too, so the program's output and the debugger's interleave as they happen.
 debugger(m: Machine, symbols: Symbols, out: *Writer, max_steps: u64 = 0) -> Debugger =
-    Debugger(m, symbols, out, buf(), 1, buf(), false, None, "", max_steps, 0)
+    Debugger(m, symbols, out, buf(), 1, buf(), false, None, "", max_steps, 0, no_line_info(), None, None)
 
 struct Debugger
     m: Machine
@@ -96,8 +153,8 @@ struct Debugger
     out: *Writer
     points: Buf[Point]
     next_id: int
-    // The SP just after each CALL and interrupt entry not yet returned from, outermost first.
-    frames: Buf[u16]
+    // Each CALL and interrupt entry not yet returned from, outermost first.
+    frames: Buf[Frame]
     // A run command has been given: until then the program stands at its entry, where nothing has
     // stopped it yet.
     resumed: bool
@@ -109,9 +166,22 @@ struct Debugger
     max_steps: u64
     // Steps run: instructions and interrupt entries.
     steps: u64
+    // The line information, empty without a `.dbg`.
+    src: LineInfo
+    // The file a bare line number is in: the last stop's or `list`'s, at first `main`'s.
+    cur_file: Option[u16]
+    // Where a `list` with no location goes on from; none after a stop, when it lists around PC.
+    list_next: Option[FileLine]
 end Debugger
 
 impl Debugger
+    // Takes `info` as the program's line information, `main`'s file being the current one.
+    use_lines(*self, info: LineInfo)
+        self.src = info
+        self.cur_file = self.src.main_line() match
+            Some(fl) -> Some(fl.file)
+            None -> None
+
     private say(*self, line: string)
         self.out.write(line.bytes)
         self.out.write("\n".bytes)
@@ -132,16 +202,74 @@ impl Debugger
         Some(s) -> f"0x${at}%04X <${s.name}+${at - s.address}>"
         None -> f"0x${at}%04X"
 
-    // The address `s` names: `0xNNNN`, a symbol, or `symbol+offset` with the offset in decimal or
-    // `0x` hex; or why it names none.
+    // The first address `s` names (`targets`); or why it names none.
     loc(self, s: string) -> Result[u16, string]
+        val t = self.targets(s)?
+
+        Ok(t.addrs[0])
+
+    // The addresses `s` names, in order: one for an address, a symbol or `symbol+offset`; every
+    // statement of the line for `FILE:LINE` or `LINE`, or of the next line with code when that line
+    // has none, the target's `note` then saying so. Or why it names none.
+    private targets(self, s: string) -> Result[Target, string]
+        var addrs: Buf[u16] = buf()
+
+        self.spec(s)? match
+            Addr(a) ->
+                addrs.push(a)
+                Ok(Target(addrs, "", ""))
+            InFile(f, l) ->
+                val code = self.src.code_of(f, l)?
+                val name = self.src.name(f)
+                val note = if code.line != l then s"$name:$l has no code; using $name:${code.line}" else ""
+
+                Ok(Target(code.addrs, note, s"$name:${code.line}"))
+    end targets
+
+    // The first address `s` names, its note said; or none, the error said.
+    private loc_said(*self, s: string) -> Option[u16]
+        self.targets(s) match
+            Ok(t) ->
+                if t.note != "" then self.say(t.note)
+
+                Some(t.addrs[0])
+            Err(msg) ->
+                self.error(msg)
+                None
+
+    // The place `s` names: `0xNNNN`; a symbol, or `symbol+offset` with the offset in decimal or `0x`
+    // hex; `FILE:LINE`, FILE matched by its full name or its last component; or a decimal `LINE` of
+    // the current file. Or why it names none.
+    private spec(self, s: string) -> Result[Spec, string]
         if s.starts_with("0x") || s.starts_with("0X")
             return parse_int_base(s[2..], 16) match
-                Ok(n) -> if n >= 0 && n <= 0xFFFF then Ok(u16(n)) else Err(s"bad address '$s': past 0xFFFF")
+                Ok(n) -> if n >= 0 && n <= 0xFFFF then Ok(Addr(u16(n))) else Err(s"bad address '$s': past 0xFFFF")
                 Err(_) -> Err(s"bad address '$s'")
 
-        if s.len > 0 && s.bytes[0] >= u8('0') && s.bytes[0] <= u8('9') then return Err(s"bad address '$s': an address is written 0xNNNN")
+        if all_digits(s)
+            if !self.src.has_lines() then return Err(s"'$s' is a line number, and no line information is loaded")
 
+            val f = self.cur_file match
+                Some(f) -> f
+                None -> return Err(s"'$s' is a line number, and there is no current source file; write FILE:LINE")
+
+            return Ok(InFile(f, line_number(s, s)?))
+
+        s.last_index_of(":") match
+            Some(k) ->
+                if k > 0 && all_digits(s[k + 1..])
+                    if !self.src.has_lines() then return Err(s"'$s' names a line, and no line information is loaded")
+
+                    val f = self.src.find_file(s[0..<k])?
+
+                    return Ok(InFile(f, line_number(s[k + 1..], s)?))
+            None -> ()
+
+        Ok(Addr(self.symbol_loc(s)?))
+    end spec
+
+    // The address `symbol` or `symbol+offset` names; or why it names none.
+    private symbol_loc(self, s: string) -> Result[u16, string]
         var name = s
         var off = 0
 
@@ -160,7 +288,7 @@ impl Debugger
         if int(base) + off > 0xFFFF then return Err(s"bad address '$s': past 0xFFFF")
 
         Ok(u16(int(base) + off))
-    end loc
+    end symbol_loc
 
     // The instruction at `at` as `isa.format` writes it. A TRAP takes its service byte with it, as the
     // machine does; a CALL or JMP to a symbol, and every branch, name where they go.
@@ -190,10 +318,34 @@ impl Debugger
 
         s"$mark ${self.where(at)}  ${self.decoded(at).text}"
 
-    // Reports a stop: why, and the instruction at PC.
+    // `0x0234 <add+0>`, then ` add (main.c:2)` where line information places it.
+    private where_placed(self, at: u16) -> string = self.src.place(at) match
+        Some(p) -> s"${self.where(at)}  $p"
+        None -> self.where(at)
+
+    // Reports a stop: why; with line information, PC's function and line and the line's text when
+    // its file is found; and the instruction at PC. The stop's file becomes the current one, and a
+    // `list` lists around it.
     private stop(*self, reason: string)
+        val pc = self.m.pc
+
         self.say(reason)
-        self.say(self.listing(self.m.pc))
+        self.list_next = None
+
+        self.src.place(pc) match
+            Some(p) -> self.say(p)
+            None -> ()
+
+        self.src.line_of(pc) match
+            Some(fl) ->
+                self.cur_file = Some(fl.file)
+
+                self.src.text_of(fl) match
+                    Some(t) -> self.say(s"${fl.line}\t$t")
+                    None -> ()
+            None -> ()
+
+        self.say(self.listing(pc))
 
         if self.has_ended() then self.say("the program has ended: quit, regs and x remain")
 
@@ -209,10 +361,10 @@ impl Debugger
 
     // Closes the frame a RET or RETI popped from `sp`, and the deeper ones it leaves behind.
     private returned(*self, sp: u16)
-        while self.frames.len() > 0 && self.frames[self.frames.len() - 1] < sp
+        while self.frames.len() > 0 && self.frames[self.frames.len() - 1].sp < sp
             val _ = self.frames.pop()
 
-        if self.frames.len() > 0 && self.frames[self.frames.len() - 1] == sp
+        if self.frames.len() > 0 && self.frames[self.frames.len() - 1].sp == sp
             val _ = self.frames.pop()
 
     // `n` bytes from `at` in hex, a space apart.
@@ -254,6 +406,8 @@ impl Debugger
         val at = self.m.pc
         val inst = instruction(self.m.read(at), self.m.read(at +% 1), self.m.read(at +% 2))
         val sp = self.m.sp
+        // Where a CALL here returns to.
+        val after = at +% u16(length(self.m.read(at)))
 
         self.m.watching = self.watching()
         self.m.written.clear()
@@ -265,12 +419,12 @@ impl Debugger
         e match
             Ran ->
                 inst match
-                    Call(_) -> self.frames.push(self.m.sp)
-                    CallX -> self.frames.push(self.m.sp)
+                    Call(_) -> self.frames.push(Frame(self.m.sp, after, false))
+                    CallX -> self.frames.push(Frame(self.m.sp, after, false))
                     Ret -> self.returned(sp)
                     Reti -> self.returned(sp)
                     _ -> ()
-            Interrupted -> self.frames.push(self.m.sp)
+            Interrupted -> self.frames.push(Frame(self.m.sp, at, true))
             Halted ->
                 return Some(if self.m.flag(FLAG_I) then "halted: HLT waits for an interrupt, and nothing raises the IRQ line" else "halted: HLT with interrupts off")
             Exited(status) ->
@@ -313,6 +467,8 @@ impl Debugger
 
         var depth = self.frames.len()
         var done = 0
+        // A line step's line: where it began, none where that had no line information.
+        var from = self.src.line_of(self.m.pc)
 
         loop
             self.tick() match
@@ -331,6 +487,35 @@ impl Debugger
                         depth = self.frames.len()
 
                     done >= n
+                Source(into, n) ->
+                    val now = self.frames.len()
+                    val pc = self.m.pc
+
+                    val ended = if now > depth then
+                        // Inside a call the line made: `step` stops at the first line entry it
+                        // reaches, as does a step begun where there was no line information.
+                        (into || from.is_none()) && self.src.entry_at(pc).is_some()
+                    elif now < depth then
+                        // The frame the step began in has closed (a return, or a `longjmp` out of
+                        // it): it ends in a caller with line information, and goes on from a caller
+                        // without it as though it had begun there.
+                        if self.src.line_of(pc).is_some() then
+                            true
+                        else
+                            depth = now
+                            from = None
+                            false
+                    else
+                        self.src.entry_at(pc) match
+                            Some(k) -> from != Some(self.src.entry_line(k))
+                            None -> false
+
+                    if ended
+                        done += 1
+                        depth = now
+                        from = self.src.line_of(pc)
+
+                    done >= n
                 Finish -> self.frames.len() < depth
                 Free -> false
 
@@ -338,6 +523,7 @@ impl Debugger
                 self.stop(mode match
                     Steps(_) -> "step"
                     Over(_) -> "next"
+                    Source(into, _) -> if into then "step" else "next"
                     Finish -> f"finish: returned, D = 0x${self.m.d()}%04X"
                     Free -> "")
                 return
@@ -356,26 +542,42 @@ impl Debugger
     private do_break(*self, w: []string)
         if w.len != 2 then return self.error("break takes one location: break LOC")
 
-        val at = self.loc(w[1]) match
-            Ok(a) -> a
+        val t = self.targets(w[1]) match
+            Ok(t) -> t
             Err(msg) -> return self.error(msg)
 
-        for i in 0..<self.points.len()
-            val p = self.points[i]
+        for at in t.addrs.view()
+            for i in 0..<self.points.len()
+                val p = self.points[i]
 
-            if !p.watch && p.at == at then return self.error(s"breakpoint ${p.id} is already at ${self.where(at)}")
+                if !p.watch && p.at == at then return self.error(s"breakpoint ${p.id} is already at ${self.where(at)}")
 
-        self.points.push(Point(self.next_id, false, at, 0, 0))
-        self.say(s"breakpoint ${self.next_id} at ${self.where(at)}")
+        if t.note != "" then self.say(t.note)
+
+        for at in t.addrs.view() do self.points.push(Point(self.next_id, false, at, 0, 0, t.label))
+
+        if t.addrs.len() == 1
+            val at = t.addrs[0]
+
+            self.say(self.src.place(at) match
+                Some(p) -> s"breakpoint ${self.next_id} at ${self.where(at)}: $p"
+                None -> s"breakpoint ${self.next_id} at ${self.where(at)}")
+        else
+            var each: Buf[string] = buf()
+
+            for at in t.addrs.view() do each.push(self.where(at))
+
+            self.say(s"breakpoint ${self.next_id} at ${t.label}, ${t.addrs.len()} locations: ${join(each.view(), ", ")}")
+
         self.next_id += 1
     end do_break
 
     private do_watch(*self, w: []string)
         if w.len < 2 || w.len > 3 then return self.error("watch takes a location and a length: watch LOC [LEN]")
 
-        val at = self.loc(w[1]) match
-            Ok(a) -> a
-            Err(msg) -> return self.error(msg)
+        val at = self.loc_said(w[1]) match
+            Some(a) -> a
+            None -> return
 
         val n = self.count_arg(w, 2, 1) match
             Ok(n) -> n
@@ -383,7 +585,7 @@ impl Debugger
 
         if int(at) + n > 0x10000 then return self.error(s"watch: ${bytes_text(n)} from ${self.where(at)} run past 0xFFFF")
 
-        self.points.push(Point(self.next_id, true, at, n, 0))
+        self.points.push(Point(self.next_id, true, at, n, 0, ""))
         self.say(s"watchpoint ${self.next_id} on ${self.where(at)}, ${bytes_text(n)}")
         self.next_id += 1
     end do_watch
@@ -392,7 +594,10 @@ impl Debugger
         if w.len > 2 then return self.error("delete takes one number: delete [N]")
 
         if w.len == 1
-            val n = self.points.len()
+            var n = 0
+
+            for i in 0..<self.points.len()
+                if i == 0 || self.points[i].id != self.points[i - 1].id then n += 1
 
             self.points.clear()
             self.say(if n == 0 then "no breakpoints or watchpoints to delete" else s"deleted every breakpoint and watchpoint ($n)")
@@ -402,31 +607,205 @@ impl Debugger
             Some(n) -> n
             None -> return self.error(s"delete: '${w[1]}' is not a number")
 
-        for i in 0..<self.points.len()
+        var gone = false
+        var i: usize = 0
+
+        while i < self.points.len()
             if self.points[i].id == id
                 val _ = self.points.remove(i)
 
-                self.say(s"deleted $id")
-                return
+                gone = true
+            else
+                i += 1
 
-        self.error(s"no breakpoint or watchpoint $id")
+        if gone then self.say(s"deleted $id") else self.error(s"no breakpoint or watchpoint $id")
     end do_delete
 
     private do_info(*self, w: []string)
-        val what = if w.len == 2 then w[1] else ""
+        val what = if w.len >= 2 then w[1] else ""
 
-        if what != "break" && what != "b" && what != "breakpoints" then return self.error("info takes 'break': info break")
+        if what == "line" then return self.do_info_line(w)
+
+        if what == "source"
+            if w.len != 2 then self.error("info source takes nothing") else self.do_info_source()
+
+            return
+
+        if w.len != 2 || (what != "break" && what != "b" && what != "breakpoints") then
+            return self.error("info takes 'break', 'line' or 'source': info break, info line [LOC], info source")
 
         if self.points.len() == 0 then return self.say("no breakpoints or watchpoints")
 
-        for i in 0..<self.points.len()
+        var i: usize = 0
+
+        while i < self.points.len()
             val p = self.points[i]
+            var k = i + 1
+            var hits = p.hits
+
+            while k < self.points.len() && self.points[k].id == p.id
+                hits += self.points[k].hits
+                k += 1
 
             if p.watch
                 self.say(s"${p.id}  watch  ${self.where(p.at)}, ${bytes_text(p.len)}, hit ${p.hits}")
+            elif k - i == 1
+                self.say(s"${p.id}  break  ${self.where_placed(p.at)}, hit ${p.hits}")
             else
-                self.say(s"${p.id}  break  ${self.where(p.at)}, hit ${p.hits}")
+                self.say(s"${p.id}  break  ${p.label}, ${k - i} locations, hit $hits")
+
+                for j in i..<k do self.say(s"     ${self.where(self.points[j].at)}")
+
+            i = k
     end do_info
+
+    // `info line [LOC]`: where the code of LOC's line is, LOC being PC when it is not given.
+    private do_info_line(*self, w: []string)
+        if w.len > 3 then return self.error("info line takes one location: info line [LOC]")
+
+        if !self.src.has_lines() then return self.error("info line: no line information is loaded")
+
+        val spec = if w.len == 2 then Addr(self.m.pc) else
+            self.spec(w[2]) match
+                Ok(s) -> s
+                Err(msg) -> return self.error(msg)
+
+        spec match
+            Addr(a) ->
+                val k = self.src.entry_of(a) match
+                    Some(k) -> k
+                    None -> return self.say(s"${self.where(a)} has no line information")
+
+                val p = self.src.place(a).unwrap()
+
+                self.say(s"${self.where(a)} is in $p, whose statement ${self.statement(k)}")
+            InFile(_, _) ->
+                val t = self.targets(w[2]) match
+                    Ok(t) -> t
+                    Err(msg) -> return self.error(msg)
+
+                if t.note != "" then self.say(t.note)
+
+                for a in t.addrs.view()
+                    self.say(s"${t.label} ${self.statement(self.src.entry_at(a).unwrap())}")
+    end do_info_line
+
+    // `starts at 0x0210 <main+4> and ends at 0x0218 <main+12>`: line entry `k`'s statement.
+    private statement(self, k: usize) -> string
+        val at = self.src.table.lines[k].address
+
+        self.src.entry_end(k) match
+            Some(e) -> s"starts at ${self.where(at)} and ends at ${self.where(e)}"
+            None -> s"starts at ${self.where(at)}"
+
+    // `info source`: the line information, the current source file and where it was read.
+    private do_info_source(*self)
+        if !self.src.has_lines() then return self.say("no line information is loaded")
+
+        self.say(s"line information from ${self.src.dbg}: ${self.src.summary()}")
+
+        val f = self.cur_file match
+            Some(f) -> f
+            None -> return self.say("no current source file")
+
+        self.say(s"current source file: ${self.src.name(f)}")
+
+        val s = self.src.source(f)
+
+        if s.path == ""
+            self.say(s"not found; looked for ${join(s.looked.view(), ", ")}")
+        else
+            self.say(s"read from ${s.path}, ${counted(s.text.len(), "line")}")
+    end do_info_source
+
+    // `bt`: PC, then each open call's return address, innermost first, each with its function and
+    // line where line information has them. A caller's line is the call's, the one before the
+    // return address; an interrupted one's is the line the interrupt came in at.
+    private do_bt(*self, w: []string)
+        if w.len != 1 then return self.error("bt takes nothing")
+
+        self.say(s"#0  ${self.where_placed(self.m.pc)}")
+
+        var n = 1
+        var k = self.frames.len()
+
+        while k > 0
+            k -= 1
+
+            val f = self.frames[k]
+            val at = if f.irq then f.ret else f.ret -% 1
+            var text = self.where(f.ret)
+
+            self.src.place(at) match
+                Some(p) -> text = s"$text  $p"
+                None -> ()
+
+            self.say(if f.irq then s"#$n  $text  [interrupted]" else s"#$n  $text")
+            n += 1
+    end do_bt
+
+    // `list [LOC]`: ten lines of source around LOC's line; without LOC, the ten after the last
+    // listed, or around PC's line after a stop. PC's line is marked `=>`.
+    private do_list(*self, w: []string)
+        if w.len > 2 then return self.error("list takes one location: list [LOC]")
+
+        if !self.src.has_lines() then return self.error("list: no line information is loaded")
+
+        var file: u16 = 0
+        var first: u16 = 1
+        // The line asked for or listed around, which must be in the file.
+        var asked: u16 = 1
+
+        if w.len == 2
+            val fl = self.spec(w[1]) match
+                Ok(Addr(a)) ->
+                    self.src.line_of(a) match
+                        Some(fl) -> fl
+                        None -> return self.error(s"${self.where(a)} has no line information")
+                Ok(InFile(f, l)) -> FileLine(f, l)
+                Err(msg) -> return self.error(msg)
+
+            file = fl.file
+            asked = fl.line
+            first = if fl.line > 5 then fl.line - 5 else 1
+        else
+            self.list_next match
+                Some(fl) ->
+                    file = fl.file
+                    first = fl.line
+                    asked = fl.line
+                None ->
+                    val around = self.src.line_of(self.m.pc) match
+                        Some(fl) -> fl
+                        None ->
+                            self.src.main_line() match
+                                Some(fl) -> fl
+                                None -> return self.error("list: no current source line; list LOC")
+
+                    file = around.file
+                    asked = around.line
+                    first = if around.line > 5 then around.line - 5 else 1
+
+        val name = self.src.name(file)
+        val s = self.src.source(file)
+
+        if s.path == "" then return self.error(s"cannot find $name; looked for ${join(s.looked.view(), ", ")}")
+
+        val count = s.text.len()
+
+        if usize(asked) > count then return self.error(s"line $asked is past the end of $name (${counted(count, "line")})")
+
+        val last = if usize(first) + 9 < count then usize(first) + 9 else count
+        val here = self.src.line_of(self.m.pc)
+
+        for l in usize(first)..last
+            val mark = if here == Some(FileLine(file, u16(l))) then "=>" else "  "
+
+            self.say(s"$mark $l\t${s.text[l - 1]}")
+
+        self.cur_file = Some(file)
+        self.list_next = Some(FileLine(file, u16(last + 1)))
+    end do_list
 
     // Flag `bit` as 1 or 0.
     private bit(self, b: u8) -> int = if self.m.flag(b) then 1 else 0
@@ -452,9 +831,9 @@ impl Debugger
                 Some(n) -> n
                 None -> return self.error(s"set: '${w[2]}' is not a number")
         else
-            self.loc(w[2]) match
-                Ok(a) -> int(a)
-                Err(msg) -> return self.error(msg)
+            self.loc_said(w[2]) match
+                Some(a) -> int(a)
+                None -> return
 
         if v > top then return self.error(f"set: ${w[2]} does not fit ${to_lower(w[1])} (at most 0x${top}%X)")
 
@@ -491,9 +870,9 @@ impl Debugger
     private do_x(*self, w: []string)
         if w.len < 2 || w.len > 3 then return self.error("x takes a location and a length: x LOC [LEN]")
 
-        val at = self.loc(w[1]) match
-            Ok(a) -> a
-            Err(msg) -> return self.error(msg)
+        val at = self.loc_said(w[1]) match
+            Some(a) -> a
+            None -> return
 
         val n = self.count_arg(w, 2, 16) match
             Ok(n) -> n
@@ -513,9 +892,9 @@ impl Debugger
     private do_print(*self, w: []string)
         if w.len != 2 then return self.error("print takes one location: print LOC")
 
-        val at = self.loc(w[1]) match
-            Ok(a) -> a
-            Err(msg) -> return self.error(msg)
+        val at = self.loc_said(w[1]) match
+            Some(a) -> a
+            None -> return
 
         val n = if 0x10000 - int(at) < 8 then 0x10000 - int(at) else 8
         var text: Buf[u8] = buf()
@@ -559,9 +938,9 @@ impl Debugger
         val start = if w.len == 1 then
             self.around()
         else
-            self.loc(w[1]) match
-                Ok(a) -> a
-                Err(msg) -> return self.error(msg)
+            self.loc_said(w[1]) match
+                Some(a) -> a
+                None -> return
 
         val n = self.count_arg(w, 2, 8) match
             Ok(n) -> n
@@ -571,6 +950,11 @@ impl Debugger
 
         for _ in 0..<n
             if at > 0xFFFF then break
+
+            // A statement's first instruction is headed by its line, as `b8objdump` heads it.
+            self.src.entry_at(u16(at)) match
+                Some(k) -> self.say(s"; ${self.src.file_line(self.src.entry_line(k))}")
+                None -> ()
 
             self.say(self.listing(u16(at)))
             at += int(self.decoded(u16(at)).len)
@@ -587,7 +971,11 @@ impl Debugger
 
         val cmd = w[0]
 
-        self.repeat = if cmd == "step" || cmd == "s" || cmd == "next" || cmd == "n" then line else ""
+        val stepping = cmd == "step" || cmd == "s" || cmd == "next" || cmd == "n" || cmd == "stepi" || cmd == "si" ||
+            cmd == "nexti" || cmd == "ni"
+
+        // A `list` repeated goes on from where it ended.
+        self.repeat = if stepping then line elif cmd == "list" || cmd == "l" then "list" else ""
 
         if cmd == "quit" || cmd == "q" then return false
 
@@ -602,14 +990,26 @@ impl Debugger
             "info" | "i" -> self.do_info(w)
             "continue" | "c" ->
                 if w.len != 1 then self.error("continue takes nothing") else self.go(Free)
-            "step" | "s" ->
+            "step" | "s" | "next" | "n" | "stepi" | "si" | "nexti" | "ni" ->
+                val name = cmd match
+                    "s" -> "step"
+                    "n" -> "next"
+                    "si" -> "stepi"
+                    "ni" -> "nexti"
+                    _ -> cmd
+
                 self.count_arg(w, 1, 1) match
-                    Ok(n) -> if w.len > 2 then self.error("step takes one count: step [N]") else self.go(Steps(n))
+                    Ok(n) ->
+                        val by_line = self.src.has_lines() && (name == "step" || name == "next")
+                        val into = name == "step" || name == "stepi"
+
+                        if w.len > 2
+                            self.error(s"$name takes one count: $name [N]")
+                        else
+                            self.go(if by_line then Source(into, n) elif into then Steps(n) else Over(n))
                     Err(msg) -> self.error(msg)
-            "next" | "n" ->
-                self.count_arg(w, 1, 1) match
-                    Ok(n) -> if w.len > 2 then self.error("next takes one count: next [N]") else self.go(Over(n))
-                    Err(msg) -> self.error(msg)
+            "bt" -> self.do_bt(w)
+            "list" | "l" -> self.do_list(w)
             "finish" | "fin" ->
                 if w.len != 1
                     self.error("finish takes nothing")
