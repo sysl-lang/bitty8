@@ -39,7 +39,8 @@ impl Checker
     expr(*self, e: Expr) -> EInfo
         val r = self.expr_kind(e)
 
-        self.typed.push(Typed(e.span, r.ty, r.value))
+        self.nodes.put(e.kind, self.typed.len())
+        self.typed.push(Typed(e.span, r.ty, r.value, r.sym))
         r
     end expr
 

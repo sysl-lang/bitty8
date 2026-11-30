@@ -1,6 +1,7 @@
 module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
+import sysl.container.{Map, map}
 import sysl.slices.contains
 import sh.sysl.parsing.{Report, ScopedKinds, Span, error, report, scoped_kinds}
 
@@ -54,25 +55,28 @@ struct SwitchCtx
     values: Buf[i64]
     has_default: bool
 
-// The type of one expression, by the span it was read from, and its value when it is an integer
-// constant expression.
+// The type of one expression, by the span it was read from, its value when it is an integer
+// constant expression, and the symbol it names when it is a name.
 struct Typed
     span: Span
     ty: CType
     value: Option[i64]
+    sym: Option[usize]
 
 // The parameters of the function a declarator declares, for its body.
 struct ParamInfo
     name: string
     ty: CType
     span: Span
+    node: Option[&DeclKind]
 
-// What a declarator declares.
+// What a declarator declares, and the name node it was read from (none in an abstract one).
 struct Declared
     name: string
     ty: CType
     span: Span
     params: Buf[ParamInfo]
+    node: Option[&DeclKind]
 end Declared
 
 struct Checker
@@ -85,6 +89,11 @@ struct Checker
     linked: Buf[usize]
     // Every expression's type, in the order checked: an operand before the expression holding it.
     typed: Buf[Typed]
+    // Each expression node's entry in `typed`, by the node's identity: a macro's body gives every
+    // expression it expands to the span of the macro's name, so a span names no one expression.
+    nodes: Map[&ExprKind, usize]
+    // The symbol each object's and parameter's declarator name declared, by the name node's identity.
+    declared: Map[&DeclKind, usize]
     // File-scope objects defined with no initializer, whose type must be complete by the end.
     tentative: Buf[usize]
     // The function body being checked.
@@ -97,8 +106,8 @@ struct Checker
 end Checker
 
 new_checker() -> Checker =
-    Checker(TypeTables(buf(), buf()), report(), buf(), scoped_kinds(), scoped_kinds(), buf(), buf(), buf(), t_void(), 0, buf(),
-        buf(), buf(), buf())
+    Checker(TypeTables(buf(), buf()), report(), buf(), scoped_kinds(), scoped_kinds(), buf(), buf(), map(), map(), buf(), t_void(), 0,
+        buf(), buf(), buf(), buf())
 
 // What checking a parsed unit made: the parse, and the checker with its tables, its symbols and its
 // diagnostics.
@@ -130,6 +139,22 @@ struct Checked
 
         None
     end typed_at
+
+    // What the expression `e` itself was given.
+    typed_of(self, e: Expr) -> Option[Typed] = self.checker.nodes.get(e.kind) match
+        Some(i) -> Some(self.checker.typed[i])
+        None -> None
+
+    // The symbol `i`.
+    sym(self, i: usize) -> &Sym = self.checker.syms[i]
+
+    // The symbol the declarator `d` declares an object or a parameter as: the one its name node was
+    // bound to, which a body's names refer to.
+    sym_declared(self, d: Decl) -> Option[usize] = d.kind match
+        DName(_) -> self.checker.declared.get(d.kind)
+        DPointer(_, inner) -> self.sym_declared(inner)
+        DArray(inner, _, _, _) -> self.sym_declared(inner)
+        DFunc(inner, _, _, _) -> self.sym_declared(inner)
 
     // The struct or union a file-scope tag names.
     record(self, tag: string) -> Option[&Record] = self.checker.tags.lookup(tag) match
@@ -295,7 +320,7 @@ impl Checker
                 val item = md.items[j]
                 val dd = item.decl match
                     Some(d) -> self.declarator(d, base, false)
-                    None -> Declared("", base, md.span, buf())
+                    None -> Declared("", base, md.span, buf(), None)
                 val last = i + 1 == ms.len() && j + 1 == md.items.len()
                 var width: Option[u64] = None
 
@@ -461,7 +486,7 @@ impl Checker
     // What the declarator `d` declares over the type `base`, read inside out. A parameter's array and
     // function types are adjusted to pointers (§6.7.5.3p7–8).
     declarator(*self, d: Decl, base: CType, is_param: bool) -> Declared
-        var out = Declared("", base, d.span, buf())
+        var out = Declared("", base, d.span, buf(), None)
 
         self.derive(d, base, is_param, &out)
 
@@ -480,6 +505,7 @@ impl Checker
                 out.name = name
                 out.ty = t
                 out.span = d.span
+                out.node = Some(d.kind)
             DPointer(q, inner) -> self.derive(inner, CType(TPtr(t), q), is_param, out)
             DArray(inner, q, is_static, size) ->
                 val outermost_param = is_param && inner.kind is DName(_)
@@ -556,7 +582,7 @@ impl Checker
                         self.declare_ordinary(s)
 
                     types.push(pd.ty)
-                    infos.push(ParamInfo(pd.name, pd.ty, if pd.name == "" then params[i].span else pd.span))
+                    infos.push(ParamInfo(pd.name, pd.ty, if pd.name == "" then params[i].span else pd.span, pd.node))
 
                 self.tags.close()
                 self.names.close()
@@ -636,6 +662,10 @@ impl Checker
 
         // The name is in scope from the end of its declarator, so its initializer sees it (§6.2.1p7).
         val idx = self.declare_ordinary(s)
+
+        dd.node match
+            Some(n) -> self.declared.put(n, idx)
+            None -> ()
 
         init match
             Some(i) ->
@@ -743,8 +773,11 @@ impl Checker
                 self.err(p.span, s"the parameter '${p.name}' has the incomplete type '${self.show(p.ty)}'")
 
             val s: &Sym = Sym(p.name, SymKind.Object, p.ty, 0, p.span, Linkage.NoLinkage, true, false, false)
+            val idx = self.declare_ordinary(s)
 
-            self.declare_ordinary(s)
+            p.node match
+                Some(n) -> self.declared.put(n, idx)
+                None -> ()
 
         // `__func__`, as if `static const char __func__[] = "name";` opened the body (§6.4.2.2).
         val func_name = CType(TArray(qualified(t_char(), Quals(true, false, false)), Some(u64(dd.name.len + 1))), no_quals())

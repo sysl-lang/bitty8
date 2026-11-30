@@ -1,0 +1,197 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// The code generator against host clang: where constructs meet — assignments in chains, calls inside
+// calls, structs through every path, conversions at returns and arguments, names the generator makes.
+
+@test
+gen_assignment_chains_and_values_of_assignments()
+    val _ = same(raw"""
+        struct s { int16_t a; uint8_t b; };
+        int main(void) {
+            int16_t a, b, c;
+            uint8_t n;
+            struct s x = {1, 2}, y, z;
+            a = b = c = 300; pd(a); pd(b); pd(c);
+            a = n = 300; pd(a); pu(n);
+            z = y = x; pd(z.a); pu(z.b); pd((y = x).a);
+            pd(a += b -= 5); pd(a); pd(b);
+            return 0;
+        }
+        """, "300 300 300 44 44 1 2 1 339 339 295 ")
+
+@test
+gen_calls_nested_in_arguments_keep_the_stack()
+    val _ = same(raw"""
+        static int16_t f(int16_t a, int16_t b, int16_t c) { return a * 100 + b * 10 + c; }
+        static int16_t g(int16_t a) { return a + 1; }
+        int main(void) {
+            int16_t x = 2;
+            int16_t arr[3] = {1, 2, 3};
+            pd(f(g(1), f(1, g(x), 3), g(g(g(0))))); pd(f(arr[g(0)], arr[x] + g(arr[0]), x + 1)); pd(x++); pd(x);
+            pd(g(f(1, 2, 3)) + g(f(3, 2, 1)) * g(2));
+            return 0;
+        }
+        """)
+
+@test
+gen_char_and_bool_results_are_extended_by_the_callee()
+    val _ = same(raw"""
+        static int8_t neg(void) { volatile int16_t v = 0x1F0; return v; }
+        static uint8_t pos(void) { volatile int16_t v = -1; return v; }
+        static _Bool truth(int16_t v) { return v; }
+        static char ch(int16_t i) { return "abc"[i]; }
+        int main(void) {
+            int16_t a = neg(), b = pos();
+            pd(a); pd(b); pd(neg() < 0); pd(pos() > 254); pd(truth(256)); pd(truth(0)); pd(ch(2) - ch(0));
+            return 0;
+        }
+        """, "-16 255 1 1 1 0 2 ")
+
+@test
+gen_struct_members_through_computed_indices_and_pointers()
+    val _ = same(raw"""
+        struct item { uint8_t kind; int16_t count; struct item *link; };
+        int main(void) {
+            struct item items[4];
+            volatile int16_t i;
+            struct item *p;
+            for (i = 0; i < 4; i++) { items[i].kind = (uint8_t)(i + 'a'); items[i].count = (int16_t)(i * -3); items[i].link = &items[(i + 1) % 4]; }
+            i = 2;
+            putchar(items[i].kind); pd(items[i].count); items[i].count++; pd(items[i].count); items[i].count *= 3; pd(items[i].count);
+            p = &items[1]; p->link->link->count -= 100; pd(items[3].count); pu(p->link->kind); pd(++p->count); pd(p->count--); pd(p->count);
+            pu(&items[3].count > &items[0].count); pu(items[0].link == &items[1]);
+            return 0;
+        }
+        """)
+
+@test
+gen_conditionals_of_pointers_and_structs()
+    val _ = same(raw"""
+        struct v { int16_t x, y; };
+        int main(void) {
+            struct v a = {1, 2}, b = {3, 4}, c;
+            volatile int16_t k = 1;
+            const char *s = k ? "yes" : "no";
+            int16_t *p = k ? &a.x : &b.x;
+            c = k ? a : b; pd(c.y); c = !k ? a : b; pd(c.x); pd((k ? a : b).y);
+            ps(s); pd(*p); pd(*(k > 5 ? &a.y : &b.y));
+            return 0;
+        }
+        """, "2 3 2 yes1 4 ")
+
+@test
+gen_block_scope_externs_and_shadowing()
+    val _ = same(raw"""
+        int16_t shared = 5;
+        static int16_t peek(void) { extern int16_t shared; return shared; }
+        int main(void) {
+            int16_t shared = 1;
+            pd(shared);
+            { int16_t shared = 2; pd(shared); { extern int16_t shared; shared = 9; pd(shared); } pd(shared); }
+            pd(shared); pd(peek());
+            return 0;
+        }
+        """, "1 2 9 2 1 9 ")
+
+@test
+gen_func_name_and_sizeof_are_constants_of_their_function()
+    val _ = same(raw"""
+        static void name(void) { ps(__func__); }
+        int main(void) {
+            volatile int16_t calls = 0;
+            name(); ps(__func__); pu((uint16_t)sizeof __func__);
+            pu((uint16_t)sizeof(calls++)); pd(calls);
+            return 0;
+        }
+        """, "namemain5 2 0 ")
+
+@test
+gen_file_scope_compound_literals_and_pointer_tables()
+    val _ = same(raw"""
+        int16_t *gp = (int16_t[]){7, 8, 9};
+        char rows[3][4] = {"ab", "cde", "f"};
+        const char *const words[] = {"one", "two", rows[1]};
+        int main(void) {
+            pd(gp[2]); gp[0] = 1; pd(*gp); ps(rows[1]); ps(rows[2]); ps(words[2]); pu((uint16_t)(sizeof words / sizeof words[0]));
+            return 0;
+        }
+        """, "9 1 cdefcde3 ")
+
+@test
+gen_switch_with_many_cases_relaxes_its_branches()
+    val _ = same(raw"""
+        static int16_t pick(int16_t v) {
+            switch (v) {
+            case 0: return 10; case 1: return 11; case 2: return 12; case 3: return 13; case 4: return 14;
+            case 5: return 15; case 6: return 16; case 7: return 17; case 8: return 18; case 9: return 19;
+            case 10: return 20; case 11: return 21; case 12: return 22; case 13: return 23; case 14: return 24;
+            case 15: return 25; case 16: return 26; case 17: return 27; case 18: return 28; case 19: return 29;
+            case 20: return 30; case 21: return 31; case 22: return 32; case 23: return 33; case -1: return -1;
+            }
+            return 0;
+        }
+        int main(void) { int16_t i; for (i = -2; i < 26; i++) pd(pick(i)); return 0; }
+        """)
+
+@test
+gen_bool_conversions_of_pointers_and_wide_values()
+    val _ = same(raw"""
+        int main(void) {
+            int16_t x;
+            int16_t *p = &x, *n = 0;
+            _Bool a = p, b = n, c = 0x100, d = -1;
+            pu(a); pu(b); pu(c); pu(d); pu(!p); pu(!!p);
+            return 0;
+        }
+        """, "1 0 1 1 0 1 ")
+
+// A macro's body gives every expression it expands to the span of the macro's name, so the cast and
+// the comparison below share a span; each is still typed as itself.
+@test
+gen_expressions_from_one_macro_body_keep_their_own_types()
+    val c = check_text("t.c", "#define LOW(x) ((char)(x) + 1)\nint f(void) { return LOW(300); }\n")
+
+    assert(c.ok())
+
+    val e = c.parsed.unit.items[0] match
+        ExtFunc(f) -> f.body.kind match
+            Compound(items) -> items[0] match
+                BStmt(s) -> s.kind match
+                    Return(v) -> v.unwrap()
+                    _ -> panic("not a return")
+                _ -> panic("not a statement")
+            _ -> panic("not a block")
+        _ -> panic("not a function")
+    val cast = e.kind match
+        Binary(_, l, _) -> l
+        _ -> panic("not a sum")
+
+    assert_eq(cast.span, e.span)
+    assert_eq(c.show(c.typed_of(cast).unwrap().ty), "char")
+    assert_eq(c.show(c.typed_of(e).unwrap().ty), "int")
+    assert_eq(c.typed_of(e).unwrap().value, Some(45))
+
+@test
+gen_a_cast_inside_a_macro_truncates()
+    val _ = same(raw"""
+        #define IS_FF(x) ((uint8_t)(x) == 255)
+        #define LOW(x) ((uint8_t)(x) + 0)
+        int main(void) {
+            volatile int16_t v = 0x1FF, w = 0x2FE;
+            pu(IS_FF(v)); pu(IS_FF(w)); pu(LOW(v)); pu(LOW(w)); pu(IS_FF(v) + LOW(w));
+            return 0;
+        }
+        """, "1 0 255 254 255 ")
+
+@test
+gen_char_compares_against_negative_constants()
+    val _ = same(raw"""
+        int main(void) {
+            volatile int8_t s = -100;
+            volatile uint8_t u = 156;
+            pu(s < -99); pu(s > -101); pu(s == -100); pu(u == 156); pu(u > 155); pu(u < 157); pu(s < 0); pu(u > 127);
+            pu(s == u); pu((uint8_t)s == u);
+            return 0;
+        }
+        """, "1 1 1 1 1 1 1 1 0 1 ")

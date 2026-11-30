@@ -1,0 +1,125 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// The code generator against host clang: objects with static storage and their initializers, and
+// the initializers of locals.
+
+@test
+gen_globals_with_constant_initializers()
+    val _ = same(raw"""
+        int16_t g = -5;
+        uint8_t gb = 200;
+        static int16_t hidden = 7;
+        uint16_t zero;
+        int16_t later;
+        int16_t later = 11;
+        int16_t arr[4] = {1, 2};
+        _Bool flag = 5;
+        const char msg[] = "ro";
+        int main(void) {
+            pd(g); pu(gb); pd(hidden); pu(zero); pd(later); pd(arr[1]); pd(arr[3]); pu(flag); ps(msg);
+            g = 9; zero += 3; pd(g); pu(zero);
+            return 0;
+        }
+        """, "-5 200 7 0 11 2 0 1 ro9 3 ")
+
+@test
+gen_nested_and_designated_static_initializers()
+    val _ = same(raw"""
+        struct inner { uint8_t a; int16_t b[2]; };
+        struct outer { int16_t n; struct inner in[2]; uint8_t tail; };
+        struct outer o = { 1, { {2, {3, 4}}, {5, {6}} }, 7 };
+        struct outer d = { .tail = 9, .in[1].b[1] = -3, .n = 2, .in[0] = { .b = {8} } };
+        struct outer e = { 1, 2, 3, 4, 5, 6, 7, 8 };
+        int16_t sparse[6] = { [4] = 40, [1] = 10, 11, [0] = 1 };
+        int16_t grid[2][3] = { {1, 2, 3}, {4} };
+        int16_t flat[2][2] = { 1, 2, 3 };
+        int main(void) {
+            pd(o.n); pu(o.in[0].a); pd(o.in[0].b[0]); pd(o.in[0].b[1]); pu(o.in[1].a); pd(o.in[1].b[0]); pd(o.in[1].b[1]); pu(o.tail); nl();
+            pd(d.n); pu(d.in[0].a); pd(d.in[0].b[0]); pd(d.in[1].b[1]); pu(d.tail); nl();
+            pd(e.in[1].b[1]); pu(e.tail); nl();
+            pd(sparse[0]); pd(sparse[1]); pd(sparse[2]); pd(sparse[3]); pd(sparse[4]); pd(sparse[5]); nl();
+            pd(grid[0][2]); pd(grid[1][0]); pd(grid[1][2]); pd(flat[1][0]); pd(flat[1][1]);
+            return 0;
+        }
+        """)
+
+@test
+gen_address_constants_in_static_initializers()
+    val _ = same(raw"""
+        int16_t table[4] = {10, 20, 30, 40};
+        int16_t *p = &table[2];
+        int16_t *q = table + 3;
+        const char *name = "static";
+        const char *names[3] = {"zero", "one", "two"};
+        struct s { const char *label; int16_t *at; } cell = { "cell", &table[1] };
+        static int16_t twice(int16_t v) { return v * 2; }
+        int16_t (*fp)(int16_t) = twice;
+        char *nul = 0;
+        int main(void) {
+            pd(*p); pd(*q); ps(name); ps(names[2]); ps(cell.label); pd(*cell.at); pd(fp(21)); pu(nul == 0);
+            p[1] = 99; pd(table[3]);
+            return 0;
+        }
+        """, "30 40 statictwocell20 42 1 99 ")
+
+@test
+gen_static_locals_keep_their_value_between_calls()
+    val _ = same(raw"""
+        static int16_t counter(void) { static int16_t n = 100; static int16_t m; m++; return n++ + m; }
+        static const char *word(int16_t i) { static const char *w[] = {"a", "bb", "ccc"}; return w[i]; }
+        int main(void) {
+            pd(counter()); pd(counter()); pd(counter()); ps(word(1)); ps(word(2));
+            return 0;
+        }
+        """, "101 103 105 bbccc")
+
+@test
+gen_local_initializers_zero_what_they_do_not_name()
+    val _ = same(raw"""
+        struct rec { uint8_t a; int16_t b; uint8_t c[3]; };
+        static void show(int16_t seed) {
+            int16_t v[5] = {seed, seed + 1};
+            struct rec r = { .c[1] = (uint8_t)seed, .a = 3 };
+            struct rec s = r;
+            uint8_t big[40] = { [39] = 1 };
+            int16_t i, sum = 0;
+            for (i = 0; i < 40; i++) sum += big[i];
+            pd(v[0]); pd(v[1]); pd(v[2]); pd(v[4]); pu(r.a); pd(r.b); pu(r.c[0]); pu(r.c[1]); pu(r.c[2]); pu(s.c[1]); pd(sum); nl();
+        }
+        int main(void) {
+            uint8_t junk[60];
+            int16_t i;
+            for (i = 0; i < 60; i++) junk[i] = 0xEE;
+            show(junk[3]);
+            show(8);
+            return 0;
+        }
+        """)
+
+@test
+gen_register_named_globals_are_symbols_not_registers()
+    val _ = same(raw"""
+        int16_t a = 1, b = 2, d = 3, x = 4, y = 5, sp = 6, f = 7, X = 8;
+        static int16_t A(void) { return 40; }
+        int main(void) {
+            pd(a); pd(b); pd(d); pd(x); pd(y); pd(sp); pd(f); pd(X); pd(A());
+            x += y; sp = x * 2; pd(x); pd(sp); pd(*&y);
+            return 0;
+        }
+        """, "1 2 3 4 5 6 7 8 40 9 18 5 ")
+
+@test
+gen_globals_too_large_for_a_byte_count_and_bss()
+    val _ = same(raw"""
+        uint8_t buf[600];
+        struct pair { int16_t a, b; } pairs[100];
+        int main(void) {
+            int16_t i, s = 0;
+            for (i = 0; i < 600; i++) s += buf[i];
+            for (i = 0; i < 600; i++) buf[i] = (uint8_t)i;
+            pairs[99].b = 5;
+            pd(s); pu(buf[599]); pd(pairs[99].b); pd(pairs[0].a);
+            return 0;
+        }
+        """)

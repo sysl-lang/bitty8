@@ -1,21 +1,28 @@
-// The Bitty8 C compiler as a library. Module `sh.sysl.bitty8.cc`. What exists is the front end: the
-// lexer, the preprocessor and the parser, which turn C99 source into a syntax tree with a span on
-// every node and a report of every error, the printer that writes the tree back out as C, and the
-// type checker (`docs/cc.md`). Code generation comes after it.
+// The Bitty8 C compiler as a library. Module `sh.sysl.bitty8.cc`: the lexer, the preprocessor and the
+// parser, which turn C99 source into a syntax tree with a span on every node and a report of every
+// error, the printer that writes the tree back out as C, the type checker, and the code generator
+// that writes Bitty8 assembly (`docs/cc.md`). Its command is `bin/b8cc.sysl`: `b8cc in.c [-o out.s]`.
 
 package {
   name    = "cc"
   version = "0.1.0"
-  sysl    = "0.14.3"
+  sysl    = "0.14.4"
 }
 
 dependencies {
   // The scanner, the Pratt loop for expressions, spans, the scoped typedef kinds, the source set
   // behind multi-file diagnostics, and diagnostics.
   parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
+  // The tests run what the generator writes: `e2e` assembles, archives, links and runs it hosted,
+  // `rtcheck` has the runtime's sources, and `obj` reads the size of the code.
+  e2e     { workspace = true }
+  rtcheck { workspace = true }
+  obj     { workspace = true }
 }
 
-// **`heap`** for the token lists and the tree.
+// **`os`** for `b8cc` to read the source and write the assembly; **`heap`** for the token lists and
+// the tree.
 requires {
+  os   = true
   heap = true
 }

@@ -1,8 +1,22 @@
 # The Bitty8 C compiler
 
-`cc/` is the C compiler, module `sh.sysl.bitty8.cc`. What exists is its front end: C99 source to a
-syntax tree with a span on every node, a type for every declaration and expression, and a report of
-every error. Code generation comes after it.
+`cc/` is the C compiler, module `sh.sysl.bitty8.cc`: C99 source to a syntax tree with a span on
+every node, a type for every declaration and expression, a report of every error, and Bitty8
+assembly (`asm.md`) that follows the ABI (`abi.md`). Its command is `bin/b8cc.sysl`:
+
+```
+b8cc in.c [-o out.s] [-I dir]…
+```
+
+Without `-o` the assembly goes beside the source with `.s` in place of `.c`. `-I` adds a search
+directory for `#include`. Every diagnostic is printed; any error means exit status 1 and no
+assembly. A program is then assembled and linked behind `crt0.b8o` (`runtime.md` § Start-up):
+
+```
+b8cc prog.c -I libc/include
+b8as prog.s
+b8ld -o prog.bin crt0.b8o prog.b8o libc.b8a libb8rt.b8a
+```
 
 ## The front end
 
@@ -17,12 +31,17 @@ every error. Code generation comes after it.
 | `print.sysl` | the tree back to C |
 | `types.sysl` | C types at Bitty8's widths: promotions, conversions, compatibility, composite types, sizes |
 | `check*.sysl` | the type checker: declarations and scopes, expressions and constants, statements |
+| `gen.sysl`, `gen_expr.sysl`, `gen_data.sysl` | the code generator: functions and statements, expressions, objects and initializers |
 
 `parse_file(reader, path, dirs)` runs the parse and answers the tree, the files read and the report;
 `parse_text(name, text)` does the same for one in-memory file. `show_unit` prints a tree as C.
 `check_file` and `check_text` parse and then type-check (a unit with parse errors is not checked) and
-answer the parse and the checker: its symbols, its record and enum tables, every expression's type
-and constant value by span, and the diagnostics of both.
+answer the parse and the checker: its symbols, its record and enum tables, every expression's type,
+constant value and symbol, and the diagnostics of both. `typed_of(e)` finds what an expression was
+given by the identity of its node, and `sym_declared(d)` the symbol a declarator declared: a macro's
+body gives every expression it expands to the span of the macro's name, so a span alone names no one
+expression (`typed_at(span)` answers the outermost). `compile_file` and `compile_text` go on to
+generate code.
 
 The printed C is fully parenthesised — `a + b * c` prints as `(a + (b * c))` — so it shows how the
 parser grouped every expression. Printing, reading the print back and printing again gives the same
@@ -97,6 +116,62 @@ under `#pragma pack(1)` (which has this alignment).
   and `default` only where they belong; no duplicate case value, default or label; every `goto`'s
   label defined in its function; `return` checked against the function's type.
 
+## Code generation
+
+There is no intermediate form: code is written straight from the typed tree, one function at a time.
+
+- **Values.** Every expression leaves its value in D (A high). A value of a one-byte type is held
+  extended to all of D — sign-extended for `signed char`, zero-extended for `char`, `unsigned char`
+  and `_Bool` — so arithmetic is always 16-bit and only a store or a conversion to a narrower type
+  looks at the width; conversion to `_Bool` makes 0 or 1. An expression of struct, union, array or
+  function type leaves its address.
+- **The frame.** A function reserves one frame for every local of every block (sibling blocks share
+  space) and every temporary object, with `ADD SP, #-n`; there is no frame pointer. A temporary is
+  pushed, and the generator counts the bytes pushed, so a local or parameter is `[SP+o]`; past 127
+  bytes it is reached through X (`MOV X, SP` / `ADD X, #o`). Parameters are above the return
+  address, the hidden struct-result pointer first. Because a parameter's offset depends on the size
+  of the frame, each function is generated twice and the first walk only measures it.
+- **Registers.** X is scratch and never live across a subexpression's code: an address that must
+  survive one is pushed. Y, callee-saved, is used only to copy a struct, saved around the copy.
+- **Operators.** A constant right operand is folded into the instruction: `ADD B, #lo` / `ADC A, #hi`,
+  byte-wise `AND`/`OR`/`XOR` that skip a byte the constant leaves alone, shifts by a constant as
+  `SHL`/`ROL` (or `SHR`, `SAR` / `ROR`) per bit after a byte move for 8 or more, multiplication by a
+  power of two as a shift, unsigned division and remainder by a power of two as a shift and an
+  `AND`. Everything else — `*`, `/`, `%`, a shift by a variable — calls the helper of `runtime.md`
+  with the left operand in D and the right in X. Pointer arithmetic scales by the pointee's size,
+  and a pointer difference divides by it (an arithmetic shift for a power of two).
+- **Comparisons** are `CMP B, lo` / `SBC A, hi` against a pushed operand, or `ADD B, #lo(-k)` /
+  `ADC A, #hi(-k)` against a constant k as `abi.md` § Comparisons says: unsigned `>` and `<=`
+  compare with k + 1, and the bounds that make the answer fixed (`u < 0`, `s >= -32768`) need no
+  compare at all. A condition branches; `&&`, `||` and `!` are branches too, and a truth value is
+  made 1 or 0 only where it is used as a value.
+- **Branches** are kept apart from the other instructions, whose lengths are known as they are
+  written. A branch whose target is beyond a relative branch's −128…127 becomes `JMP` (behind the
+  inverse condition when it is conditional), repeated until every one reaches.
+- **Calls** follow `abi.md`: arguments right to left, converted to the parameter's type (or promoted
+  where there is no prototype or they are variadic), each a word or a struct copied and rounded up to
+  an even size; the caller removes them. A struct result goes to a frame temporary whose address is
+  the hidden first argument. A call through a pointer is `CALL X`.
+- **`switch`** is a chain of compares of the promoted value with each case, then a jump to `default`
+  or past the end.
+- **Data.** An object with static storage is written from its initializer — flattened the way the
+  type checker reads it, with brace elision and designators, later items overriding earlier ones —
+  into `.data`, `.rodata` when every byte is `const`, or `.bss` when it is all zeros; an address
+  constant is a `.word` the linker finishes. String literals are in `.rodata`. A local's initializer
+  zeroes the bytes it does not name and stores the rest. A file-scope object defined with no
+  initializer is in `.bss`.
+- **Symbols.** C names are the assembly names (`abi.md` § Symbols), exported with `.global` unless
+  `static`; a `static` local is `__<function>_<name>_<n>`, a string `__str<n>`, a label of the
+  function `.L<n>` and a C label `.U_<name>`. A C name the assembler would read as a register — `a`,
+  `b`, `d`, `x`, `y`, `sp`, `f` in either case — is written in parentheses, `[(x)]`, `CALL (f)`.
+- **`main`** reaching its `}` returns 0 (C99 §5.1.2.2.3).
+
+The tests compile every program twice — with host clang, natively, and with this compiler, run in
+the emulator — and hold the two to the same output and exit status; they also hold the bytes of
+`.text` the generator counts to what the assembler makes. The corpus programs under `tests/c/` run
+the same way behind drivers of their own (`tests_gen_corpus.sysl`); their code is 744 bytes
+(`list.c`), 830 (`strings.c`) and 921 (`state.c`) with no peephole pass.
+
 ## What is refused
 
 Each of these is a diagnostic, never a misreading.
@@ -122,6 +197,12 @@ Each of these is a diagnostic, never a misreading.
 | a floating constant, `1.5` | `floating constants are not supported` |
 | an integer constant C would make a `long`: an `l` suffix, a decimal past 32767, any past 65535 | `the integer constant '1L' is a 'long', and 'long' types are not supported`, `the integer constant '32768' does not fit 'int', and 'long' types are not supported` |
 | a variable-length array, `int a[n]` | `variable-length arrays are not supported: the size must be an integer constant expression` |
+| reading or writing a bit-field (a struct that has them is fine) | `reading or writing the bit-field 'f' is not supported yet` |
+| an initializer for a bit-field | `initializing the bit-field 'f' is not supported yet` |
+| a variadic function definition, `int f(int a, ...) { … }` (a call through a variadic prototype is fine) | `the variadic function definition 'f' is not supported yet` |
+
+`va_start`, `va_arg` and `va_end` come with variadic definitions and `stdarg.h`; until then they are
+undeclared names. There is no peephole pass yet.
 
 A variable-length array with a size expression, `int a[n]`, is syntactically an array and is read as
 one; the type checker refuses it. The rest of what the checker reports is C99's own rules, which

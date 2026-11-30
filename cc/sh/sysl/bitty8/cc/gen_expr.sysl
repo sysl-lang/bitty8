@@ -1,0 +1,797 @@
+module sh.sysl.bitty8.cc
+
+import sysl.buf.{Buf, buf}
+import sh.sysl.parsing.Span
+
+// Expressions: each leaves its value in D, extended as `gen.sysl` says, or its address when it has
+// a struct, union, array or function type.
+//
+// **X is never live across the code of a subexpression**: an address that must survive one is pushed
+// and read back. Y is used only inside a copy, saved around it.
+
+// A comparison's outcome: the branch condition that holds when it is true, or a fixed answer.
+enum Test
+    Cc(cc: string)
+    Always
+    Never
+
+// The power of two `n` is, if it is one.
+log2(n: i64) -> Option[i64]
+    if n <= 0 || (n & (n - 1)) != 0 then return None
+
+    var k: i64 = 0
+
+    while (i64(1) << k) < n
+        k += 1
+
+    Some(k)
+end log2
+
+// The comparison `op` with its operands swapped: `k < x` is `x > k`.
+swapped(op: string) -> string = op match
+    "<" -> ">"
+    ">" -> "<"
+    "<=" -> ">="
+    ">=" -> "<="
+    _ -> op
+
+is_comparison(op: string) -> bool = op == "<" || op == ">" || op == "<=" || op == ">=" || op == "==" || op == "!="
+
+impl Gen
+    // `e` evaluated for its effects.
+    discard(*self, e: Expr) = self.gen(e)
+
+    // -- places -----------------------------------------------------------------------------------
+
+    // The label an object with static storage is at.
+    static_label(*self, idx: usize) -> string
+        self.statics.get(idx) match
+            Some(l) -> return l
+            None -> ()
+
+        val s = self.c.sym(idx)
+
+        if s.name == "__func__" && s.linkage == Linkage.NoLinkage then
+            var bytes: Buf[u8] = buf()
+
+            bytes.extend(self.fname.bytes)
+
+            val l = self.string_label(bytes)
+
+            self.statics.put(idx, l)
+            return l
+
+        s.name
+    end static_label
+
+    // Where the object `e` designates is, when that needs no code to find.
+    place_of(*self, e: Expr) -> Option[Place]
+        e.kind match
+            Name(_) ->
+                val idx = self.sym_of(e) match
+                    Some(i) -> i
+                    None -> return None
+                val s = self.c.sym(idx)
+
+                if s.kind != SymKind.Object then return None
+
+                self.locals.get(idx) match
+                    Some(off) -> return Some(Place.Frame(off))
+                    None -> ()
+
+                Some(Place.Static(self.static_label(idx), 0))
+            Member(base, name, arrow) ->
+                if arrow then return None
+
+                val (off, _) = self.member_of(self.type_of(base), name, e.span)
+
+                self.place_of(base) match
+                    Some(p) -> Some(moved(p, off))
+                    None -> None
+            Index(base, index) ->
+                if !is_array(self.type_of(base)) then return None
+
+                val k = self.value_of(index) match
+                    Some(k) -> k
+                    None -> return None
+
+                self.place_of(base) match
+                    Some(p) -> Some(moved(p, k * self.size(self.type_of(e))))
+                    None -> None
+            StrLit(bytes) -> Some(Place.Static(self.string_label(bytes), 0))
+            _ -> None
+    end place_of
+
+    // The offset and type of the member `name` of the struct or union `t`; a bit-field is refused.
+    member_of(*self, t: CType, name: string, at: Span) -> (i64, CType)
+        val id = t.kind match
+            TRecord(i) -> i
+            _ -> return (0, t_error())
+        val rec = self.c.checker.tables.records[id]
+
+        for i in 0..<rec.members.len()
+            val m = rec.members[i]
+
+            if m.name == name then
+                if m.width.is_some() then self.refuse(at, s"reading or writing the bit-field '${name}' is not supported yet")
+
+                return (i64(m.offset), m.ty)
+
+        (0, t_error())
+    end member_of
+
+    // The address of the object `e` designates in D. An expression of struct or union type that is
+    // not an lvalue (a call, an assignment) answers the address of its value.
+    addr(*self, e: Expr)
+        self.place_of(e) match
+            Some(p) -> return self.place_addr(p)
+            None -> ()
+
+        e.kind match
+            Name(name) -> self.op(s"LD D, #${asm_name(name)}", 3)
+            Unary(op, x) ->
+                if op == "*" then self.gen(x) else self.gen(e)
+            Index(base, index) -> self.element_addr(base, index, self.size(self.type_of(e)))
+            Member(base, name, arrow) ->
+                val (off, _) = self.member_of(if arrow then pointee(self.rtype(base)) else self.type_of(base), name, e.span)
+
+                self.gen(base)
+                self.add_const(off)
+            CompoundLit(_, init) ->
+                val t = self.type_of(e)
+                val off = self.alloc(self.size(t))
+
+                self.init_frame(off, t, init)
+                self.place_addr(Place.Frame(off))
+            _ -> self.gen(e)
+    end addr
+
+    // The address of `base[index]` (or `index[base]`) in D, for elements of `size` bytes.
+    element_addr(*self, base: Expr, index: Expr, size: i64)
+        val (p, n) = if is_ptr(self.rtype(base)) then (base, index) else (index, base)
+
+        self.value_of(n) match
+            Some(k) ->
+                self.gen(p)
+                self.add_const(k * size)
+            None ->
+                self.gen(n)
+                self.scale(size)
+                self.push_d()
+                self.gen(p)
+                self.op("ADD B, [SP+0]", 2)
+                self.op("ADC A, [SP+1]", 2)
+                self.pop_x()
+    end element_addr
+
+    // D multiplied by `size`, the size of what a pointer points at.
+    scale(*self, size: i64)
+        if size == 1 then return
+
+        log2(size) match
+            Some(k) -> self.shift_const("<<", k, false)
+            None ->
+                self.op(s"LD X, #${size}", 3)
+                self.op("CALL __mul16", 3)
+    end scale
+
+    // D plus the constant `k`.
+    add_const(*self, k: i64)
+        val w = word(k)
+
+        if w == 0 then return
+
+        self.op(s"ADD B, #${w & 0xFF}", 2)
+        self.op(s"ADC A, #${w >> 8}", 2)
+    end add_const
+
+    // -- values -----------------------------------------------------------------------------------
+
+    gen(*self, e: Expr)
+        val t = self.type_of(e)
+
+        if is_integer(t) then
+            self.value_of(e) match
+                Some(v) -> return self.load_const(v)
+                None -> ()
+
+        e.kind match
+            Name(name) ->
+                self.place_of(e) match
+                    Some(p) -> self.load_place(p, t)
+                    None -> self.op(s"LD D, #${asm_name(name)}", 3)
+            StrLit(_) -> self.addr(e)
+            Unary(op, x) -> self.unary(op, x, e)
+            Postfix(op, x) -> self.incdec(x, op, false)
+            Binary(op, l, r) ->
+                if op == "," then
+                    self.discard(l)
+                    self.gen(r)
+                elif op == "&&" || op == "||" || is_comparison(op) then
+                    self.materialize(e)
+                else
+                    self.binary(op, l, r, e)
+            Assign(op, target, value) -> self.assign(op, target, value)
+            Cond(test, yes, no) ->
+                val other = self.new_label()
+                val end = self.new_label()
+
+                self.branch(test, other, false)
+                self.gen(yes)
+                self.convert(self.rtype(yes), unqual(t))
+                self.br("", end)
+                self.label(other)
+                self.gen(no)
+                self.convert(self.rtype(no), unqual(t))
+                self.label(end)
+            Cast(_, x) ->
+                self.gen(x)
+                self.convert(self.rtype(x), unqual(t))
+            Call(callee, args) -> self.call(callee, args, t)
+            Index(_, _) -> self.load_object(e, t)
+            Member(_, _, _) -> self.load_object(e, t)
+            CompoundLit(_, _) -> self.load_object(e, t)
+            _ -> ()
+    end gen
+
+    // The value of the object `e` designates, of type `t`.
+    load_object(*self, e: Expr, t: CType)
+        self.place_of(e) match
+            Some(p) -> return self.load_place(p, t)
+            None -> ()
+
+        self.addr(e)
+        self.load_indirect(t)
+    end load_object
+
+    unary(*self, op: string, x: Expr, e: Expr)
+        if op == "&" then return self.addr(x)
+
+        if op == "++" || op == "--" then return self.incdec(x, op, true)
+
+        if op == "!" then return self.materialize(e)
+
+        self.gen(x)
+
+        if op == "*" then
+            self.load_indirect(self.type_of(e))
+        elif op == "-" then
+            self.negate()
+        elif op == "~" then
+            self.op("NOT A", 1)
+            self.op("NOT B", 1)
+    end unary
+
+    negate(*self)
+        self.op("NOT A", 1)
+        self.op("NOT B", 1)
+        self.op("ADD B, #1", 2)
+        self.op("ADC A, #0", 2)
+
+    // `e`, a truth value, as 1 or 0 in D.
+    materialize(*self, e: Expr)
+        val no = self.new_label()
+        val end = self.new_label()
+
+        self.branch(e, no, false)
+        self.load_const(1)
+        self.br("", end)
+        self.label(no)
+        self.load_const(0)
+        self.label(end)
+    end materialize
+
+    // `++x`, `--x`, `x++` or `x--`.
+    incdec(*self, x: Expr, op: string, prefix: bool)
+        val t = self.rtype(x)
+        val step = if is_ptr(t) then self.size(pointee(t)) else 1
+        val delta = if op == "++" then step else -step
+
+        self.place_of(x) match
+            Some(p) ->
+                self.load_place(p, t)
+
+                if !prefix then self.push_d()
+
+                self.add_const(delta)
+                self.convert(self.promote(t), t)
+                self.store_place(p, t)
+
+                if !prefix then self.pop_d()
+
+                return
+            None -> ()
+
+        self.addr(x)
+        self.op("MOV X, D", 1)
+        self.push_x()
+        self.load_mem(Mem("[X+0]", 1), t)
+
+        if !prefix then self.push_d()
+
+        self.add_const(delta)
+        self.convert(self.promote(t), t)
+        self.op(s"LD X, [SP+${if prefix then 0 else 2}]", 2)
+        self.store_mem(Mem("[X+0]", 1), t)
+
+        if !prefix then self.pop_d()
+
+        self.pop_x()
+    end incdec
+
+    // -- arithmetic -------------------------------------------------------------------------------
+
+    binary(*self, op: string, l: Expr, r: Expr, e: Expr)
+        val lt = self.rtype(l)
+        val rt = self.rtype(r)
+
+        if op == "+" || op == "-" then
+            if is_ptr(lt) && is_integer(rt) then return self.pointer_offset(op, l, r, self.size(pointee(lt)))
+
+            if is_integer(lt) && is_ptr(rt) then return self.pointer_offset(op, r, l, self.size(pointee(rt)))
+
+            if is_ptr(lt) && is_ptr(rt) then return self.pointer_difference(l, r, self.size(pointee(lt)))
+
+        val ct = unqual(self.type_of(e))
+        val signed = self.signed(ct)
+
+        self.value_of(r) match
+            Some(k) ->
+                self.gen(l)
+                return self.apply_const(op, k, signed)
+            None -> ()
+
+        val commutes = op == "+" || op == "*" || op == "&" || op == "|" || op == "^"
+
+        if commutes then
+            self.value_of(l) match
+                Some(k) ->
+                    self.gen(r)
+                    return self.apply_const(op, k, signed)
+                None -> ()
+
+        self.gen(r)
+        self.push_d()
+        self.gen(l)
+        self.apply_stack(op, signed)
+    end binary
+
+    // `p + n` or `p - n` for a pointer `p` to objects of `size` bytes.
+    pointer_offset(*self, op: string, p: Expr, n: Expr, size: i64)
+        self.value_of(n) match
+            Some(k) ->
+                self.gen(p)
+                return self.add_const(if op == "+" then k * size else -(k * size))
+            None -> ()
+
+        self.gen(n)
+        self.scale(size)
+        self.push_d()
+        self.gen(p)
+        self.apply_stack(op, false)
+    end pointer_offset
+
+    // `p - q`, counted in objects of `size` bytes.
+    pointer_difference(*self, l: Expr, r: Expr, size: i64)
+        self.gen(r)
+        self.push_d()
+        self.gen(l)
+        self.apply_stack("-", false)
+
+        if size == 1 then return
+
+        log2(size) match
+            Some(k) -> self.shift_const(">>", k, true)
+            None ->
+                self.op(s"LD X, #${size}", 3)
+                self.op("CALL __div16", 3)
+    end pointer_difference
+
+    // D `op` the 16-bit value on the top of the stack, which is popped; `signed` says how `/`, `%`
+    // and `>>` read the operands.
+    apply_stack(*self, op: string, signed: bool)
+        op match
+            "+" ->
+                self.op("ADD B, [SP+0]", 2)
+                self.op("ADC A, [SP+1]", 2)
+                self.pop_x()
+            "-" ->
+                self.op("SUB B, [SP+0]", 2)
+                self.op("SBC A, [SP+1]", 2)
+                self.pop_x()
+            "&" ->
+                self.op("AND B, [SP+0]", 2)
+                self.op("AND A, [SP+1]", 2)
+                self.pop_x()
+            "|" ->
+                self.op("OR B, [SP+0]", 2)
+                self.op("OR A, [SP+1]", 2)
+                self.pop_x()
+            "^" ->
+                self.op("XOR B, [SP+0]", 2)
+                self.op("XOR A, [SP+1]", 2)
+                self.pop_x()
+            _ ->
+                self.pop_x()
+                self.op(s"CALL ${helper(op, signed)}", 3)
+    end apply_stack
+
+    // D `op` the constant `k`.
+    apply_const(*self, op: string, k: i64, signed: bool)
+        val w = word(k)
+
+        op match
+            "+" -> self.add_const(w)
+            "-" -> self.add_const(-w)
+            "&" ->
+                self.byte_op("AND", "B", w & 0xFF)
+                self.byte_op("AND", "A", w >> 8)
+            "|" ->
+                self.byte_op("OR", "B", w & 0xFF)
+                self.byte_op("OR", "A", w >> 8)
+            "^" ->
+                self.byte_op("XOR", "B", w & 0xFF)
+                self.byte_op("XOR", "A", w >> 8)
+            "<<" -> if w < 16 then self.shift_const("<<", w, false) else self.call_helper(op, w, signed)
+            ">>" -> if w < 16 then self.shift_const(">>", w, signed) else self.call_helper(op, w, signed)
+            "*" ->
+                if w == 0 then return self.load_const(0)
+
+                log2(w) match
+                    Some(s) -> self.shift_const("<<", s, false)
+                    None -> self.call_helper(op, w, signed)
+            "/" ->
+                if !signed then
+                    log2(w) match
+                        Some(s) -> return self.shift_const(">>", s, false)
+                        None -> ()
+
+                self.call_helper(op, w, signed)
+            _ ->
+                if !signed then
+                    log2(w) match
+                        Some(_) ->
+                            self.byte_op("AND", "B", (w - 1) & 0xFF)
+                            self.byte_op("AND", "A", (w - 1) >> 8)
+                            return
+                        None -> ()
+
+                self.call_helper(op, w, signed)
+    end apply_const
+
+    // `r op #v` on one byte, left out where it changes nothing.
+    byte_op(*self, op: string, r: string, v: i64)
+        if op == "AND" then
+            if v == 0xFF then return
+
+            if v == 0 then return self.op(s"CLR ${r}", 1)
+        elif v == 0 then
+            return
+
+        self.op(s"${op} ${r}, #${v}", 2)
+    end byte_op
+
+    call_helper(*self, op: string, k: i64, signed: bool)
+        self.op(s"LD X, #${k}", 3)
+        self.op(s"CALL ${helper(op, signed)}", 3)
+
+    // D shifted by the constant `n` (0 to 15): left, or right arithmetically when `signed`.
+    shift_const(*self, dir: string, n: i64, signed: bool)
+        var left = n
+
+        if dir == "<<" then
+            if left >= 8 then
+                self.op("LD A, B", 1)
+                self.op("CLR B", 1)
+                left -= 8
+
+                while left > 0
+                    self.op("SHL A", 1)
+                    left -= 1
+
+                return
+
+            while left > 0
+                self.op("SHL B", 1)
+                self.op("ROL A", 1)
+                left -= 1
+
+            return
+
+        val hi = if signed then "SAR" else "SHR"
+
+        if left >= 8 then
+            self.op("LD B, A", 1)
+
+            if signed then self.sext_b() else self.op("CLR A", 1)
+
+            left -= 8
+
+            while left > 0
+                self.op(s"${hi} B", 1)
+                left -= 1
+
+            return
+
+        while left > 0
+            self.op(s"${hi} A", 1)
+            self.op("ROR B", 1)
+            left -= 1
+    end shift_const
+
+    // -- comparisons and conditions ---------------------------------------------------------------
+
+    // Code that sets the flags for `l op r`, and the condition that is then true.
+    compare(*self, op: string, l: Expr, r: Expr) -> Test
+        val lt = self.rtype(l)
+        val rt = self.rtype(r)
+        val ints = is_integer(lt) && is_integer(rt)
+        val ct = if ints then self.common(lt, rt) else t_uint()
+        val signed = ints && self.signed(ct)
+        val k = self.c.checker.tables.int_kind(ct)
+
+        self.value_of(r) match
+            Some(v) ->
+                self.gen(l)
+                return self.compare_const(op, word(wrap(k, v)), signed)
+            None -> ()
+
+        self.value_of(l) match
+            Some(v) ->
+                self.gen(r)
+                return self.compare_const(swapped(op), word(wrap(k, v)), signed)
+            None -> ()
+
+        self.gen(r)
+        self.push_d()
+        self.gen(l)
+        self.op("CMP B, [SP+0]", 2)
+        self.op("SBC A, [SP+1]", 2)
+        self.pop_x()
+        Test.Cc(condition(op, signed))
+    end compare
+
+    // D against the constant `w` (its 16 bits): `D + -w` leaves Z and, unless `w` is the most
+    // negative value, N and V as `D - w` would; C is set when D ≥ `w` unsigned, for `w` ≠ 0.
+    compare_const(*self, op: string, w: i64, signed: bool) -> Test
+        if op == "==" || op == "!=" then
+            if w == 0 then
+                self.op("OR B, A", 1)
+            else
+                self.add_const(-w)
+
+            return Test.Cc(if op == "==" then "Z" else "NZ")
+
+        if signed then
+            if w == 0x8000 then
+                return op match
+                    "<" -> Test.Never
+                    ">=" -> Test.Always
+                    ">" ->
+                        self.add_const(-w)
+                        Test.Cc("NZ")
+                    _ ->
+                        self.add_const(-w)
+                        Test.Cc("Z")
+
+            self.add_const(-w)
+            return Test.Cc(condition(op, true))
+
+        op match
+            "<" ->
+                if w == 0 then return Test.Never
+
+                self.add_const(-w)
+                Test.Cc("NC")
+            ">=" ->
+                if w == 0 then return Test.Always
+
+                self.add_const(-w)
+                Test.Cc("C")
+            ">" ->
+                if w == 0xFFFF then return Test.Never
+
+                self.add_const(-(w + 1))
+                Test.Cc("C")
+            _ ->
+                if w == 0xFFFF then return Test.Always
+
+                self.add_const(-(w + 1))
+                Test.Cc("NC")
+    end compare_const
+
+    // A jump to `target` when `e` is true (`when`) or false (not `when`).
+    branch(*self, e: Expr, target: string, when: bool)
+        if is_integer(self.type_of(e)) then
+            self.value_of(e) match
+                Some(v) ->
+                    if (v != 0) == when then self.br("", target)
+
+                    return
+                None -> ()
+
+        e.kind match
+            Unary(op, x) ->
+                if op == "!" then return self.branch(x, target, !when)
+            Binary(op, l, r) ->
+                if op == "&&" || op == "||" then
+                    // `a && b` is false as soon as `a` is; `a || b` true as soon as `a` is.
+                    val early = op == "||"
+
+                    if when == early then
+                        self.branch(l, target, when)
+                        self.branch(r, target, when)
+                    else
+                        val skip = self.new_label()
+
+                        self.branch(l, skip, early)
+                        self.branch(r, target, when)
+                        self.label(skip)
+
+                    return
+
+                if op == "," then
+                    self.discard(l)
+                    return self.branch(r, target, when)
+
+                if is_comparison(op) then
+                    self.compare(op, l, r) match
+                        Cc(cc) -> self.br(if when then cc else inverse(cc), target)
+                        Always -> if when then self.br("", target)
+                        Never -> if !when then self.br("", target)
+
+                    return
+            _ -> ()
+
+        self.gen(e)
+        self.op("OR B, A", 1)
+        self.br(if when then "NZ" else "Z", target)
+    end branch
+
+    // -- assignment -------------------------------------------------------------------------------
+
+    assign(*self, op: string, target: Expr, value: Expr)
+        val tt = unqual(self.type_of(target))
+        val vt = self.rtype(value)
+
+        if is_record(tt) then
+            self.gen(value)
+            self.push_d()
+            self.addr(target)
+            return self.copy_from_stack(self.size(tt))
+
+        if op == "=" then
+            self.place_of(target) match
+                Some(p) ->
+                    self.gen(value)
+                    self.convert(vt, tt)
+                    return self.store_place(p, tt)
+                None -> ()
+
+            self.addr(target)
+            self.push_d()
+            self.gen(value)
+            self.convert(vt, tt)
+            self.pop_x()
+            return self.store_mem(Mem("[X+0]", 1), tt)
+
+        val bop = op[0..<op.len - 1]
+        val pointer = is_ptr(tt)
+        val ct = if pointer then tt elif bop == "<<" || bop == ">>" then self.promote(tt) else self.common(tt, vt)
+        val signed = self.signed(ct)
+
+        self.place_of(target) match
+            Some(p) ->
+                self.value_of(value) match
+                    Some(k) ->
+                        self.load_place(p, tt)
+                        self.apply_const(bop, if pointer then k * self.size(pointee(tt)) else k, signed)
+                        self.convert(ct, tt)
+                        return self.store_place(p, tt)
+                    None -> ()
+
+                self.gen(value)
+
+                if pointer then self.scale(self.size(pointee(tt)))
+
+                self.push_d()
+                self.load_place(p, tt)
+                self.apply_stack(bop, signed)
+                self.convert(ct, tt)
+                return self.store_place(p, tt)
+            None -> ()
+
+        self.addr(target)
+        self.push_d()
+        self.gen(value)
+
+        if pointer then self.scale(self.size(pointee(tt)))
+
+        self.push_d()
+        self.op("LD X, [SP+2]", 2)
+        self.load_mem(Mem("[X+0]", 1), tt)
+        self.apply_stack(bop, signed)
+        self.convert(ct, tt)
+        self.pop_x()
+        self.store_mem(Mem("[X+0]", 1), tt)
+    end assign
+
+    // -- calls ------------------------------------------------------------------------------------
+
+    // A call: arguments pushed right to left, each at least a word, the caller removing them; a
+    // struct result goes to a frame temporary whose address is a hidden first argument.
+    call(*self, callee: Expr, args: Buf[Expr], ret: CType)
+        val (params, prototype) = pointee(self.rtype(callee)).kind match
+            TFunc(_, ps, _, proto) -> (ps, proto)
+            _ -> (buf(), false)
+        val result = if is_record(ret) then self.alloc(self.size(ret)) else -1
+        var pushed: i64 = 0
+        var i = args.len()
+
+        while i > 0
+            i -= 1
+
+            val a = args[i]
+            val at = self.rtype(a)
+            val pt = if prototype && i < params.len() then unqual(params[i]) else self.promote(at)
+
+            if is_record(at) then
+                val n = self.size(at)
+                val even = (n + 1) & ~1
+
+                self.gen(a)
+                self.reserve(even)
+                self.op("PUSH Y", 1)
+                self.op("MOV Y, D", 1)
+                self.op("MOV X, SP", 1)
+                self.op("ADD X, #2", 3)
+                self.copy_y_to_x(n)
+                self.op("POP Y", 1)
+                pushed += even
+            else
+                self.gen(a)
+                self.convert(at, pt)
+                self.push_d()
+                pushed += 2
+
+        if result >= 0 then
+            self.place_addr(Place.Frame(result))
+            self.push_d()
+            pushed += 2
+
+        val direct = callee.kind match
+            Name(name) -> if is_func(self.type_of(callee)) then Some(name) else None
+            _ -> None
+
+        direct match
+            Some(name) -> self.op(s"CALL ${asm_name(name)}", 3)
+            None ->
+                self.gen(callee)
+                self.op("MOV X, D", 1)
+                self.op("CALL X", 1)
+
+        self.drop(pushed)
+    end call
+end Gen
+
+// `p` moved on by `off` bytes.
+moved(p: Place, off: i64) -> Place = p match
+    Frame(o) -> Place.Frame(o + off)
+    Static(l, o) -> Place.Static(l, o + off)
+
+// The branch condition for `l op r` after `CMP`/`SBC` of `l` against `r`.
+condition(op: string, signed: bool) -> string = op match
+    "==" -> "Z"
+    "!=" -> "NZ"
+    "<" -> if signed then "LT" else "C"
+    "<=" -> if signed then "LE" else "LS"
+    ">" -> if signed then "GT" else "HI"
+    _ -> if signed then "GE" else "NC"
+
+// The runtime helper for `op` (`docs/runtime.md`).
+helper(op: string, signed: bool) -> string = op match
+    "*" -> "__mul16"
+    "/" -> if signed then "__div16" else "__udiv16"
+    "%" -> if signed then "__mod16" else "__umod16"
+    "<<" -> "__shl16"
+    _ -> if signed then "__sar16" else "__shr16"

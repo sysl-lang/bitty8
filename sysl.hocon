@@ -32,11 +32,14 @@
 // - **`rtcheck/`**, the library `rtcheck` (module `sh.sysl.bitty8.rtcheck`): the runtime under `rt/`
 //   (`crt0` and the helpers of `libb8rt.b8a`, `docs/runtime.md`) linked with driver programs and run
 //   hosted, every helper result checked against host arithmetic.
-// - **`cc/`**, the library `cc` (module `sh.sysl.bitty8.cc`): the C compiler's front end — the lexer,
-//   the preprocessor (`#include` through a file-reading interface, macros with hide sets,
-//   conditionals), the recursive-descent parser to a syntax tree with spans, and the printer that
-//   writes the tree back as fully parenthesised C (`docs/cc.md`). Its tests check the preprocessor
-//   against `clang -E` and the printed programs against `clang -fsyntax-only`.
+// - **`cc/`**, the library `cc` (module `sh.sysl.bitty8.cc`): the C compiler — the lexer, the
+//   preprocessor (`#include` through a file-reading interface, macros with hide sets, conditionals),
+//   the recursive-descent parser to a syntax tree with spans, the printer that writes the tree back
+//   as fully parenthesised C, the type checker, and the code generator to Bitty8 assembly
+//   (`docs/cc.md`). Its command is `bin/b8cc.sysl`: `b8cc in.c [-o out.s] [-I dir]…`. Its tests
+//   check the preprocessor against `clang -E`, the printed programs against `clang -fsyntax-only`,
+//   and every generated program, run through `e2e` with the runtime from `rtcheck` and the C
+//   library's stubs under `libc/`, against the same program built by host clang.
 //
 // A tool is a library with its command in `bin/`, so the library stays something other members can
 // depend on (the linker's tests need the assembler). `sysl build .` builds every command.

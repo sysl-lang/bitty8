@@ -1,0 +1,875 @@
+module sh.sysl.bitty8.cc
+
+import sysl.buf.{Buf, buf}
+import sysl.container.{Map, map}
+import sysl.text.{StrBuilder, str_builder, to_upper}
+import sh.sysl.parsing.{Report, Span, error, report}
+
+// The code generator: a type-checked translation unit straight to Bitty8 assembly text (`docs/asm.md`)
+// that follows `docs/abi.md`.
+//
+// **There is no intermediate form.** Every expression leaves its value in D (`gen_expr.sysl`); a
+// value of a one-byte type is held extended to all of D, zero-extended unless its type is `signed
+// char`, so only a store or a conversion to a narrower type ever looks at the width. An expression of
+// struct, union or array type leaves its address. A temporary is pushed, and `depth` counts the bytes
+// pushed since the frame was set up, so a local is `[SP+depth+offset]`.
+//
+// **A function is generated twice.** The frame holds every block's locals and every temporary object,
+// and its size is known only once the body has been walked, while a parameter's offset is past the
+// frame. The first walk measures the frame; its code, data and diagnostics are dropped; the second
+// is kept.
+//
+// **Branches are relaxed per function.** A branch is kept apart from the other instructions, with
+// every instruction's length known as it is emitted, so a branch whose target is out of reach of a
+// relative one becomes a `JMP` (behind the inverse condition), until every one reaches.
+
+// One line of a function's code.
+enum Line
+    // An instruction and its length in bytes.
+    Ins(text: string, len: i64)
+    Lab(name: string)
+    // A branch to a label of the function on the condition `cc` (`"Z"`, `"LT"`…), or always for `""`.
+    Br(cc: string, target: string)
+
+// An operand that reaches memory: its text, and the bytes the mode adds to an instruction (`[X]` none,
+// `[SP+o]` and `[X+o]` one, an absolute address two).
+struct Mem
+    text: string
+    extra: i64
+
+// Where an object is that the code can name without computing its address: in the frame at an offset
+// from its base, or at a symbol plus an offset.
+enum Place
+    Frame(off: i64)
+    Static(label: string, off: i64)
+
+// A `switch` being generated: the label of each case in the order the cases are written, the default's,
+// and how many cases have been placed.
+struct SwitchGen
+    cases: Buf[string]
+    default_label: string
+    next: usize
+
+// What generating a unit made: the assembly text, how many bytes of `.text` it assembles to, and every
+// diagnostic (the front end's included).
+struct Generated
+    text: string
+    text_bytes: i64
+    report: Report
+
+    ok(self) -> bool = !self.report.has_errors()
+
+struct Gen
+    c: Checked
+    report: Report
+    text: Buf[string]
+    rodata: Buf[string]
+    data: Buf[string]
+    bss: Buf[string]
+    labels: int
+    strings: int
+    text_bytes: i64
+    // The label of every object with static storage declared in a block, by its symbol.
+    statics: Map[usize, string]
+    // The file-scope objects already given storage, by symbol.
+    emitted: Map[usize, bool]
+    // The function being generated.
+    lines: Buf[Line]
+    locals: Map[usize, i64]
+    depth: i64
+    frame: i64
+    frame_top: i64
+    frame_max: i64
+    breaks: Buf[string]
+    continues: Buf[string]
+    switches: Buf[&SwitchGen]
+    ret: CType
+    // The frame offset of the hidden pointer to a struct result, or -1.
+    hidden: i64
+    fname: string
+    ret_label: string
+end Gen
+
+new_gen(c: Checked) -> Gen =
+    Gen(c, report(), buf(), buf(), buf(), buf(), 0, 0, 0, map(), map(), buf(), map(), 0, 0, 0, 0, buf(), buf(), buf(), t_void(), -1, "",
+        "")
+
+// `c` generated; a unit with errors generates nothing.
+generate(c: Checked) -> Generated
+    var all = c.report()
+
+    if all.has_errors() then return Generated("", 0, all)
+
+    var g = new_gen(c)
+
+    g.unit(c.parsed.unit)
+    all.absorb(g.report)
+
+    if all.has_errors() then return Generated("", 0, all)
+
+    Generated(g.finish(), g.text_bytes, all)
+end generate
+
+// The C program `text`, named `name`, compiled to assembly; `#include` reads through `reader` with
+// `dirs` to search.
+compile_file(reader: *FileReader, path: string, dirs: Buf[string]) -> (Generated, Checked)
+    val c = check_file(reader, path, dirs)
+
+    (generate(c), c)
+
+compile_text(name: string, text: string) -> (Generated, Checked)
+    val c = check_text(name, text)
+
+    (generate(c), c)
+
+// A C name that the assembler would read as a register is written in parentheses.
+asm_name(name: string) -> string
+    val u = to_upper(name)
+
+    if u == "A" || u == "B" || u == "D" || u == "X" || u == "Y" || u == "SP" || u == "F" then s"(${name})" else name
+
+// `label + off` as an assembler expression.
+sym_ref(label: string, off: i64) -> string =
+    if off == 0 then asm_name(label) elif off > 0 then s"${asm_name(label)}+${off}" else s"${asm_name(label)}${off}"
+
+// `v` as the 16 bits it is stored in.
+word(v: i64) -> i64 = v & 0xFFFF
+
+// A branch condition's inverse.
+inverse(cc: string) -> string = cc match
+    "Z" -> "NZ"
+    "NZ" -> "Z"
+    "C" -> "NC"
+    "NC" -> "C"
+    "N" -> "NN"
+    "NN" -> "N"
+    "V" -> "NV"
+    "NV" -> "V"
+    "LT" -> "GE"
+    "GE" -> "LT"
+    "GT" -> "LE"
+    "LE" -> "GT"
+    "HI" -> "LS"
+    _ -> "HI"
+
+// The innermost function declarator of a definition's declarator: its name, parameters and whether
+// it is variadic.
+func_declarator(d: Decl) -> Option[(string, Buf[Param], bool)] = d.kind match
+    DFunc(inner, params, variadic, _) -> inner.kind match
+        DName(name) -> Some((name, params, variadic))
+        _ -> func_declarator(inner)
+    DPointer(_, inner) -> func_declarator(inner)
+    DArray(inner, _, _, _) -> func_declarator(inner)
+    DName(_) -> None
+
+impl Gen
+    // -- types ------------------------------------------------------------------------------------
+
+    size(self, t: CType) -> i64 = i64(self.c.checker.tables.size_of(t).unwrap_or(0))
+
+    signed(self, t: CType) -> bool = t.kind match
+        TInt(k) -> int_signed(k)
+        TEnum(id) -> self.c.checker.tables.enums[id].signed
+        _ -> false
+
+    promote(self, t: CType) -> CType = if is_integer(t) then self.c.checker.tables.promote(t) else t
+
+    common(self, a: CType, b: CType) -> CType = self.c.checker.tables.common(a, b)
+
+    // The type `e` was given, as written (an array is still an array).
+    type_of(self, e: Expr) -> CType = self.c.typed_of(e) match
+        Some(t) -> t.ty
+        None -> t_error()
+
+    // The type `e` has as an operand: an array is a pointer to its first element, a function a pointer
+    // to it, and qualifiers are dropped.
+    rtype(self, e: Expr) -> CType
+        val t = self.type_of(e)
+
+        t.kind match
+            TArray(of, _) -> ptr_to(of)
+            TFunc(_, _, _, _) -> ptr_to(t)
+            _ -> unqual(t)
+    end rtype
+
+    // The value of `e` when it is an integer constant expression.
+    value_of(self, e: Expr) -> Option[i64] = self.c.typed_of(e) match
+        Some(t) -> t.value
+        None -> None
+
+    sym_of(self, e: Expr) -> Option[usize] = self.c.typed_of(e) match
+        Some(t) -> t.sym
+        None -> None
+
+    // Whether a value of `t` is an address rather than a scalar held in D.
+    by_address(self, t: CType) -> bool = is_record(t) || is_array(t) || is_func(t)
+
+    // A construct the generator does not handle, reported once however often it is reached.
+    refuse(*self, at: Span, message: string)
+        for i in 0..<self.report.len()
+            val d = self.report.at(i)
+
+            if d.span == at && d.message == message then return
+
+        self.report.add(error(at, message))
+    end refuse
+
+    // -- emitting ---------------------------------------------------------------------------------
+
+    op(*self, text: string, len: i64)
+        self.lines.push(Line.Ins(text, len))
+
+    label(*self, name: string)
+        self.lines.push(Line.Lab(name))
+
+    br(*self, cc: string, target: string)
+        self.lines.push(Line.Br(cc, target))
+
+    new_label(*self) -> string
+        self.labels += 1
+        s".L${self.labels}"
+
+    push_d(*self)
+        self.op("PUSH D", 1)
+        self.depth += 2
+
+    push_x(*self)
+        self.op("PUSH X", 1)
+        self.depth += 2
+
+    pop_x(*self)
+        self.op("POP X", 1)
+        self.depth -= 2
+
+    pop_d(*self)
+        self.op("POP D", 1)
+        self.depth -= 2
+
+    // `n` bytes of the stack given back; D and the flags are kept.
+    drop(*self, n: i64)
+        if n == 2 then
+            self.pop_x()
+        elif n == 4 then
+            self.pop_x()
+            self.pop_x()
+        elif n > 0 then
+            self.op(s"ADD SP, #${n}", 3)
+            self.depth -= n
+    end drop
+
+    // `n` bytes of stack taken.
+    reserve(*self, n: i64)
+        if n > 0 then
+            self.op(s"ADD SP, #${-n}", 3)
+            self.depth += n
+
+    load_const(*self, v: i64)
+        self.op(s"LD D, #${word(v)}", 3)
+
+    // The bytes `[SP+o]` names, `o` counted from the current SP; past the reach of an offset, X is
+    // made to point there.
+    stack_mem(*self, o: i64) -> Mem
+        if o <= 127 then return Mem(s"[SP+${o}]", 1)
+
+        self.op("MOV X, SP", 1)
+        self.op(s"ADD X, #${o}", 3)
+        Mem("[X+0]", 1)
+    end stack_mem
+
+    // The memory of `p`. A frame place out of reach of `[SP+o]` goes through X.
+    place_mem(*self, p: Place) -> Mem = p match
+        Frame(off) -> self.stack_mem(self.depth + off)
+        Static(label, off) -> Mem(s"[${sym_ref(label, off)}]", 2)
+
+    // The address of `p` in D.
+    place_addr(*self, p: Place)
+        p match
+            Frame(off) ->
+                self.op("MOV X, SP", 1)
+                self.op(s"ADD X, #${self.depth + off}", 3)
+                self.op("MOV D, X", 1)
+            Static(label, off) -> self.op(s"LD D, #${sym_ref(label, off)}", 3)
+
+    // D from memory `m` holding a `t`.
+    load_mem(*self, m: Mem, t: CType)
+        if self.size(t) == 1 then
+            self.op(s"LD B, ${m.text}", 1 + m.extra)
+            self.extend_b(t)
+        else
+            self.op(s"LD D, ${m.text}", 1 + m.extra)
+    end load_mem
+
+    // D, a `t`, to memory `m`.
+    store_mem(*self, m: Mem, t: CType)
+        if self.size(t) == 1 then self.op(s"ST ${m.text}, B", 1 + m.extra) else self.op(s"ST ${m.text}, D", 1 + m.extra)
+
+    load_place(*self, p: Place, t: CType)
+        if self.by_address(t) then return self.place_addr(p)
+
+        val m = self.place_mem(p)
+
+        self.load_mem(m, t)
+    end load_place
+
+    store_place(*self, p: Place, t: CType)
+        val m = self.place_mem(p)
+
+        self.store_mem(m, t)
+
+    // D from the `t` at the address in D.
+    load_indirect(*self, t: CType)
+        if self.by_address(t) then return
+
+        self.op("MOV X, D", 1)
+
+        if self.size(t) == 1 then self.load_mem(Mem("[X]", 0), t) else self.load_mem(Mem("[X+0]", 1), t)
+    end load_indirect
+
+    // B extended to all of D as a `t` holds it.
+    extend_b(*self, t: CType)
+        if self.signed(t) then self.sext_b() else self.op("CLR A", 1)
+
+    sext_b(*self)
+        self.op("CLR A", 1)
+        self.op("CMP B, #0", 2)
+        self.op("JNN +1", 2)
+        self.op("DEC A", 1)
+
+    // D, a value of `from`, converted to `to` (§6.3).
+    convert(*self, from: CType, to: CType)
+        if is_void(to) || !is_scalar(to) || !is_scalar(from) then return
+
+        if to.kind is TInt(Bool) then
+            if !(from.kind is TInt(Bool)) then self.bool_of_d()
+
+            return
+
+        if self.size(to) != 1 then return
+
+        val from_one = self.size(from) == 1
+
+        if self.signed(to) then
+            if !(from_one && self.signed(from)) then self.sext_b()
+        elif !from_one || self.signed(from) then
+            self.op("CLR A", 1)
+    end convert
+
+    // D becomes 1 when it is not zero.
+    bool_of_d(*self)
+        self.op("OR B, A", 1)
+        self.op("NEG B", 1)
+        self.op("CLR A", 1)
+        self.op("LD B, #0", 2)
+        self.op("ADC B, A", 1)
+
+    // D becomes 1 when it is zero, and 0 otherwise.
+    not_of_d(*self)
+        self.op("OR B, A", 1)
+        self.op("NEG B", 1)
+        self.op("CLR A", 1)
+        self.op("LD B, #1", 2)
+        self.op("SBC B, A", 1)
+
+    // `n` bytes copied from the address in Y to the address in X; A, B, X and Y are clobbered.
+    copy_y_to_x(*self, n: i64)
+        if n <= 8 then
+            var k: i64 = 0
+
+            while k + 2 <= n
+                self.op(s"LD D, [Y+${k}]", 2)
+                self.op(s"ST [X+${k}], D", 2)
+                k += 2
+
+            if k < n then
+                self.op(s"LD A, [Y+${k}]", 2)
+                self.op(s"ST [X+${k}], A", 2)
+
+            return
+
+        var left = n
+
+        while left > 0
+            val chunk = if left > 255 then 255 else left
+            val top = self.new_label()
+
+            self.op(s"LD B, #${chunk}", 2)
+            self.label(top)
+            self.op("LD A, [Y]", 1)
+            self.op("ST [X], A", 1)
+            self.op("INC X", 1)
+            self.op("INC Y", 1)
+            self.op("DEC B", 1)
+            self.br("NZ", top)
+            left -= chunk
+    end copy_y_to_x
+
+    // The object of `n` bytes at the address on the top of the stack copied to the address in D,
+    // which is left in D; the source address is popped.
+    copy_from_stack(*self, n: i64)
+        self.push_d()
+        self.op("PUSH Y", 1)
+        self.depth += 2
+        self.op("MOV X, D", 1)
+        self.op("LD Y, [SP+4]", 2)
+        self.copy_y_to_x(n)
+        self.op("POP Y", 1)
+        self.depth -= 2
+        self.pop_d()
+        self.pop_x()
+    end copy_from_stack
+
+    // `n` zero bytes at the frame offset `off`.
+    zero_frame(*self, off: i64, n: i64)
+        if n <= 0 then return
+
+        if n <= 12 then
+            self.op("LD D, #0", 3)
+
+            var k: i64 = 0
+
+            while k < n
+                val m = self.stack_mem(self.depth + off + k)
+
+                if k + 2 <= n then self.op(s"ST ${m.text}, D", 1 + m.extra) else self.op(s"ST ${m.text}, B", 1 + m.extra)
+
+                k += 2
+
+            return
+
+        self.op("MOV X, SP", 1)
+        self.op(s"ADD X, #${self.depth + off}", 3)
+        self.op("CLR A", 1)
+
+        var left = n
+
+        while left > 0
+            val chunk = if left > 255 then 255 else left
+            val top = self.new_label()
+
+            self.op(s"LD B, #${chunk}", 2)
+            self.label(top)
+            self.op("ST [X], A", 1)
+            self.op("INC X", 1)
+            self.op("DEC B", 1)
+            self.br("NZ", top)
+            left -= chunk
+    end zero_frame
+
+    // -- the frame --------------------------------------------------------------------------------
+
+    // `n` bytes of the frame for an object of the block being generated; answers its offset.
+    alloc(*self, n: i64) -> i64
+        val off = self.frame_top
+
+        self.frame_top += n
+
+        if self.frame_top > self.frame_max then self.frame_max = self.frame_top
+
+        off
+    end alloc
+
+    // -- the unit ---------------------------------------------------------------------------------
+
+    unit(*self, u: Unit)
+        for i in 0..<u.items.len()
+            u.items[i] match
+                ExtDecl(d) -> self.file_declaration(d)
+                ExtFunc(f) -> self.function(f)
+
+        self.tentatives(u)
+    end unit
+
+    // The assembly text.
+    finish(self) -> string
+        var b = str_builder()
+
+        b.push("; Bitty8 assembly from b8cc\n\n        .text\n")
+
+        for i in 0..<self.text.len() do b.push(self.text[i])
+
+        self.section(&b, ".rodata", self.rodata)
+        self.section(&b, ".data", self.data)
+        self.section(&b, ".bss", self.bss)
+        b.finish()
+    end finish
+
+    section(self, b: *StrBuilder, name: string, lines: Buf[string])
+        if lines.is_empty() then return
+
+        b.push(s"\n        ${name}\n")
+
+        for i in 0..<lines.len() do b.push(lines[i])
+    end section
+
+    // -- functions --------------------------------------------------------------------------------
+
+    function(*self, f: FuncDef)
+        val (name, params, variadic) = func_declarator(f.decl) match
+            Some(d) -> d
+            None -> return
+
+        if variadic then
+            self.refuse(f.decl.span, s"the variadic function definition '${name}' is not supported yet")
+            return
+
+        val fsym = self.c.lookup(name) match
+            Some(s) -> s
+            None -> return
+        val ret = returns(fsym.ty)
+
+        // The first walk measures the frame and is thrown away.
+        val saved_report = self.report
+        val labels = self.labels
+        val strings = self.strings
+        val ro = self.rodata.len()
+        val da = self.data.len()
+        val bs = self.bss.len()
+
+        self.report = report()
+        self.body(f, name, params, ret, 0)
+
+        val frame = self.frame_max
+
+        self.report = saved_report
+        self.labels = labels
+        self.strings = strings
+        self.rodata.truncate(ro)
+        self.data.truncate(da)
+        self.bss.truncate(bs)
+        self.body(f, name, params, ret, frame)
+
+        var b = str_builder()
+
+        b.push("\n")
+
+        if fsym.linkage == Linkage.External then b.push(s"        .global ${name}\n")
+
+        b.push(s"${name}:\n")
+
+        if frame > 0 then b.push(s"        ADD SP, #${-frame}\n")
+
+        val (code, n) = relaxed(self.lines)
+
+        b.push(code)
+
+        if frame > 0 then b.push(s"        ADD SP, #${frame}\n")
+
+        b.push("        RET\n")
+        self.text.push(b.finish())
+        self.text_bytes += n + 1 + (if frame > 0 then 6 else 0)
+    end function
+
+    // One walk of the body of `f` with a frame of `frame` bytes.
+    body(*self, f: FuncDef, name: string, params: Buf[Param], ret: CType, frame: i64)
+        self.lines = buf()
+        self.locals = map()
+        self.statics = map()
+        self.depth = 0
+        self.frame = frame
+        self.frame_top = 0
+        self.frame_max = 0
+        self.breaks = buf()
+        self.continues = buf()
+        self.switches = buf()
+        self.ret = ret
+        self.fname = name
+        self.ret_label = self.new_label()
+
+        // The return address, then the hidden result pointer, then the parameters.
+        var at = frame + 2
+
+        if is_record(ret) then
+            self.hidden = at
+            at += 2
+        else
+            self.hidden = -1
+
+        for i in 0..<params.len()
+            self.c.sym_declared(params[i].decl) match
+                Some(s) ->
+                    val t = self.c.sym(s).ty
+
+                    self.locals.put(s, at)
+                    at += if is_record(t) then (self.size(t) + 1) & ~1 else 2
+                None -> at += 2
+
+        self.stmt(f.body)
+
+        // C99 §5.1.2.2.3: reaching the `}` of `main` returns 0.
+        if name == "main" && ret.kind is TInt(IInt) then self.load_const(0)
+
+        self.label(self.ret_label)
+    end body
+
+    // -- statements -------------------------------------------------------------------------------
+
+    stmt(*self, s: Stmt)
+        s.kind match
+            Compound(items) ->
+                val top = self.frame_top
+
+                for i in 0..<items.len()
+                    items[i] match
+                        BDecl(d) -> self.local_declaration(d)
+                        BStmt(x) -> self.stmt(x)
+
+                self.frame_top = top
+            ExprStmt(value) -> value match
+                Some(e) -> self.discard(e)
+                None -> ()
+            If(test, yes, no) ->
+                val skip = self.new_label()
+
+                self.branch(test, skip, false)
+                self.stmt(yes)
+
+                no match
+                    Some(n) ->
+                        val end = self.new_label()
+
+                        self.br("", end)
+                        self.label(skip)
+                        self.stmt(n)
+                        self.label(end)
+                    None -> self.label(skip)
+            Switch(value, body) -> self.switch_stmt(value, body)
+            While(test, body) ->
+                val top = self.new_label()
+                val end = self.new_label()
+
+                self.label(top)
+                self.branch(test, end, false)
+                self.loop_body(body, end, top)
+                self.br("", top)
+                self.label(end)
+            DoWhile(body, test) ->
+                val top = self.new_label()
+                val next = self.new_label()
+                val end = self.new_label()
+
+                self.label(top)
+                self.loop_body(body, end, next)
+                self.label(next)
+                self.branch(test, top, true)
+                self.label(end)
+            For(init, test, step, body) ->
+                val scope = self.frame_top
+
+                init match
+                    NoInit -> ()
+                    InitExpr(e) -> self.discard(e)
+                    InitDecl(d) -> self.local_declaration(d)
+
+                val top = self.new_label()
+                val next = self.new_label()
+                val end = self.new_label()
+
+                self.label(top)
+
+                test match
+                    Some(e) -> self.branch(e, end, false)
+                    None -> ()
+
+                self.loop_body(body, end, next)
+                self.label(next)
+
+                step match
+                    Some(e) -> self.discard(e)
+                    None -> ()
+
+                self.br("", top)
+                self.label(end)
+                self.frame_top = scope
+            Goto(label) -> self.br("", s".U_${label}")
+            Continue -> self.br("", self.continues[self.continues.len() - 1])
+            Break -> self.br("", self.breaks[self.breaks.len() - 1])
+            Return(value) ->
+                value match
+                    Some(e) -> self.return_value(e)
+                    None -> ()
+
+                self.br("", self.ret_label)
+            Labeled(label, body) ->
+                self.label(s".U_${label}")
+                self.stmt(body)
+            Case(_, body) ->
+                val sw = self.switches[self.switches.len() - 1]
+
+                self.label(sw.cases[sw.next])
+                sw.next += 1
+                self.stmt(body)
+            Default(body) ->
+                self.label(self.switches[self.switches.len() - 1].default_label)
+                self.stmt(body)
+            BadStmt -> ()
+    end stmt
+
+    loop_body(*self, body: Stmt, brk: string, cont: string)
+        self.breaks.push(brk)
+        self.continues.push(cont)
+        self.stmt(body)
+
+        val _ = self.breaks.pop()
+        val _ = self.continues.pop()
+    end loop_body
+
+    return_value(*self, e: Expr)
+        if is_record(self.ret) then
+            // Copied to the space the hidden pointer names, which is the result.
+            self.gen(e)
+            self.op("PUSH Y", 1)
+            self.depth += 2
+            self.op("MOV Y, D", 1)
+
+            val m = self.stack_mem(self.depth + self.hidden)
+
+            self.op(s"LD X, ${m.text}", 1 + m.extra)
+            self.copy_y_to_x(self.size(self.ret))
+            self.op("POP Y", 1)
+            self.depth -= 2
+
+            val r = self.stack_mem(self.depth + self.hidden)
+
+            self.op(s"LD D, ${r.text}", 1 + r.extra)
+            return
+
+        self.gen(e)
+        self.convert(self.rtype(e), self.ret)
+    end return_value
+
+    // The cases of a `switch` body in the order they are written, not counting a nested `switch`'s.
+    collect_cases(self, s: Stmt, out: *Buf[Expr])
+        s.kind match
+            Compound(items) ->
+                for i in 0..<items.len()
+                    items[i] match
+                        BStmt(x) -> self.collect_cases(x, out)
+                        BDecl(_) -> ()
+            If(_, yes, no) ->
+                self.collect_cases(yes, out)
+
+                no match
+                    Some(n) -> self.collect_cases(n, out)
+                    None -> ()
+            While(_, body) -> self.collect_cases(body, out)
+            DoWhile(body, _) -> self.collect_cases(body, out)
+            For(_, _, _, body) -> self.collect_cases(body, out)
+            Labeled(_, body) -> self.collect_cases(body, out)
+            Case(value, body) ->
+                out.push(value)
+                self.collect_cases(body, out)
+            Default(body) -> self.collect_cases(body, out)
+            _ -> ()
+    end collect_cases
+
+    has_default(self, s: Stmt) -> bool = s.kind match
+        Compound(items) ->
+            for i in 0..<items.len()
+                items[i] match
+                    BStmt(x) -> if self.has_default(x) then return true
+                    BDecl(_) -> ()
+
+            false
+        If(_, yes, no) -> self.has_default(yes) || (no match
+            Some(n) -> self.has_default(n)
+            None -> false)
+        While(_, body) -> self.has_default(body)
+        DoWhile(body, _) -> self.has_default(body)
+        For(_, _, _, body) -> self.has_default(body)
+        Labeled(_, body) -> self.has_default(body)
+        Case(_, body) -> self.has_default(body)
+        Default(_) -> true
+        _ -> false
+
+    // A `switch` as a chain of compares of the promoted value against each case.
+    switch_stmt(*self, value: Expr, body: Stmt)
+        var values: Buf[Expr] = buf()
+
+        self.collect_cases(body, &values)
+
+        val t = self.promote(self.rtype(value))
+        val k = self.c.checker.tables.int_kind(t)
+        val end = self.new_label()
+        val sw: &SwitchGen = SwitchGen(buf(), if self.has_default(body) then self.new_label() else end, 0)
+
+        self.gen(value)
+        self.convert(self.rtype(value), t)
+
+        for i in 0..<values.len()
+            val l = self.new_label()
+            val v = word(wrap(k, self.value_of(values[i]).unwrap_or(0)))
+            val next = self.new_label()
+
+            sw.cases.push(l)
+            self.op(s"CMP B, #${v & 0xFF}", 2)
+            self.br("NZ", next)
+            self.op(s"CMP A, #${v >> 8}", 2)
+            self.br("Z", l)
+            self.label(next)
+
+        self.br("", sw.default_label)
+        self.switches.push(sw)
+        self.breaks.push(end)
+        self.stmt(body)
+
+        val _ = self.breaks.pop()
+        val _ = self.switches.pop()
+
+        self.label(end)
+    end switch_stmt
+end Gen
+
+// The lines of a function as text, each branch in the shortest form that reaches, and their length in
+// bytes.
+relaxed(lines: Buf[Line]) -> (string, i64)
+    var long: Buf[bool] = buf()
+    var total: i64 = 0
+
+    for _ in 0..<lines.len() do long.push(false)
+
+    loop
+        var at: Map[string, i64] = map()
+        var pos: Buf[i64] = buf()
+        var p: i64 = 0
+
+        for i in 0..<lines.len()
+            pos.push(p)
+
+            lines[i] match
+                Ins(_, n) -> p += n
+                Lab(name) -> at.put(name, p)
+                Br(cc, _) -> p += if !long[i] then 2 elif cc == "" then 3 else 5
+
+        total = p
+
+        var changed = false
+
+        for i in 0..<lines.len()
+            lines[i] match
+                Br(_, target) ->
+                    if !long[i] then
+                        val d = at.get(target).unwrap_or(0) - (pos[i] + 2)
+
+                        if d < -128 || d > 127 then
+                            long[i] = true
+                            changed = true
+                _ -> ()
+
+        if !changed then break
+
+    var b = str_builder()
+
+    for i in 0..<lines.len()
+        lines[i] match
+            Ins(text, _) -> b.push(s"        ${text}\n")
+            Lab(name) -> b.push(s"${name}:\n")
+            Br(cc, target) ->
+                if !long[i] then
+                    b.push(if cc == "" then s"        JR   ${target}\n" else s"        J${cc} ${target}\n")
+                elif cc == "" then
+                    b.push(s"        JMP  ${target}\n")
+                else
+                    b.push(s"        J${inverse(cc)} +3\n        JMP  ${target}\n")
+
+    (b.finish(), total)
+end relaxed

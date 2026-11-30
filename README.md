@@ -30,10 +30,10 @@ A sysl workspace of several projects:
 | `emu/` | the emulator library; `bin/b8emu.sysl` is its command, `b8emu prog.bin [--base 0xNNNN] [--trace] [--max-steps N]`, which runs an image hosted and exits with its status |
 | `objdump/` | the object dumper library; `bin/b8objdump.sysl` is its command, `b8objdump file.b8o\|lib.b8a` |
 | `e2e/` | the whole toolchain in-process, from assembly source to a checked run, over `tests/asm/` |
-| `cc/` | the C compiler; so far its front end — lexer, preprocessor, parser to a syntax tree with spans and diagnostics, a printer back to C, and the type checker (`docs/cc.md`) |
+| `cc/` | the C compiler — lexer, preprocessor, parser to a syntax tree with spans and diagnostics, a printer back to C, the type checker and the code generator to Bitty8 assembly (`docs/cc.md`); `bin/b8cc.sysl` is its command, `b8cc in.c [-o out.s] [-I dir]…` |
 | `rt/` | the runtime in assembly: `crt0` and the compiler's helpers, built into `libb8rt.b8a` (`docs/runtime.md`) |
 | `rtcheck/` | builds `libb8rt.b8a` from `rt/` in-process and runs every helper and `crt0` in the emulator against host arithmetic |
-| `libc/` | the C library, `libc.b8a`, built by `cc` (`docs/libc.md`) |
+| `libc/` | the C library, `libc.b8a` (`docs/libc.md`): so far `include/` with `stdint.h`, `stdio.h` and `stdlib.h`, and `src/` with the I/O stubs `putchar`, `getchar` and `exit` in assembly |
 | `docs/` | the ISA, the C ABI, the object format, the runtime helpers, the C library and the C compiler |
 | `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; `tests/c/`, the C corpus, checked against host clang |
 
@@ -59,8 +59,11 @@ assembler made.
 ## Status
 
 The assembler, archiver, linker, emulator and object dumper run assembly programs end to end. The C
-compiler reads C99 into a syntax tree — preprocessor included — and type-checks it at Bitty8's
-widths; its code generator is next.
+compiler reads C99 — preprocessor included — type-checks it at Bitty8's widths and generates Bitty8
+assembly for it: integers, pointers, arrays, structs and unions, static data, every statement and
+calls by value and through pointers, every program checked against host clang. Bit-fields and
+variadic definitions are refused until they come; `long`, the peephole pass and the rest of the C
+library are next.
 
 ## License
 

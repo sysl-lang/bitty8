@@ -1,0 +1,196 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{remove_dir_all, temp_dir, write_text}
+import sysl.process.{Status, Stdio, capture}
+import sysl.text.from_utf8_lossy
+import e2e.sh.sysl.bitty8.e2e.{AsmFile, Piece, assembled, run_program}
+import rtcheck.sh.sysl.bitty8.rtcheck.library_sources
+
+// The code generator's oracle: a C program compiled twice — by the host's clang, natively, and by
+// this compiler to assembly that is assembled, linked behind `crt0.b8o` with the C library's stubs
+// and `libb8rt.b8a`, and run hosted in the emulator — must print the same and exit with the same
+// status. The programs use `stdint.h`'s fixed-width types, so a host `int` of 32 bits computes what a
+// Bitty8 one of 16 does wherever the result is cast back to a 16-bit type.
+//
+// The host command is `clang -std=c99 -funsigned-char -fno-builtin -w -Wno-parentheses -o <dir>/t <dir>/t.c`:
+// `-funsigned-char` gives the host Bitty8's unsigned `char`. A host exit status is a byte, so the
+// statuses are compared modulo 256.
+
+val stdint_h = from_utf8_lossy(embed("../../../../../libc/include/stdint.h"))
+val stdio_h = from_utf8_lossy(embed("../../../../../libc/include/stdio.h"))
+val stdlib_h = from_utf8_lossy(embed("../../../../../libc/include/stdlib.h"))
+val putchar_s = from_utf8_lossy(embed("../../../../../libc/src/putchar.s"))
+val getchar_s = from_utf8_lossy(embed("../../../../../libc/src/getchar.s"))
+val exit_s = from_utf8_lossy(embed("../../../../../libc/src/exit.s"))
+
+// What every test program may call: `pu` and `pd` print an unsigned or signed 16-bit value and a
+// space, `ps` a string, `nl` a newline.
+val prelude = raw"""
+    #include <stdint.h>
+    #include <stdio.h>
+    #include <stdlib.h>
+    static void put_u(uint16_t v) { if (v >= 10) put_u(v / 10); putchar('0' + v % 10); }
+    static void pu(uint16_t v) { put_u(v); putchar(' '); }
+    static void pd(int16_t v) { if (v < 0) { putchar('-'); put_u((uint16_t)(0u - (uint16_t)v)); } else put_u((uint16_t)v); putchar(' '); }
+    static void ps(const char *s) { while (*s) putchar(*s++); }
+    static void nl(void) { putchar('\n'); }
+    """ + "\n"
+
+// The instruction budget of one run.
+val STEPS: u64 = 20_000_000
+
+// How a program ended: what it printed and its exit status.
+struct Outcome derives Eq, Display
+    output: string
+    status: u16
+
+// A Bitty8 run: its outcome, the bytes of `.text` the program's own object holds, and how many
+// instructions ran.
+struct B8Run
+    outcome: Outcome
+    text_bytes: i64
+    steps: u64
+
+// The assembly the compiler writes for `text`, with the C library's headers as `<…>`; any diagnostic
+// fails the test.
+b8_compile(text: string) -> Generated
+    var t = test_files()
+
+    t.add("t.c", text)
+    b8_compile_files(t)
+
+// The same for `t.c` among `t`.
+b8_compile_files(t: TestFiles) -> Generated
+    var files = t.reader()
+
+    files.add("include/stdint.h", stdint_h)
+    files.add("include/stdio.h", stdio_h)
+    files.add("include/stdlib.h", stdlib_h)
+
+    var dirs: Buf[string] = buf()
+
+    dirs.push("include")
+
+    val (g, c) = compile_file(&files, "t.c", dirs)
+
+    if !g.report.is_empty() then panic(s"b8cc refused the program:\n${g.report.render_in(c.parsed.sources.set)}")
+
+    g
+end b8_compile_files
+
+// The diagnostics the compiler gives `text`, rendered.
+b8_refusal(text: string) -> string
+    val (g, c) = compile_text("t.c", text)
+
+    g.report.render_in(c.parsed.sources.set)
+
+// The pieces a compiled program links from: `crt0.b8o`, the program, the C library's stubs and the
+// runtime archive.
+pieces_of(asm: string) -> Buf[Piece]
+    var rt: Buf[AsmFile] = buf()
+    val sources = library_sources()
+    var crt0 = AsmFile("crt0.s", "")
+
+    for i in 0..<sources.len()
+        if sources[i].name == "crt0.s" then
+            crt0 = AsmFile("crt0.s", sources[i].text)
+        else
+            rt.push(AsmFile(sources[i].name, sources[i].text))
+
+    var libc: Buf[AsmFile] = buf()
+
+    libc.push(AsmFile("putchar.s", putchar_s))
+    libc.push(AsmFile("getchar.s", getchar_s))
+    libc.push(AsmFile("exit.s", exit_s))
+
+    var pieces: Buf[Piece] = buf()
+
+    pieces.push(Piece.Obj(crt0))
+    pieces.push(Piece.Obj(AsmFile("t.s", asm)))
+    pieces.push(Piece.Lib("libc.b8a", libc))
+    pieces.push(Piece.Lib("libb8rt.b8a", rt))
+    pieces
+end pieces_of
+
+// The bytes of `.text` the assembly `asm` assembles to; it must be what the generator counted.
+text_size(asm: string, counted: i64) -> i64
+    val o = assembled(AsmFile("t.s", asm)) match
+        Ok(o) -> o
+        Err(f) -> panic(s"the generated assembly does not assemble:\n${f.message}\n${asm}")
+    var n: i64 = 0
+
+    for i in 0..<o.sections.len()
+        if o.sections[i].name == ".text" then n += i64(o.sections[i].size)
+
+    if n != counted then panic(s"the generator counted ${counted} bytes of code, and they assemble to ${n}:\n${asm}")
+
+    n
+end text_size
+
+// `text` compiled by this compiler and run hosted, reading `input`.
+b8_run(text: string, input: string = "") -> B8Run
+    var t = test_files()
+
+    t.add("t.c", text)
+    b8_run_files(t, input)
+
+// The same for `t.c` among `t`.
+b8_run_files(t: TestFiles, input: string = "") -> B8Run
+    val g = b8_compile_files(t)
+    val size = text_size(g.text, g.text_bytes)
+
+    run_program(pieces_of(g.text).view(), STEPS, input.bytes) match
+        Ok(r) -> B8Run(Outcome(r.text(), r.status & 0xFF), size, r.steps)
+        Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}\n${g.text}")
+end b8_run_files
+
+// `text` compiled by the host's clang and run, reading `input`.
+host_run(text: string, input: string = "") -> Outcome
+    var t = test_files()
+
+    t.add("t.c", text)
+    host_run_files(t, input)
+
+// The same for `t.c` among `t`.
+host_run_files(t: TestFiles, input: string = "") -> Outcome
+    val dir = temp_dir("b8gen").unwrap() + "/"
+
+    for i in 0..<t.names.len()
+        write_text(dir + t.names[i], t.texts[i]).unwrap()
+
+    write_text(dir + "in.txt", input).unwrap()
+
+    // `-fno-builtin`: a program may define a function the C library also has, as `tests/c/strings.c` does.
+    val built = capture("clang", ["-std=c99", "-funsigned-char", "-fno-builtin", "-w", "-Wno-parentheses", "-o", dir + "t", dir + "t.c"],
+        stderr = true).unwrap()
+
+    if built.status != Status.Exited(0) then
+        remove_dir_all(dir).unwrap()
+        panic(s"clang refused the program:\n${built.err.unwrap_or("")}")
+
+    val ran = capture(dir + "t", stdin = Stdio.FromPath(dir + "in.txt")).unwrap()
+
+    remove_dir_all(dir).unwrap()
+
+    val status = ran.status match
+        Exited(n) -> u16(n & 0xFF)
+        _ -> panic(s"the host program did not exit: ${ran.status}")
+
+    Outcome(ran.text, status)
+end host_run_files
+
+// `body` after the prelude, run both ways; the outcomes must match and the host's must be `expected`
+// when it is given. Answers the Bitty8 run.
+same(body: string, expected: string = "", input: string = "") -> B8Run
+    val text = prelude + body
+    val host = host_run(text, input)
+    val b8 = b8_run(text, input)
+
+    if expected != "" then assert_eq(host.output, expected)
+
+    if host != b8.outcome then panic(s"host: ${host}\nb8:   ${b8.outcome}\n${b8_compile(text).text}")
+
+    b8
+end same

@@ -82,8 +82,8 @@ input_of(p: Piece) -> Result[Input, Failure]
 end input_of
 
 // Assembles and links `pieces` under the default map and runs the image hosted for at most
-// `max_steps` instructions.
-run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS) -> Result[Run, Failure]
+// `max_steps` instructions, with `input` as what it reads.
+run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS, input: []const u8 = []) -> Result[Run, Failure]
     var inputs: Buf[Input] = buf()
 
     for p in pieces do inputs.push(input_of(p)?)
@@ -101,8 +101,8 @@ run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS) -> Result[Run
             return Err(Failure("link", all.finish()))
 
     var out = bytes_writer()
-    var input = bytes_reader([])
-    var m = machine(&out, &input)
+    var reader = bytes_reader(input)
+    var m = machine(&out, &reader)
 
     m.load(linked.image.view(), 0)
     m.reset()

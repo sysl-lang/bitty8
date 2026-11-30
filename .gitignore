@@ -16,3 +16,4 @@ objdump/b8objdump
 rtcheck/rtcheck
 cc/cc
 .gate.log
+cc/b8cc

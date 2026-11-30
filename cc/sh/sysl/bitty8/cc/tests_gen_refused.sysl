@@ -1,0 +1,74 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// What the code generator refuses, each with its diagnostic and no assembly; and what it writes for
+// the assembler to read.
+
+private assert_refused(text: string, message: string)
+    val (g, c) = compile_text("t.c", text)
+
+    assert(!g.ok())
+    assert_eq(g.text, "")
+
+    val shown = g.report.render_in(c.parsed.sources.set)
+
+    if !shown.contains(message) then panic(s"wanted '${message}', got:\n${shown}")
+end assert_refused
+
+@test
+gen_refuses_bit_field_reads_and_writes()
+    assert_refused("struct b { unsigned f : 3; unsigned g : 5; } s;\nint main(void) { return s.g; }\n",
+        "reading or writing the bit-field 'g' is not supported yet")
+    assert_refused("struct b { unsigned f : 3; } s;\nint main(void) { s.f = 1; return 0; }\n",
+        "reading or writing the bit-field 'f' is not supported yet")
+    assert_refused("struct b { unsigned f : 3; } *p;\nint main(void) { p->f++; return 0; }\n",
+        "reading or writing the bit-field 'f' is not supported yet")
+
+@test
+gen_refuses_bit_field_initializers()
+    assert_refused("struct b { int n; unsigned f : 3; } s = { 1, 2 };\nint main(void) { return s.n; }\n",
+        "initializing the bit-field 'f' is not supported yet")
+    assert_refused("struct b { int n; unsigned f : 3; };\nint main(void) { struct b s = { .f = 1 }; return s.n; }\n",
+        "initializing the bit-field 'f' is not supported yet")
+
+@test
+gen_a_struct_with_bit_fields_is_fine_where_they_are_not_touched()
+    val g = b8_compile("#include <stdint.h>\nstruct b { int16_t n; unsigned f : 3; } s;\nint main(void) { s.n = 4; return s.n; }\n")
+
+    assert(g.ok())
+
+@test
+gen_refuses_variadic_function_definitions()
+    assert_refused("int f(int a, ...) { return a; }\nint main(void) { return f(1, 2); }\n",
+        "the variadic function definition 'f' is not supported yet")
+
+@test
+gen_calls_a_variadic_function_through_its_prototype()
+    val g = b8_compile("int vf(int a, ...);\nint main(void) { char c = 'x'; return vf(1, c, \"s\"); }\n")
+
+    assert(g.text.contains("CALL vf\n        ADD SP, #6\n"))
+
+// A C name the assembler would read as a register (`f` is the flags) is written in parentheses.
+@test
+gen_names_of_registers_are_parenthesized()
+    val g = b8_compile("int f(void);\nint x;\nint main(void) { x = 1; return f(); }\n")
+
+    assert(g.text.contains("CALL (f)"))
+    assert(g.text.contains("[(x)]"))
+    assert(g.text.contains("\nx:  .space 2\n"))
+
+@test
+gen_a_unit_with_front_end_errors_generates_nothing()
+    assert_refused("long x;\nint main(void) { return 0; }\n", "'long' types are not supported")
+    assert_refused("int main(void) { return y; }\n", "'y' is not declared")
+
+@test
+gen_external_functions_and_objects_are_imports_and_exports()
+    val g = b8_compile("#include <stdint.h>\nextern int16_t ext;\nint16_t mine = 1;\nstatic int16_t own = 2;\nint16_t g(void);\nstatic int16_t s(void) { return own; }\nint main(void) { return g() + ext + mine + s(); }\n")
+
+    assert(g.text.contains("        .global main\n"))
+    assert(g.text.contains("        .global mine\n"))
+    assert(!g.text.contains(".global own"))
+    assert(!g.text.contains(".global s\n"))
+    assert(g.text.contains("CALL g\n"))
+    assert(g.text.contains("[ext]"))

@@ -1,0 +1,143 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// The C programs under `tests/c/` compiled: each assembles to the size the generator counts, and each
+// one that is not refused is driven by a `main` of its own and run against host clang. On the host,
+// `b8types.h` is replaced by one that takes the fixed-width types from the host's `<stdint.h>`.
+
+// The host's `b8types.h`.
+val host_b8types_h = raw"""
+    #ifndef B8TYPES_H
+    #define B8TYPES_H
+    #include <stdint.h>
+    typedef uint16_t size_t;
+    typedef int16_t ptrdiff_t;
+    typedef _Bool bool;
+    #define NULL ((void *)0)
+    #define true 1
+    #define false 0
+    #define INT16_MAX 32767
+    #define INT16_MIN (-INT16_MAX - 1)
+    #define UINT16_MAX 0xFFFFu
+    #endif
+    """ + "\n"
+
+// What a driver may call, over `b8types.h`'s types alone.
+val driver_prelude = raw"""
+    #include "b8types.h"
+    int putchar(int c);
+    static void put_u(uint16_t v) { if (v >= 10) put_u(v / 10); putchar('0' + v % 10); }
+    static void pu(uint16_t v) { put_u(v); putchar(' '); }
+    static void pd(int16_t v) { if (v < 0) { putchar('-'); put_u((uint16_t)(0u - (uint16_t)v)); } else put_u((uint16_t)v); putchar(' '); }
+    static void ps(const char *s) { while (*s) putchar(*s++); }
+    static void nl(void) { putchar('\n'); }
+    """ + "\n"
+
+// The bytes of `.text` the corpus program `name` compiles to.
+corpus_size(name: string, text: string) -> i64
+    var t = test_files()
+
+    t.add("t.c", text)
+    t.add("b8types.h", b8types_h)
+
+    val g = b8_compile_files(t)
+
+    text_size(g.text, g.text_bytes)
+end corpus_size
+
+// The driver `main_c`, which includes the corpus program `name`, run both ways.
+corpus_same(name: string, text: string, main_c: string) -> B8Run
+    var host = test_files()
+    var b8 = test_files()
+
+    host.add("t.c", driver_prelude + main_c)
+    host.add(name, text)
+    host.add("b8types.h", host_b8types_h)
+    b8.add("t.c", driver_prelude + main_c)
+    b8.add(name, text)
+    b8.add("b8types.h", b8types_h)
+
+    val h = host_run_files(host)
+    val r = b8_run_files(b8)
+
+    if h != r.outcome then panic(s"host: ${h}\nb8:   ${r.outcome}")
+
+    r
+end corpus_same
+
+@test
+gen_corpus_programs_assemble_to_the_counted_size()
+    val list = corpus_size("list.c", list_c)
+    val strings = corpus_size("strings.c", strings_c)
+    val state = corpus_size("state.c", state_c)
+
+    print(s"code size: list.c ${list} bytes, strings.c ${strings} bytes, state.c ${state} bytes")
+    assert(list > 0 && strings > 0 && state > 0)
+
+@test
+gen_corpus_formatter_is_refused_for_its_variadic_definitions()
+    val (g, _) = compile_text("format.c", "typedef unsigned int uint16_t;\nuint16_t format(const char *fmt, ...) { return 0; }\n")
+
+    assert(!g.ok())
+
+@test
+gen_corpus_linked_list_runs()
+    val _ = corpus_same("list.c", list_c, raw"""
+        #include "list.c"
+        static int16_t count_visit(node_t *n, void *ctx) { (*(int16_t *)ctx)++; return n->value > 40; }
+        int main(void) {
+            node_t *head = NULL, *p;
+            int16_t v, i, seen = 0;
+            for (i = 0; i < 10; i++) list_push(&head, (int16_t)((i * 37) % 50 - 10));
+            pu(list_length(head)); pd(list_sum(head));
+            for (p = head; p; p = p->next) pd(p->value);
+            nl();
+            head = list_sort(head);
+            for (p = head; p; p = p->next) pd(p->value);
+            nl();
+            head = list_reverse(head);
+            for (p = head; p; p = p->next) pd(p->value);
+            nl();
+            pu(list_find(head, 27) != NULL); pu(list_find(head, 1000) != NULL);
+            pd(list_walk(head, count_visit, &seen)); pd(seen);
+            while (list_pop(&head, &v)) pd(v);
+            pu(list_length(head));
+            for (i = 0; i < 20; i++) if (!list_push(&head, i)) { ps("full at "); pd(i); break; }
+            return 0;
+        }
+        """)
+
+@test
+gen_corpus_string_functions_run()
+    val _ = corpus_same("strings.c", strings_c, raw"""
+        #include "strings.c"
+        int main(void) {
+            char buf[32], other[32];
+            pu(strlen("")); pu(strlen("hello"));
+            strcpy(buf, "abc"); ps(buf); pu(strlen(buf));
+            strncpy(other, "xy", 5); pu(other[0]); pu(other[2]); pu(other[4]);
+            pd((int16_t)(strcmp("abc", "abd") < 0)); pd((int16_t)(strcmp("b", "a") > 0)); pd((int16_t)strcmp("same", "same"));
+            ps(strchr("find the e", 'e')); pu(strchr("abc", 'z') == NULL);
+            memset(buf, 'q', 5); buf[5] = 0; ps(buf);
+            memcpy(other, "copied", 7); ps(other);
+            pd((int16_t)(memcmp("abc", "abd", 3) < 0)); pd((int16_t)memcmp("abc", "abd", 2));
+            ps(utoa(65535u, buf, 10)); nl(); ps(utoa(0xBEEF, buf, 16)); nl(); ps(utoa(5, buf, 2)); nl(); ps(utoa(0, buf, 10)); nl();
+            pd(atoi("123")); pd(atoi("-456")); pd(atoi("  78x")); pd(atoi("+9"));
+            return 0;
+        }
+        """)
+
+@test
+gen_corpus_state_machine_runs()
+    val _ = corpus_same("state.c", state_c, raw"""
+        #include "state.c"
+        int main(void) {
+            struct machine m;
+            uint16_t errors, pairs;
+            pairs = machine_run(&m, "alpha = 12;\nbeta=7;\n# comment = 1;\n9bad = 3;\ngamma = 345;\n", &errors);
+            pu(pairs); pu(errors); ps(state_name(m.state)); nl(); ps(state_name(STATE_COUNT)); nl();
+            pairs = machine_run(&m, "k=1;k=2;toolongakey=3;x = ;", &errors);
+            pu(pairs); pu(errors); ps(state_name(m.state)); pd(m.value); pu(m.line);
+            return 0;
+        }
+        """)

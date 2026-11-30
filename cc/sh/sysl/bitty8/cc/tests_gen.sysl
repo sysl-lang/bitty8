@@ -1,0 +1,270 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// The code generator against host clang (`tests_gen_support.sysl`): integers — arithmetic, promotions
+// and truncations, shifts, division, comparisons, logical and conditional operators, assignment.
+// Operands come from `volatile` objects where a constant would let clang (and the type checker) fold
+// the expression away.
+
+@test
+gen_hello_prints_and_exits_with_mains_value()
+    val r = same("int main(void) { ps(\"hello\"); nl(); pu(42); pd(-7); return 3; }\n", "hello\n42 -7 ")
+
+    assert_eq(r.outcome.status, 3)
+
+@test
+gen_falling_off_main_returns_zero()
+    val r = same("int main(void) { pu(1); }\n", "1 ")
+
+    assert_eq(r.outcome.status, 0)
+
+@test
+gen_add_subtract_wrap_at_sixteen_bits()
+    val _ = same(raw"""
+        int main(void) {
+            volatile uint16_t a = 65535u, b = 1, c = 40000u, d = 30000;
+            volatile int16_t x = 32767, y = INT16_MIN, z = -5;
+            pu((uint16_t)(a + b)); pu((uint16_t)(b - a)); pu((uint16_t)(c + d)); pu((uint16_t)(d - c));
+            pd((int16_t)(x + 1)); pd((int16_t)(y - 1)); pd((int16_t)(z + z)); pd((int16_t)(z - x));
+            pd((int16_t)(a + 0)); pu((uint16_t)(c + 300)); pu((uint16_t)(c - 300)); pd((int16_t)(z + 260));
+            return 0;
+        }
+        """, "0 2 4464 55536 -32768 32767 -10 32764 -1 40300 39700 255 ")
+
+@test
+gen_bitwise_operators_and_complement()
+    val _ = same(raw"""
+        int main(void) {
+            volatile uint16_t a = 0xF0F0, b = 0x3C3C;
+            volatile int16_t s = -2;
+            volatile uint8_t c = 0x5A;
+            pu(a & b); pu(a | b); pu(a ^ b); pu((uint16_t)~a); pd((int16_t)~s);
+            pu(a & 0xFF); pu(a & 0xFF00); pu(a | 0x000F); pu(a ^ 0x0FF0); pu(a & 0);
+            pd(~c); pu((uint8_t)~c); pd(-c); pu(c & 0x0F); pd(-s);
+            return 0;
+        }
+        """)
+
+@test
+gen_char_types_extend_by_their_signedness()
+    val _ = same(raw"""
+        int main(void) {
+            volatile char c = 200;
+            volatile signed char sc = -56;
+            volatile unsigned char uc = 255;
+            volatile int8_t m = -128;
+            int16_t v;
+            pd(c); pd(sc); pd(uc); pd(m); pd(c + sc); pd(uc + 1); pd(m - 1);
+            v = sc; pd(v); v = c; pd(v);
+            sc = 200; pd(sc); c = -1; pd(c); uc = 300; pd(uc);
+            pd((signed char)c); pd((unsigned char)sc); pd((char)-56);
+            pd(sc < 0); pd(c < 0); pd(sc == -56); pd(c == 255);
+            return 0;
+        }
+        """)
+
+@test
+gen_truncation_to_narrow_types_on_store_and_cast()
+    val _ = same(raw"""
+        int main(void) {
+            volatile int16_t big = 0x1234, neg = -300;
+            uint8_t u; int8_t s; _Bool b;
+            u = big; pu(u); s = big; pd(s); u = neg; pu(u); s = neg; pd(s);
+            b = big; pu(b); b = 0; pu(b); b = neg & 0x100; pu(b);
+            pu((uint8_t)(big + 0xFF)); pd((int8_t)(neg * 3)); pu((_Bool)(big - 0x1234)); pu((_Bool)neg);
+            return 0;
+        }
+        """)
+
+@test
+gen_multiply_by_variables_and_constants()
+    val _ = same(raw"""
+        int main(void) {
+            volatile int16_t a = -123, b = 45, z = 0;
+            volatile uint16_t u = 50000u, w = 3;
+            pd((int16_t)(a * b)); pd((int16_t)(a * a)); pu((uint16_t)(u * w)); pd((int16_t)(a * z));
+            pd((int16_t)(a * 8)); pd((int16_t)(a * 10)); pd((int16_t)(a * 1)); pd((int16_t)(a * 0)); pd((int16_t)(7 * b));
+            pu((uint16_t)(u * 256u)); pd((int16_t)(a * -1)); pu((uint16_t)(u * 2u)); pd((int16_t)(b * 1000));
+            return 0;
+        }
+        """)
+
+@test
+gen_division_and_remainder_round_toward_zero()
+    val _ = same(raw"""
+        int main(void) {
+            volatile int16_t a = -7, b = 2, c = 7, d = -2, m = INT16_MIN, one = -1;
+            volatile uint16_t u = 65535u, v = 10, p = 16;
+            pd(a / b); pd(a % b); pd(c / d); pd(c % d); pd(a / d); pd(a % d); pd(c / b); pd(c % b);
+            pd((int16_t)(m / one)); pd(m % one); pd(m / 2); pd(m % 3);
+            pu(u / v); pu(u % v); pu(u / 16u); pu(u % 16u); pu(u / p); pu(u % p); pu(u / 1u); pu(u / 3u);
+            pd(a / 4); pd(a % 4); pd(a / 1); pd(-a / 3); pd(c % 3);
+            return 0;
+        }
+        """, "-3 -1 -3 1 3 -1 3 1 -32768 0 -16384 -2 6553 5 4095 15 4095 15 65535 21845 -1 -3 -7 2 1 ")
+
+@test
+gen_shifts_by_constants_from_zero_to_fifteen()
+    val _ = same(raw"""
+        int main(void) {
+            volatile uint16_t u = 0xB5A3;
+            volatile int16_t s = -20000;
+            pu((uint16_t)(u << 0)); pu((uint16_t)(u << 1)); pu((uint16_t)(u << 7)); pu((uint16_t)(u << 8));
+            pu((uint16_t)(u << 9)); pu((uint16_t)(u << 15)); pu(u >> 0); pu(u >> 1); pu(u >> 7); pu(u >> 8);
+            pu(u >> 9); pu(u >> 15); pd(s >> 1); pd(s >> 7); pd(s >> 8); pd(s >> 9); pd(s >> 15); pd(s >> 0);
+            pd((int16_t)(s << 3)); pd((int16_t)(s << 12));
+            return 0;
+        }
+        """)
+
+@test
+gen_shifts_by_variables_call_the_helpers()
+    val _ = same(raw"""
+        int main(void) {
+            volatile uint16_t u = 0xB5A3;
+            volatile int16_t s = -20000;
+            volatile int16_t n;
+            for (n = 0; n < 16; n++) { pu((uint16_t)(u << n)); pu(u >> n); pd(s >> n); }
+            nl();
+            return 0;
+        }
+        """)
+
+@test
+gen_signed_and_unsigned_compares_at_the_boundaries()
+    val _ = same(raw"""
+        static void cmp_s(int16_t a, int16_t b) { pu(a < b); pu(a <= b); pu(a > b); pu(a >= b); pu(a == b); pu(a != b); putchar('|'); }
+        static void cmp_u(uint16_t a, uint16_t b) { pu(a < b); pu(a <= b); pu(a > b); pu(a >= b); pu(a == b); pu(a != b); putchar('|'); }
+        int main(void) {
+            cmp_s(INT16_MIN, 32767); cmp_s(32767, INT16_MIN); cmp_s(-1, 0); cmp_s(0, -1); cmp_s(5, 5); cmp_s(INT16_MIN, INT16_MIN);
+            cmp_s(255, 256); cmp_s(-256, -255); nl();
+            cmp_u(0, 65535u); cmp_u(65535u, 0); cmp_u(32768u, 32767); cmp_u(7, 7); cmp_u(255, 256); cmp_u(256, 255); nl();
+            return 0;
+        }
+        """)
+
+@test
+gen_compares_against_constants_at_the_boundaries()
+    val _ = same(raw"""
+        static void s(int16_t a) {
+            pu(a < INT16_MIN); pu(a >= INT16_MIN); pu(a > INT16_MIN); pu(a <= INT16_MIN); pu(a < 0); pu(a >= 0); pu(a > 0); pu(a <= 0);
+            pu(a < 32767); pu(a > 32767); pu(a <= 32767); pu(a >= 32767); pu(a == -1); pu(a != 100); pu(a < 100); pu(a > -100);
+            pu(-5 < a); pu(300 >= a); putchar('|');
+        }
+        static void u(uint16_t a) {
+            pu(a < 0u); pu(a >= 0u); pu(a > 0u); pu(a <= 0u); pu(a < 65535u); pu(a > 65535u); pu(a <= 65535u); pu(a >= 65535u);
+            pu(a < 32768u); pu(a >= 32768u); pu(a == 0u); pu(a != 0u); pu(a > 255u); pu(a <= 256u); pu(1000u > a); putchar('|');
+        }
+        int main(void) {
+            s(INT16_MIN); s(-32767); s(-100); s(-1); s(0); s(1); s(99); s(100); s(32766); s(32767); nl();
+            u(0); u(1); u(255); u(256); u(32767); u(32768u); u(65534u); u(65535u); nl();
+            return 0;
+        }
+        """)
+
+@test
+gen_mixed_signedness_compares_follow_the_usual_conversions()
+    val _ = same(raw"""
+        int main(void) {
+            volatile int16_t m = -1;
+            volatile uint16_t u = 1;
+            volatile uint8_t c = 255;
+            volatile int8_t sc = -1;
+            pu((uint16_t)m < u); pu(m < (int16_t)u); pu(c > sc); pu(c == 255); pu(sc == -1); pu(sc < c);
+            pu((uint16_t)m == 65535u);
+            return 0;
+        }
+        """)
+
+@test
+gen_logical_operators_short_circuit()
+    val _ = same(raw"""
+        static int16_t calls;
+        static int16_t t(int16_t v) { calls++; pd(v); return v; }
+        int main(void) {
+            volatile int16_t a = 0, b = 5;
+            pu(t(0) && t(1)); pu(t(2) && t(3)); pu(t(0) || t(4)); pu(t(5) || t(6)); pu(calls); nl();
+            pu(!a); pu(!b); pu(!!b); pu(a && b); pu(a || b); pu(b && b); pu(!(a || !b));
+            if (a || (b && t(7))) ps("yes"); if (!(a && t(8))) ps("no"); nl();
+            if (t(0) || t(0) || t(9)) ps("three"); if (t(1) && t(1) && t(0)) ps("never"); nl();
+            pu(calls);
+            return 0;
+        }
+        """)
+
+@test
+gen_conditional_and_comma_operators()
+    val _ = same(raw"""
+        int main(void) {
+            volatile int16_t a = 3, b = -4;
+            volatile uint8_t c = 250;
+            int16_t x;
+            pd(a > b ? a : b); pd(a < b ? a : b); pd(a ? 10 : 20); pd(!a ? 10 : 20);
+            pd(a > 0 ? c : -1); pu(a > 0 ? (uint16_t)c : 0u);
+            x = (a++, b++, a + b); pd(x); pd(a); pd(b);
+            pd((a, b));
+            pd(a > 0 ? b > 0 ? 1 : 2 : 3);
+            return 0;
+        }
+        """)
+
+@test
+gen_compound_assignment_converts_back_to_the_target()
+    val _ = same(raw"""
+        int main(void) {
+            volatile int16_t s = 1000, k = 7;
+            uint8_t c = 250;
+            int8_t sc = 100;
+            uint16_t u = 65000u;
+            _Bool b = 0;
+            s += k; pd(s); s -= 2000; pd(s); s *= k; pd(s); s /= 3; pd(s); s %= 100; pd(s);
+            s <<= 3; pd(s); s >>= 2; pd(s); s &= 0x0F; pd(s); s |= 0x100; pd(s); s ^= 0x111; pd(s);
+            c += 10; pu(c); c -= 20; pu(c); c *= 3; pu(c); c <<= 1; pu(c); c >>= k; pu(c);
+            sc += 100; pd(sc); sc -= 50; pd(sc); sc *= -2; pd(sc);
+            u += 1000; pu(u); u -= 1; pu(u); u /= 7; pu(u); u %= 1000; pu(u); u <<= k; pu(u); u >>= 1; pu(u);
+            b += 2; pu(b); b -= 1; pu(b); b -= 1; pu(b); b |= 4; pu(b);
+            pd(s += 1); pd(s);
+            return 0;
+        }
+        """)
+
+@test
+gen_increment_and_decrement_prefix_and_postfix()
+    val _ = same(raw"""
+        int main(void) {
+            int16_t i = 5;
+            uint8_t c = 255;
+            int8_t sc = 127;
+            uint16_t u = 0;
+            _Bool b = 0;
+            pd(i++); pd(i); pd(++i); pd(i--); pd(--i); pd(i);
+            pu(c++); pu(c); pu(--c); pd(sc++); pd(sc); pd(--sc);
+            pu(u--); pu(u); pu(++u);
+            pu(b++); pu(b); pu(b++); pu(b); pu(b--); pu(b); pu(b--); pu(b);
+            return 0;
+        }
+        """)
+
+@test
+gen_casts_between_integer_types()
+    val _ = same(raw"""
+        int main(void) {
+            volatile int16_t s = -1;
+            volatile uint16_t u = 0x8180;
+            pu((uint16_t)s); pd((int8_t)u); pu((uint8_t)u); pd((int16_t)(uint8_t)s); pd((int16_t)(int8_t)(uint8_t)u);
+            pu((_Bool)u); pu((_Bool)(u & 0)); pd((int16_t)u); pd((char)s); pd((signed char)(u >> 8));
+            (void)s;
+            return 0;
+        }
+        """)
+
+@test
+gen_enums_are_ints()
+    val _ = same(raw"""
+        enum color { RED, GREEN = 5, BLUE, NEG = -3 };
+        int main(void) {
+            enum color c = BLUE;
+            pd(RED); pd(GREEN); pd(c); pd(NEG); pd(c == BLUE); c = NEG; pd(c < 0); pd(c);
+            return 0;
+        }
+        """)

@@ -1,0 +1,567 @@
+module sh.sysl.bitty8.cc
+
+import sysl.buf.{Buf, buf}
+import sysl.text.str_builder
+
+// Objects and their initializers: locals in the frame, and objects with static storage as data —
+// `.data`, `.rodata` when the object is `const`, `.bss` when it is all zeros — with string literals
+// in `.rodata`.
+//
+// **An initializer is flattened first**, the way the type checker reads it (`check_expr.sysl`): brace
+// elision, designators and strings become a list of subobjects at byte offsets, later ones overriding
+// earlier ones. A local zeroes the bytes no entry covers and then stores each entry; a static object
+// writes the entries into an image of its bytes, an address becoming a `.word` the linker finishes.
+
+// One subobject an initializer gives a value: at `off` bytes into the object, of type `ty`, from
+// `e` — or, for a string filling a character array, its bytes.
+struct Entry
+    off: i64
+    ty: CType
+    e: Expr
+    is_string: bool
+
+is_char_array_type(t: CType) -> bool = t.kind match
+    TArray(of, _) -> of.kind match
+        TInt(k) -> k == Char || k == SChar || k == UChar
+        _ -> false
+    _ -> false
+
+// Whether every byte of an object of type `t` is `const`.
+is_const_object(t: CType) -> bool = t.q.is_const || (t.kind match
+    TArray(of, _) -> is_const_object(of)
+    _ -> false)
+
+impl Gen
+    // -- strings ----------------------------------------------------------------------------------
+
+    // A fresh `.rodata` label holding `bytes` and a NUL.
+    string_label(*self, bytes: Buf[u8]) -> string
+        val l = s"__str${self.strings}"
+
+        self.strings += 1
+
+        var all: Buf[u8] = buf()
+
+        all.extend(bytes.view())
+        all.push(0)
+        self.rodata.push(s"${l}:\n")
+        self.rodata.push(byte_lines(all.view()))
+        l
+    end string_label
+
+    // -- declarations -----------------------------------------------------------------------------
+
+    local_declaration(*self, d: Declaration)
+        val storage = d.specs.storage
+
+        if storage == "typedef" then return
+
+        for i in 0..<d.items.len()
+            val item = d.items[i]
+            val idx = self.c.sym_declared(item.decl) match
+                Some(x) -> x
+                None -> continue
+            val s = self.c.sym(idx)
+
+            if s.kind != SymKind.Object || storage == "extern" then continue
+
+            if storage == "static" then
+                val l = s"__${self.fname}_${s.name}_${self.strings}"
+
+                self.strings += 1
+                self.statics.put(idx, l)
+                self.static_object(l, s.ty, item.init, false)
+                continue
+
+            val off = self.alloc(self.size(s.ty))
+
+            self.locals.put(idx, off)
+
+            item.init match
+                Some(init) -> self.init_frame(off, s.ty, init)
+                None -> ()
+    end local_declaration
+
+    file_declaration(*self, d: Declaration)
+        if d.specs.storage == "typedef" then return
+
+        for i in 0..<d.items.len()
+            val item = d.items[i]
+            val idx = self.c.sym_declared(item.decl) match
+                Some(x) -> x
+                None -> continue
+            val s = self.c.sym(idx)
+
+            if s.kind != SymKind.Object then continue
+
+            item.init match
+                Some(init) ->
+                    self.emitted.put(idx, true)
+                    self.static_object(s.name, s.ty, Some(init), s.linkage == Linkage.External)
+                None -> ()
+    end file_declaration
+
+    // The file-scope objects defined with no initializer and never with one: zeros in `.bss`.
+    tentatives(*self, u: Unit)
+        for i in 0..<u.items.len()
+            val d = u.items[i] match
+                ExtDecl(d) -> d
+                ExtFunc(_) -> continue
+
+            if d.specs.storage == "typedef" || d.specs.storage == "extern" then continue
+
+            for j in 0..<d.items.len()
+                val idx = self.c.sym_declared(d.items[j].decl) match
+                    Some(x) -> x
+                    None -> continue
+                val s = self.c.sym(idx)
+
+                if s.kind != SymKind.Object || self.emitted.get(idx).is_some() then continue
+
+                self.emitted.put(idx, true)
+
+                // An array left incomplete has one element (§6.9.2p2).
+                var n = self.size(s.ty)
+
+                if n == 0 then n = self.size(element(s.ty))
+
+                if s.linkage == Linkage.External then self.bss.push(s"        .global ${s.name}\n")
+
+                self.bss.push(s"${s.name}:  .space ${n}\n")
+    end tentatives
+
+    // -- initializers -----------------------------------------------------------------------------
+
+    // The entries of `init` for an object of type `ty` at `off`.
+    flatten(*self, ty: CType, init: Init, off: i64, out: *Buf[Entry])
+        init.kind match
+            IExpr(e) -> self.entry(ty, e, off, out)
+            IList(items) ->
+                if is_char_array_type(ty) && items.len() == 1 && items[0].designators.is_empty() then
+                    items[0].init.kind match
+                        IExpr(e) -> if e.kind is StrLit(_) then return out.push(Entry(off, ty, e, true))
+                        _ -> ()
+
+                if !is_array(ty) && !is_record(ty) then return self.flatten(ty, items[0].init, off, out)
+
+                var i: usize = 0
+                val _ = self.fill(ty, items, &i, true, off, out)
+    end flatten
+
+    entry(*self, ty: CType, e: Expr, off: i64, out: *Buf[Entry])
+        out.push(Entry(off, ty, e, is_char_array_type(ty) && e.kind is StrLit(_)))
+
+    fill(*self, ty: CType, items: Buf[InitItem], i: *usize, top: bool, off: i64, out: *Buf[Entry]) -> u64
+        ty.kind match
+            TArray(of, len) ->
+                val es = self.size(of)
+                var idx: u64 = 0
+                var most: u64 = 0
+
+                while *i < items.len()
+                    val item = items[*i]
+
+                    if !item.designators.is_empty() then
+                        if !top then return most
+
+                        idx = self.designated(ty, item, 0, off, out)
+                        *i += 1
+                    else
+                        len match
+                            Some(n) -> if idx >= n then return most
+                            None -> ()
+
+                        self.init_element(of, items, i, off + i64(idx) * es, out)
+
+                    idx += 1
+
+                    if idx > most then most = idx
+
+                most
+            TRecord(id) ->
+                val rec = self.c.checker.tables.records[id]
+                var k: usize = 0
+
+                while *i < items.len()
+                    val item = items[*i]
+
+                    if !item.designators.is_empty() then
+                        if !top then return 0
+
+                        k = usize(self.designated(ty, item, 0, off, out)) + 1
+                        *i += 1
+                        continue
+
+                    while k < rec.members.len() && rec.members[k].name == ""
+                        k += 1
+
+                    if k >= rec.members.len() || (rec.is_union && k > 0) then return 0
+
+                    val m = rec.members[k]
+
+                    if m.width.is_some() then self.refuse(items[*i].init.span, s"initializing the bit-field '${m.name}' is not supported yet")
+
+                    self.init_element(m.ty, items, i, off + i64(m.offset), out)
+                    k += 1
+
+                0
+            _ -> 0
+    end fill
+
+    init_element(*self, ty: CType, items: Buf[InitItem], i: *usize, off: i64, out: *Buf[Entry])
+        val item = items[*i]
+
+        item.init.kind match
+            IList(_) ->
+                self.flatten(ty, item.init, off, out)
+                *i += 1
+            IExpr(e) ->
+                if is_char_array_type(ty) && e.kind is StrLit(_) then
+                    out.push(Entry(off, ty, e, true))
+                    *i += 1
+                    return
+
+                if is_record(ty) then
+                    if self.c.checker.tables.compatible_unqual(ty, self.rtype(e)) then
+                        out.push(Entry(off, ty, e, false))
+                        *i += 1
+                        return
+
+                    val _ = self.fill(ty, items, i, false, off, out)
+                    return
+
+                if is_array(ty) then
+                    val _ = self.fill(ty, items, i, false, off, out)
+                    return
+
+                out.push(Entry(off, ty, e, false))
+                *i += 1
+    end init_element
+
+    designated(*self, ty: CType, item: InitItem, k: usize, off: i64, out: *Buf[Entry]) -> u64
+        if k == item.designators.len() then
+            var one: Buf[InitItem] = buf()
+
+            one.push(InitItem(buf(), item.init))
+
+            var j: usize = 0
+
+            self.init_element(ty, one, &j, off, out)
+            return 0
+
+        item.designators[k] match
+            At(e) ->
+                val of = element(ty)
+                val n = self.value_of(e).unwrap_or(0)
+                val _ = self.designated(of, item, k + 1, off + n * self.size(of), out)
+
+                u64(n)
+            Field(name) ->
+                val id = ty.kind match
+                    TRecord(id) -> id
+                    _ -> return 0
+                val rec = self.c.checker.tables.records[id]
+
+                for m in 0..<rec.members.len()
+                    if rec.members[m].name == name then
+                        if rec.members[m].width.is_some() then
+                            self.refuse(item.init.span, s"initializing the bit-field '${name}' is not supported yet")
+
+                        val _ = self.designated(rec.members[m].ty, item, k + 1, off + i64(rec.members[m].offset), out)
+
+                        return u64(m)
+
+                0
+    end designated
+
+    // -- locals -----------------------------------------------------------------------------------
+
+    // The object of type `ty` at the frame offset `off` initialized from `init`.
+    init_frame(*self, off: i64, ty: CType, init: Init)
+        var entries: Buf[Entry] = buf()
+
+        self.flatten(ty, init, 0, &entries)
+
+        val n = self.size(ty)
+        var covered: Buf[bool] = buf()
+
+        for _ in 0..<n do covered.push(false)
+
+        for i in 0..<entries.len()
+            val en = entries[i]
+            val w = self.size(en.ty)
+
+            for b in en.off..<en.off + w
+                if b >= 0 && b < n then covered[usize(b)] = true
+
+        var b: i64 = 0
+
+        while b < n
+            if covered[usize(b)] then
+                b += 1
+                continue
+
+            var end = b
+
+            while end < n && !covered[usize(end)]
+                end += 1
+
+            self.zero_frame(off + b, end - b)
+            b = end
+
+        for i in 0..<entries.len()
+            val en = entries[i]
+            val at = off + en.off
+
+            if en.is_string then
+                self.store_string(at, self.size(en.ty), en.e)
+            elif is_record(en.ty) then
+                self.gen(en.e)
+                self.push_d()
+                self.place_addr(Place.Frame(at))
+                self.copy_from_stack(self.size(en.ty))
+            else
+                self.gen(en.e)
+                self.convert(self.rtype(en.e), unqual(en.ty))
+                self.store_place(Place.Frame(at), en.ty)
+    end init_frame
+
+    // The bytes of the string literal `e`, then zeros, filling the `n` bytes at the frame offset `at`.
+    store_string(*self, at: i64, n: i64, e: Expr)
+        val bytes = e.kind match
+            StrLit(b) -> b
+            _ -> buf()
+        var k: i64 = 0
+
+        while k < n
+            val lo = if usize(k) < bytes.len() then i64(bytes[usize(k)]) else 0
+
+            if k + 1 < n then
+                val hi = if usize(k + 1) < bytes.len() then i64(bytes[usize(k + 1)]) else 0
+
+                self.load_const(lo | (hi << 8))
+
+                val m = self.stack_mem(self.depth + at + k)
+
+                self.op(s"ST ${m.text}, D", 1 + m.extra)
+                k += 2
+            else
+                self.op(s"LD B, #${lo}", 2)
+
+                val m = self.stack_mem(self.depth + at + k)
+
+                self.op(s"ST ${m.text}, B", 1 + m.extra)
+                k += 1
+    end store_string
+
+    // -- static storage ---------------------------------------------------------------------------
+
+    // The object `label` of type `ty` with static storage, initialized from `init` or zero.
+    static_object(*self, label: string, ty: CType, init: Option[Init], global: bool)
+        var n = self.size(ty)
+
+        if n == 0 then n = self.size(element(ty))
+
+        var image: Buf[u8] = buf()
+
+        for _ in 0..<n do image.push(0)
+
+        // The offsets holding an address, and the address.
+        var at: Buf[i64] = buf()
+        var addrs: Buf[string] = buf()
+
+        init match
+            Some(i) ->
+                var entries: Buf[Entry] = buf()
+
+                self.flatten(ty, i, 0, &entries)
+
+                for k in 0..<entries.len()
+                    self.static_entry(entries[k], &image, &at, &addrs)
+            None -> ()
+
+        var zero = at.is_empty()
+
+        for k in 0..<image.len()
+            if image[k] != 0 then zero = false
+
+        var lines: Buf[string] = buf()
+
+        if global then lines.push(s"        .global ${label}\n")
+
+        if zero then
+            lines.push(s"${label}:  .space ${n}\n")
+
+            for k in 0..<lines.len() do self.bss.push(lines[k])
+
+            return
+
+        lines.push(s"${label}:\n")
+
+        var from: i64 = 0
+
+        for k in 0..<at.len()
+            lines.push(byte_lines(image.view()[usize(from)..<usize(at[k])]))
+            lines.push(s"        .word ${addrs[k]}\n")
+            from = at[k] + 2
+
+        lines.push(byte_lines(image.view()[usize(from)..<image.len()]))
+
+        for k in 0..<lines.len()
+            if is_const_object(ty) then self.rodata.push(lines[k]) else self.data.push(lines[k])
+    end static_object
+
+    // One entry of a static initializer written into `image`, or its address into `at` and `addrs`.
+    static_entry(*self, en: Entry, image: *Buf[u8], at: *Buf[i64], addrs: *Buf[string])
+        val w = self.size(en.ty)
+
+        // Only a bit-field, already refused, reaches past the object.
+        if en.off + w > i64(image.len()) then return
+
+        // A later entry overrides an earlier address in the same bytes.
+        var k: usize = 0
+
+        while k < at.len()
+            if at[k] < en.off + w && at[k] + 2 > en.off then
+                val _ = at.remove(k)
+                val _ = addrs.remove(k)
+            else
+                k += 1
+
+        if en.is_string then
+            val bytes = en.e.kind match
+                StrLit(b) -> b
+                _ -> buf()
+
+            for j in 0..<w
+                image[usize(en.off + j)] = if usize(j) < bytes.len() then bytes[usize(j)] else 0
+
+            return
+
+        // An integer, or a null pointer constant.
+        if is_scalar(en.ty) then
+            self.value_of(en.e) match
+                Some(v) ->
+                    val x = if en.ty.kind is TInt(Bool) then (if v != 0 then 1 else 0) else word(v)
+
+                    image[usize(en.off)] = u8(x & 0xFF)
+
+                    if w == 2 then image[usize(en.off + 1)] = u8(x >> 8)
+
+                    return
+                None -> ()
+
+        self.addr_const(en.e) match
+            Some((l, v)) ->
+                if l == "" then
+                    image[usize(en.off)] = u8(word(v) & 0xFF)
+
+                    if w == 2 then image[usize(en.off + 1)] = u8(word(v) >> 8)
+
+                    return
+
+                image[usize(en.off)] = 0
+                image[usize(en.off + 1)] = 0
+
+                // The insertion keeps the offsets in order.
+                var p: usize = 0
+
+                while p < at.len() && at[p] < en.off
+                    p += 1
+
+                at.insert(p, en.off)
+                addrs.insert(p, sym_ref(l, v))
+            None -> self.refuse(en.e.span, "the initializer of an object with static storage must be a constant")
+    end static_entry
+
+    // `e` as an address constant (§6.6p9): a label and an offset, or the label `""` and a number.
+    addr_const(*self, e: Expr) -> Option[(string, i64)]
+        // An array is the address of its first element.
+        if is_array(self.type_of(e)) then return self.lvalue_const(e)
+
+        e.kind match
+            Name(name) -> if is_func(self.type_of(e)) then Some((name, 0)) else None
+            Unary(op, x) -> if op == "&" then self.lvalue_const(x) else None
+            Cast(_, x) ->
+                if is_integer(self.rtype(x)) then
+                    return self.value_of(x) match
+                        Some(v) -> Some(("", v))
+                        None -> None
+
+                self.addr_const(x)
+            Binary(op, l, r) ->
+                if op != "+" && op != "-" then return None
+
+                val (p, n) = if is_ptr(self.rtype(l)) then (l, r) else (r, l)
+                val k = self.value_of(n) match
+                    Some(k) -> k
+                    None -> return None
+                val step = k * self.size(pointee(self.rtype(p)))
+
+                self.addr_const(p) match
+                    Some((lab, v)) -> Some((lab, if op == "+" then v + step else v - step))
+                    None -> None
+            CompoundLit(_, _) -> self.lvalue_const(e)
+            _ -> None
+    end addr_const
+
+    // The address of the object `e` designates, as a constant.
+    lvalue_const(*self, e: Expr) -> Option[(string, i64)]
+        e.kind match
+            Name(name) ->
+                val idx = self.sym_of(e) match
+                    Some(i) -> i
+                    None -> return None
+
+                if is_func(self.type_of(e)) then return Some((name, 0))
+
+                Some((self.static_label(idx), 0))
+            StrLit(bytes) -> Some((self.string_label(bytes), 0))
+            Index(base, index) ->
+                val (p, n) = if is_ptr(self.rtype(base)) then (base, index) else (index, base)
+                val k = self.value_of(n) match
+                    Some(k) -> k
+                    None -> return None
+
+                self.addr_const(p) match
+                    Some((l, v)) -> Some((l, v + k * self.size(self.type_of(e))))
+                    None -> None
+            Member(base, name, arrow) ->
+                val (off, _) = self.member_of(if arrow then pointee(self.rtype(base)) else self.type_of(base), name, e.span)
+                val inner = if arrow then self.addr_const(base) else self.lvalue_const(base)
+
+                inner match
+                    Some((l, v)) -> Some((l, v + off))
+                    None -> None
+            Unary(op, x) -> if op == "*" then self.addr_const(x) else None
+            CompoundLit(_, init) ->
+                val l = s"__lit${self.strings}"
+
+                self.strings += 1
+                self.static_object(l, self.type_of(e), Some(init), false)
+                Some((l, 0))
+            _ -> None
+    end lvalue_const
+end Gen
+
+// `bytes` as `.byte` lines, sixteen to a line.
+byte_lines(bytes: []const u8) -> string
+    var b = str_builder()
+    var i: usize = 0
+
+    while i < bytes.len
+        b.push("        .byte ")
+
+        var j = i
+
+        while j < bytes.len && j < i + 16
+            if j > i then b.push(", ")
+
+            b.push(s"${bytes[j]}")
+            j += 1
+
+        b.push("\n")
+        i = j
+
+    b.finish()
+end byte_lines
