@@ -30,6 +30,25 @@ rt_host_library_indexes_every_stub_from_its_member()
         assert_eq(s"${names[k]} in ${from}", s"${names[k]} in ${members[k]}")
 end rt_host_library_indexes_every_stub_from_its_member
 
+// `member_object` reads a member of whichever archive it is given, and a member that archive lacks
+// panics naming that archive, not the runtime's.
+@test
+rt_member_object_reads_a_member_of_the_archive_given()
+    val o = member_object(host_library(), "libb8host.b8a", "_sbrk.b8o")
+    var names = ""
+
+    for i in 0..<o.sections.len() do names = names + o.sections[i].name + " "
+
+    assert_eq(names, ".text .data .rodata ")
+
+@test(should_trap: "libb8host.b8a has no member crt0.b8o")
+rt_member_object_names_the_host_archive_when_a_member_is_missing()
+    val _ = member_object(host_library(), "libb8host.b8a", "crt0.b8o")
+
+@test(should_trap: "libb8rt.b8a has no member _sbrk.b8o")
+rt_member_object_names_the_runtime_archive_when_a_member_is_missing()
+    val _ = member_object(library(), "libb8rt.b8a", "_sbrk.b8o")
+
 // The bytes of `.text`, `.data` and `.bss` each member holds.
 @test
 rt_host_library_member_sizes()

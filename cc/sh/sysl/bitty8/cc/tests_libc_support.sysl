@@ -44,6 +44,11 @@ val rand_c = from_utf8_lossy(embed("../../../../../libc/src/rand.c"))
 val srand_c = from_utf8_lossy(embed("../../../../../libc/src/srand.c"))
 val qsort_c = from_utf8_lossy(embed("../../../../../libc/src/qsort.c"))
 val bsearch_c = from_utf8_lossy(embed("../../../../../libc/src/bsearch.c"))
+val heap_internal_h = from_utf8_lossy(embed("../../../../../libc/src/__heap.h"))
+val malloc_c = from_utf8_lossy(embed("../../../../../libc/src/malloc.c"))
+val free_c = from_utf8_lossy(embed("../../../../../libc/src/free.c"))
+val calloc_c = from_utf8_lossy(embed("../../../../../libc/src/calloc.c"))
+val realloc_c = from_utf8_lossy(embed("../../../../../libc/src/realloc.c"))
 val stdio_internal_h = from_utf8_lossy(embed("../../../../../libc/src/__stdio.h"))
 val format_core_c = from_utf8_lossy(embed("../../../../../libc/src/__format.c"))
 val puts_c = from_utf8_lossy(embed("../../../../../libc/src/puts.c"))
@@ -105,6 +110,10 @@ libc_c_sources() -> Buf[CSource]
     b.push(CSource("srand.c", srand_c))
     b.push(CSource("qsort.c", qsort_c))
     b.push(CSource("bsearch.c", bsearch_c))
+    b.push(CSource("malloc.c", malloc_c))
+    b.push(CSource("free.c", free_c))
+    b.push(CSource("calloc.c", calloc_c))
+    b.push(CSource("realloc.c", realloc_c))
     b.push(CSource("__format.c", format_core_c))
     b.push(CSource("puts.c", puts_c))
     b.push(CSource("printf.c", printf_c))
@@ -117,12 +126,13 @@ libc_c_sources() -> Buf[CSource]
 end libc_c_sources
 
 // What the compiler makes of the library source `s`, with the library's headers and the internal
-// `__stdio.h` beside it, as it is under `libc/src/`.
+// `__stdio.h` and `__heap.h` beside it, as they are under `libc/src/`.
 libc_compiled(s: CSource) -> Generated
     var t = test_files()
 
     t.add(s.name, s.text)
     t.add("__stdio.h", stdio_internal_h)
+    t.add("__heap.h", heap_internal_h)
     b8_compile_named(t, s.name)
 
 // `memcpy.c` is assembled as `memcpy.s`.

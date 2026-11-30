@@ -1,0 +1,583 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+
+// `malloc`, `free`, `calloc` and `realloc` from `libc.b8a` (`docs/libc.md` § Memory allocation).
+// What C99 makes portable — contents kept, results distinct, `calloc` zeroing, the stress program's
+// checksums — is held to host clang over the host's C library. What is Bitty8's own — where each
+// block lands, how far the break moves, exhaustion and ENOMEM, `calloc`'s 16-bit overflow — is held
+// to the document's layout: a block is a 2-byte header and its payload rounded up to even, so
+// `malloc(10)` takes 12 bytes and the next block's payload is 12 bytes on.
+
+// What the Bitty8-only programs share: `base` is the address `at` prints offsets from (`N` for a
+// null pointer), `grew` prints how far the break has moved since `top` as an unsigned number, and
+// `en` prints whether `errno` is ENOMEM and clears it.
+private val heap_prelude = raw"""
+    #include <errno.h>
+    #include <sys/b8stubs.h>
+    static const void *base;
+    static void at(const void *p) { pp(p, base); }
+    static void grew(const void *top) { pu((uint16_t)((const char *)_sbrk(0) - (const char *)top)); }
+    static void en(void) { pd(errno == ENOMEM); errno = 0; }
+    """ + "\n"
+
+// `body` run by this compiler over `libc.b8a` alone; it must print `expected` and exit 0.
+private heap_b8(body: string, expected: string) -> B8Run
+    var t = test_files()
+
+    t.add("t.c", prelude + libc_prelude + heap_prelude + body)
+
+    val r = b8_run_with(t, libc_members())
+
+    assert_eq(r.outcome, Outcome(expected, 0))
+    r
+
+// -- what the host agrees with --------------------------------------------------------------------
+
+// Every result is even — stricter than the ABI's alignment of 1 — and none overlaps another: each is
+// filled with its own byte and read back after all are made, through `malloc`, `realloc` and `calloc`.
+@test
+lib_malloc_results_are_even_and_disjoint()
+    val _ = libc_same(raw"""
+        static unsigned char *p[24];
+        static uint16_t n[24];
+        static uint16_t odd, bad;
+        static void mark(uint16_t i) { uint16_t k; odd += (uint16_t)((size_t)p[i] & 1); for (k = 0; k < n[i]; k++) p[i][k] = (unsigned char)(i + 1); }
+        int main(void) {
+            uint16_t i, k;
+            for (i = 0; i < 24; i++) { n[i] = i; p[i] = malloc(i); mark(i); }
+            for (i = 0; i < 24; i += 3) { free(p[i]); n[i] = 2 * i + 1; p[i] = malloc(n[i]); mark(i); }
+            for (i = 1; i < 24; i += 4) { n[i] = i + 7; p[i] = realloc(p[i], n[i]); mark(i); }
+            for (i = 2; i < 24; i += 5) { free(p[i]); n[i] = 3 * i; p[i] = calloc(3, i); mark(i); }
+            for (i = 0; i < 24; i++) for (k = 0; k < n[i]; k++) if (p[i][k] != (unsigned char)(i + 1)) bad++;
+            pu(odd); pu(bad); nl();
+            return 0;
+        }
+        """, "0 0 \n")
+
+// `malloc(0)` answers a pointer of its own each time, never NULL.
+@test
+lib_malloc_of_zero_answers_distinct_pointers()
+    val _ = libc_same(raw"""
+        int main(void) {
+            void *p = malloc(0), *q = malloc(0);
+            pd(p != NULL); pd(q != NULL); pd(p != q);
+            free(p); free(q); nl();
+            return 0;
+        }
+        """, "1 1 1 \n")
+
+// `free(NULL)` does nothing, before any allocation and between them.
+@test
+lib_free_of_null_does_nothing()
+    val _ = libc_same(raw"""
+        int main(void) {
+            char *p;
+            free(NULL);
+            p = malloc(4); p[0] = 'o'; p[1] = 'k'; p[2] = 0;
+            free(NULL);
+            ps(p); free(p); nl();
+            return 0;
+        }
+        """, "ok\n")
+
+// Contents survive `realloc` moving, shrinking and growing, as far as both sizes reach.
+@test
+lib_realloc_keeps_the_contents()
+    val _ = libc_same(raw"""
+        int main(void) {
+            unsigned char *p = malloc(10), *g = malloc(10);
+            int i;
+            for (i = 0; i < 10; i++) p[i] = (unsigned char)(i + 1);
+            p = realloc(p, 100); pm(p, 10);
+            for (i = 10; i < 100; i++) p[i] = (unsigned char)i;
+            p = realloc(p, 4); pm(p, 4);
+            p = realloc(p, 50); pm(p, 4);
+            for (i = 4; i < 50; i++) p[i] = (unsigned char)(200 - i);
+            p = realloc(p, 300); pm(p + 44, 6);
+            p = realloc(p, 7); pm(p, 7);
+            free(p); free(g);
+            return 0;
+        }
+        """, "1 2 3 4 5 6 7 8 9 10 \n1 2 3 4 \n1 2 3 4 \n156 155 154 153 152 151 \n1 2 3 4 196 195 194 \n")
+
+// `realloc(NULL, n)` is `malloc(n)`: the block it answers holds `n` bytes and frees like any other.
+@test
+lib_realloc_of_null_allocates()
+    val _ = libc_same(raw"""
+        int main(void) {
+            char *p = realloc(NULL, 3);
+            p[0] = 'h'; p[1] = 'i'; p[2] = 0;
+            ps(p); free(p); nl();
+            return 0;
+        }
+        """, "hi\n")
+
+// `calloc` zeroes a block that was dirty when it was freed.
+@test
+lib_calloc_zeroes_reused_memory()
+    val _ = libc_same(raw"""
+        int main(void) {
+            unsigned char *a = malloc(20), *b = malloc(20), *q;
+            uint16_t s = 0, i;
+            memset(a, 0xAB, 20); memset(b, 0xCD, 20);
+            free(a); free(b);
+            q = calloc(1, 40);
+            for (i = 0; i < 40; i++) s += q[i];
+            pu(s); free(q); nl();
+            return 0;
+        }
+        """, "0 \n")
+
+// A fixed-seed run of 2000 `malloc`, `free` and `realloc` operations over 48 slots, each block
+// filled with its own pattern and checked before it is freed or resized, after it is resized as far
+// as both sizes reach, and at the end, when no two live blocks may overlap. What it prints — the
+// faults found, the failed requests, the live blocks and a checksum of their bytes — does not depend
+// on where the allocator puts anything, so the host must print the same.
+@test
+lib_malloc_free_realloc_under_a_fixed_seed_stress()
+    val _ = libc_same(raw"""
+        #define SLOTS 48
+        static unsigned char *p[SLOTS];
+        static uint16_t n[SLOTS];
+        static unsigned char tag[SLOTS];
+        static uint16_t seed = 7, bad, nulls;
+        static uint16_t next(void) { seed = (uint16_t)(seed * 25173u + 13849u); return seed >> 1; }
+        static void fill(uint16_t i) { unsigned char *b = p[i], v = tag[i]; uint16_t k = n[i]; while (k--) *b++ = v++; }
+        static void check(uint16_t i, uint16_t m) { unsigned char *b = p[i], v = tag[i]; while (m--) if (*b++ != v++) bad++; }
+        int main(void) {
+            uint16_t op, i, j, k, live = 0, sum = 0;
+            for (op = 0; op < 2000; op++) {
+                i = next() % SLOTS;
+                if (!p[i]) {
+                    n[i] = next() % 120; tag[i] = (unsigned char)next();
+                    p[i] = malloc(n[i]);
+                    if (!p[i]) { nulls++; continue; }
+                    fill(i);
+                } else if (next() % 3 == 0) {
+                    check(i, n[i]); free(p[i]); p[i] = NULL;
+                } else {
+                    uint16_t m = 1 + next() % 160;
+                    unsigned char *q;
+                    check(i, n[i]);
+                    q = realloc(p[i], m);
+                    if (!q) { nulls++; continue; }
+                    p[i] = q;
+                    check(i, m < n[i] ? m : n[i]);
+                    n[i] = m; tag[i] = (unsigned char)next(); fill(i);
+                }
+            }
+            for (i = 0; i < SLOTS; i++) {
+                if (!p[i]) continue;
+                live++;
+                check(i, n[i]);
+                for (k = 0; k < n[i]; k++) sum += p[i][k];
+                for (j = i + 1; j < SLOTS; j++)
+                    if (p[j] && n[i] && n[j] && p[i] < p[j] + n[j] && p[j] < p[i] + n[i]) bad++;
+            }
+            pu(bad); pu(nulls); pu(live); pu(sum); nl();
+            return 0;
+        }
+        """, "0 0 36 3538 \n")
+
+// -- Bitty8's own layout --------------------------------------------------------------------------
+
+// From an odd `__heap_start` the first `malloc` moves the break one byte further, so every result is
+// still even; from an even one it does not. Two programs, one `.bss` byte apart, see one of each.
+@test
+lib_malloc_evens_an_odd_heap_start()
+    val body = raw"""
+        int main(void) {
+            const char *top = _sbrk(0);
+            char *a, *b, *c, *d;
+            pu((uint16_t)((size_t)top & 1));
+            a = malloc(1);
+            grew(top);
+            b = malloc(3); c = calloc(1, 5); d = realloc(a, 7);
+            pu((uint16_t)(((size_t)a | (size_t)b | (size_t)c | (size_t)d) & 1));
+            nl();
+            return pad[0];
+        }
+        """
+    var outputs: Buf[string] = buf()
+
+    for pad in ["char pad[1];\n", "char pad[2];\n"]
+        var t = test_files()
+
+        t.add("t.c", prelude + libc_prelude + heap_prelude + pad + body)
+        outputs.push(b8_run_with(t, libc_members()).outcome.output)
+
+    // A block of 1 byte is 4: its header and 2 bytes of payload.
+    assert(outputs[0] != outputs[1])
+
+    for i in 0..<2 do assert(outputs[i] == "1 5 0 \n" || outputs[i] == "0 4 0 \n")
+end lib_malloc_evens_an_odd_heap_start
+
+// `malloc(0)` takes a 2-byte block, the header alone; a freed one serves the next `malloc(0)`.
+@test
+lib_malloc_of_zero_takes_a_header_alone()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            void *p = malloc(0), *q = malloc(0);
+            base = p;
+            at(q);
+            free(p);
+            at(malloc(0));
+            nl();
+            return 0;
+        }
+        """, "2 0 \n")
+
+// `free(NULL)` moves nothing: not the break, not a block.
+@test
+lib_free_of_null_moves_nothing()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            const char *top = _sbrk(0);
+            char *p;
+            free(NULL);
+            grew(top);
+            p = malloc(4); base = p;
+            free(NULL);
+            at(malloc(4));
+            nl();
+            return 0;
+        }
+        """, "0 6 \n")
+
+// A freed block is reused, whole or cut, without moving the break.
+@test
+lib_malloc_reuses_a_freed_block()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            char *a = malloc(10), *b = malloc(10);
+            const char *top = _sbrk(0);
+            char *c;
+            base = a;
+            at(b);
+            free(a);
+            c = malloc(10); at(c);
+            free(c);
+            at(malloc(4)); at(malloc(4));
+            grew(top);
+            nl();
+            return 0;
+        }
+        """, "12 0 0 6 0 \n")
+
+// First fit: of two free blocks the first that is big enough serves, even when a later one fits
+// exactly, and the rest of it serves next.
+@test
+lib_malloc_takes_the_first_free_block_that_fits()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            char *a = malloc(10), *g1 = malloc(2), *b = malloc(4), *g2 = malloc(2);
+            const char *top = _sbrk(0);
+            base = a;
+            at(b); at(g2);
+            free(a); free(b);
+            at(malloc(4)); at(malloc(4)); at(malloc(4));
+            grew(top);
+            nl();
+            return g1 == g2;
+        }
+        """, "16 22 0 6 16 0 \n")
+
+// Forward: `b` freed, then `a` before it; the two serve one request as big as both, from `a`, with
+// the break where it was. A request one byte too big grows the heap instead, and leaves the run.
+@test
+lib_free_coalesces_forward()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            char *a = malloc(10), *b = malloc(10), *c = malloc(10);
+            const char *top = _sbrk(0);
+            base = a;
+            free(b); free(a);
+            at(malloc(22)); grew(top);
+            at(malloc(1)); grew(top);
+            nl();
+            return c == NULL;
+        }
+        """, "0 0 36 4 \n")
+
+// Backward: `a` freed, then `b` after it; the same.
+@test
+lib_free_coalesces_backward()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            char *a = malloc(10), *b = malloc(10), *c = malloc(10);
+            const char *top = _sbrk(0);
+            base = a;
+            free(a); free(b);
+            at(malloc(22)); grew(top);
+            nl();
+            return c == NULL;
+        }
+        """, "0 0 \n")
+
+// A run of two free blocks holds 22 bytes of payload and not 23: the 23 grow the heap by their 26,
+// and the run still serves 22 afterwards.
+@test
+lib_coalesced_blocks_hold_no_more_than_their_sum()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            char *a = malloc(10), *b = malloc(10), *c = malloc(10);
+            const char *top = _sbrk(0);
+            base = a;
+            free(b); free(a);
+            at(malloc(23)); grew(top);
+            at(malloc(22));
+            nl();
+            return c == NULL;
+        }
+        """, "36 26 0 \n")
+
+// Three blocks become one when the middle one is freed last; before that, the two free ones on
+// either side of it serve no request bigger than each.
+@test
+lib_free_coalesces_a_run_of_three()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            char *a = malloc(10), *b = malloc(10), *c = malloc(10), *g = malloc(10), *x;
+            const char *top = _sbrk(0);
+            base = a;
+            free(a); free(c);
+            x = malloc(22); at(x); grew(top);
+            free(b);
+            at(malloc(34)); grew(top);
+            nl();
+            return x == g;
+        }
+        """, "48 24 0 24 \n")
+
+// A free block at the end of the heap is grown by the shortfall alone, not by the whole request.
+@test
+lib_malloc_extends_a_free_last_block()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            char *a = malloc(10);
+            const char *top;
+            base = a;
+            free(a);
+            top = _sbrk(0);
+            at(malloc(20)); grew(top);
+            nl();
+            return 0;
+        }
+        """, "0 10 \n")
+
+// Allocating until the break meets the stack's margin answers NULL with ENOMEM and moves nothing,
+// and keeps answering so; a block freed then serves the same request again, and once every block
+// is freed their run serves one request as big as all of them.
+@test
+lib_malloc_exhausted_answers_null_with_enomem_then_recovers()
+    val _ = heap_b8(raw"""
+        static char *p[80];
+        int main(void) {
+            const char *top;
+            int n = 0, i;
+            while ((p[n] = malloc(1000)) != NULL) n++;
+            pd(n > 20); en();
+            top = _sbrk(0);
+            pd(malloc(1000) == NULL); en(); grew(top);
+            free(p[3]);
+            pd(malloc(1000) == p[3]); pd(errno == 0);
+            pd(malloc(1000) == NULL); en(); grew(top);
+            for (i = 0; i < n; i++) free(p[i]);
+            pd(malloc((size_t)n * 1002 - 2) == p[0]); grew(top);
+            nl();
+            return 0;
+        }
+        """, "1 1 1 1 0 1 1 1 1 0 1 0 \n")
+
+// A request too big for the heap answers NULL with ENOMEM and leaves the break: one whose block would
+// pass 0xFFFF (0xFFFF, 0xFFFD), one at the largest block (0xFFFC), and one over 0x7FFF bytes, which
+// `_sbrk` is asked for in two steps and the first undone. One over 0x7FFF that fits is granted, the
+// free 2-byte block `malloc(0)` left at the end of the heap counted in. The heap is started first,
+// so that evening an odd `__heap_start` is not counted as a move.
+@test
+lib_malloc_of_too_much_answers_null_with_enomem()
+    val _ = heap_b8(raw"""
+        static void refused(size_t n) { const char *top = _sbrk(0); errno = 0; pd(malloc(n) == NULL); en(); grew(top); }
+        int main(void) {
+            const char *top;
+            char *q;
+            free(malloc(0));
+            refused(0xFFFF); refused(0xFFFD); refused(0xFFFC); refused(0xFE00);
+            nl();
+            top = _sbrk(0);
+            q = malloc(0x9000);
+            pd(q != NULL); q[0] = 1; q[0x8FFF] = 2; grew(top);
+            free(q);
+            refused(0xFFFC);
+            nl();
+            return 0;
+        }
+        """, "1 1 0 1 1 0 1 1 0 1 1 0 \n1 36864 1 1 0 \n")
+
+// `calloc` zeroes a block reused from a freed run, the header that stood inside it included.
+@test
+lib_calloc_zeroes_a_reused_run_in_place()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            unsigned char *a = malloc(20), *b = malloc(20), *q;
+            uint16_t s = 0, i;
+            base = a;
+            memset(a, 0xAB, 20); memset(b, 0xCD, 20);
+            free(a); free(b);
+            q = calloc(1, 42);
+            for (i = 0; i < 42; i++) s += q[i];
+            at(q); pu(s);
+            nl();
+            return 0;
+        }
+        """, "0 0 \n")
+
+// A product `nmemb * size` past 0xFFFF answers NULL with ENOMEM, whether it wraps to 0 (256 × 256)
+// or to a small size (257 × 256 is 256 after the wrap) — the cases a missed check would grant. A
+// product that fits but is too big for the heap is refused by `malloc` the same way; a zero in
+// either place is `malloc(0)`.
+@test
+lib_calloc_refuses_a_product_past_size_t()
+    val _ = heap_b8(raw"""
+        static void over(size_t m, size_t s) { const char *top = _sbrk(0); errno = 0; pd(calloc(m, s) == NULL); en(); grew(top); }
+        int main(void) {
+            over(256, 256); over(257, 256); over(2, 0x8000); over(0x8000, 2); over(0xFFFF, 0xFFFF);
+            nl();
+            over(255, 257);
+            pd(calloc(0, 0xFFFF) != NULL); pd(calloc(0xFFFF, 0) != NULL); pd(errno == 0);
+            nl();
+            return 0;
+        }
+        """, "1 1 0 1 1 0 1 1 0 1 1 0 1 1 0 \n1 1 0 1 1 1 \n")
+
+// Shrinking stays in place and frees the rest, which the next request of its size takes; a size in
+// the same even block cuts nothing off.
+@test
+lib_realloc_shrinks_in_place()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            unsigned char *p = malloc(20), *g = malloc(2), *r;
+            const char *top = _sbrk(0);
+            int i;
+            base = p;
+            for (i = 0; i < 20; i++) p[i] = (unsigned char)i;
+            at(realloc(p, 19));
+            r = realloc(p, 8); at(r); pm(r, 8);
+            at(malloc(10)); grew(top);
+            nl();
+            return g == NULL;
+        }
+        """, "0 0 0 1 2 3 4 5 6 7 \n10 0 \n")
+
+// Growing takes the free block after it when that is enough, leaving the rest free; and a run of
+// free blocks after it, freed in any order, serves as one.
+@test
+lib_realloc_grows_in_place_over_free_blocks_after_it()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            unsigned char *p = malloc(10), *q = malloc(10), *q2 = malloc(10), *g = malloc(2), *r, *m;
+            const char *top = _sbrk(0);
+            int i;
+            base = p;
+            for (i = 0; i < 10; i++) p[i] = (unsigned char)i;
+            free(q);
+            r = realloc(p, 16); at(r);
+            m = malloc(4); at(m);
+            free(q2); free(m);
+            r = realloc(r, 34); at(r); pm(r, 10);
+            grew(top);
+            nl();
+            return g == NULL;
+        }
+        """, "0 18 0 0 1 2 3 4 5 6 7 8 9 \n0 \n")
+
+// With the block after it in use, growing moves: the contents are copied and the old block freed,
+// so the next request of its size takes it.
+@test
+lib_realloc_moves_when_the_block_after_it_is_in_use()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            unsigned char *p = malloc(10), *q = malloc(10), *r;
+            int i;
+            base = p;
+            for (i = 0; i < 10; i++) p[i] = (unsigned char)(i + 1);
+            r = realloc(p, 30); at(r); pm(r, 10);
+            at(malloc(10));
+            nl();
+            return q == NULL;
+        }
+        """, "24 1 2 3 4 5 6 7 8 9 10 \n0 \n")
+
+// With a free block after it that is not enough, growing moves too, and the free space it had taken
+// in goes back with the old block: a request as big as both is served from it.
+@test
+lib_realloc_moves_past_a_free_block_too_small()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            unsigned char *p = malloc(10), *q = malloc(4), *g = malloc(2), *r;
+            int i;
+            base = p;
+            for (i = 0; i < 10; i++) p[i] = (unsigned char)(i + 1);
+            free(q);
+            r = realloc(p, 20); at(r); pm(r, 10);
+            at(malloc(16));
+            nl();
+            return g == NULL;
+        }
+        """, "22 1 2 3 4 5 6 7 8 9 10 \n0 \n")
+
+// `realloc(NULL, n)` takes what `malloc(n)` would, `realloc(NULL, 0)` included.
+@test
+lib_realloc_of_null_is_malloc()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            char *p = realloc(NULL, 10);
+            base = p;
+            at(p);
+            free(p);
+            at(malloc(10)); at(realloc(NULL, 0));
+            nl();
+            return 0;
+        }
+        """, "0 0 12 \n")
+
+// `realloc(p, 0)` answers `p` itself with no room left in it, and frees the rest; `p` is still a
+// block that `free` takes back.
+@test
+lib_realloc_to_zero_keeps_the_pointer_with_no_room()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            char *p = malloc(20), *g = malloc(2), *r, *m;
+            const char *top = _sbrk(0);
+            base = p;
+            r = realloc(p, 0); at(r);
+            m = malloc(18); at(m);
+            free(r); free(m);
+            at(malloc(20)); grew(top);
+            nl();
+            return g == NULL;
+        }
+        """, "0 2 0 0 \n")
+
+// A `realloc` that cannot be served answers NULL with ENOMEM and leaves the block as it was: its
+// contents, its place, the break. The free block it had taken in serves the next in-place growth.
+@test
+lib_realloc_failure_leaves_the_block_untouched()
+    val _ = heap_b8(raw"""
+        int main(void) {
+            unsigned char *p = malloc(10), *q = malloc(10), *g = malloc(2);
+            const char *top;
+            int i;
+            base = p;
+            for (i = 0; i < 10; i++) p[i] = (unsigned char)(i + 1);
+            free(q);
+            top = _sbrk(0);
+            errno = 0;
+            pd(realloc(p, 0xFE00) == NULL); en(); grew(top); pm(p, 10);
+            pd(realloc(p, 0xFFFD) == NULL); en(); grew(top);
+            at(realloc(p, 22)); pm(p, 10);
+            return g == NULL;
+        }
+        """, "1 1 0 1 2 3 4 5 6 7 8 9 10 \n1 1 0 0 1 2 3 4 5 6 7 8 9 10 \n")

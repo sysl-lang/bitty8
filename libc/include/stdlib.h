@@ -1,5 +1,6 @@
 /* The general utilities (C99 §7.20, docs/libc.md). Each function is its own member of libc.b8a;
-   exit and abort end the program through the _exit and _abort stubs (sys/b8stubs.h). */
+   exit and abort end the program through the _exit and _abort stubs, and malloc grows the heap
+   through _sbrk (sys/b8stubs.h). */
 #ifndef _STDLIB_H
 #define _STDLIB_H
 
@@ -18,6 +19,10 @@ int abs(int j);
 int atoi(const char *s);
 int rand(void);
 void srand(unsigned int seed);
+void *malloc(size_t size);
+void *calloc(size_t nmemb, size_t size);
+void *realloc(void *ptr, size_t size);
+void free(void *ptr);
 void qsort(void *base, size_t nmemb, size_t size, int (*compar)(const void *, const void *));
 void *bsearch(const void *key, const void *base, size_t nmemb, size_t size,
               int (*compar)(const void *, const void *));

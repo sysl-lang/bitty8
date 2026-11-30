@@ -87,15 +87,15 @@ archive_named(name: string, sources: Buf[Source]) -> Archive
         Err(e) -> panic(s"${name} does not read back: ${e}")
 end archive_named
 
-// The member `name` of `a`, read as an object.
-member_object(a: Archive, name: string) -> Object
+// The member `name` of `a`, the archive called `archive`, read as an object; a panic names both.
+member_object(a: Archive, archive: string, name: string) -> Object
     for i in 0..<a.members.len()
         if a.members[i].name == name
             return read(a.members[i].bytes.view()) match
                 Ok(o) -> o
-                Err(e) -> panic(s"${name} in the archive does not read: ${e}")
+                Err(e) -> panic(s"${name} in ${archive} does not read: ${e}")
 
-    panic(s"libb8rt.b8a has no member ${name}")
+    panic(s"${archive} has no member ${name}")
 
 // `program` linked as `crt0.b8o prog.b8o libb8rt.b8a` under the map `m`; a link error panics.
 linked(program: string, m: MemoryMap) -> Linked = linked_with(program, m, false)
@@ -105,7 +105,7 @@ linked_with(program: string, m: MemoryMap, hosted: bool) -> Linked
     val lib = library()
     var inputs: Buf[Input] = buf()
 
-    inputs.push(ObjectInput("crt0.b8o", member_object(lib, "crt0.b8o")))
+    inputs.push(ObjectInput("crt0.b8o", member_object(lib, "libb8rt.b8a", "crt0.b8o")))
     inputs.push(ObjectInput("prog.b8o", assembled("prog.s", program)))
 
     if hosted then inputs.push(ArchiveInput("libb8host.b8a", host_library()))

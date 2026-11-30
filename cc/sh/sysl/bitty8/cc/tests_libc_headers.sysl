@@ -183,8 +183,9 @@ lib_putchar_of_a_negative_c_answers_its_low_byte()
     assert_eq(r.outcome.output, "\u{FFFD}\u{FFFD}\u{0}\n")
 
 // The bytes of `.text` each function of `libc.b8a` compiles to; `string.h` must stay within its budget
-// of 1 KB, and `printf` — the C a program calling it links: `printf`, `vprintf` and `__format` — within
-// its 1.5 KB (`docs/libc.md` § Size budget).
+// of 1 KB, `printf` — the C a program calling it links: `printf`, `vprintf` and `__format` — within
+// its 1.5 KB, and the allocator — `malloc`, `free`, `calloc` and `realloc` — within its 1 KB
+// (`docs/libc.md` § Size budget).
 @test
 lib_function_sizes_and_the_budgets()
     val sources = libc_c_sources()
@@ -193,6 +194,7 @@ lib_function_sizes_and_the_budgets()
     var stdlib_total: i64 = 0
     var stdio_total: i64 = 0
     var printf_total: i64 = 0
+    var heap_total: i64 = 0
 
     for i in 0..<sources.len()
         val name = sources[i].name
@@ -203,6 +205,8 @@ lib_function_sizes_and_the_budgets()
 
         if name == "printf.c" || name == "vprintf.c" || name == "__format.c" then printf_total += n
 
+        if name == "malloc.c" || name == "free.c" || name == "calloc.c" || name == "realloc.c" then heap_total += n
+
         if is_stdio_source(name) then
             stdio_total += n
         elif name.starts_with("mem") || name.starts_with("str") then
@@ -212,15 +216,16 @@ lib_function_sizes_and_the_budgets()
         else
             stdlib_total += n
 
-    print(s"libc size: string.h ${string_total} bytes, ctype.h ${ctype_total} bytes, stdlib.h ${stdlib_total} bytes, stdio.h ${stdio_total} bytes, printf ${printf_total} bytes")
+    print(s"libc size: string.h ${string_total} bytes, ctype.h ${ctype_total} bytes, stdlib.h ${stdlib_total} bytes, stdio.h ${stdio_total} bytes, printf ${printf_total} bytes, the allocator ${heap_total} bytes")
     assert(string_total < 1024)
     assert(printf_total < 1536)
+    assert(heap_total < 1024)
 end lib_function_sizes_and_the_budgets
 
 private is_stdio_source(name: string) -> bool
     name.contains("printf") || name.contains("char.c") || name == "puts.c" || name == "__format.c" || name == "__write.c"
 
-// Each function is its own member, named after it: the forty-two C sources.
+// Each function is its own member, named after it: the forty-six C sources.
 @test
 lib_archive_has_one_member_per_function()
     val m = libc_members()
@@ -228,7 +233,7 @@ lib_archive_has_one_member_per_function()
 
     for i in 0..<m.len() do names = names + m[i].name + " "
 
-    assert_eq(names, "putchar.s getchar.s __write.s exit.s abort.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s rand.s srand.s qsort.s bsearch.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s ")
+    assert_eq(names, "putchar.s getchar.s __write.s exit.s abort.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s ")
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]
