@@ -15,7 +15,8 @@ import sh.sysl.parsing.source_of
 //     b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g]
 //          [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-T map] [--base] [-nostdlib]
 //          [--sysroot dir] [-v] file…
-//     b8cc --make-sysroot dir [-O0|-O1] [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-v]
+//     b8cc --make-sysroot dir [--config file] [-D key=value] [--host emu|none] [-O0|-O1]
+//          [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-v]
 //
 // A `.c` file is compiled, a `.s` file assembled, and `.b8o` and `.b8a` files go to the linker as they
 // are. C sources are compiled for one target description (`target.sysl`), the default with plain
@@ -27,7 +28,8 @@ import sh.sysl.parsing.source_of
 val USAGE = "usage: b8cc [-c|-S|-E] [-o <out>] [-I <dir>] [-D <name>[=<value>]] [-U <name>] [-O0|-O1] [-g]\n" +
     "            [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-T <map>] [--base] [-nostdlib]\n" +
     "            [--sysroot <dir>] [-v] <file.c|file.s|file.b8o|file.b8a>...\n" +
-    "       b8cc --make-sysroot <dir> [-O0|-O1] [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-v]"
+    "       b8cc --make-sysroot <dir> [--config <file>] [-D <key>=<value>] [--host emu|none] [-O0|-O1]\n" +
+    "            [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-v]"
 
 // The image a link writes when `-o` names none.
 val DEFAULT_IMAGE = "a.out.bin"
@@ -71,7 +73,20 @@ struct Invocation
     // `-funsigned-char`, and `int` 32 bits after `-mint32` and 16 after `-mint16`, the last of each
     // pair winning.
     target: Target
+    // `--config`'s file, or `""`.
+    config_file: string
+    // The options that set a sysroot's configuration, in the order given: `-O`, `-f…-char`, `-mint…`,
+    // `--host` and `-D` (`make_sysroot`).
+    settings: Buf[Setting]
 end Invocation
+
+// One option of the command line as a setting of `--make-sysroot`'s configuration: the option as it
+// was written, and the `key` and `value` it sets; a `-D` is kept whole as its key until
+// `make_sysroot` splits it.
+struct Setting
+    option: string
+    key: string
+    value: string
 
 // A file a run writes once everything has succeeded: its path and its bytes.
 struct OutputFile
@@ -89,12 +104,13 @@ impl FileReader for DiskFiles
 
 // The options taking a value, as a separate argument or, for `-I`, `-D` and `-U`, joined to the flag.
 private takes_value(a: string) -> bool =
-    a == "-o" || a == "-I" || a == "-D" || a == "-U" || a == "-T" || a == "--sysroot" || a == "--make-sysroot"
+    a == "-o" || a == "-I" || a == "-D" || a == "-U" || a == "-T" || a == "--sysroot" || a == "--make-sysroot" ||
+        a == "--config" || a == "--host"
 
 // What `args` (program name first) ask for, or what is wrong with them. Of `-E`, `-S` and `-c` the
 // earliest stage wins, as with clang.
 parse_args(args: []const string) -> Result[Invocation, string]
-    var inv = Invocation(Stage.Link, buf(), "", buf(), "", true, "", false, false, "", false, "", false, false, default_target())
+    var inv = Invocation(Stage.Link, buf(), "", buf(), "", true, "", false, false, "", false, "", false, false, default_target(), "", buf())
     var e = false
     var s = false
     var c = false
@@ -119,10 +135,14 @@ parse_args(args: []const string) -> Result[Invocation, string]
             flag match
                 "-o" -> inv.output = value
                 "-I" -> inv.dirs.push(value)
-                "-D" -> inv.predefined = inv.predefined + define_line(value)?
+                "-D" ->
+                    inv.predefined = inv.predefined + define_line(value)?
+                    inv.settings.push(Setting("-D", value, ""))
                 "-U" -> inv.predefined = inv.predefined + undef_line(value)?
                 "-T" -> inv.map_file = value
                 "--sysroot" -> inv.sysroot = value
+                "--config" -> inv.config_file = value
+                "--host" -> inv.settings.push(Setting("--host", "host", value))
                 _ -> inv.make_sysroot = value
         elif a == "-E"
             e = true
@@ -132,6 +152,7 @@ parse_args(args: []const string) -> Result[Invocation, string]
             c = true
         elif a == "-O0" || a == "-O1"
             inv.optimize = a == "-O1"
+            inv.settings.push(Setting(a, "optimize", if a == "-O1" then "1" else "0"))
         elif a == "--base"
             inv.base = true
         elif a == "-nostdlib"
@@ -140,8 +161,10 @@ parse_args(args: []const string) -> Result[Invocation, string]
             inv.debug = true
         elif a == "-fsigned-char" || a == "-funsigned-char"
             inv.target.char_signed = a == "-fsigned-char"
+            inv.settings.push(Setting(a, "char", if a == "-fsigned-char" then "signed" else "unsigned"))
         elif a == "-mint32" || a == "-mint16"
             inv.target = with_int_size(inv.target, if a == "-mint32" then 4 else 2)
+            inv.settings.push(Setting(a, "int", if a == "-mint32" then "32" else "16"))
         elif a == "-v"
             inv.verbose = true
         elif a == "-h" || a == "--help"
@@ -338,6 +361,15 @@ drive(args: []const string, out: *Writer, err: *Writer, env_sysroot: string = ""
 
     if inv.make_sysroot != "" then return make_sysroot(&d, inv)
 
+    for k in 0..<inv.settings.len()
+        if inv.settings[k].option == "--host" then
+            d.fail("'--host' is an option of --make-sysroot: a program takes its stubs from the sysroot it links with")
+            return 1
+
+    if inv.config_file != "" then
+        d.fail("'--config' is an option of --make-sysroot: a program takes its configuration from the sysroot it links with")
+        return 1
+
     if inv.inputs.is_empty() then
         err.write(s"b8cc: no input files\n${USAGE}\n".bytes)
         return 1
@@ -520,18 +552,56 @@ private link_image(d: *Driver, inv: Invocation, inputs: Buf[Input], names: Buf[s
     true
 end link_image
 
+// The configuration `--make-sysroot` builds by: the defaults, then `--config`'s file, then the
+// command line's settings in the order given, so an option overrides the file and the last of two
+// options wins (`docs/libc.md` § Configuration). Answers why not when the file cannot be read or a
+// setting is refused.
+sysroot_config_of(inv: Invocation) -> Result[SysrootConfig, string]
+    var c = default_config()
+
+    if inv.config_file != "" then
+        val text = read_text(inv.config_file) match
+            Ok(t) -> t
+            Err(e) -> return Err(s"cannot read '${inv.config_file}': ${e}")
+
+        c = parse_config(text, inv.config_file)?
+
+    for k in 0..<inv.settings.len()
+        val s = inv.settings[k]
+        var key = s.key
+        var value = s.value
+
+        if s.option == "-D" then
+            s.key.index_of("=") match
+                Some(at) ->
+                    key = s.key[0..<at]
+                    value = s.key[at + 1..]
+                None -> return Err(s"-D '${s.key}': a setting of --make-sysroot is key=value")
+
+        c = apply_setting(c, key, value) match
+            Ok(next) -> next
+            Err(why) -> return Err(if s.option == "-D" then s"-D '${s.key}': ${why}" else s"${s.option} '${value}': ${why}")
+
+    Ok(c)
+end sysroot_config_of
+
 // `--make-sysroot`: every file of the sysroot (`sysroot_files`) written under its directory.
 private make_sysroot(d: *Driver, inv: Invocation) -> int
     if !inv.inputs.is_empty() then
         d.fail(s"--make-sysroot takes no input files, and '${inv.inputs[0]}' is one")
         return 1
 
-    val signed = if inv.target.char_signed then " -fsigned-char" else ""
-    val int32 = if inv.target.int_size == 4 then " -mint32" else ""
+    val c = sysroot_config_of(inv) match
+        Ok(c) -> c
+        Err(why) ->
+            d.fail(why)
+            return 1
+    val signed = if c.target.char_signed then " -fsigned-char" else ""
+    val int32 = if c.target.int_size == 4 then " -mint32" else ""
 
-    d.step(s"build the sysroot ${inv.make_sysroot} (-O${if inv.optimize then 1 else 0}${signed}${int32})")
+    d.step(s"build the sysroot ${inv.make_sysroot} (-O${if c.optimize then 1 else 0}${signed}${int32}${config_note(c)})")
 
-    val files = sysroot_files(inv.optimize, inv.target)
+    val files = sysroot_files(c)
 
     for i in 0..<files.len() do d.outputs.push(OutputFile(s"${inv.make_sysroot}/${files[i].path}", files[i].bytes))
 

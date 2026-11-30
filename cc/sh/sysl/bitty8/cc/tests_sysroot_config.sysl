@@ -1,0 +1,932 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// A sysroot's configuration (`docs/libc.md` § Configuration): the `key = value` file and its exact
+// refusals, the order the file and the command line are applied in, the headers written from it, the
+// library compiled over it, programs run under small, large, least and greatest configurations against
+// host clang where the behaviour is portable, the stubs of `--host none`, and `sysroot.conf` building
+// its sysroot again byte for byte.
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{read_text, remove_dir_all}
+import sysl.io.{bytes_reader, bytes_writer}
+import sysl.text.from_utf8_lossy
+import sysl.text.parse_int as text_int
+import e2e.sh.sysl.bitty8.e2e.linked_program
+import emu.sh.sysl.bitty8.emu.{Event, machine}
+import ld.sh.sysl.bitty8.ld.SymLine
+import obj.sh.sysl.bitty8.obj.write_archive
+import rtcheck.sh.sysl.bitty8.rtcheck.{archive_named, host_library, host_sources_configured}
+
+// The default target with plain `char` signed.
+private signed_chars() -> Target
+    var t = default_target()
+
+    t.char_signed = true
+    t
+
+// The configuration the file text `text` gives, which must be one.
+private conf(text: string) -> SysrootConfig = parse_config(text, "t.conf").unwrap()
+
+// Why `text` is refused.
+private refused(text: string) -> string = parse_config(text, "t.conf").unwrap_err()
+
+// The tunables of the default configuration with `key` set to `value`.
+private tuned(settings: []const string) -> Tunables
+    var c = default_config()
+
+    for s in settings
+        val at = s.index_of("=").unwrap()
+
+        c = apply_setting(c, s[0..<at], s[at + 1..]).unwrap()
+
+    c.tunables
+end tuned
+
+// -- the file -------------------------------------------------------------------------------------
+
+// Every numeric key at its least and its greatest value, and one past each with the exact refusal.
+@test
+config_every_numeric_key_at_its_least_and_most()
+    var names: Buf[string] = buf()
+    val keys = num_keys()
+
+    for i in 0..<keys.len()
+        val k = keys[i]
+
+        names.push(k.name)
+        assert_eq(tunable(conf(s"${k.name} = ${k.least}").tunables, k.name), k.least)
+        assert_eq(tunable(conf(s"${k.name} = ${k.most}").tunables, k.name), k.most)
+
+    assert_eq(names.join(" "), "fopen_max bufsiz filename_max stream_buffer sink_buffer sbrk_margin heap_top")
+    assert_eq(refused("fopen_max = 2"), "t.conf:1: 'fopen_max' must be 3 to 255 (stdin, stdout and stderr take three slots of the table), not 2")
+    assert_eq(refused("fopen_max = 256"), "t.conf:1: 'fopen_max' must be 3 to 255 (stdin, stdout and stderr take three slots of the table), not 256")
+    assert_eq(refused("bufsiz = 0"), "t.conf:1: 'bufsiz' must be 1 to 32767 (setbuf's buffer has at least one byte and its size is an int), not 0")
+    assert_eq(refused("bufsiz = 32768"), "t.conf:1: 'bufsiz' must be 1 to 32767 (setbuf's buffer has at least one byte and its size is an int), not 32768")
+    assert_eq(refused("filename_max = 1"), "t.conf:1: 'filename_max' must be 2 to 32767 (a name has a byte and its NUL, and the size is an int), not 1")
+    assert_eq(refused("filename_max = 32768"), "t.conf:1: 'filename_max' must be 2 to 32767 (a name has a byte and its NUL, and the size is an int), not 32768")
+    assert_eq(refused("stream_buffer = 0"), "t.conf:1: 'stream_buffer' must be 1 to 8192 (stdin and stdout each have one in .bss), not 0")
+    assert_eq(refused("stream_buffer = 8193"), "t.conf:1: 'stream_buffer' must be 1 to 8192 (stdin and stdout each have one in .bss), not 8193")
+    assert_eq(refused("sink_buffer = 0"), "t.conf:1: 'sink_buffer' must be 1 to 1024 (fprintf holds it on the stack), not 0")
+    assert_eq(refused("sink_buffer = 1025"), "t.conf:1: 'sink_buffer' must be 1 to 1024 (fprintf holds it on the stack), not 1025")
+    assert_eq(refused("sbrk_margin = 32768"), "t.conf:1: 'sbrk_margin' must be 0 to 32767 (it is subtracted from SP as a word), not 32768")
+    assert_eq(refused("heap_top = 0x10000"), "t.conf:1: 'heap_top' must be 0 to 65535 (it is an address), not 0x10000")
+end config_every_numeric_key_at_its_least_and_most
+
+// The keys that take words: each of their values, and the refusal of any other.
+@test
+config_the_word_keys()
+    assert_eq(conf("optimize = 0").optimize, false)
+    assert_eq(conf("optimize = 1").optimize, true)
+    assert_eq(conf("int = 32").target, with_int_size(default_target(), 4))
+    assert_eq(conf("int = 16").target, default_target())
+    assert_eq(conf("char = signed").target.char_signed, true)
+    assert_eq(conf("char = unsigned").target.char_signed, false)
+    assert_eq(conf("host = none").host, "none")
+    assert_eq(conf("host = emu").host, "emu")
+    assert_eq(refused("optimize = 2"), "t.conf:1: 'optimize' must be 0 or 1, not '2'")
+    assert_eq(refused("optimize = yes"), "t.conf:1: 'optimize' must be 0 or 1, not 'yes'")
+    assert_eq(refused("int = 64"), "t.conf:1: 'int' must be 16 or 32, not '64'")
+    assert_eq(refused("int = 0x10"), "t.conf:1: 'int' must be 16 or 32, not '0x10'")
+    assert_eq(refused("char = plain"), "t.conf:1: 'char' must be signed or unsigned, not 'plain'")
+    assert_eq(refused("host = board"), "t.conf:1: 'host' must be emu or none, not 'board'")
+    assert_eq(refused("host = Emu"), "t.conf:1: 'host' must be emu or none, not 'Emu'")
+    assert_eq(refused("host ="), "t.conf:1: 'host' must be emu or none, not ''")
+end config_the_word_keys
+
+// A number is decimal or `0x` hexadecimal, either case, leading zeros decimal; anything else is not a
+// number, and one too large for any range is out of range rather than wrapped.
+@test
+config_numbers()
+    assert_eq(conf("bufsiz = 0x10").tunables.bufsiz, 16)
+    assert_eq(conf("heap_top = 0XfFfF").tunables.heap_top, 0xFFFF)
+    assert_eq(conf("bufsiz = 010").tunables.bufsiz, 10)
+    assert_eq(conf("bufsiz=64").tunables.bufsiz, 64)
+    assert_eq(conf("  bufsiz   =   64  ").tunables.bufsiz, 64)
+    assert_eq(conf("bufsiz = 16\r\n").tunables.bufsiz, 16)
+    assert_eq(refused("bufsiz = lots"), "t.conf:1: 'bufsiz' must be a number, not 'lots'")
+    assert_eq(refused("bufsiz ="), "t.conf:1: 'bufsiz' must be a number, not ''")
+    assert_eq(refused("bufsiz = 0x"), "t.conf:1: 'bufsiz' must be a number, not '0x'")
+    assert_eq(refused("bufsiz = -1"), "t.conf:1: 'bufsiz' must be a number, not '-1'")
+    assert_eq(refused("bufsiz = +1"), "t.conf:1: 'bufsiz' must be a number, not '+1'")
+    assert_eq(refused("bufsiz = 1e3"), "t.conf:1: 'bufsiz' must be a number, not '1e3'")
+    assert_eq(refused("bufsiz = 0x1G"), "t.conf:1: 'bufsiz' must be a number, not '0x1G'")
+    assert_eq(refused("bufsiz = 16 # sixteen"), "t.conf:1: 'bufsiz' must be a number, not '16 # sixteen'")
+    assert_eq(refused("bufsiz = 1 6"), "t.conf:1: 'bufsiz' must be a number, not '1 6'")
+    assert_eq(refused("bufsiz = 99999999999999999999"), "t.conf:1: 'bufsiz' must be 1 to 32767 (setbuf's buffer has at least one byte and its size is an int), not 99999999999999999999")
+    assert_eq(refused("heap_top = 0x10000000000000000"), "t.conf:1: 'heap_top' must be 0 to 65535 (it is an address), not 0x10000000000000000")
+end config_numbers
+
+// An unknown key, a key given twice, a line that is not `key = value`, and the first error winning,
+// each named by its line; comments and blank lines count as lines.
+@test
+config_refusals_name_their_line()
+    assert_eq(refused("fopen = 3"), "t.conf:1: unknown key 'fopen'")
+    assert_eq(refused("FOPEN_MAX = 3"), "t.conf:1: unknown key 'FOPEN_MAX'")
+    assert_eq(refused("# a comment\n\nbuf siz = 3"), "t.conf:3: unknown key 'buf siz'")
+    assert_eq(refused("bufsiz = 16\n\nbufsiz = 16"), "t.conf:3: 'bufsiz' is set again (first at line 1)")
+    assert_eq(refused("bufsiz=16\nint = 32\n  bufsiz = 32"), "t.conf:3: 'bufsiz' is set again (first at line 1)")
+    assert_eq(refused("host = none\nhost = emu"), "t.conf:2: 'host' is set again (first at line 1)")
+    assert_eq(refused("bufsiz 16"), "t.conf:1: expected 'key = value', not 'bufsiz 16'")
+    assert_eq(refused("// fine\nbufsiz: 16"), "t.conf:2: expected 'key = value', not 'bufsiz: 16'")
+    assert_eq(refused(" = 3"), "t.conf:1: no key before '='")
+    assert_eq(refused("fopen = 1\nbufsiz = 0"), "t.conf:1: unknown key 'fopen'")
+    assert_eq(refused("bufsiz = 0\nfopen = 1"), "t.conf:1: 'bufsiz' must be 1 to 32767 (setbuf's buffer has at least one byte and its size is an int), not 0")
+    assert_eq(parse_config("x = 1", "dir/my.conf").unwrap_err(), "dir/my.conf:1: unknown key 'x'")
+end config_refusals_name_their_line
+
+// An empty file, blank lines and comments alone are the defaults; a file sets only what it names.
+@test
+config_an_empty_file_is_the_default()
+    assert(conf("") == default_config())
+    assert(conf("\n\n\n") == default_config())
+    assert(conf("# hash\n// slashes\n   \n\t\n   # indented\n") == default_config())
+
+    var c = default_config()
+
+    c.tunables.sink_buffer = 4
+    assert(conf("sink_buffer = 4\n") == c)
+    assert(parse_config("int = 32", "t.conf", c).unwrap() == SysrootConfig(true, with_int_size(default_target(), 4), "emu", c.tunables))
+end config_an_empty_file_is_the_default
+
+// `sysroot.conf` writes every setting, in a fixed order, and reads back as the configuration it
+// describes, the default's text pinned.
+@test
+config_text_reads_back()
+    assert_eq(config_text(default_config()), raw"""
+        // The configuration this sysroot was built with: b8cc --make-sysroot <dir> --config sysroot.conf
+        // builds it again, byte for byte (docs/libc.md § Configuration).
+        optimize = 1
+        int = 16
+        char = unsigned
+        host = emu
+        fopen_max = 8
+        bufsiz = 256
+        filename_max = 128
+        stream_buffer = 128
+        sink_buffer = 32
+        sbrk_margin = 256
+        heap_top = 0xF000
+        """)
+
+    val odd = conf("optimize = 0\nint = 32\nchar = signed\nhost = none\nfopen_max = 3\nbufsiz = 1\nfilename_max = 32767\n" +
+        "stream_buffer = 8192\nsink_buffer = 1\nsbrk_margin = 0\nheap_top = 0x00ff\n")
+
+    assert(parse_config(config_text(odd), "sysroot.conf").unwrap() == odd)
+    assert(parse_config(config_text(default_config()), "sysroot.conf").unwrap() == default_config())
+    assert(config_text(odd).contains("heap_top = 0x00FF\n"))
+end config_text_reads_back
+
+// -- the command line -----------------------------------------------------------------------------
+
+// The configuration `b8cc --make-sysroot r args…` builds by, or why not.
+private config_of(args: []const string) -> Result[SysrootConfig, string]
+    var all: Buf[string] = buf()
+
+    all.push("b8cc")
+    all.push("--make-sysroot")
+    all.push("r")
+
+    for a in args do all.push(a)
+
+    sysroot_config_of(parse_args(all.view()).unwrap())
+end config_of
+
+// The defaults, then the file, then the command line in its order: an option beats the file wherever
+// it stands, and of two options the later wins.
+@test
+config_the_command_line_overrides_the_file()
+    val dir = scratch()
+    val file = put(dir, "s.conf", "int = 32\nchar = signed\nfopen_max = 5\nhost = none\noptimize = 0\n")
+    val from_file = config_of(["--config", file]).unwrap()
+
+    assert_eq(from_file.target.int_size, 4)
+    assert_eq(from_file.target.char_signed, true)
+    assert_eq(from_file.tunables.fopen_max, 5)
+    assert_eq(from_file.host, "none")
+    assert_eq(from_file.optimize, false)
+    assert(config_of(["-O1"]).unwrap() == default_config())
+    assert_eq(config_of(["--config", file, "-mint16"]).unwrap().target, signed_chars())
+    assert_eq(config_of(["-mint16", "--config", file]).unwrap().target, signed_chars())
+    assert_eq(config_of(["--config", file, "-funsigned-char"]).unwrap().target.char_signed, false)
+    assert_eq(config_of(["--config", file, "-O1"]).unwrap().optimize, true)
+    assert_eq(config_of(["--config", file, "--host", "emu"]).unwrap().host, "emu")
+    assert_eq(config_of(["--config", file, "-D", "fopen_max=7"]).unwrap().tunables.fopen_max, 7)
+    assert_eq(config_of(["--config", file, "-D", "fopen_max=7", "-Dfopen_max=9"]).unwrap().tunables.fopen_max, 9)
+    assert_eq(config_of(["--config", file, "-mint16", "-D", "int=32"]).unwrap().target.int_size, 4)
+    assert_eq(config_of(["--config", file, "-D", "int=16", "-mint32"]).unwrap().target.int_size, 4)
+    assert_eq(config_of(["-D", "int=32", "-mint16"]).unwrap().target.int_size, 2)
+    assert_eq(config_of(["-O0", "-D", "optimize=1"]).unwrap().optimize, true)
+    assert_eq(config_of(["-D", "host=none", "--host", "emu"]).unwrap().host, "emu")
+    assert_eq(config_of(["-D", "char=signed", "-funsigned-char"]).unwrap().target.char_signed, false)
+    assert_eq(config_of(["-D", "bufsiz=16"]).unwrap().tunables, tuned(["bufsiz=16"]))
+
+    // What the command line gets wrong is named by its option.
+    assert_eq(config_of(["-D", "bufsiz"]).unwrap_err(), "-D 'bufsiz': a setting of --make-sysroot is key=value")
+    assert_eq(config_of(["-D", "bufsiz=0"]).unwrap_err(),
+        "-D 'bufsiz=0': 'bufsiz' must be 1 to 32767 (setbuf's buffer has at least one byte and its size is an int), not 0")
+    assert_eq(config_of(["-D", "nosuch=1"]).unwrap_err(), "-D 'nosuch=1': unknown key 'nosuch'")
+    assert_eq(config_of(["-D", "a=b=c"]).unwrap_err(), "-D 'a=b=c': unknown key 'a'")
+    assert_eq(config_of(["--host", "board"]).unwrap_err(), "--host 'board': 'host' must be emu or none, not 'board'")
+    assert_eq(config_of(["--config", file, "-D", "fopen_max=2"]).unwrap_err(),
+        "-D 'fopen_max=2': 'fopen_max' must be 3 to 255 (stdin, stdout and stderr take three slots of the table), not 2")
+
+    // The file is refused by its path and line, and one that cannot be read by its path.
+    val bad = put(dir, "bad.conf", "bufsiz = 16\nbufsiz = 32\n")
+
+    assert_eq(config_of(["--config", bad, "-D", "bufsiz=8"]).unwrap_err(), s"${bad}:2: 'bufsiz' is set again (first at line 1)")
+    assert(config_of(["--config", s"${dir}/missing.conf"]).unwrap_err().starts_with(s"cannot read '${dir}/missing.conf': "))
+    remove_dir_all(dir).unwrap()
+end config_the_command_line_overrides_the_file
+
+// `--config` and `--host` belong to `--make-sysroot`; the driver refuses them anywhere else, and a
+// refused configuration writes nothing.
+@test
+config_the_driver_refusals()
+    val dir = scratch()
+    val src = put(dir, "t.c", "int main(void) { return 0; }\n")
+    val conf_file = put(dir, "s.conf", "bufsiz = 0\n")
+
+    assert_eq(b8cc(["--config", conf_file, "-c", src]).err,
+        "b8cc: '--config' is an option of --make-sysroot: a program takes its configuration from the sysroot it links with\n")
+    assert_eq(b8cc(["--host", "none", "-c", src]).err,
+        "b8cc: '--host' is an option of --make-sysroot: a program takes its stubs from the sysroot it links with\n")
+
+    val d = b8cc(["--make-sysroot", s"${dir}/sr", "--config", conf_file])
+
+    assert_eq(d.status, 1)
+    assert_eq(d.err, s"b8cc: ${conf_file}:1: 'bufsiz' must be 1 to 32767 (setbuf's buffer has at least one byte and its size is an int), not 0\n")
+    assert(read_text(s"${dir}/sr/sysroot.conf").is_err())
+    assert(b8cc(["--make-sysroot", s"${dir}/sr", "--config"]).err.contains("'--config' needs a value"))
+    remove_dir_all(dir).unwrap()
+end config_the_driver_refusals
+
+// -- the headers ----------------------------------------------------------------------------------
+
+// The header `name` of the sysroot `c`.
+private header(c: SysrootConfig, name: string) -> string
+    val h = libc_include(c)
+
+    for i in 0..<h.len() do if h[i].name == name then return h[i].text
+
+    panic(s"no header ${name}")
+
+// No template is left with an `@` in any configuration, nothing switches on `__SIZEOF_INT__`, and
+// only `b8config.h` names it, to refuse a unit compiled for the other `int`.
+@test
+config_headers_are_written_in()
+    val c = conf("int = 32\nchar = signed\nhost = none\nfopen_max = 3\nbufsiz = 16")
+
+    for cfg in [default_config(), c]
+        val h = libc_include(cfg)
+
+        assert_eq(h.len(), 14)
+
+        for i in 0..<h.len()
+            assert(!h[i].text.contains("@"))
+            assert_eq(h[i].text.contains("__SIZEOF_INT__"), h[i].name == "b8config.h")
+            assert(!h[i].text.contains("__SIZE_TYPE__") && !h[i].text.contains("__PTRDIFF_TYPE__"))
+end config_headers_are_written_in
+
+// The default sysroot's generated headers, pinned: `limits.h` and `stddef.h` whole, `b8config.h`
+// whole, and the written-in lines of `stdint.h`, `stdio.h`, `stdlib.h` and `sys/b8stubs.h`.
+@test
+config_the_default_headers_pinned()
+    val c = default_config()
+
+    assert_eq(header(c, "b8config.h"), raw"""
+        /* The configuration this sysroot was built with (docs/libc.md § Configuration), as sysroot.conf
+           beside include/ records it. The C library reads its tunables here; the other headers have
+           the values they depend on written in. Generated by b8cc --make-sysroot. */
+        #ifndef _B8CONFIG_H
+        #define _B8CONFIG_H
+
+        #define __B8_CONFIG_OPTIMIZE 1
+        #define __B8_CONFIG_INT 16
+        #define __B8_CONFIG_CHAR_SIGNED 0
+        #define __B8_CONFIG_HOST_NONE 0
+        #define __B8_CONFIG_FOPEN_MAX 8
+        #define __B8_CONFIG_BUFSIZ 256
+        #define __B8_CONFIG_FILENAME_MAX 128
+        #define __B8_CONFIG_STREAM_BUFFER 128
+        #define __B8_CONFIG_SINK_BUFFER 32
+        #define __B8_CONFIG_SBRK_MARGIN 256
+        #define __B8_CONFIG_HEAP_TOP 0xF000
+
+        #if __SIZEOF_INT__ != 2
+        #error "this sysroot is built for a 16-bit int: compile with -mint16, or use a sysroot built for the other"
+        #endif
+
+        #endif
+        """)
+    assert_eq(header(c, "limits.h"), raw"""
+        /* The integer limits at Bitty8's widths (docs/abi.md): char 8 bits, short 16, int 16, long 32.
+           b8cc --make-sysroot writes the values in for the int its sysroot is built for (docs/libc.md
+           § Configuration); b8config.h refuses a unit compiled for the other. Plain char is unsigned unless
+           the program is compiled with -fsigned-char, which the library works with either way; the compiler
+           predefines __CHAR_UNSIGNED__ when it is unsigned, as gcc and clang do. A limit of a type that
+           promotes to int is an int constant (C99 §5.2.4.2.1). */
+        #ifndef _LIMITS_H
+        #define _LIMITS_H
+
+        #include <b8config.h>
+
+        #define CHAR_BIT 8
+        #define MB_LEN_MAX 1
+
+        #define SCHAR_MIN (-128)
+        #define SCHAR_MAX 127
+        #define UCHAR_MAX 255
+        #ifdef __CHAR_UNSIGNED__
+        #define CHAR_MIN 0
+        #define CHAR_MAX 255
+        #else
+        #define CHAR_MIN (-128)
+        #define CHAR_MAX 127
+        #endif
+
+        #define SHRT_MIN (-32767 - 1)
+        #define SHRT_MAX 32767
+        #define USHRT_MAX 0xFFFFu
+        #define INT_MIN (-32767 - 1)
+        #define INT_MAX 32767
+        #define UINT_MAX 0xFFFFu
+
+        #define LONG_MIN (-2147483647L - 1)
+        #define LONG_MAX 2147483647L
+        #define ULONG_MAX 0xFFFFFFFFuL
+
+        #endif
+        """)
+    assert_eq(header(c, "stddef.h"), raw"""
+        /* The common definitions of the Bitty8 C ABI (docs/abi.md, docs/libc.md). size_t and ptrdiff_t are
+           the unsigned and signed integer types a pointer wide, unsigned int and int beside this
+           sysroot's 16-bit int, written in by b8cc --make-sysroot (docs/libc.md § Configuration). */
+        #ifndef _STDDEF_H
+        #define _STDDEF_H
+
+        #include <b8config.h>
+
+        #ifndef __B8_SIZE_T
+        #define __B8_SIZE_T
+        typedef unsigned int size_t;
+        #endif
+
+        typedef int ptrdiff_t;
+
+        #define NULL ((void *)0)
+
+        #define offsetof(type, member) __builtin_offsetof(type, member)
+
+        #endif
+        """)
+
+    val stdint = header(c, "stdint.h")
+
+    for line in ["typedef int int16_t;\n", "typedef unsigned int uint16_t;\n", "typedef int intptr_t;\n",
+        "typedef unsigned int uintptr_t;\n", "#define UINT16_MAX 0xFFFFu\n", "#define UINTPTR_MAX 0xFFFFu\n",
+        "#define SIZE_MAX 0xFFFFu\n"]
+        assert(stdint.contains(line))
+
+    val stdio = header(c, "stdio.h")
+
+    for line in ["typedef unsigned int size_t;\n", "#define BUFSIZ 256\n", "#define FOPEN_MAX 8\n", "#define FILENAME_MAX 128\n"]
+        assert(stdio.contains(line))
+
+    assert(header(c, "stdlib.h").contains("typedef unsigned int size_t;\n#endif\n"))
+    assert(header(c, "sys/b8stubs.h").contains("typedef int __b8_word;\ntypedef unsigned int __b8_uword;\n"))
+end config_the_default_headers_pinned
+
+// A configuration that changes everything: `b8config.h` whole, and every written-in line of the
+// others.
+@test
+config_the_headers_of_another_configuration_pinned()
+    val c = conf("optimize = 0\nint = 32\nchar = signed\nhost = none\nfopen_max = 3\nbufsiz = 16\nfilename_max = 64\n" +
+        "stream_buffer = 8\nsink_buffer = 4\nsbrk_margin = 512\nheap_top = 0x8000\n")
+
+    assert_eq(header(c, "b8config.h"), raw"""
+        /* The configuration this sysroot was built with (docs/libc.md § Configuration), as sysroot.conf
+           beside include/ records it. The C library reads its tunables here; the other headers have
+           the values they depend on written in. Generated by b8cc --make-sysroot. */
+        #ifndef _B8CONFIG_H
+        #define _B8CONFIG_H
+
+        #define __B8_CONFIG_OPTIMIZE 0
+        #define __B8_CONFIG_INT 32
+        #define __B8_CONFIG_CHAR_SIGNED 1
+        #define __B8_CONFIG_HOST_NONE 1
+        #define __B8_CONFIG_FOPEN_MAX 3
+        #define __B8_CONFIG_BUFSIZ 16
+        #define __B8_CONFIG_FILENAME_MAX 64
+        #define __B8_CONFIG_STREAM_BUFFER 8
+        #define __B8_CONFIG_SINK_BUFFER 4
+        #define __B8_CONFIG_SBRK_MARGIN 512
+        #define __B8_CONFIG_HEAP_TOP 0x8000
+
+        #if __SIZEOF_INT__ != 4
+        #error "this sysroot is built for a 32-bit int: compile with -mint32, or use a sysroot built for the other"
+        #endif
+
+        #endif
+        """)
+
+    val limits = header(c, "limits.h")
+
+    for line in ["char 8 bits, short 16, int 32, long 32.\n", "#define USHRT_MAX 65535\n", "#define INT_MIN (-2147483647 - 1)\n",
+        "#define INT_MAX 2147483647\n", "#define UINT_MAX 0xFFFFFFFFu\n", "#ifdef __CHAR_UNSIGNED__\n"]
+        assert(limits.contains(line))
+
+    val stdint = header(c, "stdint.h")
+
+    for line in ["typedef short int16_t;\n", "typedef unsigned short uint16_t;\n", "typedef short intptr_t;\n",
+        "typedef unsigned short uintptr_t;\n", "#define UINT16_MAX 65535\n", "#define UINTPTR_MAX 65535\n", "#define SIZE_MAX 65535\n"]
+        assert(stdint.contains(line))
+
+    val stdio = header(c, "stdio.h")
+
+    for line in ["typedef unsigned short size_t;\n", "#define BUFSIZ 16\n", "#define FOPEN_MAX 3\n", "#define FILENAME_MAX 64\n"]
+        assert(stdio.contains(line))
+
+    assert(header(c, "stddef.h").contains("typedef unsigned short size_t;\n#endif\n\ntypedef short ptrdiff_t;\n"))
+    assert(header(c, "stdlib.h").contains("typedef unsigned short size_t;\n"))
+    assert(header(c, "sys/b8stubs.h").contains("typedef short __b8_word;\ntypedef unsigned short __b8_uword;\n"))
+end config_the_headers_of_another_configuration_pinned
+
+// A unit compiled for the other `int` than its sysroot's headers stops at `b8config.h`, both ways;
+// `-fsigned-char` over an unsigned sysroot is fine, as the library is for either.
+@test
+config_the_headers_refuse_the_other_int()
+    val dir = scratch()
+    val narrow = sysroot_in(dir)
+    val wide = s"${dir}/wide"
+
+    val _ = b8cc_ok(["--make-sysroot", wide, "-mint32"])
+    val src = put(dir, "t.c", "#include <stdio.h>\nint main(void) { return 0; }\n")
+
+    assert(b8cc(["-mint32", "--sysroot", narrow, "-c", "-o", s"${dir}/a.b8o", src]).err
+        .contains("#error \"this sysroot is built for a 16-bit int: compile with -mint16, or use a sysroot built for the other\""))
+    assert(b8cc(["--sysroot", wide, "-c", "-o", s"${dir}/b.b8o", src]).err
+        .contains("#error \"this sysroot is built for a 32-bit int: compile with -mint32, or use a sysroot built for the other\""))
+    assert_eq(b8cc(["-fsigned-char", "--sysroot", narrow, "-c", "-o", s"${dir}/c.b8o", src]).status, 0)
+    assert_eq(b8cc(["-mint32", "--sysroot", wide, "-c", "-o", s"${dir}/d.b8o", src]).status, 0)
+    remove_dir_all(dir).unwrap()
+end config_the_headers_refuse_the_other_int
+
+// -- the library ----------------------------------------------------------------------------------
+
+// The tunables reach exactly the members that use them: the stream table and its loops (FOPEN_MAX),
+// the stream buffers (stream_buffer), setbuf (BUFSIZ), and the printf sink (sink_buffer); FILENAME_MAX
+// is the header's alone.
+@test
+config_the_library_differs_where_it_reads_a_tunable()
+    val sources = libc_c_sources()
+    var differ: Buf[string] = buf()
+    val small = tuned(["fopen_max=3", "bufsiz=16", "filename_max=64", "stream_buffer=8", "sink_buffer=4"])
+
+    for i in 0..<sources.len()
+        val plain = libc_compiled(sources[i]).text
+
+        if plain != libc_compiled(sources[i], true, false, default_target(), small).text then differ.push(sources[i].name)
+
+    assert_eq(differ.join(" "), "__b8_files.c exit.c __format.c vfprintf.c fopen.c fflush.c setbuf.c")
+
+    // Each tunable alone, and the one that is only the header's.
+    var each: Buf[string] = buf()
+
+    for setting in ["fopen_max=3", "bufsiz=16", "filename_max=64", "stream_buffer=8", "sink_buffer=4", "sbrk_margin=0", "heap_top=0"]
+        var names: Buf[string] = buf()
+
+        for i in 0..<sources.len()
+            if libc_compiled(sources[i]).text != libc_compiled(sources[i], true, false, default_target(), tuned([setting])).text then
+                names.push(sources[i].name)
+
+        each.push(s"${setting}: ${names.join(" ")}")
+
+    assert_eq(each.join("\n"), "fopen_max=3: __b8_files.c exit.c fopen.c fflush.c\nbufsiz=16: setbuf.c\nfilename_max=64: \n" +
+        "stream_buffer=8: __b8_files.c fopen.c\nsink_buffer=4: __format.c vfprintf.c\nsbrk_margin=0: \nheap_top=0: ")
+end config_the_library_differs_where_it_reads_a_tunable
+
+// -- programs -------------------------------------------------------------------------------------
+
+// The targets each configuration's programs also run for: the default, `-mint32`, and `-fsigned-char`.
+private targets() -> Buf[Target]
+    var t: Buf[Target] = buf()
+
+    t.push(default_target())
+    t.push(int32_target())
+    t.push(signed_chars())
+    t
+
+// `body` run by host clang and, for each of `targets()`, over a library and headers built with
+// `tunables`; every outcome must be the host's, which must be `expected` when it is given.
+private tuned_same(tunables: Tunables, body: string, fixtures: []const Fixture, names: []const string, expected: string = "")
+    val host = host_files_run(body, fixtures, names)
+
+    if expected != "" then assert_eq(host.output, expected)
+
+    val ts = targets()
+
+    for i in 0..<ts.len()
+        val b8 = b8_files_run(body, fixtures, names, "", 0, false, ts[i], tunables)
+
+        if host != b8 then panic(s"target ${i}\nhost: ${host}\nb8:   ${b8}")
+end tuned_same
+
+// The same run here alone, for each of `targets()`; the output must be `expected` each time.
+private tuned_only(tunables: Tunables, body: string, expected: string)
+    val ts = targets()
+
+    for i in 0..<ts.len()
+        val b8 = b8_files_run(body, [], [], "", 0, false, ts[i], tunables)
+
+        assert_eq(b8.output, expected)
+end tuned_only
+
+// What every small-configuration program here writes and reads: output many times the stream
+// buffer, the sink and BUFSIZ, through printf, fputs, putchar and a setbuf buffer, and a file of the
+// same written and read back by line, by byte and by block.
+val output_program = raw"""
+    static char sb[BUFSIZ];
+    int main(void) {
+        FILE *f;
+        char line[40];
+        int i, c, n = 0;
+        size_t got;
+        setbuf(stdout, sb);
+        fclose(stdin);
+        for (i = 0; i < 60; i++) printf("%d,", i * 37);
+        nl();
+        fputs("a line longer than every buffer in this configuration\n", stdout);
+        f = fopen("out", "w");
+        for (i = 0; i < 20; i++) fprintf(f, "line %d of the file %s\n", i, "through fprintf");
+        pd(fclose(f)); nl();
+        f = fopen("out", "r");
+        while (fgets(line, sizeof line, f)) { n++; if (n % 7 == 0) ps(line); }
+        pd(n); pd(feof(f) != 0); nl();
+        rewind(f);
+        n = 0;
+        while ((c = fgetc(f)) != EOF) n += c == '\n';
+        pd(n);
+        rewind(f);
+        got = fread(line, 1, sizeof line, f);
+        pd((int)got); pd(line[39]); nl();
+        fclose(f);
+        for (i = 0; i < 100; i++) putchar('a' + i % 26);
+        nl();
+        return 3;
+    }
+    """ + "\n"
+
+// FOPEN_MAX 3, BUFSIZ 16, an 8-byte stream buffer and a one-byte sink: output larger than every
+// buffer comes out as clang's does, through stdout and through a file.
+@test
+config_a_small_configuration_against_clang()
+    tuned_same(tuned(["fopen_max=3", "bufsiz=16", "stream_buffer=8", "sink_buffer=1"]), output_program, [], ["out"])
+end config_a_small_configuration_against_clang
+
+// With FOPEN_MAX 3 the three standard streams fill the table: a fourth stream is refused with EMFILE
+// until one of them is closed, and then only one more opens.
+@test
+config_a_small_table_refuses_a_fourth_stream()
+    tuned_only(tuned(["fopen_max=3", "bufsiz=16", "stream_buffer=8"]), raw"""
+        int main(void) {
+            FILE *f, *g;
+            pd(FOPEN_MAX); pd(BUFSIZ); pd(FILENAME_MAX); nl();
+            errno = 0;
+            f = fopen("a", "w"); pd(f == 0); pd(errno == EMFILE); nl();
+            pd(fclose(stdin));
+            f = fopen("a", "w"); pd(f != 0);
+            errno = 0;
+            g = fopen("b", "w"); pd(g == 0); pd(errno == EMFILE);
+            pd(fclose(f));
+            g = fopen("b", "w"); pd(g != 0); pd(fclose(g)); nl();
+            return 0;
+        }
+        """ + "\n", "3 16 128 \n1 1 \n0 1 1 1 0 1 0 \n")
+end config_a_small_table_refuses_a_fourth_stream
+
+// A large configuration: big buffers, a sink of 1024 bytes and a table of 20, of which the emulator's
+// eight descriptors let five streams open beside the standard three; the sixth is refused by the
+// system, with the same EMFILE.
+@test
+config_a_large_configuration()
+    val large = tuned(["fopen_max=20", "bufsiz=4096", "filename_max=1024", "stream_buffer=1024", "sink_buffer=1024", "sbrk_margin=4096"])
+
+    tuned_same(large, output_program, [], ["out"])
+    tuned_only(large, raw"""
+        int main(void) {
+            FILE *f[6];
+            int i, j;
+            char name[2];
+            pd(FOPEN_MAX); pd(BUFSIZ); pd(FILENAME_MAX); nl();
+            name[1] = 0;
+            for (i = 0; i < 6; i++) { name[0] = 'a' + i; errno = 0; f[i] = fopen(name, "w"); pd(f[i] != 0); }
+            pd(errno == EMFILE); nl();
+            for (i = 0; i < 5; i++) for (j = 0; j < 300; j++) fputs("0123456789", f[i]);
+            for (i = 0; i < 5; i++) pd(fclose(f[i]));
+            nl();
+            return 0;
+        }
+        """ + "\n", "20 4096 1024 \n1 1 1 1 1 0 1 \n0 0 0 0 0 \n")
+end config_a_large_configuration
+
+// Every tunable at its least, then every one at its greatest: the library builds and a program's
+// output still matches clang's.
+@test
+config_the_least_and_the_greatest_configurations()
+    val body = raw"""
+        int main(void) {
+            int i;
+            char *p = malloc(40);
+            for (i = 0; i < 50; i++) printf("[%d]", i * i);
+            nl();
+            pd(p != 0);
+            if (p) { sprintf(p, "%s %d", "heap", 42); ps(p); }
+            nl();
+            return 0;
+        }
+        """ + "\n"
+
+    tuned_same(tuned(["fopen_max=3", "bufsiz=1", "filename_max=2", "stream_buffer=1", "sink_buffer=1", "sbrk_margin=0", "heap_top=0"]), body, [], [])
+    tuned_same(tuned(["fopen_max=255", "bufsiz=32767", "filename_max=32767", "stream_buffer=8192", "sink_buffer=1024", "heap_top=0xFFFF"]), body, [], [])
+end config_the_least_and_the_greatest_configurations
+
+// The emulator's `_sbrk` keeps `sbrk_margin` bytes below SP: with a margin of 0x4000 the heap gives
+// 0x4000 - 256 bytes fewer than with the default, and none of it within the margin.
+@test
+config_the_sbrk_margin()
+    val body = raw"""
+        int main(void) {
+            unsigned n = 0, end = 0;
+            char *p, here;
+            while ((p = malloc(256)) != 0) { n++; end = (unsigned)p + 256; }
+            pd(errno == ENOMEM); pu(n); pd((unsigned)&here - end >= MARGIN); nl();
+            return 0;
+        }
+        """ + "\n"
+    val small = b8_files_run("#define MARGIN 256u\n" + body, [], [])
+    val big = b8_files_run("#define MARGIN 0x4000u\n" + body, [], [], "", 0, false, default_target(), tuned(["sbrk_margin=0x4000"]))
+    val ns = small.output.split(" ")
+    val nb = big.output.split(" ")
+
+    assert_eq(ns[0], "1")
+    assert_eq(nb[0], "1")
+    assert_eq(ns[2], "1")
+    assert_eq(nb[2], "1")
+
+    // A block is 258 bytes, the header with it: (0x4000 - 256) / 258 is 62.5.
+    val fewer = text_int(ns[1]).unwrap() - text_int(nb[1]).unwrap()
+
+    assert(fewer == 62 || fewer == 63)
+end config_the_sbrk_margin
+
+// -- the none host --------------------------------------------------------------------------------
+
+// A program run over a `--host none` sysroot until it halts: the text of its array `out`, the status
+// `_exit` was handed, and where it stopped.
+struct Halt
+    out: string
+    status: u16
+    in_exit: bool
+    in_abort: bool
+
+// `text` compiled over the sysroot `c` and run in the emulator until it halts; it must neither exit
+// through a service nor write a byte, since nothing in it reaches one.
+private none_run(c: SysrootConfig, text: string) -> Halt
+    var t = test_files()
+
+    t.add("t.c", text)
+
+    val g = b8_compile_named(t, "t.c", c.optimize, c.target, c.tunables)
+    val pieces = pieces_with(g.text, libc_members(c.optimize, c.target, c.tunables), c.target, c.host, c.tunables)
+    val l = linked_program(pieces.view()) match
+        Ok(l) -> l
+        Err(f) -> panic(s"${f.stage}: ${f.message}")
+    var o = bytes_writer()
+    var e = bytes_writer()
+    var input = bytes_reader([])
+    var m = machine(&o, &e, &input)
+
+    m.load(l.image.view(), 0)
+    m.reset()
+
+    var halted = false
+
+    while !halted
+        if m.instructions > STEPS then panic(f"the step limit, at PC 0x${m.pc}%04X")
+
+        m.step() match
+            Event.Halted -> halted = true
+            Event.Exited(s) -> panic(s"exited with ${s} through a service")
+            Event.Aborted(_) -> panic("aborted through a service")
+            Event.UnknownService(k, at) -> panic(f"TRAP ${k} at 0x${at}%04X")
+            _ -> ()
+
+    assert_eq(o.len() + e.len(), 0)
+
+    val out = address(l.symbols, "out")
+    var text_out: Buf[u8] = buf()
+
+    while m.read(out + u16(text_out.len())) != 0 do text_out.push(m.read(out + u16(text_out.len())))
+
+    // A program that never calls `abort` links no `_abort`; 0 then matches no stop of a linked program.
+    val exit_at = address(l.symbols, "_exit")
+    val abort_at = if has_symbol(l.symbols, "_abort") then address(l.symbols, "_abort") else 0
+    val status = u16(m.read(m.sp + 2)) | (u16(m.read(m.sp + 3)) << 8)
+
+    Halt(from_utf8_lossy(text_out.view()), status, m.pc >= exit_at && m.pc < exit_at + 4, m.pc >= abort_at && m.pc < abort_at + 4)
+end none_run
+
+// The address of the symbol `name` among `syms`.
+private address(syms: Buf[SymLine], name: string) -> u16
+    for i in 0..<syms.len() do if syms[i].name == name then return syms[i].address
+
+    panic(s"no symbol ${name}")
+
+// Whether `name` is among `syms`.
+private has_symbol(syms: Buf[SymLine], name: string) -> bool
+    for i in 0..<syms.len() do if syms[i].name == name then return true
+
+    false
+
+// Every stub of `--host none` but `_exit`, `_abort` and `_sbrk` fails with ENOSYS; malloc works from
+// the fixed heap; printf to stdout buffers, then its flush fails cleanly with the error indicator set;
+// `exit` halts with its status left for a debugger. The same for `-mint32`, whose errno is four bytes,
+// and for plain `char` signed.
+@test
+config_none_host_fails_with_enosys_and_allocates()
+    val program = raw"""
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include <string.h>
+        #include <errno.h>
+        char out[32];
+        static int n;
+        static void flag(int ok) { out[n++] = ok ? '1' : '0'; }
+        int main(void) {
+            char *p, *q;
+            FILE *f;
+            errno = 0;
+            f = fopen("x", "r"); flag(f == 0); flag(errno == ENOSYS);
+            errno = 0;
+            flag(remove("x") == -1); flag(errno == ENOSYS);
+            errno = 0;
+            flag(rename("x", "y") == -1); flag(errno == ENOSYS);
+            p = malloc(100); flag(p != 0);
+            strcpy(p, "on the heap");
+            q = malloc(50); flag(q != 0 && q != p);
+            flag(strcmp(p, "on the heap") == 0);
+            free(p); free(q);
+            flag(malloc(100) == p);
+            errno = 0;
+            flag(printf("hello\n") == 6);
+            flag(fflush(stdout) == EOF); flag(ferror(stdout) != 0); flag(errno == ENOSYS);
+            flag(fputs("x", stderr) == EOF); flag(ferror(stderr) != 0);
+            flag(getchar() == EOF); flag(ferror(stdin) != 0);
+            flag(fseek(stdin, 0L, SEEK_SET) != 0);
+            return 7;
+        }
+        """ + "\n"
+
+    for setting in ["int = 16", "int = 32", "char = signed", "optimize = 0"]
+        val h = none_run(conf(s"host = none\n${setting}"), program)
+
+        // Nineteen checks, every one holding.
+        assert_eq(h.out, "1111111111111111111")
+        assert_eq(h.status, 7)
+        assert(h.in_exit)
+        assert(!h.in_abort)
+end config_none_host_fails_with_enosys_and_allocates
+
+// `_sbrk` of `--host none` stops at `heap_top`: blocks come right up to it and no further, the
+// failure is ENOMEM, and a top of 0 gives no heap at all; `abort` halts at `_abort`.
+@test
+config_none_host_heap_top()
+    val program = raw"""
+        #include <stdio.h>
+        #include <stdlib.h>
+        #include <errno.h>
+        char out[32];
+        int main(void) {
+            unsigned n = 0, end = 0;
+            char *p;
+            while ((p = malloc(512)) != 0) { n++; end = (unsigned)p + 512; }
+            sprintf(out, "%d %d %d", n > 0 && end <= TOP, n == 0 || end > TOP - 600, errno == ENOMEM);
+            if (n == 0) abort();
+            return 0;
+        }
+        """ + "\n"
+
+    for top in ["0x6000", "0xE000"]
+        for int_bits in ["16", "32"]
+            val h = none_run(conf(s"host = none\nint = ${int_bits}\nheap_top = ${top}"), s"#define TOP ${top}u\n${program}")
+
+            assert_eq(h.out, "1 1 1")
+            assert(h.in_exit)
+
+    val none_left = none_run(conf("host = none\nheap_top = 0"), "#define TOP 0u\n" + program)
+
+    assert_eq(none_left.out, "0 1 1")
+    assert(none_left.in_abort)
+    assert(!none_left.in_exit)
+end config_none_host_heap_top
+
+// `libb8host.b8a` for `--host none` defines every stub the emulator's does, under the same member
+// names, and holds no TRAP; the emulator's holds one in each stub that reaches a service.
+@test
+config_none_host_archive_holds_no_trap()
+    for int32 in [false, true]
+        val none = host_sources_configured("none", int32, 256, 0xF000)
+        val emu = host_sources_configured("emu", int32, 256, 0xF000)
+        var names: Buf[string] = buf()
+
+        assert_eq(none.len(), emu.len())
+
+        for i in 0..<none.len()
+            assert_eq(none[i].name, emu[i].name)
+            names.push(none[i].name)
+
+        assert_eq(traps_in(archive_named("libb8host.b8a", none)).len(), 0)
+        assert_eq(traps_in(archive_named("libb8host.b8a", emu)).len(), 10)
+        assert_eq(names.join(" "), "__b8_errno.s _read.s _write.s _open.s _close.s _lseek.s _isatty.s _unlink.s _rename.s _exit.s _abort.s _sbrk.s")
+end config_none_host_archive_holds_no_trap
+
+// -- sysroot.conf ---------------------------------------------------------------------------------
+
+// The bytes of every file under the sysroot `root`, by name, as one text.
+private sysroot_bytes(root: string) -> Buf[Buf[u8]]
+    var all: Buf[Buf[u8]] = buf()
+
+    for name in [CRT0, LIBC, LIBHOST, LIBRT, SYSROOT_CONF]
+        all.push(bytes_of(s"${root}/${name}"))
+
+    val h = libc_include()
+
+    for i in 0..<h.len() do all.push(bytes_of(s"${root}/include/${h[i].name}"))
+
+    all
+end sysroot_bytes
+
+// A sysroot built from another's `sysroot.conf` is that sysroot byte for byte, every file: the
+// default, one configured by options alone, and one by a file and options together; and `-v` names
+// what is not the default.
+@test
+config_sysroot_conf_builds_its_sysroot_again()
+    val dir = scratch()
+    val in_conf = put(dir, "in.conf", "int = 32\nbufsiz = 64\n")
+
+    for args in ["", "-O0 -mint32 -fsigned-char --host none -D fopen_max=5 -D heap_top=0x9000",
+        s"--config ${in_conf} -D sink_buffer=8 -funsigned-char"]
+        val first = s"${dir}/first"
+        val again = s"${dir}/again"
+        var all: Buf[string] = buf()
+
+        all.push("--make-sysroot")
+        all.push(first)
+
+        for a in args.split(" ") do if a != "" then all.push(a)
+
+        val _ = b8cc_ok(all.view())
+        val _ = b8cc_ok(["--make-sysroot", again, "--config", s"${first}/sysroot.conf"])
+        val a = sysroot_bytes(first)
+        val b = sysroot_bytes(again)
+
+        assert_eq(a.len(), b.len())
+
+        for i in 0..<a.len() do assert(same_bytes(a[i], b[i]))
+
+        remove_dir_all(first).unwrap()
+        remove_dir_all(again).unwrap()
+
+    val made = b8cc_ok(["--make-sysroot", s"${dir}/v", "-v", "--host", "none", "-D", "bufsiz=64", "-D", "heap_top=0x8000"])
+
+    assert(made.err.contains(s"b8cc: build the sysroot ${dir}/v (-O1 --host none bufsiz=64 heap_top=0x8000)\n"))
+    assert(made.err.contains(s"b8cc: write ${dir}/v/sysroot.conf\n"))
+    remove_dir_all(dir).unwrap()
+end config_sysroot_conf_builds_its_sysroot_again
+
+// The default configuration builds the sysroot it always did: `sysroot_files` of the default is the
+// library `libc_members` and the stubs `host_library` give, and the archives of a non-default
+// configuration differ from it only where it says.
+@test
+config_the_default_sysroot_is_the_old_one()
+    val files = sysroot_files()
+    var names: Buf[string] = buf()
+
+    for i in 0..<files.len() do names.push(files[i].path)
+
+    assert_eq(names.join(" "), "crt0.b8o libc.b8a libb8host.b8a libb8rt.b8a include/stdint.h include/stdio.h include/stdlib.h " +
+        "include/stddef.h include/stdbool.h include/limits.h include/string.h include/ctype.h include/stdarg.h include/errno.h " +
+        "include/sys/b8stubs.h include/setjmp.h include/assert.h include/b8config.h sysroot.conf")
+    assert(same_bytes(files[1].bytes, archive_bytes(libc_members())))
+    assert(same_bytes(files[2].bytes, write_archive(host_library())))
+
+    // `sbrk_margin` and `heap_top` change only the stubs of the host that reads them.
+    val margin = sysroot_files(conf("sbrk_margin = 512"))
+    val top = sysroot_files(conf("heap_top = 0x9000"))
+
+    assert(same_bytes(margin[1].bytes, files[1].bytes))
+    assert(!same_bytes(margin[2].bytes, files[2].bytes))
+    assert(same_bytes(top[2].bytes, files[2].bytes))
+    assert(!same_bytes(sysroot_files(conf("heap_top = 0x9000\nhost = none"))[2].bytes, sysroot_files(conf("host = none"))[2].bytes))
+end config_the_default_sysroot_is_the_old_one

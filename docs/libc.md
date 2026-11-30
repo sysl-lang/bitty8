@@ -66,13 +66,13 @@ and `uint32_t` are `long` and `unsigned long`, as clang's are; `limits.h` has `L
 `LONG_MAX` and `ULONG_MAX`, and `stdint.h` `INT32_MIN`, `INT32_MAX` and `UINT32_MAX`. `offsetof` is the compiler's `__builtin_offsetof` (`cc.md` § The type
 checker), so it is an integer constant expression, as C99 §7.17 asks.
 
-**With a 32-bit `int`** (`b8cc -mint32`, `abi.md` § The 32-bit int) the same headers answer by the
-predefined macros: `size_t` and `ptrdiff_t` are `__SIZE_TYPE__` and `__PTRDIFF_TYPE__` (`unsigned
-short` and `short` then); `limits.h`'s `INT_MIN`, `INT_MAX` and `UINT_MAX` and `stdint.h`'s
-`int16_t`, `uint16_t`, `intptr_t` and `uintptr_t` follow `__SIZEOF_INT__`, and a limit of a type
-that then promotes to `int` (`USHRT_MAX`, `UINT16_MAX`, `UINTPTR_MAX`, `SIZE_MAX`) is an `int`
-constant, 65535, as C99 §5.2.4.2.1 and §7.18.2 ask. A sysroot built with `-mint32` holds a library
-compiled so. The sources are the same for both widths; where one must differ it tests the macros:
+**With a 32-bit `int`** (`b8cc -mint32`, `abi.md` § The 32-bit int) the headers are written in for
+it (§ Configuration): `size_t` and `ptrdiff_t` are `unsigned short` and `short`; `limits.h`'s
+`INT_MIN`, `INT_MAX` and `UINT_MAX` and `stdint.h`'s `int16_t`, `uint16_t`, `intptr_t` and
+`uintptr_t` are the 32-bit `int`'s, and a limit of a type that then promotes to `int`
+(`USHRT_MAX`, `UINT16_MAX`, `UINTPTR_MAX`, `SIZE_MAX`) is an `int` constant, 65535, as C99
+§5.2.4.2.1 and §7.18.2 ask. A sysroot built with `-mint32` holds a library compiled so and headers
+written so. The sources are the same for both widths; where one must differ it tests the macros:
 `__format.c` reads a pointer (`%s`, `%p`) as the one word it is, apart from an `int`'s two, and
 converts an `h` argument to `short`; `rand`'s state is an `unsigned short`, so its sequence is the
 same at either width. `stdlib.h` keeps `RAND_MAX` 32767 and `div` is not provided at either width.
@@ -134,11 +134,11 @@ on `stderr`.
 ## Streams
 
 `stdio.h`'s streams are C over the stubs: a `FILE` is a slot of one static table, `__b8_files`, of
-`FOPEN_MAX` (8) slots, the emulator's number of descriptors (`abi.md` § System calls), since every
-stream holds one. `stdin`, `stdout` and `stderr` are its first three slots, open on fds 0, 1 and 2
-from the start; no `FILE` is ever allocated. `BUFSIZ` is 256, C99's least (§7.19.2) and the size
-`setbuf` takes its buffer to be; `FILENAME_MAX` is 128, a path of 127 bytes and its NUL (`abi.md`
-§ The sandbox); `EOF` is −1; `_IOFBF`, `_IOLBF` and `_IONBF` are 0, 1 and 2, and `SEEK_SET`,
+`FOPEN_MAX` (8 by default) slots, the emulator's number of descriptors (`abi.md` § System calls),
+since every stream holds one. `stdin`, `stdout` and `stderr` are its first three slots, open on fds
+0, 1 and 2 from the start; no `FILE` is ever allocated. `BUFSIZ` is 256 by default, C99's least
+(§7.19.2) and the size `setbuf` takes its buffer to be; `FILENAME_MAX` is 128 by default, a path of
+127 bytes and its NUL (`abi.md` § The sandbox). All three are the sysroot's (§ Configuration). `EOF` is −1; `_IOFBF`, `_IOLBF` and `_IONBF` are 0, 1 and 2, and `SEEK_SET`,
 `SEEK_CUR` and `SEEK_END` 0, 1 and 2.
 
 **`fopen(path, mode)`** takes the first free slot — none is EMFILE, before anything is opened — and
@@ -225,7 +225,8 @@ with its `errno`; `fsetpos` is `fseek` from the start.
 
 ### Buffering
 
-**Size.** The library's buffers are 128 bytes (`__B8_BUF` in `__stdio.h`). A `_write` or `_read` is
+**Size.** The library's buffers are 128 bytes by default (`__B8_BUF` in `__stdio.h`, the sysroot's
+`stream_buffer`, § Configuration), and `fprintf`'s sink on the stack 32 (`sink_buffer`). A `_write` or `_read` is
 a TRAP, a fixed cost per call; spread over 128 bytes it is small beside the per-byte work of putting
 each byte through the buffer, so a larger buffer would buy little a program could measure. 128 bytes
 holds a line of an 80-column console, and keeps the two console buffers to 256 bytes, under 0.4 % of
@@ -390,7 +391,8 @@ standard's example generator needs a 32-bit `long` of state, which the compiler 
 
 `malloc`, `free`, `calloc` and `realloc` (C99 §7.20.3) are C over the `_sbrk` stub, four members
 sharing the internal `__heap.h`. The heap is one run of blocks from where the break stood at the first
-`malloc` up to the break, which `_sbrk` keeps 256 bytes below the stack (`abi.md` § Stubs).
+`malloc` up to the break, which the emulator's `_sbrk` keeps `sbrk_margin` (256 by default) bytes
+below the stack and `--host none`'s keeps at or below `heap_top` (`abi.md` § Stubs, § The none host).
 
 **Blocks.** Each block is a 2-byte header and its payload. The header is the block's whole size,
 itself included, and that size is always even, so bit 0 marks the block in use. A request of n bytes
@@ -434,6 +436,74 @@ itself must not also use `malloc`. The tests hold what is portable — contents 
 results even and disjoint, `calloc` zeroing, a 2000-operation fixed-seed stress run's counts and
 checksum — to host clang, and where each block lands, how far the break moves, exhaustion and
 `calloc`'s overflow to this section.
+
+## Configuration
+
+A sysroot is built for one **configuration** (`cc.md` § The sysroot): the target's `int` and plain
+`char`, the peephole pass, the system stubs and the library's tunables. `b8cc --make-sysroot DIR`
+takes it from the defaults, then a `--config FILE`, then the command line in its order: `-O0`/`-O1`,
+`-fsigned-char`/`-funsigned-char`, `-mint16`/`-mint32`, `--host emu|none` and `-D key=value`. **An
+option beats the file wherever it stands, and of two options the later wins** (`-D int=32 -mint16`
+is a 16-bit `int`).
+
+**The file** is lines of `key = value`, blank lines, and whole-line comments starting `#` or `//` —
+a flat subset of HOCON, so a HOCON reader reads it too. Blanks around the key and the value are
+dropped. A value is a decimal number (leading zeros are decimal), a `0x` hexadecimal one, or one of a
+key's words. Every key may be given once; an unknown key, a second setting of one, a line with no
+`=`, a value that is not a number and a number out of its range are refused with the file, the line
+and the reason (`s.conf:3: 'bufsiz' is set again (first at line 1)`; `-D 'fopen_max=2': 'fopen_max'
+must be 3 to 255 (stdin, stdout and stderr take three slots of the table), not 2`), and nothing is
+written. An empty file is the defaults.
+
+| Key | Default | Range | What it is |
+| --- | --- | --- | --- |
+| `optimize` | 1 | 0, 1 | `libc.b8a` with the peephole pass (`-O1`) or without (`-O0`) |
+| `int` | 16 | 16, 32 | `int`'s width (`-mint32`, `abi.md` § The 32-bit int) |
+| `char` | unsigned | signed, unsigned | plain `char` as the library is compiled (`-fsigned-char`) |
+| `host` | emu | emu, none | the stubs of `libb8host.b8a` (`abi.md` § Stubs, § The none host) |
+| `fopen_max` | 8 | 3–255 | `FOPEN_MAX`, the stream table's slots; stdin, stdout and stderr take three |
+| `bufsiz` | 256 | 1–32767 | `BUFSIZ`, the buffer `setbuf` is handed; below C99's 256 only by choice |
+| `filename_max` | 128 | 2–32767 | `FILENAME_MAX`; the emulator's paths stay at most 127 bytes whatever it says |
+| `stream_buffer` | 128 | 1–8192 | the bytes of stdin's and stdout's static buffers and each `fopen`'s from `malloc` (§ Buffering) |
+| `sink_buffer` | 32 | 1–1024 | the bytes `fprintf` gathers on its stack before putting them on a stream |
+| `sbrk_margin` | 256 | 0–32767 | the room the emulator's `_sbrk` keeps below SP |
+| `heap_top` | 0xF000 | 0–0xFFFF | the end of `--host none`'s heap, which `_sbrk` never passes |
+
+`RAND_MAX` is not a key: it is the 15 bits `rand`'s 16-bit state gives (§ Pseudo-random numbers).
+`sbrk_margin` is read only by the emulator's stubs and `heap_top` only by `none`'s; both are kept in
+every configuration, so a `sysroot.conf` always holds every key.
+
+**What the sysroot records.** `DIR/sysroot.conf` is every setting, one a line in the table's order
+(`heap_top` in four hexadecimal digits); `b8cc --make-sysroot OTHER --config DIR/sysroot.conf`
+builds the same sysroot byte for byte. `DIR/include/b8config.h` is the same as macros,
+`__B8_CONFIG_OPTIMIZE`, `__B8_CONFIG_INT`, `__B8_CONFIG_CHAR_SIGNED`, `__B8_CONFIG_HOST_NONE` and
+`__B8_CONFIG_<KEY>` for each tunable; the library's sources read `stream_buffer` and `sink_buffer`
+from it (`__B8_BUF` and `__SINK_BUFFER` in `__stdio.h`), and `FOPEN_MAX` and `BUFSIZ` from
+`stdio.h`, where they are written in.
+
+**Headers and library agree.** The headers are generated with the library from one configuration,
+and `b8cc --sysroot DIR` takes both from `DIR`. What could tell them apart across the API boundary:
+
+- **`int`**: every written-in limit and type. `b8config.h`, which each written-in header includes,
+  stops a unit compiled for the other `int` with `#error "this sysroot is built for a 16-bit int:
+  …"`, and an object compiled with `-mint32` will not link with a 16-bit library
+  (`__b8_abi_int32`, `abi.md` § The 32-bit int).
+- **`FILE`**: its layout does not depend on any tunable — `buf` is a pointer and `size` a field — so
+  a stream is the same object to every unit. `FOPEN_MAX` sizes only the table the library defines;
+  a unit reaches `stdin`, `stdout` and `stderr`, slots 0 to 2, which every table has.
+- **`BUFSIZ`**: `setbuf` takes the caller's buffer to be the library's `BUFSIZ` bytes, so a unit
+  compiled against another sysroot's smaller `BUFSIZ` would hand it too little. This is the one value
+  whose meaning crosses the boundary, and it is not marked: a unit is compiled with the `include/`
+  of the sysroot it links, which `--sysroot` gives together. A unit that must not depend on it calls
+  `setvbuf` with its own size.
+- `filename_max`, `stream_buffer`, `sink_buffer`, `sbrk_margin` and `heap_top` are the library's or
+  the stubs' alone; plain `char` is the unit's, the library being right under either.
+
+The suite holds every key at its least and greatest and one past each, the refusals, the order of
+the file and the options, the headers' text for the default and another configuration, the members
+each tunable reaches, programs under a small configuration (`fopen_max` 3, `bufsiz` 16, an 8-byte
+stream buffer, a one-byte sink), a large one, the least and the greatest against host clang for the
+default target, `-mint32` and `-fsigned-char`, and `sysroot.conf` rebuilding its sysroot.
 
 ## Size budget
 

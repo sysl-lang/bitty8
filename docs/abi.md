@@ -243,8 +243,9 @@ C declares the stubs in `sys/b8stubs.h` and reads `__b8_errno` as `errno.h`'s `e
 `_sbrk` is memory, not a service: the break starts at the linker's `__heap_start` (the end of
 `.bss`) and moves by `incr` bytes, answering the old break. It refuses, answering `(void *)-1`
 with ENOMEM and moving nothing, a break that would pass 0xFFFF, fall below `__heap_start`, or come
-within **256 bytes** of SP at the call (the stack's room to grow below the frame that asked). It
-assumes the heap lies below the stack, as the default map places them.
+within **256 bytes** of SP at the call (the stack's room to grow below the frame that asked); a
+sysroot's `sbrk_margin` sets that number (`libc.md` § Configuration). It assumes the heap lies below
+the stack, as the default map places them.
 
 **The stubs take and answer words whatever `int` is.** The table is the default's spelling;
 `sys/b8stubs.h` declares them with `__b8_word` and `__b8_uword`, which are `int` and `unsigned int`
@@ -252,6 +253,41 @@ with a 16-bit `int` and `short` and `unsigned short` with a 32-bit one, so the s
 both libraries. Beside a 32-bit-`int` library, `__b8_errno` is four bytes and a failure stores the
 error number with its high word cleared (`sys/hosted/int32/`'s `__b8_errno.s` and `_sbrk.s`, the
 two members of that `libb8host.b8a` that differ).
+
+### The none host
+
+`b8cc --make-sysroot DIR --host none` builds a sysroot for a machine with no system at all: its
+`libb8host.b8a` is `sys/none/`, with the same members under the same names, and holds no TRAP.
+
+| Stub | What it does |
+| --- | --- |
+| `_read`, `_write`, `_open`, `_close`, `_unlink`, `_rename` | answer −1 with `__b8_errno` = ENOSYS (38) |
+| `_lseek` | answers −1L (D and X both −1) with ENOSYS |
+| `_isatty` | answers 0 with ENOSYS, so `stdout` is fully buffered |
+| `_exit` | `DI`, then `HLT` for ever: the status stays where the caller pushed it, at `[SP+2]`, for a debugger |
+| `_abort` | the same at its own address, so the two are told apart by PC |
+| `_sbrk` | the break moves within a fixed heap, from `__heap_start` to the sysroot's `heap_top` (0xF000 by default): growing past `heap_top` or 0xFFFF, or shrinking below `__heap_start`, answers `(void *)-1` with ENOMEM and moves nothing |
+
+`_exit` halts rather than calling service 0, which a machine with no system does not have; in the
+emulator the run ends `halted` (`b8emu: halted at PC …`, `debugger.md`'s `halted: HLT with
+interrupts off`). So `malloc` works on bare metal, while `fopen` fails with `errno == ENOSYS` and
+`printf` to `stdout` fails cleanly: it buffers, and the flush answers EOF with `stdout`'s error
+indicator set and ENOSYS. The stack is the program's to keep above `heap_top`. `__b8_errno` and the
+`__b8_result` tail are `sys/hosted/`'s (two bytes, or four beside a 32-bit `int`), which hold no
+TRAP; every failing stub reaches it with −errno in D, so one source serves both widths.
+
+**A target's own stubs.** A board that has some of the services links its own archive in
+`libb8host.b8a`'s place (`b8cc -nostdlib crt0.b8o … libc.b8a libboard.b8a libb8rt.b8a`, or a
+sysroot directory whose `libb8host.b8a` is replaced). It defines every stub of the table above with
+the convention of § Calls: arguments pushed right to left, each a word (`__b8_word`, `__b8_uword`)
+or a `long` or pointer as declared in `sys/b8stubs.h`, the caller removing them; the answer in D,
+and in X:D for `_lseek`; A, B, X and F free to clobber, Y and SP preserved. A failure answers −1
+(0 for `_isatty`) with the error number in `__b8_errno`, which is two bytes beside a 16-bit `int`
+library and four beside a 32-bit one (high word 0); ENOSYS is the number for a service the target
+lacks. `_exit` and `_abort` never return. `_sbrk` answers the old break and keeps the heap where the
+target's memory has room. The archive also defines `__b8_errno` itself (copying `sys/hosted/`'s
+`__b8_errno.s` is the simplest). A program may instead define any one stub, which is then not pulled
+from the archive.
 
 ## The 32-bit int
 

@@ -1,0 +1,262 @@
+module sh.sysl.bitty8.cc
+
+import sysl.buf.{Buf, buf}
+import sysl.text.str_builder
+
+// A sysroot's configuration (`docs/libc.md` § Configuration): everything `b8cc --make-sysroot` builds
+// by. The target's `int` and `char`, the peephole pass, the system stubs (`host`) and the C library's
+// tunables, read from a `--config` file, then from the command line, over the defaults. A sysroot
+// carries it twice: `sysroot.conf`, which builds the same sysroot again, and `include/b8config.h`,
+// which the library's sources read their tunables from.
+//
+// A file is lines of `key = value`, blank lines and whole-line comments (`#` or `//`): a flat subset
+// of HOCON. Every key may be given once; a value is a decimal or `0x` hexadecimal number, or one of a
+// key's words.
+
+// The C library's tunables. `fopen_max`, `bufsiz` and `filename_max` are `stdio.h`'s `FOPEN_MAX`,
+// `BUFSIZ` and `FILENAME_MAX`; `stream_buffer` is the bytes of the buffers the library gives a stream
+// (stdin's and stdout's own, and each `fopen`'s from `malloc`); `sink_buffer` the bytes `fprintf`
+// gathers on its stack before putting them on a stream; `sbrk_margin` the room the emulator's `_sbrk`
+// keeps below SP; `heap_top` the end of the heap of `--host none`'s `_sbrk`.
+struct Tunables derives Eq
+    fopen_max: u64
+    bufsiz: u64
+    filename_max: u64
+    stream_buffer: u64
+    sink_buffer: u64
+    sbrk_margin: u64
+    heap_top: u64
+
+// Everything a sysroot is built by: the peephole pass, the target, the stubs (`"emu"` or `"none"`)
+// and the tunables.
+struct SysrootConfig derives Eq
+    optimize: bool
+    target: Target
+    host: string
+    tunables: Tunables
+
+// The values every sysroot was built with before there was a configuration.
+default_tunables() -> Tunables = Tunables(8, 256, 128, 128, 32, 256, 0xF000)
+
+default_config() -> SysrootConfig = SysrootConfig(true, default_target(), "emu", default_tunables())
+
+// A numeric key: its name, the least and the greatest value it takes, and why, for the refusal.
+struct NumKey
+    name: string
+    least: u64
+    most: u64
+    why: string
+
+// The numeric keys of the tunables, in the order `sysroot.conf` writes them.
+num_keys() -> Buf[NumKey]
+    var k: Buf[NumKey] = buf()
+
+    k.push(NumKey("fopen_max", 3, 255, "stdin, stdout and stderr take three slots of the table"))
+    k.push(NumKey("bufsiz", 1, 32767, "setbuf's buffer has at least one byte and its size is an int"))
+    k.push(NumKey("filename_max", 2, 32767, "a name has a byte and its NUL, and the size is an int"))
+    k.push(NumKey("stream_buffer", 1, 8192, "stdin and stdout each have one in .bss"))
+    k.push(NumKey("sink_buffer", 1, 1024, "fprintf holds it on the stack"))
+    k.push(NumKey("sbrk_margin", 0, 32767, "it is subtracted from SP as a word"))
+    k.push(NumKey("heap_top", 0, 0xFFFF, "it is an address"))
+    k
+end num_keys
+
+// The value of the tunable `key` in `t`.
+tunable(t: Tunables, key: string) -> u64 = key match
+    "fopen_max" -> t.fopen_max
+    "bufsiz" -> t.bufsiz
+    "filename_max" -> t.filename_max
+    "stream_buffer" -> t.stream_buffer
+    "sink_buffer" -> t.sink_buffer
+    "sbrk_margin" -> t.sbrk_margin
+    _ -> t.heap_top
+
+// `t` with the tunable `key` set to `v`.
+private with_tunable(t: Tunables, key: string, v: u64) -> Tunables
+    var r = t
+
+    key match
+        "fopen_max" -> r.fopen_max = v
+        "bufsiz" -> r.bufsiz = v
+        "filename_max" -> r.filename_max = v
+        "stream_buffer" -> r.stream_buffer = v
+        "sink_buffer" -> r.sink_buffer = v
+        "sbrk_margin" -> r.sbrk_margin = v
+        _ -> r.heap_top = v
+
+    r
+end with_tunable
+
+// `c` with the setting `key = value`, or why it cannot be had: a key no configuration has, or a value
+// the key does not take.
+apply_setting(c: SysrootConfig, key: string, value: string) -> Result[SysrootConfig, string]
+    var r = c
+
+    key match
+        "optimize" ->
+            if value != "0" && value != "1" then return Err(s"'optimize' must be 0 or 1, not '${value}'")
+
+            r.optimize = value == "1"
+        "int" ->
+            if value != "16" && value != "32" then return Err(s"'int' must be 16 or 32, not '${value}'")
+
+            r.target = with_int_size(r.target, if value == "32" then 4 else 2)
+        "char" ->
+            if value != "signed" && value != "unsigned" then return Err(s"'char' must be signed or unsigned, not '${value}'")
+
+            r.target.char_signed = value == "signed"
+        "host" ->
+            if value != "emu" && value != "none" then return Err(s"'host' must be emu or none, not '${value}'")
+
+            r.host = value
+        _ ->
+            val keys = num_keys()
+
+            for i in 0..<keys.len()
+                if keys[i].name == key then
+                    val k = keys[i]
+                    val v = number(value) match
+                        Some(v) -> v
+                        None -> return Err(s"'${key}' must be a number, not '${value}'")
+
+                    if v < k.least || v > k.most then return Err(s"'${key}' must be ${k.least} to ${k.most} (${k.why}), not ${value}")
+
+                    r.tunables = with_tunable(r.tunables, key, v)
+                    return Ok(r)
+
+            return Err(s"unknown key '${key}'")
+
+    Ok(r)
+end apply_setting
+
+// `s` as a decimal or `0x` hexadecimal number; `None` when it is not one. Past nine digits the value
+// is only "too large", which every range refuses.
+private number(s: string) -> Option[u64]
+    val hex = s.starts_with("0x") || s.starts_with("0X")
+    val digits = if hex then s[2..] else s
+    val base: u64 = if hex then 16 else 10
+
+    if digits.len == 0 then return None
+
+    var v: u64 = 0
+
+    for i in 0..<digits.len
+        val d = digit(digits.bytes[i])
+
+        if d >= base then return None
+
+        if v < 0x1_0000_0000 then v = v * base + d
+
+    Some(v)
+end number
+
+// The value of the digit `c` up to `f` either case, or 99 for any other byte.
+private digit(c: u8) -> u64
+    if c >= u8('0') && c <= u8('9') then return u64(c - u8('0'))
+    if c >= u8('a') && c <= u8('f') then return u64(c - u8('a')) + 10
+    if c >= u8('A') && c <= u8('F') then return u64(c - u8('A')) + 10
+
+    99
+
+// The configuration the text of a file named `file` gives over `base`, or the first thing wrong with
+// it, as `file:line: why`. A line is blank, a comment starting `#` or `//`, or `key = value` with
+// blanks around either; every key may be given once.
+parse_config(text: string, file: string, base: SysrootConfig = default_config()) -> Result[SysrootConfig, string]
+    var c = base
+    var seen: Buf[string] = buf()
+    var seen_at: Buf[usize] = buf()
+    val lines = text.split("\n")
+
+    for i in 0..<lines.len
+        val line = lines[i].trim()
+        val at = s"${file}:${i + 1}"
+
+        if line.len == 0 || line.starts_with("#") || line.starts_with("//") then continue
+
+        val eq = line.index_of("=") match
+            Some(k) -> k
+            None -> return Err(s"${at}: expected 'key = value', not '${line}'")
+        val key = line[0..<eq].trim()
+        val value = line[eq + 1..].trim()
+
+        if key.len == 0 then return Err(s"${at}: no key before '='")
+
+        for j in 0..<seen.len()
+            if seen[j] == key then return Err(s"${at}: '${key}' is set again (first at line ${seen_at[j]})")
+
+        seen.push(key)
+        seen_at.push(i + 1)
+
+        c = apply_setting(c, key, value) match
+            Ok(next) -> next
+            Err(why) -> return Err(s"${at}: ${why}")
+
+    Ok(c)
+end parse_config
+
+// The settings that are not `c`'s defaults, as `-v` names them after the options: ` key=value` each.
+config_note(c: SysrootConfig) -> string
+    var b = str_builder()
+    val d = default_tunables()
+    val keys = num_keys()
+
+    if c.host != "emu" then b.push(s" --host ${c.host}")
+
+    for i in 0..<keys.len()
+        val v = tunable(c.tunables, keys[i].name)
+
+        if v != tunable(d, keys[i].name) then b.push(s" ${keys[i].name}=${value_text(keys[i].name, v)}")
+
+    b.finish()
+end config_note
+
+// `sysroot.conf`: every setting of `c`, each on its line in a fixed order, which `parse_config` reads
+// back as `c`.
+config_text(c: SysrootConfig) -> string
+    var b = str_builder()
+    val keys = num_keys()
+
+    b.push("// The configuration this sysroot was built with: b8cc --make-sysroot <dir> --config sysroot.conf\n")
+    b.push("// builds it again, byte for byte (docs/libc.md § Configuration).\n")
+    b.push(s"optimize = ${if c.optimize then 1 else 0}\n")
+    b.push(s"int = ${c.target.int_size * 8}\n")
+    b.push(s"char = ${if c.target.char_signed then "signed" else "unsigned"}\n")
+    b.push(s"host = ${c.host}\n")
+
+    for i in 0..<keys.len()
+        val v = tunable(c.tunables, keys[i].name)
+
+        b.push(s"${keys[i].name} = ${value_text(keys[i].name, v)}\n")
+
+    b.finish()
+end config_text
+
+// The value `v` of the tunable `key` as the configuration writes it: an address in four hexadecimal
+// digits, the rest in decimal.
+value_text(key: string, v: u64) -> string = if key == "heap_top" then f"0x${v}%04X" else s"${v}"
+
+// `include/b8config.h`: every setting of `c` as a `__B8_CONFIG_` macro, which the library's sources
+// read their tunables from, and a check that a unit including it is compiled for the `int` the
+// sysroot was built for: with the other, every limit and type the headers wrote in would be wrong.
+config_header(c: SysrootConfig) -> string
+    var b = str_builder()
+    val keys = num_keys()
+    val bits = c.target.int_size * 8
+
+    b.push("/* The configuration this sysroot was built with (docs/libc.md § Configuration), as sysroot.conf\n")
+    b.push("   beside include/ records it. The C library reads its tunables here; the other headers have\n")
+    b.push("   the values they depend on written in. Generated by b8cc --make-sysroot. */\n")
+    b.push("#ifndef _B8CONFIG_H\n#define _B8CONFIG_H\n\n")
+    b.push(s"#define __B8_CONFIG_OPTIMIZE ${if c.optimize then 1 else 0}\n")
+    b.push(s"#define __B8_CONFIG_INT ${bits}\n")
+    b.push(s"#define __B8_CONFIG_CHAR_SIGNED ${if c.target.char_signed then 1 else 0}\n")
+    b.push(s"#define __B8_CONFIG_HOST_NONE ${if c.host == "none" then 1 else 0}\n")
+
+    for i in 0..<keys.len()
+        b.push(s"#define __B8_CONFIG_${keys[i].name.to_upper()} ${value_text(keys[i].name, tunable(c.tunables, keys[i].name))}\n")
+
+    b.push(s"\n#if __SIZEOF_INT__ != ${c.target.int_size}\n")
+    b.push(s"#error \"this sysroot is built for a ${bits}-bit int: compile with -mint${bits}, or use a sysroot built for the other\"\n")
+    b.push("#endif\n\n#endif\n")
+    b.finish()
+end config_header

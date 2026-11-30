@@ -11,6 +11,34 @@ import sysl.text.str_builder
 import ld.sh.sysl.bitty8.ld.default_map
 import obj.sh.sysl.bitty8.obj.read
 
+// `with_equ` rewrites the value of one `.equ` line and nothing else; the default values give back the
+// sources as they are, so a default sysroot's stubs are the files' own.
+@test
+rt_with_equ_rewrites_one_line()
+    assert_eq(with_equ("; c\nmargin  .equ 256\nenomem  .equ 12\n", "margin", "512"), "; c\nmargin  .equ 512\nenomem  .equ 12\n")
+    assert_eq(with_equ("; c\nx .equ 1\nxy .equ 2", "xy", "0x10"), "; c\nx .equ 1\nxy .equ 0x10")
+    assert_eq(with_equ("; margin .equ 1\ntop .equ 0xF000\n", "top", "0x0000"), "; margin .equ 1\ntop .equ 0x0000\n")
+
+    val emu = host_sources_for(false)
+    val same = host_sources_configured("emu", false, HOSTED_MARGIN, NONE_TOP)
+
+    for i in 0..<emu.len() do assert_eq(same[i].text, emu[i].text)
+
+    val wide = host_sources_configured("emu", true, 1000, NONE_TOP)
+
+    assert(wide[11].text.contains("\nmargin  .equ 1000\n"))
+    assert(host_sources_configured("none", false, HOSTED_MARGIN, NONE_TOP)[11].text.contains("\ntop     .equ 0xF000\n"))
+    assert(host_sources_configured("none", true, HOSTED_MARGIN, 0x1234)[11].text.contains("\ntop     .equ 0x1234\n"))
+end rt_with_equ_rewrites_one_line
+
+@test(should_trap: "no 'brk .equ' line")
+rt_with_equ_names_a_missing_line()
+    val _ = with_equ("brk:    .word 0\n", "brk", "1")
+
+@test(should_trap: "no host 'board'")
+rt_host_sources_refuse_an_unknown_host()
+    val _ = host_sources_configured("board", false, HOSTED_MARGIN, NONE_TOP)
+
 @test
 rt_host_library_indexes_every_stub_from_its_member()
     val a = host_library()

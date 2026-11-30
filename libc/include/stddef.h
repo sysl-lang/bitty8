@@ -1,15 +1,17 @@
 /* The common definitions of the Bitty8 C ABI (docs/abi.md, docs/libc.md). size_t and ptrdiff_t are
-   the types the compiler predefines as __SIZE_TYPE__ and __PTRDIFF_TYPE__, a pointer wide: unsigned
-   int and int, or unsigned short and short with a 32-bit int (-mint32). */
+   the unsigned and signed integer types a pointer wide, @SIZE_TYPE@ and @PTRDIFF_TYPE@ beside this
+   sysroot's @INT_BITS@-bit int, written in by b8cc --make-sysroot (docs/libc.md § Configuration). */
 #ifndef _STDDEF_H
 #define _STDDEF_H
 
+#include <b8config.h>
+
 #ifndef __B8_SIZE_T
 #define __B8_SIZE_T
-typedef __SIZE_TYPE__ size_t;
+typedef @SIZE_TYPE@ size_t;
 #endif
 
-typedef __PTRDIFF_TYPE__ ptrdiff_t;
+typedef @PTRDIFF_TYPE@ ptrdiff_t;
 
 #define NULL ((void *)0)
 

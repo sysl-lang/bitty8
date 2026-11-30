@@ -17,7 +17,8 @@ b8emu prog.bin
 b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g]
      [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-T map] [--base] [-nostdlib]
      [--sysroot dir] [-v] file…
-b8cc --make-sysroot dir [-O0|-O1] [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-v]
+b8cc --make-sysroot dir [--config file] [-D key=value] [--host emu|none] [-O0|-O1]
+     [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-v]
 ```
 
 A `.c` file is compiled, a `.s` file assembled, and `.b8o` objects and `.b8a` archives go to the
@@ -45,6 +46,7 @@ information, as `b8ld` does (`object-format.md` § Outputs).
 | `-g` | line entries and function ranges for every `.c` input (§ Debug information), which `-S` shows as directives, `-c` keeps in the object's debug section and a link gathers into `prog.dbg`; the instructions are the same as without it. `.s` inputs keep whatever `.loc` directives they hold. `--make-sysroot` builds `libc.b8a` without it |
 | `-fsigned-char`, `-funsigned-char` | plain `char` signed, or unsigned (the default), for every `.c` input (§ The target); the last of them wins. `--make-sysroot` builds `libc.b8a` with it |
 | `-mint32`, `-mint16` | `int` 32 bits, with `size_t` and `ptrdiff_t` `unsigned short` and `short`, or 16 (the default), for every `.c` input (§ The target, `abi.md` § The 32-bit int); the last of them wins. `--make-sysroot` builds its whole library for it, and the sysroot must then be one built with the same option |
+| `--config file`, `-D key=value`, `--host emu\|none` | `--make-sysroot` only: the sysroot's configuration file, one setting of it, and its system stubs (§ The sysroot, `libc.md` § Configuration); `--config` and `--host` anywhere else are errors naming `--make-sysroot` |
 | `-T map`, `--base` | the linker's memory map and stored-range image, as `b8ld` takes them; `--base` prints `base 0xNNNN` |
 | `-nostdlib` | a bare link: no `crt0.b8o` and no archive, so the inputs bring their own start code (and a `-T` map) |
 | `--sysroot dir` | where `crt0.b8o`, the three archives and `include/` are (§ The sysroot) |
@@ -72,22 +74,46 @@ program passes `B8_SYSROOT`'s value.
 ```
 DIR/crt0.b8o
 DIR/libb8rt.b8a      every source of rt/, crt0 among them (runtime.md)
-DIR/libb8host.b8a    the emulator's system stubs, sys/hosted/ (abi.md § Stubs)
+DIR/libb8host.b8a    the system stubs: sys/hosted/ (the emulator's, --host emu) or sys/none/ (abi.md § Stubs)
 DIR/libc.b8a         libc/src/ compiled by this compiler at the given -O (libc.md)
-DIR/include/         libc/include/: the C library's headers
+DIR/include/         libc/include/: the C library's headers, written in for the configuration, and b8config.h
+DIR/sysroot.conf     the configuration it was built with, which builds it again
 ```
 
 `b8cc --make-sysroot DIR` builds it. Every source it is built from — `rt/`, `sys/hosted/`,
-`libc/src/` and `libc/include/` — is carried in the binary (`embed`), so the compiler alone makes a
-sysroot, with no checkout. The archives are built by the code the tests link with
+`sys/none/`, `libc/src/` and `libc/include/` — is carried in the binary (`embed`), so the compiler
+alone makes a sysroot, with no checkout. The archives are built by the code the tests link with
 (`crt0_source`, `hosted_archives` and `libc_members` in the library), so a test's program and a
 `b8cc` program link the same bytes; the runtime and stub archives are byte for byte the ones
 `b8ar c` makes of their sources.
 
-The sysroot is built for the target its options give (`-fsigned-char`, `-mint32`). With `-mint32`,
-`libc.b8a` takes its `setjmp`, `longjmp` and `__b8_int32` members from `libc/src/int32/` and
-`libb8host.b8a` its `__b8_errno` and `_sbrk` from `sys/hosted/int32/` (`abi.md` § The 32-bit int);
-`crt0.b8o`, `libb8rt.b8a` and the headers are the same for every target.
+The sysroot is built for its **configuration** (`libc.md` § Configuration, `sysroot_config.sysl`):
+the defaults, then `--config`'s file, then the command line's `-O`, `-f…-char`, `-mint…`, `--host`
+and `-D key=value` settings in the order given, so an option beats the file wherever it stands and
+of two options the later wins. A refused setting is an error naming the file and line, or the
+option, and writes nothing; `-v` names the options and every setting that is not the default
+(`(-O1 --host none bufsiz=64)`). With `-mint32`, `libc.b8a` takes its `setjmp`, `longjmp` and
+`__b8_int32` members from `libc/src/int32/` and `libb8host.b8a` its `__b8_errno` and `_sbrk` from
+`sys/hosted/int32/` (`abi.md` § The 32-bit int); `crt0.b8o` and `libb8rt.b8a` are the same for every
+configuration. `libb8host.b8a`'s `_sbrk` is written with the configuration's `sbrk_margin` (emu) or
+`heap_top` (none) in its `.equ` line.
+
+**The headers are written in, not switched.** `limits.h`, `stdint.h`, `stddef.h`, `stdio.h`,
+`stdlib.h`, `string.h` and `sys/b8stubs.h` are templates under `libc/include/` whose `@NAME@`s
+`libc_include(config)` replaces with the configuration's values (`header_values`): the `int`'s width,
+`int16_t`'s, `intptr_t`'s, `size_t`'s and `ptrdiff_t`'s types, the limits whose type goes with the
+`int`, and `BUFSIZ`, `FOPEN_MAX` and `FILENAME_MAX`. No header tests `__SIZEOF_INT__` to choose a
+value; `limits.h` still tests `__CHAR_UNSIGNED__` for `CHAR_MIN` and `CHAR_MAX`, since plain `char`
+is the unit's choice and the library works with either (§ The target). `b8config.h` holds every
+setting as a `__B8_CONFIG_` macro, which `libc/src/__stdio.h` reads its buffer sizes from, and
+refuses with `#error` a unit compiled for the other `int` than the sysroot's. The library is compiled
+over the same generated headers it is installed with, in the suite as in `--make-sysroot`.
+
+With no configuration, every option combination (`-O0`/`-O1`, `-mint16`/`-mint32`,
+`-funsigned-char`/`-fsigned-char`) gives `crt0.b8o` and the three archives byte for byte what the
+compiler gave before there was a configuration; only the headers' text differs (the values written
+in where `#if __SIZEOF_INT__` chose them, `typedef unsigned int size_t;` where `__SIZE_TYPE__` was,
+`#include <b8config.h>` in each written-in header, and the new `b8config.h`).
 
 A link finds the sysroot from `--sysroot`, then from the environment variable `B8_SYSROOT`; with
 neither, a hosted link is an error naming both. A compile needs none, but uses its `include/` when
@@ -108,7 +134,8 @@ one is given. `-nostdlib` needs none.
 | `types.sysl` | C types at the target's widths: promotions, conversions, compatibility, composite types, sizes |
 | `check*.sysl` | the type checker: declarations and scopes, expressions and constants, statements |
 | `gen.sysl`, `gen_expr.sysl`, `gen_long.sysl`, `gen_data.sysl` | the code generator: functions and statements, expressions, `long` and `unsigned long`, objects and initializers |
-| `libc_sources.sysl` | the C library's sources and headers, carried in the binary, and `libc_members`, `libc.b8a`'s members compiled |
+| `libc_sources.sysl` | the C library's sources and header templates, carried in the binary, `libc_include` writing the headers in for a configuration, and `libc_members`, `libc.b8a`'s members compiled |
+| `sysroot_config.sysl` | a sysroot's configuration: `SysrootConfig` and `Tunables`, the `key = value` file (`parse_config`), one setting (`apply_setting`), `sysroot.conf` and `b8config.h` (`libc.md` § Configuration) |
 | `sysroot.sysl` | the hosted link's pieces (`crt0_source`, `hosted_archives`) and `sysroot_files` |
 | `driver.sysl` | the `b8cc` command line: `parse_args`, `drive` |
 

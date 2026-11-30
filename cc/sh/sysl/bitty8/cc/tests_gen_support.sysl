@@ -54,10 +54,10 @@ b8_compile(text: string) -> Generated
     t.add("t.c", text)
     b8_compile_files(t)
 
-// The C library's headers, each under `include/`.
-libc_headers() -> TestFiles
+// The C library's headers as a sysroot for `target` and `tunables` has them, each under `include/`.
+libc_headers(target: Target = default_target(), tunables: Tunables = default_tunables()) -> TestFiles
     var h = test_files()
-    val all = libc_include()
+    val all = libc_include(SysrootConfig(true, target, "emu", tunables))
 
     for i in 0..<all.len() do h.add(s"include/${all[i].name}", all[i].text)
 
@@ -68,10 +68,12 @@ end libc_headers
 b8_compile_files(t: TestFiles) -> Generated = b8_compile_named(t, "t.c")
 
 // The assembly the compiler writes for `name` among `t`, with the C library's headers as `<…>`, the
-// peephole pass run when `optimize`, for `target`; any diagnostic fails the test.
-b8_compile_named(t: TestFiles, name: string, optimize: bool = true, target: Target = default_target()) -> Generated
+// peephole pass run when `optimize`, for `target`, over the headers of a sysroot with `tunables`; any
+// diagnostic fails the test.
+b8_compile_named(t: TestFiles, name: string, optimize: bool = true, target: Target = default_target(),
+        tunables: Tunables = default_tunables()) -> Generated
     var files = t.reader()
-    val h = libc_headers()
+    val h = libc_headers(target, tunables)
 
     for i in 0..<h.names.len() do files.add(h.names[i], h.texts[i])
 
@@ -99,10 +101,11 @@ pieces_of(asm: string) -> Buf[Piece] = pieces_with(asm, libc_console())
 // The same with `libc` as the members of `libc.b8a`. Every hosted program is linked here, as
 // `crt0.b8o t.b8o libc.b8a libb8host.b8a libb8rt.b8a`: each archive is searched once, so the C
 // library comes before the stubs it calls, and both before the runtime helpers they call. The stubs
-// are the ones beside a library built for `target`.
-pieces_with(asm: string, libc: Buf[AsmFile], target: Target = default_target()) -> Buf[Piece]
+// are `host`'s, beside a library built for `target`, with the `_sbrk` values of `tunables`.
+pieces_with(asm: string, libc: Buf[AsmFile], target: Target = default_target(), host: string = "emu",
+        tunables: Tunables = default_tunables()) -> Buf[Piece]
     var pieces: Buf[Piece] = buf()
-    val archives = hosted_archives(libc, target)
+    val archives = hosted_archives(libc, target, host, tunables)
 
     pieces.push(Piece.Obj(crt0_source()))
     pieces.push(Piece.Obj(AsmFile("t.s", asm)))

@@ -4,9 +4,11 @@
 #define __B8_STDIO_INTERNAL_H
 
 #include <stdio.h>
+#include <b8config.h>
 
-/* The bytes of the library's own stream buffers (docs/libc.md § Buffering). */
-#define __B8_BUF 128
+/* The bytes of the library's own stream buffers, the sysroot's stream_buffer (docs/libc.md
+   § Buffering, § Configuration). */
+#define __B8_BUF __B8_CONFIG_STREAM_BUFFER
 
 /* A stream's flags. R and W are what it was opened for; IN says its buffer holds input; EOF and ERR
    are its indicators; LBF and NBF its buffering, full when neither; PROBE that stdout's buffering is
@@ -41,9 +43,9 @@ int __b8_in(FILE *f);
    the file (the end-of-file indicator set) or on a failed read (the error indicator set). */
 size_t __b8_get(FILE *f, char *p, size_t n);
 
-/* The bytes of a stream sink's buffer: printf and fprintf hand their output to the stream in chunks
-   of this many. */
-#define __SINK_BUFFER 32
+/* The bytes of a stream sink's buffer, the sysroot's sink_buffer: printf and fprintf hand their
+   output to the stream in chunks of this many. */
+#define __SINK_BUFFER __B8_CONFIG_SINK_BUFFER
 
 /* Where formatted bytes go. Each byte is stored at `at` while `room` lasts; a stream sink (one with a
    `file`) then puts the full buffer, the __SINK_BUFFER bytes before `at`, on the stream and starts it

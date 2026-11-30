@@ -34,6 +34,7 @@ A sysl workspace of several projects:
 | `rt/` | the runtime in assembly: `crt0` and the compiler's helpers, built into `libb8rt.b8a` (`docs/runtime.md`) |
 | `rtcheck/` | builds `libb8rt.b8a` from `rt/` and `libb8host.b8a` from `sys/hosted/` in-process and runs every helper, `crt0` and `_sbrk` in the emulator against host arithmetic |
 | `sys/hosted/` | the emulator's system stubs in assembly — `_read`, `_write`, `_open`, `_close`, `_lseek`, `_isatty`, `_unlink`, `_rename`, `_exit`, `_abort`, `_sbrk` and `__b8_errno` — built into `libb8host.b8a` (`docs/abi.md` § Stubs) |
+| `sys/none/` | the stubs of a machine with no system (`b8cc --make-sysroot --host none`): ENOSYS, a halting `_exit` and `_abort`, and `_sbrk` over a fixed heap (`docs/abi.md` § The none host) |
 | `libc/` | the C library, `libc.b8a` (`docs/libc.md`): `include/` with `stddef.h`, `stdint.h`, `stdbool.h`, `limits.h`, `stdarg.h`, `string.h`, `ctype.h`, `stdio.h`, `stdlib.h`, `errno.h` and `sys/b8stubs.h`, and `src/` with their functions in C, one file each, reaching the system only through the stubs; a hosted program links `crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a` |
 | `docs/` | the ISA, the C ABI, the object format, the runtime helpers, the C library, the C compiler and the emulator's debugger |
 | `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; `tests/c/`, the C corpus, checked against host clang |
@@ -75,6 +76,19 @@ int) with a library of its own, so it gets a sysroot of its own:
 ```
 b8cc --make-sysroot sysroot32 -mint32
 b8cc -mint32 --sysroot sysroot32 main.c -o prog.bin
+```
+
+A sysroot is built for a configuration (`docs/libc.md` § Configuration): a `key = value` file and
+`-D key=value` settings over the defaults give `FOPEN_MAX`, `BUFSIZ`, the stream and `printf`
+buffers, the heap's limits and the target, and `--host none` swaps the emulator's system stubs for
+ones that fail with ENOSYS, halt on `exit` and keep `malloc` working on a fixed heap (`docs/abi.md`
+§ The none host). The headers are written in for it, and `sysroot.conf` in the sysroot builds it
+again byte for byte:
+
+```
+b8cc --make-sysroot small -D fopen_max=3 -D bufsiz=16 -D stream_buffer=8
+b8cc --make-sysroot bare --host none -D heap_top=0xC000
+b8cc --make-sysroot again --config small/sysroot.conf
 ```
 
 ## Debugging a program

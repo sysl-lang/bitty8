@@ -1,23 +1,18 @@
 /* The fixed-width integer types of the Bitty8 C ABI (docs/abi.md) and their limits: short is 16 bits,
-   int 16 (or 32 with -mint32, when __SIZEOF_INT__ is 4), long 32 and a pointer 16. A limit has the
-   type its type promotes to (C99 §7.18.2): beside a 32-bit int the 16-bit unsigned types promote to
-   int, so their maximums have no suffix. */
+   int @INT_BITS@, long 32 and a pointer 16, written in by b8cc --make-sysroot for its sysroot's int
+   (docs/libc.md § Configuration). A limit has the type its type promotes to (C99 §7.18.2): beside a
+   32-bit int the 16-bit unsigned types promote to int, so their maximums have no suffix. */
 #ifndef _STDINT_H
 #define _STDINT_H
 
+#include <b8config.h>
+
 typedef signed char int8_t;
 typedef unsigned char uint8_t;
-#if __SIZEOF_INT__ == 2
-typedef int int16_t;
-typedef unsigned int uint16_t;
-typedef int intptr_t;
-typedef unsigned int uintptr_t;
-#else
-typedef short int16_t;
-typedef unsigned short uint16_t;
-typedef short intptr_t;
-typedef unsigned short uintptr_t;
-#endif
+typedef @INT16_TYPE@ int16_t;
+typedef @UINT16_TYPE@ uint16_t;
+typedef @INTPTR_TYPE@ intptr_t;
+typedef @UINTPTR_TYPE@ uintptr_t;
 typedef long int32_t;
 typedef unsigned long uint32_t;
 
@@ -34,14 +29,8 @@ typedef unsigned long uint32_t;
 #define INTPTR_MAX 32767
 #define PTRDIFF_MIN (-32767 - 1)
 #define PTRDIFF_MAX 32767
-#if __SIZEOF_INT__ == 2
-#define UINT16_MAX 0xFFFFu
-#define UINTPTR_MAX 0xFFFFu
-#define SIZE_MAX 0xFFFFu
-#else
-#define UINT16_MAX 65535
-#define UINTPTR_MAX 65535
-#define SIZE_MAX 65535
-#endif
+#define UINT16_MAX @UINT16_MAX@
+#define UINTPTR_MAX @UINTPTR_MAX@
+#define SIZE_MAX @SIZE_MAX@
 
 #endif

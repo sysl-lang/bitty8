@@ -2,24 +2,30 @@
 #ifndef _STDIO_H
 #define _STDIO_H
 
+#include <b8config.h>
+
 #ifndef __B8_SIZE_T
 #define __B8_SIZE_T
-typedef __SIZE_TYPE__ size_t;
+typedef @SIZE_TYPE@ size_t;
 #endif
 
 #define NULL ((void *)0)
 
 #define EOF (-1)
 
-/* The size of the buffer setbuf is handed: C99's least (§7.19.2). The library's own buffers are
-   smaller (docs/libc.md § Buffering). */
-#define BUFSIZ 256
+/* BUFSIZ, FOPEN_MAX and FILENAME_MAX are the sysroot's, written in by b8cc --make-sysroot (docs/libc.md
+   § Configuration). */
 
-/* Streams open at once, the three standard ones among them: the system's limit on descriptors. */
-#define FOPEN_MAX 8
+/* The size of the buffer setbuf is handed; by default C99's least (§7.19.2). The library's own
+   buffers are its stream_buffer (docs/libc.md § Buffering). */
+#define BUFSIZ @BUFSIZ@
 
-/* The longest path the system takes, 127 bytes, and its NUL (docs/abi.md § The sandbox). */
-#define FILENAME_MAX 128
+/* Streams open at once, the three standard ones among them: by default the emulator's limit on
+   descriptors. */
+#define FOPEN_MAX @FOPEN_MAX@
+
+/* The longest path; by default the emulator's, 127 bytes, and its NUL (docs/abi.md § The sandbox). */
+#define FILENAME_MAX @FILENAME_MAX@
 
 #define _IOFBF 0
 #define _IOLBF 1

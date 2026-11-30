@@ -55,11 +55,11 @@ files_in(dir: string, names: []const string) -> string
 // `body` after the preludes, run by this compiler over `libc.b8a` with a root holding `fixtures`,
 // reading `input`, with `ttys` marked terminals; `names` are the files reported. With `merged`, the
 // output is fd 1's and fd 2's bytes in the order they were written. The program and the library are
-// compiled for `target`.
+// compiled for `target` and the sysroot tunables `tunables`.
 b8_files_run(body: string, fixtures: []const Fixture, names: []const string, input: string = "",
-    ttys: u8 = 0, merged: bool = false, target: Target = default_target()) -> FilesOutcome
+    ttys: u8 = 0, merged: bool = false, target: Target = default_target(), tunables: Tunables = default_tunables()) -> FilesOutcome
     val dir = root_with(fixtures)
-    val r = hosted_run(files_prelude + body, Some(dir), ttys, input, libc_members(true, target), merged, target)
+    val r = hosted_run(files_prelude + body, Some(dir), ttys, input, libc_members(true, target, tunables), merged, target, tunables)
 
     FilesOutcome(r.text(), r.error_text(), r.status & 0xFF, files_in(dir, names))
 

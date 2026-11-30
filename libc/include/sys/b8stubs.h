@@ -14,14 +14,12 @@
 #define O_EXCL 0x0020
 
 /* A stub takes and answers words, whatever int is: int and unsigned int where int is 16 bits, short
-   and unsigned short where it is 32 (-mint32), so the same stubs serve both libraries. */
-#if __SIZEOF_INT__ == 2
-typedef int __b8_word;
-typedef unsigned int __b8_uword;
-#else
-typedef short __b8_word;
-typedef unsigned short __b8_uword;
-#endif
+   and unsigned short where it is 32 (-mint32), so the same stubs serve both libraries. b8cc
+   --make-sysroot writes in the pair for its sysroot's int (docs/libc.md § Configuration). */
+#include <b8config.h>
+
+typedef @INT16_TYPE@ __b8_word;
+typedef @UINT16_TYPE@ __b8_uword;
 
 __b8_word _read(__b8_word fd, void *buf, __b8_uword n);
 __b8_word _write(__b8_word fd, const void *buf, __b8_uword n);

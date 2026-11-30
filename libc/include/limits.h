@@ -1,9 +1,13 @@
-/* The integer limits at Bitty8's widths (docs/abi.md): char 8 bits, short and int 16, long 32, or int
-   32 with -mint32, when the compiler predefines __SIZEOF_INT__ as 4. Plain char is unsigned unless the
-   program is compiled with -fsigned-char; the compiler predefines __CHAR_UNSIGNED__ when it is
-   unsigned, as gcc and clang do. */
+/* The integer limits at Bitty8's widths (docs/abi.md): char 8 bits, short 16, int @INT_BITS@, long 32.
+   b8cc --make-sysroot writes the values in for the int its sysroot is built for (docs/libc.md
+   § Configuration); b8config.h refuses a unit compiled for the other. Plain char is unsigned unless
+   the program is compiled with -fsigned-char, which the library works with either way; the compiler
+   predefines __CHAR_UNSIGNED__ when it is unsigned, as gcc and clang do. A limit of a type that
+   promotes to int is an int constant (C99 §5.2.4.2.1). */
 #ifndef _LIMITS_H
 #define _LIMITS_H
+
+#include <b8config.h>
 
 #define CHAR_BIT 8
 #define MB_LEN_MAX 1
@@ -21,19 +25,10 @@
 
 #define SHRT_MIN (-32767 - 1)
 #define SHRT_MAX 32767
-
-#if __SIZEOF_INT__ == 2
-#define USHRT_MAX 0xFFFFu
-#define INT_MIN (-32767 - 1)
-#define INT_MAX 32767
-#define UINT_MAX 0xFFFFu
-#else
-/* With -mint32 an unsigned short promotes to int, so its maximum is an int (C99 §5.2.4.2.1). */
-#define USHRT_MAX 65535
-#define INT_MIN (-2147483647 - 1)
-#define INT_MAX 2147483647
-#define UINT_MAX 0xFFFFFFFFu
-#endif
+#define USHRT_MAX @USHRT_MAX@
+#define INT_MIN @INT_MIN@
+#define INT_MAX @INT_MAX@
+#define UINT_MAX @UINT_MAX@
 
 #define LONG_MIN (-2147483647L - 1)
 #define LONG_MAX 2147483647L

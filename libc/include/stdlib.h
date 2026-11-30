@@ -4,9 +4,11 @@
 #ifndef _STDLIB_H
 #define _STDLIB_H
 
+#include <b8config.h>
+
 #ifndef __B8_SIZE_T
 #define __B8_SIZE_T
-typedef __SIZE_TYPE__ size_t;
+typedef @SIZE_TYPE@ size_t;
 #endif
 
 #define NULL ((void *)0)

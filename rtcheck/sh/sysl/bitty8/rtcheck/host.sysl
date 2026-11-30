@@ -52,3 +52,72 @@ end host_sources_for
 
 // `libb8host.b8a` as `b8ar c` builds it, read back from its bytes.
 host_library() -> Archive = archive_named("libb8host.b8a", host_sources())
+
+// The stubs of a target with no system at all (`b8cc --make-sysroot --host none`, `docs/abi.md` § The
+// none host): `sys/none/`, where every stub but two fails with ENOSYS, `_exit` and `_abort` halt, and
+// `_sbrk` moves the break within a fixed heap. `__b8_errno.s` is `sys/hosted/`'s, which holds no TRAP.
+val none_read_s = from_utf8_lossy(embed("../../../../../sys/none/_read.s"))
+val none_write_s = from_utf8_lossy(embed("../../../../../sys/none/_write.s"))
+val none_open_s = from_utf8_lossy(embed("../../../../../sys/none/_open.s"))
+val none_close_s = from_utf8_lossy(embed("../../../../../sys/none/_close.s"))
+val none_lseek_s = from_utf8_lossy(embed("../../../../../sys/none/_lseek.s"))
+val none_isatty_s = from_utf8_lossy(embed("../../../../../sys/none/_isatty.s"))
+val none_unlink_s = from_utf8_lossy(embed("../../../../../sys/none/_unlink.s"))
+val none_rename_s = from_utf8_lossy(embed("../../../../../sys/none/_rename.s"))
+val none_exit_s = from_utf8_lossy(embed("../../../../../sys/none/_exit.s"))
+val none_abort_s = from_utf8_lossy(embed("../../../../../sys/none/_abort.s"))
+val none_sbrk_s = from_utf8_lossy(embed("../../../../../sys/none/_sbrk.s"))
+
+// The `_sbrk` margin below SP `sys/hosted/`'s stubs are written with, and the heap's top `sys/none/`'s
+// `_sbrk` is.
+val HOSTED_MARGIN: u64 = 256
+val NONE_TOP: u64 = 0xF000
+
+// The sources of `libb8host.b8a` for `host` (`"emu"`, `host_sources_for`, or `"none"`), beside a C
+// library built for a 32-bit `int` when `int32`, under the same member names whichever it is: the
+// emulator's with `_sbrk`'s margin below SP `margin` bytes, the stubs of no system with the heap's top
+// at `top`. Each value is written into its stub's `.equ` line.
+host_sources_configured(host: string, int32: bool, margin: u64, top: u64) -> Buf[Source]
+    if host == "emu" then
+        var b = host_sources_for(int32)
+
+        for i in 0..<b.len()
+            if b[i].name == "_sbrk.s" then b[i] = Source("_sbrk.s", with_equ(b[i].text, "margin", s"${margin}"))
+
+        return b
+
+    if host != "none" then panic(s"no host '${host}'")
+
+    var b: Buf[Source] = buf()
+
+    b.push(Source("__b8_errno.s", if int32 then errno32_s else errno_s))
+    b.push(Source("_read.s", none_read_s))
+    b.push(Source("_write.s", none_write_s))
+    b.push(Source("_open.s", none_open_s))
+    b.push(Source("_close.s", none_close_s))
+    b.push(Source("_lseek.s", none_lseek_s))
+    b.push(Source("_isatty.s", none_isatty_s))
+    b.push(Source("_unlink.s", none_unlink_s))
+    b.push(Source("_rename.s", none_rename_s))
+    b.push(Source("_exit.s", none_exit_s))
+    b.push(Source("_abort.s", none_abort_s))
+    b.push(Source("_sbrk.s", with_equ(none_sbrk_s, "top", f"0x${top}%04X")))
+    b
+end host_sources_configured
+
+// `src` with the value of its line `name .equ value` replaced by `value`, the rest of the text as it
+// was; a source without the line is a fault of the toolchain.
+with_equ(src: string, name: string, value: string) -> string
+    val at = src.index_of(s"\n${name} ") match
+        Some(k) -> k + 1
+        None -> panic(s"no '${name} .equ' line")
+    val rest = src[at..]
+    val stop = rest.index_of("\n") match
+        Some(k) -> k
+        None -> rest.len
+    val eq = rest[0..<stop].index_of(".equ ") match
+        Some(k) -> k + 5
+        None -> panic(s"the line of '${name}' is not an .equ")
+
+    s"${src[0..<at]}${rest[0..<eq]}${value}${rest[stop..]}"
+end with_equ
