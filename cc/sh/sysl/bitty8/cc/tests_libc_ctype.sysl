@@ -1,0 +1,92 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// `ctype.h`'s functions from `libc.b8a` over every argument they take — EOF and each value of an
+// unsigned char — against the host's C library in the "C" locale.
+
+// A classifier `name` answers 0 or not for each of EOF, 0, 1, … 255, printed as one line of `0`s and
+// `1`s; the line must match the host's and hold `members` ones.
+class_sweep(name: string, members: i64)
+    val r = libc_same("static int f(int c) { return " + name + "(c); }\n" + raw"""
+        int main(void) {
+            int c;
+            for (c = EOF; c <= 255; c++) putchar(f(c) ? '1' : '0');
+            nl();
+            return 0;
+        }
+        """)
+    var ones: i64 = 0
+
+    for b in r.outcome.output.bytes
+        if b == u8('1') then ones += 1
+
+    assert_eq(ones, members)
+end class_sweep
+
+// A conversion `name` over EOF, 0, 1, … 255, each result printed; the results must match the host's.
+conversion_sweep(name: string)
+    val _ = libc_same("static int f(int c) { return " + name + "(c); }\n" + raw"""
+        int main(void) {
+            int c;
+            for (c = EOF; c <= 255; c++) { pd(f(c)); if ((c & 15) == 15) nl(); }
+            nl();
+            return 0;
+        }
+        """)
+
+@test
+lib_isalpha_over_every_argument()
+    class_sweep("isalpha", 52)
+
+@test
+lib_isdigit_over_every_argument()
+    class_sweep("isdigit", 10)
+
+@test
+lib_isalnum_over_every_argument()
+    class_sweep("isalnum", 62)
+
+@test
+lib_isspace_over_every_argument()
+    class_sweep("isspace", 6)
+
+@test
+lib_isupper_over_every_argument()
+    class_sweep("isupper", 26)
+
+@test
+lib_islower_over_every_argument()
+    class_sweep("islower", 26)
+
+@test
+lib_isxdigit_over_every_argument()
+    class_sweep("isxdigit", 22)
+
+@test
+lib_ispunct_over_every_argument()
+    class_sweep("ispunct", 32)
+
+@test
+lib_toupper_over_every_argument()
+    conversion_sweep("toupper")
+
+@test
+lib_tolower_over_every_argument()
+    conversion_sweep("tolower")
+
+// The edges by name, so a sweep that went wrong in step with the host would still be caught.
+@test
+lib_ctype_edges_by_name()
+    val _ = libc_same(raw"""
+        int main(void) {
+            pd(!!isalpha('@')); pd(!!isalpha('[')); pd(!!isalpha('`')); pd(!!isalpha('{')); pd(!!isalpha(0xC1));
+            pd(!!isdigit('/')); pd(!!isdigit(':')); pd(!!isxdigit('G')); pd(!!isxdigit('g')); pd(!!isxdigit('f'));
+            pd(!!isspace('\v')); pd(!!isspace('\f')); pd(!!isspace(8)); pd(!!isspace(14)); pd(!!isspace(0xA0));
+            pd(!!ispunct(' ')); pd(!!ispunct('~')); pd(!!ispunct(127)); pd(!!ispunct('!'));
+            nl();
+            pd(toupper(EOF)); pd(tolower(EOF)); pd(toupper('a')); pd(toupper('z')); pd(toupper('{')); pd(toupper(0xE9));
+            pd(tolower('A')); pd(tolower('Z')); pd(tolower('@')); pd(tolower(0xC9));
+            nl();
+            return 0;
+        }
+        """, "0 0 0 0 0 0 0 0 0 1 1 1 0 0 0 0 1 0 1 \n-1 -1 65 90 123 233 97 122 64 201 \n")

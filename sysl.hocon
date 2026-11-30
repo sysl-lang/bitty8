@@ -39,7 +39,8 @@
 //   (`docs/cc.md`). Its command is `bin/b8cc.sysl`: `b8cc in.c [-o out.s] [-I dir]…`. Its tests
 //   check the preprocessor against `clang -E`, the printed programs against `clang -fsyntax-only`,
 //   and every generated program, run through `e2e` with the runtime from `rtcheck` and the C
-//   library's stubs under `libc/`, against the same program built by host clang.
+//   library under `libc/` (its C sources compiled by this compiler into `libc.b8a`), against the
+//   same program built by host clang over the host's C library.
 //
 // A tool is a library with its command in `bin/`, so the library stays something other members can
 // depend on (the linker's tests need the assembler). `sysl build .` builds every command.

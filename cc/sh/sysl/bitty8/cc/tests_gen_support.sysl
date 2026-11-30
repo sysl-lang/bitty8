@@ -21,6 +21,11 @@ import rtcheck.sh.sysl.bitty8.rtcheck.library_sources
 val stdint_h = from_utf8_lossy(embed("../../../../../libc/include/stdint.h"))
 val stdio_h = from_utf8_lossy(embed("../../../../../libc/include/stdio.h"))
 val stdlib_h = from_utf8_lossy(embed("../../../../../libc/include/stdlib.h"))
+val stddef_h = from_utf8_lossy(embed("../../../../../libc/include/stddef.h"))
+val stdbool_h = from_utf8_lossy(embed("../../../../../libc/include/stdbool.h"))
+val limits_h = from_utf8_lossy(embed("../../../../../libc/include/limits.h"))
+val string_h = from_utf8_lossy(embed("../../../../../libc/include/string.h"))
+val ctype_h = from_utf8_lossy(embed("../../../../../libc/include/ctype.h"))
 val putchar_s = from_utf8_lossy(embed("../../../../../libc/src/putchar.s"))
 val getchar_s = from_utf8_lossy(embed("../../../../../libc/src/getchar.s"))
 val exit_s = from_utf8_lossy(embed("../../../../../libc/src/exit.s"))
@@ -61,24 +66,42 @@ b8_compile(text: string) -> Generated
     t.add("t.c", text)
     b8_compile_files(t)
 
-// The same for `t.c` among `t`.
-b8_compile_files(t: TestFiles) -> Generated
-    var files = t.reader()
+// The C library's headers, each under `include/`.
+libc_headers() -> TestFiles
+    var h = test_files()
 
-    files.add("include/stdint.h", stdint_h)
-    files.add("include/stdio.h", stdio_h)
-    files.add("include/stdlib.h", stdlib_h)
+    h.add("include/stdint.h", stdint_h)
+    h.add("include/stdio.h", stdio_h)
+    h.add("include/stdlib.h", stdlib_h)
+    h.add("include/stddef.h", stddef_h)
+    h.add("include/stdbool.h", stdbool_h)
+    h.add("include/limits.h", limits_h)
+    h.add("include/string.h", string_h)
+    h.add("include/ctype.h", ctype_h)
+    h
+end libc_headers
+
+// The same for `t.c` among `t`.
+b8_compile_files(t: TestFiles) -> Generated = b8_compile_named(t, "t.c")
+
+// The assembly the compiler writes for `name` among `t`, with the C library's headers as `<…>`; any
+// diagnostic fails the test.
+b8_compile_named(t: TestFiles, name: string) -> Generated
+    var files = t.reader()
+    val h = libc_headers()
+
+    for i in 0..<h.names.len() do files.add(h.names[i], h.texts[i])
 
     var dirs: Buf[string] = buf()
 
     dirs.push("include")
 
-    val (g, c) = compile_file(&files, "t.c", dirs)
+    val (g, c) = compile_file(&files, name, dirs)
 
-    if !g.report.is_empty() then panic(s"b8cc refused the program:\n${g.report.render_in(c.parsed.sources.set)}")
+    if !g.report.is_empty() then panic(s"b8cc refused ${name}:\n${g.report.render_in(c.parsed.sources.set)}")
 
     g
-end b8_compile_files
+end b8_compile_named
 
 // The diagnostics the compiler gives `text`, rendered.
 b8_refusal(text: string) -> string
@@ -86,9 +109,21 @@ b8_refusal(text: string) -> string
 
     g.report.render_in(c.parsed.sources.set)
 
+// The C library's assembly stubs, the members of `libc.b8a` a program needs for its I/O.
+libc_stubs() -> Buf[AsmFile]
+    var libc: Buf[AsmFile] = buf()
+
+    libc.push(AsmFile("putchar.s", putchar_s))
+    libc.push(AsmFile("getchar.s", getchar_s))
+    libc.push(AsmFile("exit.s", exit_s))
+    libc
+
 // The pieces a compiled program links from: `crt0.b8o`, the program, the C library's stubs and the
 // runtime archive.
-pieces_of(asm: string) -> Buf[Piece]
+pieces_of(asm: string) -> Buf[Piece] = pieces_with(asm, libc_stubs())
+
+// The same with `libc` as the members of `libc.b8a`.
+pieces_with(asm: string, libc: Buf[AsmFile]) -> Buf[Piece]
     var rt: Buf[AsmFile] = buf()
     val sources = library_sources()
     var crt0 = AsmFile("crt0.s", "")
@@ -99,12 +134,6 @@ pieces_of(asm: string) -> Buf[Piece]
         else
             rt.push(AsmFile(sources[i].name, sources[i].text))
 
-    var libc: Buf[AsmFile] = buf()
-
-    libc.push(AsmFile("putchar.s", putchar_s))
-    libc.push(AsmFile("getchar.s", getchar_s))
-    libc.push(AsmFile("exit.s", exit_s))
-
     var pieces: Buf[Piece] = buf()
 
     pieces.push(Piece.Obj(crt0))
@@ -112,7 +141,7 @@ pieces_of(asm: string) -> Buf[Piece]
     pieces.push(Piece.Lib("libc.b8a", libc))
     pieces.push(Piece.Lib("libb8rt.b8a", rt))
     pieces
-end pieces_of
+end pieces_with
 
 // The bytes of `.text` the assembly `asm` assembles to; it must be what the generator counted.
 text_size(asm: string, counted: i64) -> i64
@@ -137,14 +166,17 @@ b8_run(text: string, input: string = "") -> B8Run
     b8_run_files(t, input)
 
 // The same for `t.c` among `t`.
-b8_run_files(t: TestFiles, input: string = "") -> B8Run
+b8_run_files(t: TestFiles, input: string = "") -> B8Run = b8_run_with(t, libc_stubs(), input)
+
+// The same with `libc` as the members of `libc.b8a`.
+b8_run_with(t: TestFiles, libc: Buf[AsmFile], input: string = "") -> B8Run
     val g = b8_compile_files(t)
     val size = text_size(g.text, g.text_bytes)
 
-    run_program(pieces_of(g.text).view(), STEPS, input.bytes) match
+    run_program(pieces_with(g.text, libc).view(), STEPS, input.bytes) match
         Ok(r) -> B8Run(Outcome(r.text(), r.status & 0xFF), size, r.steps)
         Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}\n${g.text}")
-end b8_run_files
+end b8_run_with
 
 // `text` compiled by the host's clang and run, reading `input`.
 host_run(text: string, input: string = "") -> Outcome

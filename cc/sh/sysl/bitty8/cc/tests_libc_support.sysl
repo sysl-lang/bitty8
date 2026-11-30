@@ -1,0 +1,120 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.text.from_utf8_lossy
+import e2e.sh.sysl.bitty8.e2e.AsmFile
+
+// `libc.b8a` as the toolchain builds it: every C source under `libc/src/` compiled by this compiler,
+// every assembly source beside them, all assembled and stored as one member each. A test program is
+// linked as `crt0.b8o t.b8o libc.b8a libb8rt.b8a` and run against the same program built by host
+// clang over the host's C library, which is the oracle.
+
+val memcpy_c = from_utf8_lossy(embed("../../../../../libc/src/memcpy.c"))
+val memmove_c = from_utf8_lossy(embed("../../../../../libc/src/memmove.c"))
+val memset_c = from_utf8_lossy(embed("../../../../../libc/src/memset.c"))
+val memcmp_c = from_utf8_lossy(embed("../../../../../libc/src/memcmp.c"))
+val strlen_c = from_utf8_lossy(embed("../../../../../libc/src/strlen.c"))
+val strcpy_c = from_utf8_lossy(embed("../../../../../libc/src/strcpy.c"))
+val strncpy_c = from_utf8_lossy(embed("../../../../../libc/src/strncpy.c"))
+val strcat_c = from_utf8_lossy(embed("../../../../../libc/src/strcat.c"))
+val strcmp_c = from_utf8_lossy(embed("../../../../../libc/src/strcmp.c"))
+val strncmp_c = from_utf8_lossy(embed("../../../../../libc/src/strncmp.c"))
+val strchr_c = from_utf8_lossy(embed("../../../../../libc/src/strchr.c"))
+val strrchr_c = from_utf8_lossy(embed("../../../../../libc/src/strrchr.c"))
+val strstr_c = from_utf8_lossy(embed("../../../../../libc/src/strstr.c"))
+val isalpha_c = from_utf8_lossy(embed("../../../../../libc/src/isalpha.c"))
+val isdigit_c = from_utf8_lossy(embed("../../../../../libc/src/isdigit.c"))
+val isalnum_c = from_utf8_lossy(embed("../../../../../libc/src/isalnum.c"))
+val isspace_c = from_utf8_lossy(embed("../../../../../libc/src/isspace.c"))
+val isupper_c = from_utf8_lossy(embed("../../../../../libc/src/isupper.c"))
+val islower_c = from_utf8_lossy(embed("../../../../../libc/src/islower.c"))
+val isxdigit_c = from_utf8_lossy(embed("../../../../../libc/src/isxdigit.c"))
+val ispunct_c = from_utf8_lossy(embed("../../../../../libc/src/ispunct.c"))
+val toupper_c = from_utf8_lossy(embed("../../../../../libc/src/toupper.c"))
+val tolower_c = from_utf8_lossy(embed("../../../../../libc/src/tolower.c"))
+
+// One C source of the library: its file name and its text.
+struct CSource
+    name: string
+    text: string
+
+// The C sources of `libc.b8a`: `string.h`'s functions, then `ctype.h`'s.
+libc_c_sources() -> Buf[CSource]
+    var b: Buf[CSource] = buf()
+
+    b.push(CSource("memcpy.c", memcpy_c))
+    b.push(CSource("memmove.c", memmove_c))
+    b.push(CSource("memset.c", memset_c))
+    b.push(CSource("memcmp.c", memcmp_c))
+    b.push(CSource("strlen.c", strlen_c))
+    b.push(CSource("strcpy.c", strcpy_c))
+    b.push(CSource("strncpy.c", strncpy_c))
+    b.push(CSource("strcat.c", strcat_c))
+    b.push(CSource("strcmp.c", strcmp_c))
+    b.push(CSource("strncmp.c", strncmp_c))
+    b.push(CSource("strchr.c", strchr_c))
+    b.push(CSource("strrchr.c", strrchr_c))
+    b.push(CSource("strstr.c", strstr_c))
+    b.push(CSource("isalpha.c", isalpha_c))
+    b.push(CSource("isdigit.c", isdigit_c))
+    b.push(CSource("isalnum.c", isalnum_c))
+    b.push(CSource("isspace.c", isspace_c))
+    b.push(CSource("isupper.c", isupper_c))
+    b.push(CSource("islower.c", islower_c))
+    b.push(CSource("isxdigit.c", isxdigit_c))
+    b.push(CSource("ispunct.c", ispunct_c))
+    b.push(CSource("toupper.c", toupper_c))
+    b.push(CSource("tolower.c", tolower_c))
+    b
+end libc_c_sources
+
+// What the compiler makes of the library source `s`, with the library's headers.
+libc_compiled(s: CSource) -> Generated
+    var t = test_files()
+
+    t.add(s.name, s.text)
+    b8_compile_named(t, s.name)
+
+// `memcpy.c` is assembled as `memcpy.s`.
+asm_name_of(c_name: string) -> string = s"${c_name[0..<c_name.len - 2]}.s"
+
+// The members of `libc.b8a`: the assembly stubs, then every C source compiled.
+libc_members() -> Buf[AsmFile]
+    var m = libc_stubs()
+    val sources = libc_c_sources()
+
+    for i in 0..<sources.len()
+        m.push(AsmFile(asm_name_of(sources[i].name), libc_compiled(sources[i]).text))
+
+    m
+end libc_members
+
+// What every library test program may call besides the prelude's helpers: `sg` prints the sign of a
+// comparison's result (`<`, `=` or `>`), `pp` where a pointer points relative to `base` (`N` for a
+// null pointer), and `pm` `n` bytes from `p` in decimal.
+val libc_prelude = raw"""
+    #include <string.h>
+    #include <ctype.h>
+    static void sg(int r) { putchar(r < 0 ? '<' : r > 0 ? '>' : '='); putchar(' '); }
+    static void pp(const void *p, const void *base) { if (!p) ps("N "); else pd((int16_t)((const char *)p - (const char *)base)); }
+    static void pm(const void *p, uint16_t n) { const unsigned char *b = p; uint16_t i; for (i = 0; i < n; i++) pu(b[i]); nl(); }
+    """ + "\n"
+
+// `body` after the preludes, run by host clang over the host's C library and by this compiler over
+// `libc.b8a`; the outcomes must match, and the host's output must be `expected` when it is given.
+libc_same(body: string, expected: string = "") -> B8Run
+    val text = prelude + libc_prelude + body
+    val host = host_run(text)
+    var t = test_files()
+
+    t.add("t.c", text)
+
+    val b8 = b8_run_with(t, libc_members())
+
+    if expected != "" then assert_eq(host.output, expected)
+
+    if host != b8.outcome then panic(s"host: ${host}\nb8:   ${b8.outcome}")
+
+    b8
+end libc_same

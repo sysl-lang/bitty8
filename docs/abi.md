@@ -91,6 +91,9 @@ preserve Y like any function.
 ## Symbols
 
 - C names are used unchanged in assembly and objects: `main`, `printf`. No leading underscore.
+  A C name that is also a register name — `a`, `b`, `d`, `x`, `y`, `sp`, `f`, in any case — is
+  written in parentheses in assembly, `CALL (f)`, `[(x)]`, so the assembler reads it as the symbol
+  (`asm.md` § Operands); the symbol itself is still `f`.
 - Names starting with `__` are reserved for the runtime, the linker and the C library.
 - `static` functions and variables are local symbols.
 

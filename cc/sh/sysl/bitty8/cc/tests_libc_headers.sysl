@@ -1,0 +1,178 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// The C library's headers held to clang at Bitty8's widths, the values they give as this compiler reads
+// them, `putchar`'s result, and the size of every function `libc.b8a` compiles.
+
+// Every limit and type of `limits.h`, `stdint.h`, `stddef.h` and `stdbool.h` against what clang
+// predefines for `--target=msp430 -funsigned-char`, which has the ABI's widths. The one difference is
+// chosen: `int16_t` and `uint16_t` are `int` and `unsigned int`, where clang's are `short`, so an
+// `int16_t *` and an `int *` are one type.
+@test
+lib_headers_agree_with_clang_at_bitty8_widths()
+    var t = test_files()
+    val h = libc_headers()
+
+    for i in 0..<h.names.len() do t.add("inc/" + h.names[i][8..<h.names[i].len], h.texts[i])
+
+    t.add("t.c", raw"""
+        #include <limits.h>
+        #include <stdint.h>
+        #include <stddef.h>
+        #include <stdbool.h>
+        #include <string.h>
+        #include <ctype.h>
+        #define SAME(a, b) _Static_assert((a) == (b), #a)
+        #define TYPE(e, t) _Static_assert(_Generic((e), t: 1, default: 0), #e)
+        SAME(CHAR_BIT, __CHAR_BIT__); SAME(MB_LEN_MAX, 1);
+        SAME(SCHAR_MIN, -__SCHAR_MAX__ - 1); SAME(SCHAR_MAX, __SCHAR_MAX__); SAME(UCHAR_MAX, __SCHAR_MAX__ * 2 + 1);
+        SAME(CHAR_MIN, (char)0); SAME(CHAR_MAX, (char)-1);
+        SAME(SHRT_MIN, -__SHRT_MAX__ - 1); SAME(SHRT_MAX, __SHRT_MAX__); SAME(USHRT_MAX, (unsigned short)-1);
+        SAME(INT_MIN, -__INT_MAX__ - 1); SAME(INT_MAX, __INT_MAX__); SAME(UINT_MAX, __INT_MAX__ * 2u + 1);
+        TYPE(SCHAR_MIN, int); TYPE(UCHAR_MAX, int); TYPE(CHAR_MAX, int); TYPE(SHRT_MIN, int); TYPE(USHRT_MAX, unsigned int);
+        TYPE(INT_MIN, int); TYPE(INT_MAX, int); TYPE(UINT_MAX, unsigned int);
+        TYPE((int8_t)0, __INT8_TYPE__); TYPE((uint8_t)0, __UINT8_TYPE__); TYPE((int16_t)0, int); TYPE((uint16_t)0, unsigned int);
+        SAME(sizeof(int16_t), sizeof(__INT16_TYPE__)); SAME(sizeof(uint16_t), sizeof(__UINT16_TYPE__));
+        TYPE((intptr_t)0, __INTPTR_TYPE__); TYPE((uintptr_t)0, __UINTPTR_TYPE__);
+        SAME(INT8_MIN, -__INT8_MAX__ - 1); SAME(INT8_MAX, __INT8_MAX__); SAME(UINT8_MAX, __UINT8_MAX__);
+        SAME(INT16_MIN, -__INT16_MAX__ - 1); SAME(INT16_MAX, __INT16_MAX__); SAME(UINT16_MAX, __UINT16_MAX__);
+        SAME(INTPTR_MIN, -__INTPTR_MAX__ - 1); SAME(INTPTR_MAX, __INTPTR_MAX__); SAME(UINTPTR_MAX, __UINTPTR_MAX__);
+        SAME(PTRDIFF_MIN, -__PTRDIFF_MAX__ - 1); SAME(PTRDIFF_MAX, __PTRDIFF_MAX__); SAME(SIZE_MAX, __SIZE_MAX__);
+        TYPE(INT16_MIN, int); TYPE(UINT16_MAX, unsigned int); TYPE(SIZE_MAX, size_t); TYPE(UINT8_MAX, int);
+        TYPE((size_t)0, __SIZE_TYPE__); TYPE(sizeof(int), size_t); TYPE((ptrdiff_t)0, __PTRDIFF_TYPE__);
+        TYPE((char *)0 - (char *)0, ptrdiff_t); TYPE(NULL, void *);
+        TYPE((bool)0, _Bool); TYPE(true, int); TYPE(false, int); SAME(true, 1); SAME(false, 0);
+        SAME(__bool_true_false_are_defined, 1);
+        """ + "\n")
+
+    target_refusal_of(t, "t.c", "c11") match
+        Some(e) -> panic(e)
+        None -> ()
+end lib_headers_agree_with_clang_at_bitty8_widths
+
+// The same values as this compiler computes them, in a program it runs.
+@test
+lib_headers_values_as_this_compiler_reads_them()
+    val r = b8_run(raw"""
+        #include <limits.h>
+        #include <stdint.h>
+        #include <stddef.h>
+        #include <stdbool.h>
+        #include <stdio.h>
+        static void put_u(uint16_t v) { if (v >= 10) put_u(v / 10); putchar('0' + v % 10); }
+        static void pu(uint16_t v) { put_u(v); putchar(' '); }
+        static void pd(int16_t v) { if (v < 0) { putchar('-'); put_u((uint16_t)(0u - (uint16_t)v)); } else put_u((uint16_t)v); putchar(' '); }
+        int main(void) {
+            pu(CHAR_BIT); pd(SCHAR_MIN); pd(SCHAR_MAX); pu(UCHAR_MAX); pu(CHAR_MIN); pu(CHAR_MAX); pd((char)-1 == CHAR_MAX);
+            pd(SHRT_MIN); pd(SHRT_MAX); pu(USHRT_MAX); pd(INT_MIN); pd(INT_MAX); pu(UINT_MAX);
+            pd(UINT_MAX + 1u == 0); pd(-1 < USHRT_MAX); pd(INT_MIN < 0);
+            putchar('\n');
+            pd(INT8_MIN); pu(UINT8_MAX); pd(INT16_MIN); pu(UINT16_MAX); pd(INTPTR_MIN); pu(UINTPTR_MAX);
+            pd(PTRDIFF_MIN); pd(PTRDIFF_MAX); pu(SIZE_MAX); pd(SIZE_MAX > 0);
+            putchar('\n');
+            pu(sizeof(size_t)); pu(sizeof(ptrdiff_t)); pu(sizeof(intptr_t)); pu(sizeof(bool)); pu(sizeof(int8_t));
+            pd(true); pd(false); pd((bool)7); pd(NULL == (void *)0);
+            putchar('\n');
+            return 0;
+        }
+        """)
+
+    assert_eq(r.outcome.output, "8 -128 127 255 0 255 1 -32768 32767 65535 -32768 32767 65535 1 0 1 \n-128 255 -32768 65535 -32768 65535 -32768 32767 65535 1 \n2 2 2 1 1 1 0 1 1 \n")
+
+// `offsetof` gives each member's offset, with no padding (`docs/abi.md` § Data types).
+@test
+lib_offsetof_gives_the_offset_of_each_member()
+    val r = b8_run(raw"""
+        #include <stddef.h>
+        #include <stdio.h>
+        struct s { char a; int b; char c[3]; struct { int x; char y; } in; int last; };
+        int main(void) {
+            putchar('0' + offsetof(struct s, a)); putchar('0' + offsetof(struct s, b)); putchar('0' + offsetof(struct s, c));
+            putchar('0' + offsetof(struct s, c[2])); putchar('0' + offsetof(struct s, in)); putchar('0' + offsetof(struct s, in.y));
+            putchar('0' + offsetof(struct s, last));
+            putchar('\n');
+            return 0;
+        }
+        """)
+
+    assert_eq(r.outcome.output, "0135689\n")
+
+// C99 §7.17 makes `offsetof` an integer constant expression, which takes a compiler builtin; the
+// macro over a null pointer is a value the checker does not fold, so it cannot size an array yet.
+@test(ignore: "offsetof is not yet an integer constant expression: the compiler has no __builtin_offsetof")
+lib_offsetof_is_an_integer_constant_expression()
+    val r = b8_run(raw"""
+        #include <stddef.h>
+        #include <stdio.h>
+        struct s { char a; int b; int last; };
+        static char sized[offsetof(struct s, last)];
+        int main(void) { putchar('0' + sizeof sized); putchar('\n'); return 0; }
+        """)
+
+    assert_eq(r.outcome.output, "3\n")
+
+// `putchar` answers what it wrote, `(unsigned char)c` (C99 §7.19.7.3), whatever the high byte of `c`.
+@test
+lib_putchar_answers_c_as_an_unsigned_char()
+    val r = libc_same(raw"""
+        int main(void) {
+            pd(putchar(256 + 65)); pd(putchar(-191)); pd(putchar(-190)); pd(putchar('C')); pd(putchar(0x7F00 + 'D'));
+            nl();
+            return 0;
+        }
+        """, "A65 A65 B66 C67 D68 \n")
+
+    assert(r.outcome.status == 0)
+
+// A negative `c` prints its low byte and answers it as a value from 0 to 255, never EOF. The bytes it
+// prints are not UTF-8, which the host run cannot read back, so the host is held to the status only.
+@test
+lib_putchar_of_a_negative_c_answers_its_low_byte()
+    val text = prelude + raw"""
+        int main(void) {
+            int a = putchar(-1), b = putchar(-128), c = putchar(0);
+            nl();
+            return a == 255 && b == 128 && c == 0 ? 7 : 1;
+        }
+        """
+    val r = b8_run(text)
+
+    assert_eq(host_run(text).status, 7)
+    assert_eq(r.outcome.status, 7)
+    assert_eq(r.outcome.output, "\u{FFFD}\u{FFFD}\u{0}\n")
+
+// The bytes of `.text` each function of `libc.b8a` compiles to; `string.h` must stay within its budget
+// of 1 KB (`docs/libc.md` § Size budget).
+@test
+lib_function_sizes_and_the_string_h_budget()
+    val sources = libc_c_sources()
+    var string_total: i64 = 0
+    var ctype_total: i64 = 0
+
+    for i in 0..<sources.len()
+        val g = libc_compiled(sources[i])
+        val n = text_size(g.text, g.text_bytes)
+
+        print(s"libc size: ${sources[i].name} ${n} bytes")
+
+        if sources[i].name.starts_with("mem") || sources[i].name.starts_with("str") then string_total += n else ctype_total += n
+
+    print(s"libc size: string.h ${string_total} bytes, ctype.h ${ctype_total} bytes")
+    assert(string_total < 1024)
+end lib_function_sizes_and_the_string_h_budget
+
+// Each function is its own member, named after it: the three stubs and the twenty-three C sources.
+@test
+lib_archive_has_one_member_per_function()
+    val m = libc_members()
+    var names = ""
+
+    for i in 0..<m.len() do names = names + m[i].name + " "
+
+    assert_eq(names, "putchar.s getchar.s exit.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s ")
+
+    for i in 3..<m.len()
+        val f = m[i].name[0..<m[i].name.len - 2]
+
+        assert(m[i].text.contains(s".global ${f}\n"))
+end lib_archive_has_one_member_per_function
