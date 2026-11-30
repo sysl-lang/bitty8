@@ -9,12 +9,14 @@ import sysl.buf.{Buf, buf}
 // once) while `read` resolves every offset through it. So a reader and a writer agree on an object
 // when they agree on its names, and two writers never disagree about where a name was put.
 
-// What a section holds (§ Object file, "Section kinds"). The order is the kind byte: 0 to 3.
+// What a section holds (§ Object file, "Section kinds"). The order is the kind byte: 0 to 4. A `debug`
+// section is not placed in memory: its contents are the debug records (`debug.sysl`, § Debug section).
 enum SectionKind derives Display
     Text
     Rodata
     Data
     Bss
+    Debug
 
 // The kind byte for `k`.
 kind_code(k: SectionKind) -> u8 = k match
@@ -22,6 +24,15 @@ kind_code(k: SectionKind) -> u8 = k match
     Rodata -> 1
     Data -> 2
     Bss -> 3
+    Debug -> 4
+
+// The kind as the format spells it: `text`, `rodata`, `data`, `bss` or `debug`.
+kind_name(k: SectionKind) -> string = k match
+    Text -> "text"
+    Rodata -> "rodata"
+    Data -> "data"
+    Bss -> "bss"
+    Debug -> "debug"
 
 // The kind for a kind byte, if it is one.
 kind_of(code: u8) -> Option[SectionKind] = code match
@@ -29,9 +40,11 @@ kind_of(code: u8) -> Option[SectionKind] = code match
     1 -> Some(Rodata)
     2 -> Some(Data)
     3 -> Some(Bss)
+    4 -> Some(Debug)
     _ -> None
 
-// The kind a `.section name, kind` directive names: `text`, `rodata`, `data` or `bss`.
+// The kind a `.section name, kind` directive names: `text`, `rodata`, `data` or `bss`. A `debug`
+// section is the assembler's own, built from `.file`, `.loc` and `.func`, and cannot be opened.
 kind_named(name: string) -> Option[SectionKind] =
     if name == "text" then Some(Text)
     elif name == "rodata" then Some(Rodata)
@@ -40,7 +53,7 @@ kind_named(name: string) -> Option[SectionKind] =
     else None
 
 // One section. `bytes` is the contents and `size` its length, except in a `bss` section, which has
-// a size and no contents (the file stores none).
+// a size and no contents (the file stores none). A `debug` section's contents are its records.
 struct Section
     name: string
     kind: SectionKind

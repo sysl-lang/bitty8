@@ -103,9 +103,13 @@ end ins_text
 // The bytes `i` encodes to.
 ins_len(i: Inst) -> i64 = i64(encode(i).len)
 
+// A line entry, file number `file` and line `line`, as one `i64` beside a line: `file << 16 | line`.
+// -1 beside a line means none.
+loc_tag(file: i64, line: i64) -> i64 = (file << 16) | line
+
 // The lines of a function as text, each branch in the shortest form that reaches, and their length in
-// bytes.
-relaxed(lines: Buf[Line]) -> (string, i64)
+// bytes. Where `tags` (empty, or one beside each line) holds an entry, a `.loc` comes before the line.
+relaxed(lines: Buf[Line], tags: Buf[i64]) -> (string, i64)
     var long: Buf[bool] = buf()
     var total: i64 = 0
 
@@ -144,6 +148,8 @@ relaxed(lines: Buf[Line]) -> (string, i64)
     var b = str_builder()
 
     for i in 0..<lines.len()
+        if i < tags.len() && tags[i] >= 0 then b.push(s"        .loc ${tags[i] >> 16}, ${tags[i] & 0xFFFF}\n")
+
         lines[i] match
             Ins(ins, sym) -> b.push(s"        ${ins_text(ins, sym)}\n")
             Lab(name) -> b.push(s"${name}:\n")

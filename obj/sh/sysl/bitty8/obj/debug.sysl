@@ -1,0 +1,371 @@
+module sh.sysl.bitty8.obj
+
+import sysl.buf.{Buf, buf}
+import sysl.text.{fields, from_utf8_lossy, lines, parse_int_base, str_builder}
+
+// Source-level debug information (`docs/object-format.md` § Debug information): in an object, the
+// records of a `debug` section, whose places are a text section and an offset in it; after a link, the
+// `.dbg` file beside the image, whose places are addresses.
+//
+// **A place in an object is a section and an offset, never a relocation.** The linker knows where it
+// put every input section, so it turns each record's place into an address without a symbol to
+// relocate against — an assembler would otherwise have to invent one for every statement.
+//
+// **The records answer three questions and no more**: which line and function an address is in, at
+// which addresses a line's statements begin, and where each function starts and ends. Variables and
+// types are not recorded; a later version of the section adds them under new record tags.
+
+// The version byte that begins a debug section.
+val DEBUG_VERSION: u8 = 1
+
+// The record tags.
+val TAG_FILE: u8 = 1
+val TAG_FUNCTION: u8 = 2
+val TAG_LINE: u8 = 3
+
+// A statement begins at offset `offset` of text section `section`, on line `line` of file number
+// `file` (an index into the section's files).
+struct LineRecord derives Eq
+    section: u8
+    offset: u16
+    file: u16
+    line: u16
+
+// The function `name` occupies `size` bytes from offset `start` of text section `section`.
+struct FuncRecord derives Eq
+    section: u8
+    start: u16
+    size: u16
+    name: string
+
+// What one debug section holds: its file names, numbered from 0 in order, its functions and its lines.
+struct DebugInfo
+    files: Buf[string]
+    funcs: Buf[FuncRecord]
+    lines: Buf[LineRecord]
+
+    is_empty(self) -> bool = self.files.is_empty() && self.funcs.is_empty() && self.lines.is_empty()
+
+// No debug records.
+debug_info() -> DebugInfo = DebugInfo(buf(), buf(), buf())
+
+private push_name(out: *Buf[u8], name: string)
+    out.extend(name.bytes)
+    out.push(0)
+
+// `d` as the contents of a debug section: the version, then every file record, every function
+// record and every line record, each in its list's order.
+encode_debug(d: DebugInfo) -> Buf[u8]
+    var out: Buf[u8] = buf()
+
+    out.push(DEBUG_VERSION)
+
+    for i in 0..<d.files.len()
+        out.push(TAG_FILE)
+        push_name(&out, d.files[i])
+
+    for i in 0..<d.funcs.len()
+        val f = d.funcs[i]
+
+        out.push(TAG_FUNCTION)
+        out.push(f.section)
+        push16(&out, f.start)
+        push16(&out, f.size)
+        push_name(&out, f.name)
+
+    for i in 0..<d.lines.len()
+        val l = d.lines[i]
+
+        out.push(TAG_LINE)
+        out.push(l.section)
+        push16(&out, l.offset)
+        push16(&out, l.file)
+        push16(&out, l.line)
+
+    out
+end encode_debug
+
+// A cursor over one debug section's contents; `base` is where they begin in the file, so a complaint
+// names a file offset.
+private struct DebugReader
+    bytes: []const u8
+    at: usize
+    base: usize
+    index: usize
+
+    // The complaint `message` about the byte at `at` of the contents.
+    err(self, at: usize, message: string) -> ObjError = ObjError(self.base + at, s"debug section ${self.index} ${message}")
+
+    need(self, n: usize, what: string) -> Result[unit, ObjError] =
+        if self.bytes.len - self.at < n then Err(self.err(self.at, s"ends inside ${what}")) else Ok(())
+
+    byte(*self, what: string) -> Result[u8, ObjError]
+        self.need(1, what)?
+
+        val v = self.bytes[self.at]
+
+        self.at += 1
+        Ok(v)
+    end byte
+
+    word(*self, what: string) -> Result[u16, ObjError]
+        self.need(2, what)?
+
+        val v = u16(self.bytes[self.at]) | (u16(self.bytes[self.at + 1]) << 8)
+
+        self.at += 2
+        Ok(v)
+    end word
+
+    // A NUL-terminated name, which may not be empty.
+    name(*self, what: string) -> Result[string, ObjError]
+        val start = self.at
+        var end = start
+
+        while end < self.bytes.len && self.bytes[end] != 0
+            end += 1
+
+        if end == self.bytes.len then return Err(self.err(self.bytes.len, s"ends inside ${what}"))
+
+        if end == start then return Err(self.err(start, s"has ${what} with an empty name"))
+
+        self.at = end + 1
+        Ok(from_utf8_lossy(self.bytes[start..<end]))
+    end name
+
+    // Section `s`, named by the record at `at`, must be a text section of `sections`.
+    text_section(self, at: usize, what: string, s: u8, sections: Buf[Section]) -> Result[unit, ObjError]
+        if usize(s) >= sections.len() then
+            return Err(self.err(at + 1, s"has ${what} in section ${s}, and the object has ${sections.len()}"))
+
+        val k = sections[usize(s)].kind
+
+        if k != SectionKind.Text then return Err(self.err(at + 1, s"has ${what} in section ${s}, which is ${kind_name(k)}, not text"))
+
+        Ok(())
+    end text_section
+end DebugReader
+
+// The records of debug section number `index` of an object whose sections are `sections`, its
+// contents `bytes` found at file offset `base`; or why they are not records. Every place must lie
+// inside a text section, every line name a file of the section and count from 1, every name be
+// non-empty.
+decode_debug(bytes: []const u8, sections: Buf[Section], index: usize, base: usize) -> Result[DebugInfo, ObjError]
+    var r = DebugReader(bytes, 0, base, index)
+    var d = debug_info()
+    // Where each line record began, for a complaint about its file once every file is known.
+    var line_at: Buf[usize] = buf()
+
+    val version = r.byte("its version byte")?
+
+    if version != DEBUG_VERSION then return Err(r.err(0, s"has version ${version}; this reader knows version ${DEBUG_VERSION}"))
+
+    while r.at < bytes.len
+        val at = r.at
+        val tag = r.byte("a record")?
+
+        if tag == TAG_FILE then
+            d.files.push(r.name("a file record")?)
+        elif tag == TAG_FUNCTION then
+            val s = r.byte("a function record")?
+            val start = r.word("a function record")?
+            val size = r.word("a function record")?
+            val name = r.name("a function record")?
+
+            r.text_section(at, "a function record", s, sections)?
+
+            val limit = sections[usize(s)].size
+
+            if u32(start) + u32(size) > u32(limit) then
+                return Err(r.err(at + 2, f"has function '${name}' running to 0x${u32(start) + u32(size)}%04X, past the end of its ${limit}-byte section"))
+
+            d.funcs.push(FuncRecord(s, start, size, name))
+        elif tag == TAG_LINE then
+            val s = r.byte("a line record")?
+            val offset = r.word("a line record")?
+            val file = r.word("a line record")?
+            val line = r.word("a line record")?
+
+            r.text_section(at, "a line record", s, sections)?
+
+            val limit = sections[usize(s)].size
+
+            if offset >= limit then
+                return Err(r.err(at + 2, f"has a line record at offset 0x${offset}%04X, outside its ${limit}-byte section"))
+
+            if line == 0 then return Err(r.err(at + 6, "has a line record for line 0; lines count from 1"))
+
+            d.lines.push(LineRecord(s, offset, file, line))
+            line_at.push(at)
+        else
+            return Err(r.err(at, s"has a record of tag ${tag}; the tags are 1 file, 2 function, 3 line"))
+
+    for i in 0..<d.lines.len()
+        val f = d.lines[i].file
+
+        if usize(f) >= d.files.len() then
+            return Err(r.err(line_at[i] + 4, s"has a line record naming file ${f}, and the section has ${d.files.len()} files"))
+
+    Ok(d)
+end decode_debug
+
+// The records of section `s` of `o`, which is a debug section.
+debug_of(o: Object, s: usize) -> Result[DebugInfo, ObjError] = decode_debug(o.sections[s].bytes.view(), o.sections, s, 0)
+
+// -- after a link: the `.dbg` file ----------------------------------------------------------------
+
+// A statement begins at `address`, on line `line` of the link's file number `file`.
+struct DebugLine derives Eq
+    address: u16
+    file: u16
+    line: u16
+
+// The function `name` occupies `size` bytes from `address`.
+struct DebugFunc derives Eq
+    address: u16
+    size: u16
+    name: string
+
+// A linked program's debug information: its file names (each once, numbered from 0), its functions by
+// address, and its line entries by address.
+struct DebugTable
+    files: Buf[string]
+    funcs: Buf[DebugFunc]
+    lines: Buf[DebugLine]
+
+    is_empty(self) -> bool = self.files.is_empty() && self.funcs.is_empty() && self.lines.is_empty()
+
+    // The function whose bytes include `address`.
+    function_at(self, address: u16) -> Option[DebugFunc]
+        for i in 0..<self.funcs.len()
+            val f = self.funcs[i]
+
+            if address >= f.address && u32(address) < u32(f.address) + u32(f.size) then return Some(f)
+
+        None
+    end function_at
+
+    // The line `address` is in: the entry at the highest address not above it — inside the same
+    // function, when a function holds `address`.
+    line_at(self, address: u16) -> Option[DebugLine]
+        var found: Option[DebugLine] = None
+
+        for i in 0..<self.lines.len()
+            if self.lines[i].address > address then break
+
+            found = Some(self.lines[i])
+
+        val l = found match
+            Some(l) -> l
+            None -> return None
+
+        self.function_at(address) match
+            Some(f) -> if l.address < f.address then None else Some(l)
+            None -> Some(l)
+    end line_at
+
+    // The addresses at which statements of line `line` of the file named `file` begin, in order.
+    addresses_of(self, file: string, line: u16) -> Buf[u16]
+        var out: Buf[u16] = buf()
+
+        for i in 0..<self.lines.len()
+            val l = self.lines[i]
+
+            if l.line == line && self.files[usize(l.file)] == file then out.push(l.address)
+
+        out
+    end addresses_of
+end DebugTable
+
+// No debug information.
+debug_table() -> DebugTable = DebugTable(buf(), buf(), buf())
+
+// `t` as the text of a `.dbg` file: a `file N NAME` line per file in number order, a
+// `func XXXX SSSS NAME` line per function and a `line XXXX N L` line per entry, each kind in address
+// order; addresses and sizes are four uppercase hex digits.
+dbg_text(t: DebugTable) -> string
+    var s = str_builder()
+
+    for i in 0..<t.files.len()
+        s.push(s"file ${i} ${t.files[i]}\n")
+
+    for i in 0..<t.funcs.len()
+        val f = t.funcs[i]
+
+        s.push(f"func ${f.address}%04X ${f.size}%04X ${f.name}\n")
+
+    for i in 0..<t.lines.len()
+        val l = t.lines[i]
+
+        s.push(f"line ${l.address}%04X ${l.file} ${l.line}\n")
+
+    s.finish()
+end dbg_text
+
+// Four hex digits, either case.
+private hex_word(w: string) -> Option[u16]
+    if w.bytes.len != 4 then return None
+
+    parse_int_base(w, 16) match
+        Ok(n) -> Some(u16.wrap(n))
+        Err(_) -> None
+
+// A decimal number no greater than 65535.
+private dec_word(w: string) -> Option[u16]
+    if w.bytes.len == 0 || w.bytes.len > 5 then return None
+
+    for i in 0..<w.bytes.len
+        if w.bytes[i] < u8('0') || w.bytes[i] > u8('9') then return None
+
+    parse_int_base(w, 10) match
+        Ok(n) -> if n <= 65535 then Some(u16.wrap(n)) else None
+        Err(_) -> None
+
+// The table in the text of a `.dbg` file, or the first line that is wrong: not one of the three
+// forms, a file out of number order, a line naming a file not yet given, a function or line out of
+// address order. Blank lines are skipped.
+parse_dbg(text: string) -> Result[DebugTable, string]
+    var t = debug_table()
+    val ls = lines(text)
+
+    for i in 0..<ls.len
+        val ln = ls[i]
+        val w = fields(ln)
+        val n = i + 1
+
+        if w.len == 0 then continue
+
+        if w[0] == "file" && w.len >= 3 then
+            val prefix = s"file ${w[1]} "
+
+            if !ln.starts_with(prefix) || dec_word(w[1]) != Some(u16.wrap(t.files.len())) then
+                return Err(s"line ${n}: '${ln}' is not file ${t.files.len()} and its name")
+
+            t.files.push(ln[prefix.bytes.len..])
+        elif w[0] == "func" && w.len == 4 then
+            val (a, z) = (hex_word(w[1]), hex_word(w[2])) match
+                (Some(a), Some(z)) -> (a, z)
+                _ -> return Err(s"line ${n}: '${ln}' is not an address, a size and a name")
+
+            if t.funcs.len() > 0 && a < t.funcs[t.funcs.len() - 1].address then
+                return Err(s"line ${n}: '${ln}' is out of address order")
+
+            t.funcs.push(DebugFunc(a, z, w[3]))
+        elif w[0] == "line" && w.len == 4 then
+            val (a, f, l) = (hex_word(w[1]), dec_word(w[2]), dec_word(w[3])) match
+                (Some(a), Some(f), Some(l)) -> (a, f, l)
+                _ -> return Err(s"line ${n}: '${ln}' is not an address, a file and a line")
+
+            if usize(f) >= t.files.len() then return Err(s"line ${n}: '${ln}' names file ${f}, which no earlier line gives")
+
+            if l == 0 then return Err(s"line ${n}: '${ln}' is line 0; lines count from 1")
+
+            if t.lines.len() > 0 && a < t.lines[t.lines.len() - 1].address then
+                return Err(s"line ${n}: '${ln}' is out of address order")
+
+            t.lines.push(DebugLine(a, f, l))
+        else
+            return Err(s"line ${n}: '${ln}' is not a file, func or line entry")
+
+    Ok(t)
+end parse_dbg

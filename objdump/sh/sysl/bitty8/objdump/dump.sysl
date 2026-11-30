@@ -20,10 +20,23 @@ module sh.sysl.bitty8.objdump
 // Data placed in a `text` section (a TRAP's service byte) is disassembled as the instruction its
 // bytes spell, as any disassembler without the source must; a last instruction cut short by the
 // section's end is shown as `.byte`.
+//
+// A `debug` section (`b8cc -g`, `b8as`'s `.file`, `.loc` and `.func`) is shown decoded after the
+// relocations, and each statement it records heads its first instruction in the disassembly:
+//
+//     debug records of .debug
+//       file 0  main.c
+//       function main  .text+0x0000  0x0004 bytes
+//       line .text+0x0000  main.c:3
+//
+//     disassembly of .text
+//       ; main.c:3
+//       0000  F1 00 00  CALL 0x0000  <f>
 
+import sysl.buf.{Buf, buf}
 import sysl.text.str_builder
 import isa.sh.sysl.bitty8.isa.{decode, format}
-import obj.sh.sysl.bitty8.obj.{ABSOLUTE, Archive, Object, Reloc, RelocKind, SectionKind, UNDEFINED, read,
+import obj.sh.sysl.bitty8.obj.{ABSOLUTE, Archive, Object, Reloc, RelocKind, SectionKind, UNDEFINED, debug_of, read,
     read_archive, reloc_width}
 
 // A section kind as the assembler's `.section name, kind` spells it.
@@ -32,6 +45,7 @@ kind_text(k: SectionKind) -> string = k match
     Rodata -> "rodata"
     Data -> "data"
     Bss -> "bss"
+    Debug -> "debug"
 
 // A relocation kind as `object-format.md` names it.
 reloc_text(k: RelocKind) -> string = k match
@@ -88,13 +102,70 @@ private hex(bytes: []const u8, at: usize, n: usize) -> string
     s.finish()
 end hex
 
-// The disassembly of section `sec`, one line per instruction: offset, bytes, text, marks.
+// The line records of every debug section of `o` that fall in section `sec`, each with its file's
+// name.
+private struct SourceLine
+    offset: usize
+    text: string
+
+private source_lines(o: Object, sec: usize) -> Buf[SourceLine]
+    var out: Buf[SourceLine] = buf()
+
+    for k in 0..<o.sections.len()
+        if o.sections[k].kind != SectionKind.Debug then continue
+
+        debug_of(o, k) match
+            Ok(d) ->
+                for i in 0..<d.lines.len()
+                    val l = d.lines[i]
+
+                    if usize(l.section) == sec then out.push(SourceLine(usize(l.offset), s"${d.files[usize(l.file)]}:${l.line}"))
+            Err(_) -> ()
+
+    out
+end source_lines
+
+// The decoded records of debug section `k`: each file with its number, each function with its place
+// and size, each line with its place and `file:line`.
+debug_records(o: Object, k: usize) -> string
+    var s = str_builder()
+
+    s.push(s"\ndebug records of ${o.sections[k].name}\n")
+
+    val d = debug_of(o, k) match
+        Ok(d) -> d
+        Err(e) ->
+            s.push(s"  does not read: ${e.message}\n")
+            return s.finish()
+
+    for i in 0..<d.files.len()
+        s.push(s"  file ${i}  ${d.files[i]}\n")
+
+    for i in 0..<d.funcs.len()
+        val f = d.funcs[i]
+
+        s.push(f"  function ${f.name}  ${section_text(o, f.section)}+0x${f.start}%04X  0x${f.size}%04X bytes\n")
+
+    for i in 0..<d.lines.len()
+        val l = d.lines[i]
+
+        s.push(f"  line ${section_text(o, l.section)}+0x${l.offset}%04X  ${d.files[usize(l.file)]}:${l.line}\n")
+
+    s.finish()
+end debug_records
+
+// The disassembly of section `sec`, one line per instruction: offset, bytes, text, marks; where a
+// debug section records a statement beginning at an instruction, its `file:line` heads it.
 disassembly(o: Object, sec: usize) -> string
     val bytes = o.sections[sec].bytes.view()
+    val lines = source_lines(o, sec)
     var s = str_builder()
     var at: usize = 0
 
     while at < bytes.len
+        for i in 0..<lines.len()
+            if lines[i].offset == at then s.push(s"  ; ${lines[i].text}\n")
+
         decode(bytes, at) match
             Ok(d) ->
                 s.push(f"  ${at}%04X  ${hex(bytes, at, d.len)}%-8s  ${format(d.inst)}${marks(o, sec, at, d.len)}\n")
@@ -134,6 +205,9 @@ dump(o: Object) -> string
         val r = o.relocs[i]
 
         s.push(f"  ${section_text(o, r.section)}+0x${r.offset}%04X  ${reloc_text(r.kind)}  ${target_text(o, r)}\n")
+
+    for i in 0..<o.sections.len()
+        if o.sections[i].kind == SectionKind.Debug then s.push(debug_records(o, i))
 
     for i in 0..<o.sections.len()
         if o.sections[i].kind == SectionKind.Text then

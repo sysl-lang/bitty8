@@ -66,7 +66,7 @@ reason (`ST A, #1`: ST stores to memory; `SUB A, #1`: no immediate, add the nega
 | Directive | Effect |
 | --- | --- |
 | `.text` `.rodata` `.data` `.bss` | switch to that section (kind of the same name); code before any is in `.text` |
-| `.section name, kind` | switch to section `name` of kind `text`, `rodata`, `data` or `bss` |
+| `.section name, kind` | switch to section `name` of kind `text`, `rodata`, `data` or `bss` (a `debug` section is made by § Debug directives, not opened) |
 | `.global name, …` | export the names; a name not defined here is an import |
 | `.byte e, …` | bytes, −128…255; `lo()`/`hi()` of an address allowed |
 | `.word e, …` | little-endian words, −32768…65535 or an address |
@@ -75,6 +75,28 @@ reason (`ST A, #1`: ST stores to memory; `SUB A, #1`: no immediate, add the nega
 | `name .equ e` | a constant (or an alias for an address); exported with `.global` if constant |
 
 A `bss` section holds only `.space` and labels.
+
+## Debug directives
+
+What `b8cc -g` writes, and what hand-written assembly may write for the same records
+(`object-format.md` § Debug information):
+
+| Directive | Effect |
+| --- | --- |
+| `.file n, "name"` | source file number `n` (0…65535) is `name`; a number may be declared again only with the same name |
+| `.loc n, line` | a statement of line `line` (1…65535) of file `n` begins here; `n` declared by an earlier `.file` |
+| `.func` | a function begins here, named by the last global label (the one `.name` labels are scoped to) |
+| `.endfunc` | the open function ends here; it must be in the `.func`'s section |
+
+`.loc`, `.func` and `.endfunc` are allowed only in a `text` section; functions do not nest, and each
+`.func` needs its `.endfunc`. The object numbers the files in the order of their `.file`s, whatever
+the numbers written. Two `.loc`s at one place of a section record one line, the later: the earlier
+statement has no instruction there. A `.loc` with nothing after it in its section records nothing.
+
+With any of the four, the object gets a last section, `.debug` of kind `debug`, which holds the
+records; with none it has no debug section and is exactly the object it always was. The assembler
+does not make line entries of its own for assembly sources: a `.s` file has them where it writes
+`.loc` lines.
 
 ## What becomes a relocation
 

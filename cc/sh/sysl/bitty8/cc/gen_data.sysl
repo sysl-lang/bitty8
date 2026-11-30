@@ -103,7 +103,9 @@ impl Gen
             self.locals.put(idx, off)
 
             item.init match
-                Some(init) -> self.init_frame(off, s.ty, init)
+                Some(init) ->
+                    self.mark(item.decl.span)
+                    self.init_frame(off, s.ty, init)
                 None -> ()
     end local_declaration
 

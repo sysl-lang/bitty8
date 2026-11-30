@@ -11,7 +11,9 @@ import sysl.text.from_utf8_lossy
 // **`read` checks everything it can see without the rest of a link**: the magic and version, that
 // every count is matched by bytes, that a `bss` section is the only kind with no contents, that every
 // section and symbol index points at something, that a relocation's bytes lie inside its section,
-// that every name is a NUL-terminated string inside the table, and that nothing trails the table.
+// that every name is a NUL-terminated string inside the table, that nothing trails the table, and
+// that a `debug` section holds no symbol, is patched by no relocation, and is well-formed records
+// (`decode_debug`).
 
 // The header: magic `B8O`, version 1, then four u16 counts.
 private val header_len: usize = 12
@@ -161,6 +163,8 @@ read(bytes: []const u8) -> Result[Object, ObjError]
     // Names are offsets into a table that comes last, so they are kept and resolved once it is found.
     var section_names: Buf[u16] = buf()
     var sections: Buf[Section] = buf()
+    // Where each section's contents begin in the file.
+    var contents_at: Buf[usize] = buf()
 
     for i in 0..<usize(nsections)
         val name = r.word("a section entry")?
@@ -168,9 +172,11 @@ read(bytes: []const u8) -> Result[Object, ObjError]
         val size = r.word("a section entry")?
         val kind = kind_of(code) match
             Some(k) -> k
-            None -> return Err(ObjError(r.at - 3, s"section ${i} has kind ${code}; the kinds are 0 text, 1 rodata, 2 data, 3 bss"))
+            None -> return Err(ObjError(r.at - 3, s"section ${i} has kind ${code}; the kinds are 0 text, 1 rodata, 2 data, 3 bss, 4 debug"))
 
         var contents: Buf[u8] = buf()
+
+        contents_at.push(r.at)
 
         if kind != Bss then
             r.need(usize(size), s"the contents of section ${i}")?
@@ -196,6 +202,9 @@ read(bytes: []const u8) -> Result[Object, ObjError]
         if binding > 1 then
             return Err(ObjError(at + 3, s"symbol ${i} has binding ${binding}; a binding is 0 local or 1 global"))
 
+        if section < nsections && sections[usize(section)].kind == Debug then
+            return Err(ObjError(at + 2, s"symbol ${i} is in section ${section}, which is debug and holds no symbols"))
+
         symbol_names.push(name)
         symbols.push(Symbol("", section, binding == 1, value))
 
@@ -219,6 +228,9 @@ read(bytes: []const u8) -> Result[Object, ObjError]
 
         if target.kind == Bss then
             return Err(ObjError(at, s"relocation ${i} patches a bss section, which has no contents"))
+
+        if target.kind == Debug then
+            return Err(ObjError(at, s"relocation ${i} patches a debug section, whose places are sections and offsets"))
 
         if usize(offset) + reloc_width(kind) > usize(target.size) then
             return Err(ObjError(at + 2, s"relocation ${i} patches offset ${offset}, outside its ${target.size}-byte section"))
@@ -246,6 +258,10 @@ read(bytes: []const u8) -> Result[Object, ObjError]
         val y = symbols[i]
 
         symbols[i] = Symbol(name_at(table, base, symbol_names[i], s"symbol ${i}")?, y.section, y.global, y.value)
+
+    for i in 0..<sections.len()
+        if sections[i].kind == Debug then
+            val _ = decode_debug(sections[i].bytes.view(), sections, i, contents_at[i])?
 
     Ok(Object(sections, symbols, relocs))
 end read

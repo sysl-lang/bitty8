@@ -8,9 +8,11 @@ fields are little-endian.
 
 ```
 foo.c --cc--> foo.s --asm--> foo.b8o --+
-                                       +--ld--> prog.bin + prog.map + prog.sym
+                                       +--ld--> prog.bin + prog.map + prog.sym (+ prog.dbg)
 libc.b8a, libb8rt.b8a -----------------+
 ```
+
+`prog.dbg` is written when an input carries debug information (`b8cc -g`, § Debug information).
 
 `b8cc` runs the whole pipeline in memory: `b8cc --sysroot DIR foo.c bar.s -o prog.bin` compiles,
 assembles and links `crt0.b8o foo bar libc.b8a libb8host.b8a libb8rt.b8a` from the sysroot, by the
@@ -26,6 +28,7 @@ rules of § Linking, and writes the same three outputs (`cc.md` § The driver).
 | Constants | `name .equ expr` |
 | Local labels | `.name` — scoped to the preceding global label |
 | Byte selectors | `lo(expr)`, `hi(expr)` |
+| Debug records | `.file n, "name"`, `.loc n, line`, `.func`, `.endfunc` (`asm.md` § Debug directives) |
 
 An expression that refers to a symbol outside the current section becomes a relocation.
 
@@ -39,8 +42,12 @@ An expression that refers to a symbol outside the current section becomes a relo
 | Relocations | per relocation: u8 section index; u8 type; u16 offset of the patched byte(s); u16 symbol index; i16 addend |
 | String table | NUL-terminated names |
 
-Section kinds: 0 `text`, 1 `rodata`, 2 `data`, 3 `bss`.
+Section kinds: 0 `text`, 1 `rodata`, 2 `data`, 3 `bss`, 4 `debug`.
 
+- A `debug` section holds the debug records of § Debug information. It is never loaded: no symbol
+  is in it, no relocation patches it, and the linker reads it rather than placing it. An object
+  without one is as valid as ever; the assembler makes one, named `.debug` and last, only from debug
+  directives.
 - Section and symbol indices are 0-based. An object holds at most 253 sections, since `0xFE` and
   `0xFF` are the absolute and undefined markers.
 - Every label is in the symbol table. A local label `.name` is stored with binding 0 under its
@@ -86,8 +93,10 @@ it uses.
 2. For each archive, in command-line order: while some undefined symbol is defined by a member
    of this archive, add that member. Repeat until no member is added.
 3. Any symbol still undefined, or defined twice as global, is an error naming the objects.
-4. Place sections by the memory map (below), in input order within each kind.
-5. Define the linker symbols, apply relocations, and write the outputs.
+4. Place sections by the memory map (below), in input order within each kind. A `debug` section is
+   not placed.
+5. Define the linker symbols, apply relocations, merge the debug sections (§ Debug information),
+   and write the outputs.
 
 Objects load first wherever they sit among the archives. An archive is searched once, so a symbol
 that a later archive's member needs is not looked for in an earlier archive; name archives
@@ -159,16 +168,119 @@ where it would have gone.
 | `prog.bin` | the memory image: a 64 KB file, or the occupied range with its base address via `--base` |
 | `prog.map` | each section's address and size, each member pulled from each archive, and why |
 | `prog.sym` | `address name` per line, for the emulator's debugger and disassembler |
+| `prog.dbg` | the merged debug information (§ Debug information), when some input has a debug section |
 
 `b8ld [-T map] [-o prog.bin] [--base] input…` writes `prog.map` and `prog.sym` beside the image (the
-`-o` name with `.bin` replaced). With `--base` the image is the bytes from the lowest to the highest
+`-o` name with `.bin` replaced), and `prog.dbg` when some input has a debug section; when none has,
+a `prog.dbg` already there is removed, as it would describe another program. With `--base` the image is the bytes from the lowest to the highest
 stored address, and that base is printed on stdout (`base 0x8000`, for `b8emu --base`) and is the
 map's first line. In `prog.map` every address and size is `0x` and four hex digits: the image range,
 each region's use, each output section (address, size, region, and `load` region and address) with
-its input sections under it, then `pulled lib.b8a(m.b8o) for sym, used by x.b8o` per member.
+its input sections under it, then `pulled lib.b8a(m.b8o) for sym, used by x.b8o` per member, then,
+in a link with debug information, `debug x.b8o: 2 files, 3 functions, 17 lines` per unit with a debug
+section (a debug section is in no output section).
 `prog.sym` is sorted by address then name, four hex digits and the name; it lists every symbol in a
 section (local ones under their qualified names) and the linker and map symbols, but not an object's
 absolute symbols or `__data_size`, which are numbers rather than places.
+
+## Debug information
+
+Source-level debug information answers three questions about a linked program: which function and
+`file:line` an address is in, at which addresses the statements of a `file:line` begin, and where each
+function starts and ends. `b8cc -g` writes it as assembler directives (`cc.md` § Debug information),
+the assembler turns them into an object's debug section, and the linker merges every input's into
+`prog.dbg`. Variables and types are not recorded (`cc.md` gives why).
+
+### Debug section
+
+A section of kind 4 `debug`, named `.debug`. Its contents are a version byte, `1`, then records to
+the end of the section, each a tag byte and its fields, multi-byte fields little-endian:
+
+| Tag | Record | Fields after the tag |
+| --- | --- | --- |
+| 1 | file | the name: bytes up to a NUL, at least one |
+| 2 | function | u8 section index; u16 start offset; u16 size; the name, NUL-terminated, at least one byte |
+| 3 | line | u8 section index; u16 offset; u16 file number; u16 line |
+
+- **A place is a section and an offset, not a relocation.** Every place in the records is an offset
+  in a text section of the same object, which the linker turns into an address by adding where it
+  placed that section. No symbol is needed for a statement's address, so the assembler makes none.
+- **Files are numbered from 0** in the order of the file records; a line record's file number counts
+  them. Records may come in any order — a line before the file it names reads — and the assembler
+  writes every file, then every function, then every line, each in source order.
+- A line record says a statement of `line` (from 1) of the file begins at the offset. A function
+  record says the function `name` occupies `size` bytes from `start`.
+- A line's offset lies inside its section (less than its size); a function ends at or before its
+  section's end; both name a `text` section. An object may carry more than one debug section (the
+  assembler makes one); each is read on its own and its file numbers are its own.
+
+The version byte is the debug section's own. The object format's version stays `1`: an object
+without a debug section is byte for byte what it was, and a reader older than the `debug` kind refuses
+an object with one by its kind byte, which is the refusal it should make — no old reader misreads
+one.
+
+The reader refuses a debug section that breaks a rule, naming the file offset of the byte that does
+and the section's number:
+
+| Complaint | When |
+| --- | --- |
+| `debug section N ends inside its version byte` | the section is empty |
+| `debug section N has version V; this reader knows version 1` | another version |
+| `debug section N has a record of tag T; the tags are 1 file, 2 function, 3 line` | an unknown tag |
+| `debug section N ends inside a file record` (or `function`, `line`) | a record, or a name's NUL, past the end |
+| `debug section N has a file record with an empty name` (or `function`) | a name of no bytes |
+| `debug section N has a line record in section S, and the object has K` (or `function`) | no such section |
+| `debug section N has a line record in section S, which is rodata, not text` (or `function`) | not a `text` section |
+| `debug section N has a line record at offset 0xOOOO, outside its Z-byte section` | offset ≥ size |
+| `debug section N has function 'f' running to 0xEEEE, past the end of its Z-byte section` | start + size > size of the section |
+| `debug section N has a line record for line 0; lines count from 1` | line 0 |
+| `debug section N has a line record naming file F, and the section has K files` | no such file |
+
+### Linking
+
+The linker places no debug section. After placing every other section it reads each unit's debug
+sections — objects as named and archive members as pulled, in input order; a member left in its
+archive gives nothing — and merges them:
+
+- a place becomes the run address of its section plus the offset;
+- file names are numbered again for the link, each distinct name once, in the order first met;
+- functions are sorted by address (at one address the shorter first, then by name), lines by address;
+- of two lines at one address the one met later stands.
+
+A unit without a debug section gives nothing, so objects with and without debug information link
+together. The map file ends with a `debug` line per unit that had a debug section (§ Outputs).
+
+### The `.dbg` file
+
+Text, one entry per line, beside the image as `prog.dbg`:
+
+```
+file 0 main.c
+file 1 inc/util.h
+func 0010 0024 main
+func 0034 0006 helper
+line 0010 0 3
+line 0016 0 4
+line 0034 1 12
+```
+
+| Line | Meaning |
+| --- | --- |
+| `file N NAME` | file number N is NAME: the rest of the line after one blank, blanks included; numbered from 0 in order |
+| `func ADDR SIZE NAME` | the function NAME occupies SIZE bytes from ADDR |
+| `line ADDR N L` | a statement of line L of file N begins at ADDR |
+
+Addresses and sizes are four uppercase hex digits, file numbers and lines decimal. Every file line
+comes first, then the functions in address order, then the lines in address order. `parse_dbg` in
+`obj` reads it back and refuses, naming the line, an entry of none of the three forms, a file out of
+number order, a line naming a file not yet given or line 0, and a function or line out of address
+order; blank lines are skipped. Over the table it reads:
+
+- **the function of an address** is the one whose range holds it;
+- **the line of an address** is the line entry at the highest address not above it — inside the
+  same function, when a function holds the address;
+- **the addresses of a `file:line`** are every line entry's with that file name and line, in
+  order: a `for` line has its first clause, its test and its third clause.
 
 ## Tools
 
@@ -176,8 +288,8 @@ absolute symbols or `__data_size`, which are numbers rather than places.
 | --- | --- |
 | `b8as` | assemble `.s` to `.b8o` |
 | `b8ar` | create, list and extract `.b8a` |
-| `b8ld` | link to `.bin` + `.map` + `.sym` |
-| `b8objdump` | print an object's sections, symbols and relocations, and disassemble `.text` |
+| `b8ld` | link to `.bin` + `.map` + `.sym` (+ `.dbg`) |
+| `b8objdump` | print an object's sections, symbols, relocations and debug records, and disassemble `.text` |
 | `b8nm` | list the symbols of objects and archive members, as Unix `nm` |
 | `b8size` | the text, data and bss sizes of objects and archive members, as Berkeley `size` |
 
@@ -187,6 +299,23 @@ member by member. Each reads every file even after one fails, names what did not
 exits 1; a bad member does not stop the archive's other members. Neither reads a linked image or a
 `.sym` file: an image has no sections and a `.sym` line has no section or binding, so neither carries
 what the tools print — the `.map` already gives each output section's size, and a `.sym` is sorted.
+
+`b8objdump` shows a debug section decoded after the relocations — each file with its number, each
+function with its place and size, each line with its place and `file:line` — and heads each
+instruction a line record names with `; file:line` in the disassembly:
+
+```
+debug records of .debug
+  file 0  main.c
+  function main  .text+0x0000  0x0004 bytes
+  line .text+0x0000  main.c:3
+
+disassembly of .text
+  ; main.c:3
+  0000  ...
+```
+
+A debug section has no symbols for `b8nm` to list, and `b8size` counts it in no column.
 
 ### `b8nm`
 
@@ -233,6 +362,7 @@ into text:
 | text | every `text` and every `rodata` section |
 | data | every `data` section |
 | bss | every `bss` section |
+| none | every `debug` section: never loaded, as Berkeley `size` counts no debugging section |
 
 `-t` adds a last row summing every other, labelled `(TOTALS)`, printed even when no file read. The
 header is printed once, before the first row.

@@ -68,6 +68,13 @@ enum Stmt
     Switch(name: string, kind: SectionKind)
     // `.global name`, one statement per name.
     Global(name: string)
+    // `.file n, "name"`: source file number `n` is `name`.
+    File(n: long, name: string)
+    // `.loc n, line`: a statement of line `line` of file `n` begins here.
+    Loc(file: long, line: long)
+    // `.func`: the function named by the last global label begins here; `.endfunc` ends it.
+    Func(name: string)
+    EndFunc
 end Stmt
 
 // A constant from `name .equ e`.
@@ -274,7 +281,8 @@ end operand
 private directive_names() -> Buf[string]
     var names: Buf[string] = buf()
 
-    for d in ["text", "rodata", "data", "bss", "section", "global", "byte", "word", "ascii", "asciz", "space", "equ"]
+    for d in ["text", "rodata", "data", "bss", "section", "global", "byte", "word", "ascii", "asciz", "space", "equ", "file",
+            "loc", "func", "endfunc"]
         names.push(d)
 
     names
@@ -375,6 +383,27 @@ private items(p: *Parser) -> Buf[Spanned[usize]]
     out
 end items
 
+private has_nul(text: string) -> bool
+    for i in 0..<text.bytes.len
+        if text.bytes[i] == 0 then return true
+
+    false
+
+// A number from `low` to 65535 written as one, for `.file` and `.loc`; `None` once reported.
+private bounded(p: *Parser, what: string, low: long) -> Option[long]
+    p.peek() match
+        Num(v) ->
+            if v < low || v > 65535 then
+                p.fail(error(p.here(), s"${what} is ${low}…65535, and this one is ${v}"))
+                return None
+
+            p.bump()
+            Some(v)
+        other ->
+            p.fail(error(p.here(), s"expected ${what}, found ${describe(other)}"))
+            None
+end bounded
+
 private directive(p: *Parser, written: string, head: Span)
     val name = to_upper(written)
 
@@ -453,6 +482,38 @@ private directive(p: *Parser, written: string, head: Span)
 
         push(p, Stmt.Bytes(bytes), head)
     elif name == "SPACE" then push(p, Stmt.Space(expression(p)), head)
+    elif name == "FILE" then
+        val n = bounded(p, "a file number", 0) match
+            Some(n) -> n
+            None -> return
+
+        if !p.expect(u8(','), "',' and the file's name") then return
+
+        p.peek() match
+            Str(text) ->
+                if text == "" || has_nul(text) then
+                    p.fail(error(p.here(), "a file's name is not empty and holds no NUL"))
+                    return
+
+                p.bump()
+                push(p, Stmt.File(n, text), head)
+            other -> p.fail(error(p.here(), s"expected the file's name as a string, found ${describe(other)}"))
+    elif name == "LOC" then
+        val n = bounded(p, "a file number", 0) match
+            Some(n) -> n
+            None -> return
+
+        if !p.expect(u8(','), "',' and a line number") then return
+
+        bounded(p, "a line number", 1) match
+            Some(line) -> push(p, Stmt.Loc(n, line), head)
+            None -> ()
+    elif name == "FUNC" then
+        if p.scope == "" then
+            p.fail(error(head, "'.func' begins the function named by the label before it, and no label comes before"))
+        else
+            push(p, Stmt.Func(p.scope), head)
+    elif name == "ENDFUNC" then push(p, Stmt.EndFunc, head)
     elif name == "EQU" then
         p.fail(error(head, "'.equ' is written after the name it defines: 'name .equ value'"))
     else

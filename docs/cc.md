@@ -14,7 +14,7 @@ b8emu prog.bin
 ## The driver
 
 ```
-b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-T map] [--base]
+b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g] [-T map] [--base]
      [-nostdlib] [--sysroot dir] [-v] file…
 b8cc --make-sysroot dir [-O0|-O1] [-v]
 ```
@@ -28,7 +28,8 @@ given. A hosted link — the default — is
 ```
 
 the line `libc.md` gives, under the default memory map, and writes the image (`a.out.bin` without
-`-o`) with its map and symbol files beside it, as `b8ld` does (`object-format.md` § Outputs).
+`-o`) with its map and symbol files beside it, and its debug file when an input carries debug
+information, as `b8ld` does (`object-format.md` § Outputs).
 
 | Option | What it does |
 | --- | --- |
@@ -40,6 +41,7 @@ the line `libc.md` gives, under the default memory map, and writes the image (`a
 | `-D name`, `-D name=value` | `#define name 1`, `#define name value`, before the first line of every file |
 | `-U name` | `#undef name`, in its place among the `-D`s |
 | `-O1`, `-O0` | the peephole pass on (the default) or off (§ The peephole pass), which is also `compile_file(…, optimize = false)` in the library; for `--make-sysroot`, the `-O` of `libc.b8a` |
+| `-g` | line entries and function ranges for every `.c` input (§ Debug information), which `-S` shows as directives, `-c` keeps in the object's debug section and a link gathers into `prog.dbg`; the instructions are the same as without it. `.s` inputs keep whatever `.loc` directives they hold. `--make-sysroot` builds `libc.b8a` without it |
 | `-T map`, `--base` | the linker's memory map and stored-range image, as `b8ld` takes them; `--base` prints `base 0xNNNN` |
 | `-nostdlib` | a bare link: no `crt0.b8o` and no archive, so the inputs bring their own start code (and a `-T` map) |
 | `--sysroot dir` | where `crt0.b8o`, the three archives and `include/` are (§ The sysroot) |
@@ -56,7 +58,8 @@ assembler's are rendered against the file, the linker's name the input that uses
 symbol, and a read, map or write failure names the path. Any error means exit status 1 and no file
 written: the outputs are written only once every stage has succeeded, and if one of them cannot be
 written the ones already written are removed. Unknown options, missing values, missing files and no
-input at all are errors.
+input at all are errors. A link with no debug information removes a `prog.dbg` an earlier link left
+beside the image, once the other outputs are written, since it would describe another program.
 
 The command is `drive(args, out, err, env_sysroot)` in the library, which the tests call; the
 program passes `B8_SYSROOT`'s value.
@@ -363,6 +366,61 @@ The library's C is 8253 bytes of `.text` with the pass, 9890 without (`libc.md` 
 in fewer instructions: the allocator's fixed-seed stress test takes 10,271,227 steps against
 12,308,945, `printf` across its buffer at every offset 145,011 against 191,224. `clear` is the one
 rule that trades a step for a byte.
+
+## Debug information
+
+With `-g` (`compile_file(…, debug = true)` in the library) the generator writes the assembler's debug
+directives (`asm.md` § Debug directives) around the same instructions it writes without it: every
+`.file` after `.text` at the top, `.func` after each function's label and `.endfunc` after its last
+line, and a `.loc` before the first instruction of each statement. Taking those lines out of a `-g`
+unit gives the unit without `-g`, byte for byte, at `-O0` and `-O1`; no generator or peephole decision
+reads them.
+
+**Where a line entry goes.** A file is the one the place was read from — an `#include`d header's
+statements are the header's — named as the preprocessor names it (`__FILE__`'s name), each name once,
+numbered in the order first used. A place inside a macro's expansion is where the macro was used: the
+body's tokens carry the use's place and an argument's tokens their own (`pp.sysl`), so a use spread
+over lines has the line of the token each statement begins with.
+
+| Entry | At |
+| --- | --- |
+| the function's line (where its definition begins) | its first instruction, the frame's set-up |
+| an expression statement, `return`, `if`, `switch`, `goto`, `break`, `continue` | its first instruction |
+| a block's declaration with an initializer | each declarator's initialization (an uninitialized or `static` one has no code and no entry) |
+| `while` | the test, at the top of each iteration |
+| `do … while` | the test, after the body |
+| `for` | the first clause, the test at the top, the third clause after the body: three entries, often on one line |
+| the closing `}` | what falling off the end runs and every `return` jumps to: `main`'s implicit 0 and the frame's give-back |
+
+An empty statement, a label (its statement has the entry) and a compound statement (its items do)
+have none. A line past 65535 gets none; a line entry holds 16 bits.
+
+**What the peephole pass does to an entry** (`peephole.sysl`, `run_tagged`). Entries ride beside the
+function's lines and no rule reads them:
+
+- an instruction rewritten in place keeps its entry;
+- a removed instruction hands its entry to the line after it, so a statement whose first instruction
+  went begins at its next one;
+- of two entries meeting on one line the later stands: the earlier statement has no code left;
+- a run of lines rewritten as a whole (`replace`) keeps its first line's entry at its start, and an
+  entry inside the run goes to the line after it, as each line were removed;
+- a line the pass adds after another (`clear`, `stack_adjust`) carries none, and the line after it
+  keeps its own;
+- an entry left after the last line is dropped.
+
+So at `-O1` a statement can lose its entry: `if (c) continue;` is one conditional branch, the `if`'s,
+and a `break` or `goto` to the very next instruction is removed with nothing left of it. An entry that
+lands on a label is at the label's address; where two entries end at one address, the assembler keeps
+the later.
+
+**How far it goes.** Line entries, files and function ranges: enough to map an address to its
+function and its `file:line`, a `file:line` to the addresses its statements begin at, and a function
+to its range (`object-format.md` § Debug information). Local variables and types are not recorded. A
+local is at `[SP+depth+offset]`, `depth` being the bytes pushed since the frame was set up: 0 where a
+statement begins, but not inside one, where a debugger stepping by instruction stops, and the peephole
+pass moves and drops pushes. A useful record needs that depth per address and each block's scope as an
+address range carried through the pass as entries are — a design of its own. The debug section's
+version byte and its record tags leave room for it.
 
 ## What is refused
 

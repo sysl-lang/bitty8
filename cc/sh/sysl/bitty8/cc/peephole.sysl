@@ -386,9 +386,24 @@ impl Peephole
     // from (`result_regs`); Y and SP are the caller's too. `memory` false keeps every memory access
     // as it is written.
     run(*self, lines: Buf[Line], result: u16, memory: bool) -> Buf[Line]
-        var p = Pass(buf(), buf(), result | R_Y | R_SP, memory)
+        var tags: Buf[i64] = buf()
+
+        for _ in 0..<lines.len() do tags.push(-1)
+
+        val (out, _) = self.run_tagged(lines, tags, result, memory)
+
+        out
+    end run
+
+    // `run`, carrying `tags` — a line entry or -1 beside each line — through every rewrite: an entry
+    // stays on its line while the line is rewritten in place, moves to the next line when its line is
+    // removed, and of two entries meeting on one line the later stands. Answers the lines and their
+    // tags.
+    run_tagged(*self, lines: Buf[Line], tags: Buf[i64], result: u16, memory: bool) -> (Buf[Line], Buf[i64])
+        var p = Pass(buf(), buf(), result | R_Y | R_SP, memory, buf())
 
         p.lines.extend(lines.view())
+        p.tags.extend(tags.view())
         p.relive()
 
         var i: usize = 0
@@ -409,8 +424,8 @@ impl Peephole
             // A rewrite may let a rule match lines just before it.
             if fired then i = if i > 4 then i - 4 else 0 else i += 1
 
-        p.lines
-    end run
+        (p.lines, p.tags)
+    end run_tagged
 
     // The count of the rule named `name`.
     count(self, name: string) -> i64
@@ -433,6 +448,9 @@ struct Pass
     live: Buf[u16]
     exit: u16
     memory: bool
+    // Beside each line, the line entry (`emit.sysl`'s `loc_tag`) of the statement beginning there, or
+    // -1. No rule reads them, so they cannot change what the pass writes.
+    tags: Buf[i64]
 
 impl Pass
     relive(*self)
@@ -613,12 +631,37 @@ impl Pass
         true
     end add_via_x
 
-    // The `n` lines from `i` replaced by `with`.
+    // The `n` lines from `i` replaced by `with`. The first line's entry stays at the run's start; the
+    // entries of the others go on to the line after it, as each were removed (`drop_line`).
     replace(*self, i: usize, n: usize, with: Buf[Line])
-        for _ in 0..<n
-            val _ = self.lines.remove(i)
+        for _ in 1..<n
+            self.drop_line(i + 1)
 
-        for k in 0..<with.len() do self.lines.insert(i + k, with[k])
+        if with.is_empty() then
+            self.drop_line(i)
+            return
+
+        self.lines[i] = with[0]
+
+        for k in 1..<with.len() do self.insert_line(i + k, with[k])
+    end replace
+
+    // Line `i` removed. Its line entry, if it has one, goes to the line after it unless that line has
+    // its own: a removed instruction's statement begins where its next instruction is, and of two
+    // entries at one place the later stands (`docs/cc.md` § Debug information).
+    drop_line(*self, i: usize)
+        val t = self.tags[i]
+
+        if t >= 0 && i + 1 < self.tags.len() && self.tags[i + 1] < 0 then self.tags[i + 1] = t
+
+        val _ = self.tags.remove(i)
+        val _ = self.lines.remove(i)
+    end drop_line
+
+    // `l` inserted as line `i`, with no line entry: the line it pushes on keeps its own.
+    insert_line(*self, i: usize, l: Line)
+        self.tags.insert(i, -1)
+        self.lines.insert(i, l)
 
     // `Jcc L` or `JR L` where L labels the next instruction: whether or not it is taken, control goes
     // to the same place, and a branch writes nothing. Removed.
@@ -629,7 +672,7 @@ impl Pass
 
         if !self.label_ahead(i + 1, target) then return false
 
-        val _ = self.lines.remove(i)
+        self.drop_line(i)
         true
     end jump_next
 
@@ -650,7 +693,7 @@ impl Pass
 
         self.lines[i] = Line.Br(inverse(cc), to)
 
-        val _ = self.lines.remove(i + 1)
+        self.drop_line(i + 1)
         true
     end branch_over_jump
 
@@ -673,7 +716,7 @@ impl Pass
 
             if keep then break
 
-            val _ = self.lines.remove(i + 1)
+            self.drop_line(i + 1)
             removed = true
 
         removed
@@ -709,7 +752,7 @@ impl Pass
 
         if !self.dead(i, e.writes) then return false
 
-        val _ = self.lines.remove(i)
+        self.drop_line(i)
         true
     end dead_ins
 
@@ -751,8 +794,8 @@ impl Pass
 
         self.set(i + 3, moved, "")
 
-        val _ = self.lines.remove(i + 1)
-        val _ = self.lines.remove(i)
+        self.drop_line(i + 1)
+        self.drop_line(i)
         true
     end offset_fold
 
@@ -775,7 +818,7 @@ impl Pass
             Some(LdImm16(Word.D, nn)) -> self.set(i, LdImm16(w, nn), s)
             _ -> return false
 
-        val _ = self.lines.remove(i + 1)
+        self.drop_line(i + 1)
         true
     end load_to_pointer
 
@@ -847,8 +890,8 @@ impl Pass
 
         for k in 0..<body.len() do self.lines[i + 1 + k] = body[k]
 
-        val _ = self.lines.remove(j)
-        val _ = self.lines.remove(i)
+        self.drop_line(j)
+        self.drop_line(i)
         true
     end pushed_copy
 
@@ -955,7 +998,7 @@ impl Pass
                     Ld(r2, Mem(m2)) ->
                         if r != r2 || m != m2 || !self.dead(i + 1, F_NZV) then return false
 
-                        val _ = self.lines.remove(i + 1)
+                        self.drop_line(i + 1)
                         return true
                     _ -> return false
             StMem16(m, p) ->
@@ -968,7 +1011,7 @@ impl Pass
                 if p == p2 then
                     if !self.dead(i + 1, F_NZV) then return false
 
-                    val _ = self.lines.remove(i + 1)
+                    self.drop_line(i + 1)
                     return true
 
                 if p == WordMem.D && p2 == WordMem.X then
@@ -1012,7 +1055,7 @@ impl Pass
         self.set(i, Unary(Clr, Reg.A), "")
         self.set(i + 1, first, s)
 
-        val _ = self.lines.remove(i + 2)
+        self.drop_line(i + 2)
         true
     end char_test
 
@@ -1040,7 +1083,7 @@ impl Pass
 
         if !self.dead(i + 2, R_B) then return false
 
-        val _ = self.lines.remove(i + 2)
+        self.drop_line(i + 2)
         true
     end high_test
 
@@ -1095,7 +1138,7 @@ impl Pass
         if !self.dead(i + n - 1, kept | also) then return false
 
         for _ in 0..<n
-            val _ = self.lines.remove(i)
+            self.drop_line(i)
 
         true
     end zero_test
@@ -1108,7 +1151,7 @@ impl Pass
         self.at(i) match
             Some(LdImm16(Word.D, 0)) ->
                 self.set(i, Unary(Clr, Reg.B), "")
-                self.lines.insert(i + 1, Line.Ins(Unary(Clr, Reg.A), ""))
+                self.insert_line(i + 1, Line.Ins(Unary(Clr, Reg.A), ""))
                 true
             Some(Ld(r, Imm(0))) ->
                 self.set(i, Unary(Clr, r), "")
@@ -1131,14 +1174,14 @@ impl Pass
             self.set(i, Push(StackReg.X), "")
         elif n == -3 then
             self.set(i, Push(StackReg.F), "")
-            self.lines.insert(i + 1, Line.Ins(Push(StackReg.X), ""))
+            self.insert_line(i + 1, Line.Ins(Push(StackReg.X), ""))
         elif n == -4 then
             self.set(i, Push(StackReg.X), "")
-            self.lines.insert(i + 1, Line.Ins(Push(StackReg.X), ""))
+            self.insert_line(i + 1, Line.Ins(Push(StackReg.X), ""))
         elif (n == 2 || n == 4) && self.dead(i, R_X) then
             self.set(i, Pop(StackReg.X), "")
 
-            if n == 4 then self.lines.insert(i + 1, Line.Ins(Pop(StackReg.X), ""))
+            if n == 4 then self.insert_line(i + 1, Line.Ins(Pop(StackReg.X), ""))
         else
             return false
 

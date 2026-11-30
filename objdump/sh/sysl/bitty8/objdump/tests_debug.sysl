@@ -1,0 +1,73 @@
+module sh.sysl.bitty8.objdump
+@tests
+
+import sysl.fs.remove_dir_all
+
+// The tools over objects carrying a debug section (`docs/object-format.md` § Debug information):
+// `b8objdump` decodes it, `b8size` counts it in no column, `b8nm` finds no symbol in it.
+
+// Two functions in two text sections, two files, three lines.
+val with_lines = """
+            .file 0, "main.c"
+            .file 1, "inc/util.h"
+            .global main
+    main:   .func
+            .loc 0, 3
+            CALL helper
+            .loc 0, 4
+            RET
+            .endfunc
+            .section .init, text
+    helper: .func
+            .loc 1, 12
+            RET
+            .endfunc
+    """
+
+@test
+odp_debug_records_are_decoded()
+    val d = dump(assembled(with_lines))
+
+    assert_holds(d, "sections\n  [0] .text  text  0x0004 bytes\n  [1] .init  text  0x0001 bytes\n  [2] .debug  debug  0x")
+    assert_holds(d, "\ndebug records of .debug\n  file 0  main.c\n  file 1  inc/util.h\n" +
+        "  function main  .text+0x0000  0x0004 bytes\n  function helper  .init+0x0000  0x0001 bytes\n" +
+        "  line .text+0x0000  main.c:3\n  line .text+0x0003  main.c:4\n  line .init+0x0000  inc/util.h:12\n")
+end odp_debug_records_are_decoded
+
+// Each recorded statement heads its first instruction in the disassembly.
+@test
+odp_debug_lines_head_the_disassembly()
+    val d = dump(assembled(with_lines))
+
+    assert_holds(d, "\ndisassembly of .text\n  ; main.c:3\n  0000  ")
+    assert_holds(d, "<helper>\n  ; main.c:4\n  0003  ")
+    assert_holds(d, "\ndisassembly of .init\n  ; inc/util.h:12\n  0000  ")
+end odp_debug_lines_head_the_disassembly
+
+// Without a debug section the dump has no debug records and no source lines.
+@test
+odp_no_debug_section_no_records()
+    val d = dump(assembled("    main: CALL f\n          RET\n"))
+
+    assert(!d.contains("debug"))
+    assert(!d.contains(";"))
+end odp_no_debug_section_no_records
+
+@test
+size_counts_no_debug_section()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", with_lines)
+
+    // text 4 + 1; the debug section in no column.
+    assert_ran(b8size([p]), s"   text    data     bss     dec     hex filename\n      5       0       0       5       5 ${p}\n")
+    remove_dir_all(dir).unwrap()
+end size_counts_no_debug_section
+
+@test
+nm_lists_no_symbol_for_debug_records()
+    val dir = tool_scratch()
+    val p = put_object(dir, "t.b8o", with_lines)
+
+    assert_ran(b8nm([p]), "0000 t helper\n0000 T main\n")
+    remove_dir_all(dir).unwrap()
+end nm_lists_no_symbol_for_debug_records

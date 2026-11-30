@@ -2,7 +2,7 @@ module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
 import sysl.container.{Map, map}
-import sysl.text.{StrBuilder, str_builder, to_upper}
+import sysl.text.{StrBuilder, from_utf8_lossy, str_builder, to_upper}
 import sh.sysl.parsing.{Report, Span, error, report}
 import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, RegMem, Src, StackReg, UnaryOp, Word, WordMem}
 
@@ -90,20 +90,35 @@ struct Gen
     // While an initializer is flattened: the member each union in it was last given a value through,
     // by the union's record and offset (`choose_member`).
     union_members: Map[string, usize]
+    // Whether line entries are written (`b8cc -g`); the statements of the function being generated
+    // that begin before each of its lines; and the source files named so far, numbered in order.
+    debug: bool
+    marks: Buf[Mark]
+    files: Buf[string]
+    file_numbers: Map[string, i64]
 end Gen
 
-new_gen(c: Checked, optimize: bool) -> Gen =
+// Under `-g`: a statement of line `line` of file number `file` begins at line `at` of the function
+// being generated (`Gen.lines`), or at its end when nothing follows.
+struct Mark
+    at: usize
+    file: i64
+    line: i64
+
+new_gen(c: Checked, optimize: bool, debug: bool) -> Gen =
     Gen(c, report(), buf(), buf(), buf(), buf(), 0, 0, 0, map(), map(), buf(), map(), 0, 0, 0, 0, buf(), buf(), buf(), t_void(), -1, "",
-        "", 0, optimize, new_peephole(), false, map())
+        "", 0, optimize, new_peephole(), false, map(), debug, buf(), buf(), map())
 
 // `c` generated; a unit with errors generates nothing. With `optimize` off the peephole pass does not
-// run, and the code is what the generator writes (`b8cc -O0`).
-generate(c: Checked, optimize: bool = true) -> Generated
+// run, and the code is what the generator writes (`b8cc -O0`). With `debug` the text also carries
+// the line entries and function ranges of `docs/cc.md` § Debug information, and the instructions are
+// the same.
+generate(c: Checked, optimize: bool = true, debug: bool = false) -> Generated
     var all = c.report()
 
     if all.has_errors() then return Generated("", 0, all, new_peephole())
 
-    var g = new_gen(c, optimize)
+    var g = new_gen(c, optimize, debug)
 
     g.unit(c.parsed.unit)
     all.absorb(g.report)
@@ -116,15 +131,35 @@ end generate
 // The C program `path` compiled to assembly; `#include` reads through `reader` with `dirs` to search,
 // and the command-line lines `predefined` are read before it (`preprocess`).
 compile_file(reader: *FileReader, path: string, dirs: Buf[string], optimize: bool = true,
-        predefined: string = "") -> (Generated, Checked)
+        predefined: string = "", debug: bool = false) -> (Generated, Checked)
     val c = check_file(reader, path, dirs, predefined)
 
-    (generate(c, optimize), c)
+    (generate(c, optimize, debug), c)
 
-compile_text(name: string, text: string, optimize: bool = true) -> (Generated, Checked)
+compile_text(name: string, text: string, optimize: bool = true, debug: bool = false) -> (Generated, Checked)
     val c = check_text(name, text)
 
-    (generate(c, optimize), c)
+    (generate(c, optimize, debug), c)
+
+// `text` as an assembler string literal: `"` and `\` escaped, a tab or a line break as `\t` or `\n`.
+asm_string(text: string) -> string
+    var b: Buf[u8] = buf()
+
+    b.push(u8('"'))
+
+    for i in 0..<text.bytes.len
+        val c = text.bytes[i]
+
+        if c == u8('"') || c == u8('\\') then
+            b.push(u8('\\'))
+            b.push(c)
+        elif c == u8('\n') then b.extend("\\n".bytes)
+        elif c == u8('\t') then b.extend("\\t".bytes)
+        else b.push(c)
+
+    b.push(u8('"'))
+    from_utf8_lossy(b.view())
+end asm_string
 
 // A C name that the assembler would read as a register is written in parentheses.
 asm_name(name: string) -> string
@@ -473,6 +508,46 @@ impl Gen
             left -= chunk
     end zero_frame
 
+    // -- line entries (`-g`) ----------------------------------------------------------------------
+
+    // The number of the source file named `name`, given one the first time it is named.
+    file_number(*self, name: string) -> i64
+        self.file_numbers.get(name) match
+            Some(n) -> return n
+            None -> ()
+
+        val n = i64(self.files.len())
+
+        self.files.push(name)
+        self.file_numbers.put(name, n)
+        n
+    end file_number
+
+    // The line entry for the place `at` begins: the file it is in (a macro's expansion is where the
+    // macro was used) and its line, or `None` past line 65535, which a line entry cannot hold.
+    loc_of(*self, at: Span) -> Option[i64]
+        val sources = self.c.parsed.sources
+        val line = sources.set.locate(at.start) match
+            Some(l) -> i64(l.line)
+            None -> return None
+
+        if line < 1 || line > 65535 then return None
+
+        sources.set.index_of(at.start) match
+            Some(i) -> Some(loc_tag(self.file_number(sources.name(i)), line))
+            None -> None
+    end loc_of
+
+    // Under `-g`, a statement beginning at `at`: its line is recorded before the next line the
+    // function gets.
+    mark(*self, at: Span)
+        if !self.debug then return
+
+        self.loc_of(at) match
+            Some(t) -> self.marks.push(Mark(self.lines.len(), t >> 16, t & 0xFFFF))
+            None -> ()
+    end mark
+
     // -- the frame --------------------------------------------------------------------------------
 
     // `n` bytes of the frame for an object of the block being generated; answers its offset.
@@ -502,6 +577,8 @@ impl Gen
         var b = str_builder()
 
         b.push("; Bitty8 assembly from b8cc\n\n        .text\n")
+
+        for i in 0..<self.files.len() do b.push(s"        .file ${i}, ${asm_string(self.files[i])}\n")
 
         for i in 0..<self.text.len() do b.push(self.text[i])
 
@@ -553,6 +630,7 @@ impl Gen
 
         // The frame set up and given back around the body.
         var lines: Buf[Line] = buf()
+        val prologue: usize = if frame > 0 then 1 else 0
 
         if frame > 0 then lines.push(Line.Ins(AddImm16(AddReg.SP, u16.wrap(-frame)), ""))
 
@@ -562,7 +640,24 @@ impl Gen
 
         lines.push(Line.Ins(Ret, ""))
 
-        val code = if self.optimize then self.peephole.run(lines, result_regs(is_void(ret), self.is_long(ret)), !self.volatile) else lines
+        // Beside each line, the statement that begins there: the function's own line at the prologue,
+        // each statement's mark where it was made; of two at one line the later stands.
+        var tags: Buf[i64] = buf()
+
+        for _ in 0..<lines.len() do tags.push(-1)
+
+        if self.debug then
+            self.loc_of(f.span) match
+                Some(t) -> tags[0] = t
+                None -> ()
+
+            for k in 0..<self.marks.len()
+                val m = self.marks[k]
+
+                tags[m.at + prologue] = loc_tag(m.file, m.line)
+
+        val result = result_regs(is_void(ret), self.is_long(ret))
+        val (code, code_tags) = if self.optimize then self.peephole.run_tagged(lines, tags, result, !self.volatile) else (lines, tags)
         var b = str_builder()
 
         b.push("\n")
@@ -571,9 +666,14 @@ impl Gen
 
         b.push(s"${name}:\n")
 
-        val (text, n) = relaxed(code)
+        if self.debug then b.push("        .func\n")
+
+        val (text, n) = relaxed(code, code_tags)
 
         b.push(text)
+
+        if self.debug then b.push("        .endfunc\n")
+
         self.text.push(b.finish())
         self.text_bytes += n
     end function
@@ -581,6 +681,7 @@ impl Gen
     // One walk of the body of `f` with a frame of `frame` bytes.
     body(*self, f: FuncDef, name: string, params: Buf[Param], ret: CType, frame: i64)
         self.lines = buf()
+        self.marks = buf()
         self.locals = map()
         self.statics = map()
         self.depth = 0
@@ -616,6 +717,9 @@ impl Gen
         self.va_area = at
         self.stmt(f.body)
 
+        // The closing `}`: what runs on falling off the end, and every `return`'s way out.
+        if f.body.span.end > f.body.span.start then self.mark(Span(f.body.span.end - 1, f.body.span.end))
+
         // C99 §5.1.2.2.3: reaching the `}` of `main` returns 0.
         if name == "main" && ret.kind is TInt(IInt) then self.load_const(0)
 
@@ -636,11 +740,14 @@ impl Gen
 
                 self.frame_top = top
             ExprStmt(value) -> value match
-                Some(e) -> self.discard(e)
+                Some(e) ->
+                    self.mark(s.span)
+                    self.discard(e)
                 None -> ()
             If(test, yes, no) ->
                 val skip = self.new_label()
 
+                self.mark(s.span)
                 self.branch(test, skip, false)
                 self.stmt(yes)
 
@@ -653,12 +760,15 @@ impl Gen
                         self.stmt(n)
                         self.label(end)
                     None -> self.label(skip)
-            Switch(value, body) -> self.switch_stmt(value, body)
+            Switch(value, body) ->
+                self.mark(s.span)
+                self.switch_stmt(value, body)
             While(test, body) ->
                 val top = self.new_label()
                 val end = self.new_label()
 
                 self.label(top)
+                self.mark(s.span)
                 self.branch(test, end, false)
                 self.loop_body(body, end, top)
                 self.br("", top)
@@ -671,6 +781,7 @@ impl Gen
                 self.label(top)
                 self.loop_body(body, end, next)
                 self.label(next)
+                self.mark(test.span)
                 self.branch(test, top, true)
                 self.label(end)
             For(init, test, step, body) ->
@@ -678,7 +789,9 @@ impl Gen
 
                 init match
                     NoInit -> ()
-                    InitExpr(e) -> self.discard(e)
+                    InitExpr(e) ->
+                        self.mark(e.span)
+                        self.discard(e)
                     InitDecl(d) -> self.local_declaration(d)
 
                 val top = self.new_label()
@@ -688,23 +801,35 @@ impl Gen
                 self.label(top)
 
                 test match
-                    Some(e) -> self.branch(e, end, false)
+                    Some(e) ->
+                        self.mark(e.span)
+                        self.branch(e, end, false)
                     None -> ()
 
                 self.loop_body(body, end, next)
                 self.label(next)
 
                 step match
-                    Some(e) -> self.discard(e)
+                    Some(e) ->
+                        self.mark(e.span)
+                        self.discard(e)
                     None -> ()
 
                 self.br("", top)
                 self.label(end)
                 self.frame_top = scope
-            Goto(label) -> self.br("", s".U_${label}")
-            Continue -> self.br("", self.continues[self.continues.len() - 1])
-            Break -> self.br("", self.breaks[self.breaks.len() - 1])
+            Goto(label) ->
+                self.mark(s.span)
+                self.br("", s".U_${label}")
+            Continue ->
+                self.mark(s.span)
+                self.br("", self.continues[self.continues.len() - 1])
+            Break ->
+                self.mark(s.span)
+                self.br("", self.breaks[self.breaks.len() - 1])
             Return(value) ->
+                self.mark(s.span)
+
                 value match
                     Some(e) -> self.return_value(e)
                     None -> ()

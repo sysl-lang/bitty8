@@ -3,6 +3,8 @@
 // - `-T map` reads the memory map from a file; without it the default map is used (64 KB of RAM).
 // - `-o prog.bin` names the image; the map and symbol files are written beside it with `.map` and
 //   `.sym` in place of `.bin` (or added, when the name has no `.bin`). The default is `prog.bin`.
+//   When an input carries a debug section the merged debug information is written beside them as
+//   `.dbg`; when none does, a `.dbg` already there is removed.
 // - `--base` writes only the stored range of the image instead of all 64 KB; the address it loads
 //   at is printed on stdout and is the map file's first line.
 //
@@ -10,8 +12,9 @@
 // the exit status is 1, in which case nothing is written.
 
 import sysl.buf.{Buf, buf}
-import sysl.fs.{IoError, read_bytes, read_text, write_bytes, write_text}
-import sh.sysl.bitty8.ld.{ArchiveInput, Input, ObjectInput, default_map, hex4, image_bytes, link, map_text, parse_map, sym_text}
+import sysl.fs.{IoError, exists, read_bytes, read_text, remove_file, write_bytes, write_text}
+import sh.sysl.bitty8.ld.{ArchiveInput, Input, ObjectInput, debug_text, default_map, has_debug, hex4, image_bytes, link, map_text,
+    parse_map, sym_text}
 import obj.sh.sysl.bitty8.obj.{read, read_archive}
 
 private val usage = "usage: b8ld [-T <map>] [-o <prog.bin>] [--base] <input.b8o|input.b8a>…"
@@ -96,6 +99,12 @@ main(args: []string)
     written(output, write_bytes(output, image_bytes(l, base).view()))
     written(s"${stem}.map", write_text(s"${stem}.map", map_text(l, m)))
     written(s"${stem}.sym", write_text(s"${stem}.sym", sym_text(l)))
+
+    // The debug file, or none: one left by an earlier link would describe another program.
+    if has_debug(l) then
+        written(s"${stem}.dbg", write_text(s"${stem}.dbg", debug_text(l)))
+    elif exists(s"${stem}.dbg") then
+        written(s"${stem}.dbg", remove_file(s"${stem}.dbg"))
 
     if base then print(s"base ${hex4(ulong(l.low))}")
 end main

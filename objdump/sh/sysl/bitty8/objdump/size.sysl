@@ -9,7 +9,8 @@ module sh.sysl.bitty8.objdump
 //
 // The format's four section kinds fold into the three columns as Berkeley `size` folds read-only data
 // into text: **text** is every `text` and `rodata` section, **data** every `data` section, **bss**
-// every `bss` section. A member's label is `lib.b8a(m.b8o)`. `-t` adds a last line summing every row,
+// every `bss` section. A `debug` section is counted in none, as Berkeley `size` counts no debugging
+// section: it is never loaded. A member's label is `lib.b8a(m.b8o)`. `-t` adds a last line summing every row,
 // labelled `(TOTALS)`. The header is printed once, before the first row.
 
 import sysl.buf.{Buf, buf}
@@ -25,7 +26,8 @@ struct Sizes
     data: i64
     bss: i64
 
-// The sizes of `o`: `text` and `rodata` sections in text, `data` in data, `bss` in bss.
+// The sizes of `o`: `text` and `rodata` sections in text, `data` in data, `bss` in bss, `debug` in
+// none.
 sizes_of(o: Object) -> Sizes
     var z = Sizes(0, 0, 0)
 
@@ -38,6 +40,7 @@ sizes_of(o: Object) -> Sizes
             Rodata -> z.text += n
             Data -> z.data += n
             Bss -> z.bss += n
+            Debug -> ()
 
     z
 end sizes_of

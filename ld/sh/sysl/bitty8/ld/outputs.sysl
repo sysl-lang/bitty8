@@ -2,8 +2,10 @@ module sh.sysl.bitty8.ld
 
 import sysl.buf.{Buf, buf}
 import sysl.text.str_builder
+import obj.sh.sysl.bitty8.obj.dbg_text
 
-// The three outputs of a link (§ Outputs): the image, the map file and the symbol file.
+// The outputs of a link (§ Outputs): the image, the map file, the symbol file, and the debug file
+// when an input carries debug information.
 
 // The image file: all 64 KB, or with `base` only the stored range `low ..< high`, which is loaded at
 // `low` (the map file's `image` line says where).
@@ -29,7 +31,9 @@ end image_bytes
 //
 //     pulled libc.b8a(puts.b8o) for puts, used by a.b8o
 //
-// Every address and size is `0x` and four hex digits; a section line's second number is its size.
+//     debug a.b8o: 2 files, 3 functions, 17 lines
+//
+// The `debug` lines, one per unit with a debug section, appear only in a link that has one. Every address and size is `0x` and four hex digits; a section line's second number is its size.
 map_text(l: Linked, m: MemoryMap) -> string
     var s = str_builder()
 
@@ -73,8 +77,23 @@ map_text(l: Linked, m: MemoryMap) -> string
 
         s.push(s"pulled ${p.member} for ${p.symbol}, used by ${p.needed_by}\n")
 
+    if l.debug_uses.len() > 0 then s.push("\n")
+
+    for i in 0..<l.debug_uses.len()
+        val d = l.debug_uses[i]
+
+        s.push(s"debug ${d.unit}: ${count(d.files, "file")}, ${count(d.funcs, "function")}, ${count(d.lines, "line")}\n")
+
     s.finish()
 end map_text
+
+private count(n: usize, what: string) -> string = if n == 1 then s"1 ${what}" else s"${n} ${what}s"
+
+// Whether the link writes a `.dbg` file: some unit had a debug section.
+has_debug(l: Linked) -> bool = l.debug_uses.len() > 0
+
+// The `.dbg` file: the merged debug table (`obj`'s `dbg_text`).
+debug_text(l: Linked) -> string = dbg_text(l.debug)
 
 // The symbol file: `XXXX name` per line, by address.
 sym_text(l: Linked) -> string

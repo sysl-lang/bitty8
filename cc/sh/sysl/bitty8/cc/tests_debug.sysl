@@ -1,0 +1,484 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{exists, read_text, remove_dir_all}
+import sysl.text.{lines, parse_int_base, str_builder}
+import asm.sh.sysl.bitty8.asm.assemble
+import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Mem16, Reg, Src, Word, WordMem, decode}
+import obj.sh.sysl.bitty8.obj.{DebugInfo, DebugLine, Object, SectionKind, debug_of, parse_dbg, read}
+import sh.sysl.parsing.source_of
+
+// `b8cc -g` (`docs/cc.md` § Debug information): the line entries and function ranges the generator
+// writes, against tables written out by hand from the sources; that they survive the peephole pass
+// by its rules; and that `-g` changes no instruction.
+
+// `main` among `files` compiled, `inc/` searched for `#include`; any diagnostic fails the test.
+private compiled(files: TestFiles, main: string, optimize: bool, debug: bool) -> string
+    var r = files.reader()
+    var dirs: Buf[string] = buf()
+
+    dirs.push("inc/")
+
+    val (g, c) = compile_file(&r, main, dirs, optimize, "", debug)
+
+    if !g.report.is_empty() then panic(s"b8cc refused:\n${g.report.render_in(c.parsed.sources.set)}")
+
+    g.text
+end compiled
+
+private one_file(text: string) -> TestFiles
+    var t = test_files()
+
+    t.add("main.c", text)
+    t
+end one_file
+
+private object_of(text: string) -> Object
+    val src = source_of("t.s", text)
+    val r = assemble(src)
+
+    if r.report.has_errors() then panic(s"refused:\n${r.report.render(src)}\n${text}")
+
+    r.object
+end object_of
+
+// The debug records of an object, which must be its last section.
+private records_of(o: Object) -> DebugInfo
+    val k = o.sections.len() - 1
+
+    assert_eq(o.sections[k].kind, SectionKind.Debug)
+
+    debug_of(o, k) match
+        Ok(d) -> d
+        Err(e) -> panic(e.message)
+end records_of
+
+// The lines as `file:line`, in the order recorded (address order: the generator writes one `.text`).
+private line_table(d: DebugInfo) -> string
+    var s = str_builder()
+
+    for i in 0..<d.lines.len()
+        if i > 0 then s.push(" ")
+
+        s.push(s"${d.files[usize(d.lines[i].file)]}:${d.lines[i].line}")
+
+    s.finish()
+end line_table
+
+// The functions as `name`, in order.
+private func_names(d: DebugInfo) -> string
+    var s = str_builder()
+
+    for i in 0..<d.funcs.len()
+        if i > 0 then s.push(" ")
+
+        s.push(d.funcs[i].name)
+
+    s.finish()
+end func_names
+
+// What every `-g` object must hold: the functions tile `.text` from 0 to its end, each starting at
+// its own label; every line begins an instruction, inside a function.
+private assert_well_formed(o: Object)
+    val d = records_of(o)
+    val text = o.sections[0]
+    var starts: Buf[bool] = buf()
+
+    for _ in 0..<usize(text.size) + 1 do starts.push(false)
+
+    var at: usize = 0
+
+    while at < usize(text.size)
+        starts[at] = true
+
+        at += decode(text.bytes.view(), at).unwrap().len
+
+    var end: usize = 0
+
+    for i in 0..<d.funcs.len()
+        val f = d.funcs[i]
+
+        assert_eq(f.section, 0)
+        assert_eq(usize(f.start), end)
+        assert(f.size > 0)
+
+        var labelled = false
+
+        for k in 0..<o.symbols.len()
+            val y = o.symbols[k]
+
+            if y.name == f.name && y.section == 0 && y.value == f.start then labelled = true
+
+        assert(labelled)
+        end = usize(f.start) + usize(f.size)
+
+    assert_eq(end, usize(text.size))
+
+    for i in 0..<d.lines.len()
+        assert_eq(d.lines[i].section, 0)
+        assert(starts[usize(d.lines[i].offset)])
+end assert_well_formed
+
+// `l` past its leading blanks.
+private unindented(l: string) -> string
+    var k: usize = 0
+
+    while k < l.bytes.len && (l.bytes[k] == u8(' ') || l.bytes[k] == u8('\t'))
+        k += 1
+
+    l[k..]
+end unindented
+
+// `text` with every line of a debug directive taken out.
+private stripped(text: string) -> string
+    var s = str_builder()
+    val ls = lines(text)
+
+    for i in 0..<ls.len
+        val t = unindented(ls[i])
+
+        if t.starts_with(".file ") || t.starts_with(".loc ") || t == ".func" || t == ".endfunc" then continue
+
+        s.push(ls[i])
+        s.push("\n")
+
+    s.finish()
+end stripped
+
+// `files` compiled with `-g` at `optimize`: well formed, and the same instructions as without `-g`.
+private debug_records(files: TestFiles, optimize: bool) -> DebugInfo
+    val plain = compiled(files, "main.c", optimize, false)
+    val with = compiled(files, "main.c", optimize, true)
+
+    assert(!plain.contains(".loc") && !plain.contains(".file") && !plain.contains(".func"))
+    assert_eq(stripped(with), stripped(plain))
+
+    val o = object_of(with)
+
+    assert_well_formed(o)
+    records_of(o)
+end debug_records
+
+// Several functions, a `for` with `if` and `continue`, `while`, `do`: one entry per statement, the
+// loop's test and step again at their own places, the function's line at its prologue, and its `}`.
+private val loops_c = """
+int add(int a, int b) {
+    return a + b;
+}
+
+int main(void) {
+    int s = 0;
+    int i;
+    for (i = 0; i < 3; i++) {
+        if (i == 1)
+            continue;
+        s = add(s, i);
+    }
+    while (s > 10)
+        s--;
+    do {
+        s++;
+    } while (s < 2);
+    return s;
+}
+"""
+
+@test
+dbg_cc_functions_and_loops()
+    for optimize in [false, true]
+        val d = debug_records(one_file(loops_c), optimize)
+
+        assert_eq(func_names(d), "add main")
+        assert_eq(d.files.len(), 1)
+        assert_eq(d.files[0], "main.c")
+        // At -O1 `if (i == 1) continue;` is one conditional branch, the `if`'s: the `continue` has no
+        // instruction of its own left, so no entry.
+        val o1 = "main.c:2 main.c:3 main.c:5 main.c:6 main.c:8 main.c:8 main.c:9 main.c:11 main.c:8 main.c:13 main.c:14 main.c:16 " +
+            "main.c:17 main.c:18 main.c:19"
+        val o0 = "main.c:2 main.c:3 main.c:5 main.c:6 main.c:8 main.c:8 main.c:9 main.c:10 main.c:11 main.c:8 main.c:13 main.c:14 " +
+            "main.c:16 main.c:17 main.c:18 main.c:19"
+
+        assert_eq(line_table(d), if optimize then o1 else o0)
+end dbg_cc_functions_and_loops
+
+// A header's `static` function, a macro whose use spans two lines (its expansion is where it was
+// used), a macro expanding to two statements, two statements on one line, blank lines, and a
+// declaration with no initializer, which has no code and no entry.
+private val util_h = """
+static int twice(int x) {
+    return x + x;
+}
+#define BUMP(v, \
+             n) ((v) += (n))
+#define TWO(a) a = 1; a = 2;
+"""
+
+private val include_c = """
+#include "util.h"
+int g;
+int main(void) {
+    int r = twice(3);
+    int unset;
+    BUMP(r,
+         2);
+    TWO(g)
+    g = r; g++;
+
+
+    return r + g;
+}
+"""
+
+@test
+dbg_cc_included_code_and_macros()
+    var t = test_files()
+
+    t.add("main.c", include_c)
+    t.add("inc/util.h", util_h)
+
+    for optimize in [false, true]
+        val d = debug_records(t, optimize)
+
+        assert_eq(func_names(d), "twice main")
+        assert_eq(line_table(d), "inc/util.h:2 inc/util.h:3 main.c:3 main.c:4 main.c:6 main.c:8 main.c:8 main.c:9 main.c:9 " +
+            "main.c:12 main.c:13")
+end dbg_cc_included_code_and_macros
+
+// `goto`, a label, `break`, `switch` and an empty statement; a `static` function.
+private val jumps_c = """
+static int pick(int k) {
+    switch (k) {
+    case 1:
+        return 10;
+    default:
+        break;
+    }
+    ;
+    goto out;
+out:
+    return 0;
+}
+int main(void) { return pick(1); }
+"""
+
+@test
+dbg_cc_jumps_and_a_one_line_function()
+    for optimize in [false, true]
+        val d = debug_records(one_file(jumps_c), optimize)
+
+        assert_eq(func_names(d), "pick main")
+        // At -O1 the `break` and the `goto` are jumps to the next instruction, which the pass removes:
+        // their statements keep no code.
+        assert_eq(line_table(d), if optimize then "main.c:2 main.c:4 main.c:11 main.c:12 main.c:13 main.c:13" else
+            "main.c:2 main.c:4 main.c:6 main.c:9 main.c:11 main.c:12 main.c:13 main.c:13")
+end dbg_cc_jumps_and_a_one_line_function
+
+// The text `-g` writes: the files after `.text`, `.func` after the label, `.loc` before the first
+// instruction of each statement, `.endfunc` after the last.
+@test
+dbg_cc_writes_the_directives()
+    val text = compiled(one_file("int main(void) {\n    return 7;\n}\n"), "main.c", true, true)
+
+    assert(text.starts_with("; Bitty8 assembly from b8cc\n\n        .text\n        .file 0, \"main.c\"\n\n        .global main\nmain:\n" +
+        "        .func\n        .loc 0, 2\n"))
+    assert(text.contains("        .loc 0, 3\n"))
+    assert(text.ends_with("        RET\n        .endfunc\n"))
+end dbg_cc_writes_the_directives
+
+// A file name the assembler would read otherwise is written escaped, and reads back as it was.
+@test
+dbg_cc_file_names_are_escaped()
+    assert_eq(asm_string("dir \"q\"\\x.c"), "\"dir \\\"q\\\"\\\\x.c\"")
+
+    var t = test_files()
+
+    t.add("a \"b\".c", "int main(void) { return 0; }\n")
+
+    val o = object_of(compiled(t, "a \"b\".c", true, true))
+
+    assert_eq(records_of(o).files[0], "a \"b\".c")
+end dbg_cc_file_names_are_escaped
+
+// Without `-g` the text is exactly what it was: no debug directive, and the same object bytes.
+@test
+dbg_cc_without_g_there_is_no_debug_section()
+    val o = object_of(compiled(one_file(loops_c), "main.c", true, false))
+
+    for i in 0..<o.sections.len() do assert(o.sections[i].kind != SectionKind.Debug)
+end dbg_cc_without_g_there_is_no_debug_section
+
+// Every C source of the library, at -O0 and -O1: `-g` adds directives and changes no instruction.
+@test
+dbg_cc_libc_compiles_to_the_same_instructions_under_g()
+    val sources = libc_c_sources()
+
+    for optimize in [false, true]
+        for i in 0..<sources.len()
+            val plain = libc_compiled(sources[i], optimize, false).text
+            val with = libc_compiled(sources[i], optimize, true).text
+
+            assert(!plain.contains(".loc"))
+            // A source of data alone has no function and no line.
+            assert_eq(with.contains(".loc"), with.contains(".func"))
+            assert_eq(stripped(with), stripped(plain))
+
+            if with.contains(".func") then assert_well_formed(object_of(with))
+end dbg_cc_libc_compiles_to_the_same_instructions_under_g
+
+// -- the driver ---------------------------------------------------------------------------------------
+
+@test
+dbg_driver_reads_dash_g()
+    assert(parse_args(["b8cc", "-g", "f.c"]).unwrap().debug)
+    assert(!parse_args(["b8cc", "f.c"]).unwrap().debug)
+end dbg_driver_reads_dash_g
+
+// The address `.sym` text gives `name`.
+private sym_in(text: string, name: string) -> u16
+    val ls = lines(text)
+
+    for i in 0..<ls.len
+        if ls[i].ends_with(s" ${name}") && ls[i].len == 5 + name.len then return u16.wrap(parse_int_base(ls[i][0..<4], 16).unwrap())
+
+    panic(s"no symbol '${name}'")
+end sym_in
+
+// Two C files linked with `-g` against a sysroot built without it: the `.dbg` beside the image
+// describes the two files' functions and lines at the addresses `.sym` gives, and nothing of the
+// library's; the image is the one built without `-g`; `-c -g` and `-S -g` carry the same records; a
+// link without `-g` removes the `.dbg` it would leave stale.
+@test
+dbg_driver_links_a_dbg_file_beside_the_image()
+    val dir = scratch()
+    val root = sysroot_in(dir)
+    val _ = put(dir, "src/helper.h", "int helper(int x);\n")
+    val main_c = put(dir, "src/main.c", "#include \"helper.h\"\nint main(void) {\n    int r = helper(4);\n    return r + 2;\n}\n")
+    val helper_c = put(dir, "src/helper.c", "#include \"helper.h\"\nint helper(int x) {\n    return x + 1;\n}\n")
+    val d = b8cc_ok(["-g", "--sysroot", root, main_c, helper_c, "-o", s"${dir}/g.bin"])
+
+    assert_eq(d.err, "")
+
+    val t = parse_dbg(read_text(s"${dir}/g.dbg").unwrap()).unwrap()
+    val sym = read_text(s"${dir}/g.sym").unwrap()
+    val main_at = sym_in(sym, "main")
+    val helper_at = sym_in(sym, "helper")
+
+    assert_eq(t.files.len(), 2)
+    assert_eq(t.files[0], main_c)
+    assert_eq(t.files[1], helper_c)
+    assert_eq(t.funcs.len(), 2)
+    assert_eq(t.function_at(main_at).unwrap().name, "main")
+    assert_eq(t.function_at(helper_at).unwrap().name, "helper")
+    assert_eq(t.line_at(main_at).unwrap(), DebugLine(main_at, 0, 2))
+    assert_eq(t.addresses_of(main_c, 3).len(), 1)
+    assert_eq(t.addresses_of(main_c, 4).len(), 1)
+    assert_eq(t.addresses_of(helper_c, 3)[0], helper_at)
+    assert(t.function_at(sym_in(sym, "exit")).is_none())
+    assert(t.function_at(sym_in(sym, "_start")).is_none())
+
+    // The map names the two objects, and only them, as carrying debug records.
+    val m = read_text(s"${dir}/g.map").unwrap()
+
+    assert(m.contains(s"\ndebug ${main_c}: 1 file, 1 function, 4 lines\ndebug ${helper_c}: 1 file, 1 function, 2 lines\n"))
+
+    val _ = b8cc_ok(["--sysroot", root, main_c, helper_c, "-o", s"${dir}/plain.bin"])
+
+    assert(same_bytes(bytes_of(s"${dir}/plain.bin"), bytes_of(s"${dir}/g.bin")))
+    assert(!exists(s"${dir}/plain.dbg"))
+    assert(!read_text(s"${dir}/plain.map").unwrap().contains("debug"))
+    assert_eq(run_bin(s"${dir}/g.bin").status, 7)
+
+    // The same image again without `-g`: the stale `.dbg` goes.
+    val _ = b8cc_ok(["--sysroot", root, main_c, helper_c, "-o", s"${dir}/g.bin"])
+
+    assert(!exists(s"${dir}/g.dbg"))
+
+    // `-c -g` writes the records into the object; `-S -g` the directives into the text.
+    val _ = b8cc_ok(["-c", "-g", main_c, "-o", s"${dir}/m.b8o"])
+    val o = read(bytes_of(s"${dir}/m.b8o").view()).unwrap()
+
+    assert_eq(line_table(records_of(o)), s"${main_c}:2 ${main_c}:3 ${main_c}:4 ${main_c}:5")
+
+    val _ = b8cc_ok(["-S", "-g", main_c, "-o", s"${dir}/m.s"])
+
+    assert(read_text(s"${dir}/m.s").unwrap().contains(s"        .file 0, \"${main_c}\"\n"))
+    remove_dir_all(dir).unwrap()
+end dbg_driver_links_a_dbg_file_beside_the_image
+
+// -- the peephole pass and line entries ---------------------------------------------------------------
+
+private op(i: Inst) -> Line = Line.Ins(i, "")
+
+// `lines` with `tags` through the pass: each line as the peephole tests show it, headed `@n ` where
+// it carries entry n.
+private tagged(lines: []const Line, tags: []const i64, result: u16 = R_D) -> string
+    var b: Buf[Line] = buf()
+    var t: Buf[i64] = buf()
+
+    b.extend(lines)
+    t.extend(tags)
+
+    var p = new_peephole()
+    val (out, out_tags) = p.run_tagged(b, t, result, true)
+    var plain = new_peephole()
+    val untagged = plain.run(b, result, true)
+
+    assert_eq(out.len(), out_tags.len())
+    assert_eq(out.len(), untagged.len())
+
+    var s = str_builder()
+
+    for i in 0..<out.len()
+        if i > 0 then s.push("; ")
+
+        if out_tags[i] >= 0 then s.push(s"@${out_tags[i]} ")
+
+        out[i] match
+            Ins(ins, sym) -> s.push(ins_text(ins, sym))
+            Lab(name) -> s.push(s"${name}:")
+            Br(cc, target) -> s.push(if cc == "" then s"JR ${target}" else s"J${cc} ${target}")
+
+    s.finish()
+end tagged
+
+// A removed instruction's entry goes to the next line.
+@test
+dbg_peep_a_removed_line_hands_its_entry_on()
+    assert_eq(tagged([op(LdImm16(Word.X, 5)), op(Ret)], [1, -1]), "@1 RET")
+    assert_eq(tagged([op(LdImm16(Word.X, 5)), op(LdImm16(Word.D, 1)), op(Ret)], [1, -1, -1]), "@1 LD D, #0x0001; RET")
+end dbg_peep_a_removed_line_hands_its_entry_on
+
+// Two entries meeting on one line: the later stands, as the earlier statement has no code left.
+@test
+dbg_peep_the_later_entry_stands()
+    assert_eq(tagged([op(LdImm16(Word.X, 5)), op(LdImm16(Word.D, 1)), op(Ret)], [1, 2, -1]), "@2 LD D, #0x0001; RET")
+    assert_eq(tagged([op(LdImm16(Word.X, 5)), op(LdImm16(Word.X, 6)), op(Ret)], [1, 2, 3]), "@3 RET")
+end dbg_peep_the_later_entry_stands
+
+// A run rewritten as a whole keeps its first line's entry at its start; an entry inside the run goes
+// to the line after it.
+@test
+dbg_peep_a_rewritten_run()
+    val run = [op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Add, Reg.B, Imm(0xFF))), op(Alu(Adc, Reg.A, Imm(0xFF))),
+        op(StMem16(Mem16.Stk(2), WordMem.D)), op(Ret)]
+
+    assert_eq(tagged(run, [1, -1, -1, -1, -1], 0), "@1 LD X, [SP+2]; DEC X; ST [SP+2], X; RET")
+    assert_eq(tagged(run, [1, -1, 2, -1, -1], 0), "@1 LD X, [SP+2]; DEC X; ST [SP+2], X; @2 RET")
+    assert_eq(tagged(run, [-1, -1, -1, 4, 5], 0), "LD X, [SP+2]; DEC X; ST [SP+2], X; @5 RET")
+end dbg_peep_a_rewritten_run
+
+// A line the pass adds after another carries no entry, and the line it pushes on keeps its own.
+@test
+dbg_peep_an_added_line_takes_no_entry()
+    assert_eq(tagged([op(AddImm16(AddReg.SP, 4)), op(Ret)], [1, 2]), "@1 POP X; POP X; @2 RET")
+    assert_eq(tagged([op(LdImm16(Word.D, 0)), op(Ret)], [3, -1]), "@3 CLR B; CLR A; RET")
+end dbg_peep_an_added_line_takes_no_entry
+
+// A branch removed hands its entry to the label after it; one after the last line is dropped.
+@test
+dbg_peep_branches_and_the_end()
+    assert_eq(tagged([Line.Br("", ".L1"), Line.Lab(".L1"), op(Ret)], [4, -1, -1]), "@4 .L1:; RET")
+    assert_eq(tagged([op(Ret), op(LdImm16(Word.D, 1))], [-1, 6]), "RET")
+    assert_eq(tagged([op(Ret), op(LdImm16(Word.D, 1)), Line.Lab(".L2"), op(Ret)], [-1, 6, -1, -1]), "RET")
+end dbg_peep_branches_and_the_end

@@ -252,9 +252,9 @@ libc_asm_members() -> Buf[AsmFile]
 
 // What the compiler makes of the library source `s`, with the library's headers as `<…>` and the
 // internal `__stdio.h` and `__heap.h` beside it, as they are under `libc/src/`; the peephole pass runs
-// when `optimize`. The library is this compiler's own source, so any diagnostic is a fault of the
+// when `optimize`, and line entries are written with `debug` (the sysroot is built without). The library is this compiler's own source, so any diagnostic is a fault of the
 // toolchain and panics with the rendered report.
-libc_compiled(s: CSource, optimize: bool = true) -> Generated
+libc_compiled(s: CSource, optimize: bool = true, debug: bool = false) -> Generated
     var files = memory_files()
     val h = libc_include()
 
@@ -268,7 +268,7 @@ libc_compiled(s: CSource, optimize: bool = true) -> Generated
 
     dirs.push("include")
 
-    val (g, c) = compile_file(&files, s.name, dirs, optimize)
+    val (g, c) = compile_file(&files, s.name, dirs, optimize, "", debug)
 
     if !g.report.is_empty() then panic(s"b8cc refused ${s.name}:\n${g.report.render_in(c.parsed.sources.set)}")
 

@@ -3,7 +3,7 @@ module sh.sysl.bitty8.ld
 import sysl.buf.{Buf, buf}
 import sysl.container.{Map, map}
 import sysl.slices.sort_by
-import obj.sh.sysl.bitty8.obj.{ABSOLUTE, Archive, Object, SectionKind, UNDEFINED, read}
+import obj.sh.sysl.bitty8.obj.{ABSOLUTE, Archive, DebugTable, Object, SectionKind, UNDEFINED, read}
 
 // The linker (`docs/object-format.md` § Linking): objects and archive members in, one memory image
 // out, with everything the map and symbol files say about it.
@@ -80,6 +80,9 @@ struct Linked
     groups: Buf[Group]
     regions: Buf[RegionUse]
     symbols: Buf[SymLine]
+    // The debug sections of every unit merged, empty when none has one, and what each unit gave.
+    debug: DebugTable
+    debug_uses: Buf[DebugUse]
 
 // Where a global symbol is defined: symbol `symbol` of unit `unit`.
 private struct Def
@@ -188,6 +191,7 @@ private kind_section(k: SectionKind) -> string = k match
     Rodata -> ".rodata"
     Data -> ".data"
     Bss -> ".bss"
+    Debug -> ".debug"
 
 private place_named(m: MemoryMap, name: string) -> Option[usize]
     for i in 0..<m.places.len()
@@ -265,6 +269,11 @@ private placed(r: Resolver, m: MemoryMap) -> Result[Linked, Buf[string]]
         var row: Buf[usize] = buf()
 
         for s in 0..<secs.len()
+            // A debug section is read, not placed (`debuginfo.sysl`).
+            if secs[s].kind == SectionKind.Debug then
+                row.push(m.places.len())
+                continue
+
             place_of(m, secs[s].name, secs[s].kind) match
                 Some(p) -> row.push(p)
                 None ->
@@ -423,7 +432,9 @@ private placed(r: Resolver, m: MemoryMap) -> Result[Linked, Buf[string]]
 
     if errors.len() > 0 then return Err(errors)
 
-    Ok(Linked(image, low, high, units, r.pulls, groups, regions, symbol_lines(units, base, values, m)))
+    val (debug, debug_uses) = merged_debug(units, base)?
+
+    Ok(Linked(image, low, high, units, r.pulls, groups, regions, symbol_lines(units, base, values, m), debug, debug_uses))
 end placed
 
 // Two placements whose addresses meet are an error: the run ranges, and the load ranges of those

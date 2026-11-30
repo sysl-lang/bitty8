@@ -1,0 +1,365 @@
+module sh.sysl.bitty8.obj
+@tests
+
+import sysl.buf.{Buf, buf}
+
+// The debug section's records against their writer and reader, and the `.dbg` file's text.
+
+private zeros(n: int) -> Buf[u8]
+    var b: Buf[u8] = buf()
+
+    for _ in 0..<n do b.push(0)
+
+    b
+end zeros
+
+// Two text sections of 16 and 8 bytes and a rodata one, for records to point into.
+private code_sections() -> Buf[Section]
+    var s: Buf[Section] = buf()
+
+    s.push(Section(".text", Text, 16, zeros(16)))
+    s.push(Section(".rodata", Rodata, 4, zeros(4)))
+    s.push(Section(".text.more", Text, 8, zeros(8)))
+    s
+end code_sections
+
+// Two files, two functions and four lines, one in the second text section.
+private sample_debug() -> DebugInfo
+    var d = debug_info()
+
+    d.files.push("main.c")
+    d.files.push("inc/util.h")
+    d.funcs.push(FuncRecord(0, 0, 12, "main"))
+    d.funcs.push(FuncRecord(2, 2, 6, "helper"))
+    d.lines.push(LineRecord(0, 0, 0, 3))
+    d.lines.push(LineRecord(0, 5, 0, 4))
+    d.lines.push(LineRecord(0, 9, 1, 12))
+    d.lines.push(LineRecord(2, 2, 1, 40))
+    d
+end sample_debug
+
+private with_debug(d: DebugInfo) -> Object
+    var o = object()
+
+    o.sections.extend(code_sections().view())
+    o.sections.push(Section(".debug", Debug, u16.wrap(encode_debug(d).len()), encode_debug(d)))
+    o
+end with_debug
+
+private assert_same_debug(a: DebugInfo, b: DebugInfo)
+    assert_eq(a.files.len(), b.files.len())
+
+    for i in 0..<a.files.len() do assert_eq(a.files[i], b.files[i])
+
+    assert_eq(a.funcs.len(), b.funcs.len())
+
+    for i in 0..<a.funcs.len() do assert_eq(a.funcs[i], b.funcs[i])
+
+    assert_eq(a.lines.len(), b.lines.len())
+
+    for i in 0..<a.lines.len() do assert_eq(a.lines[i], b.lines[i])
+end assert_same_debug
+
+private decoded(bytes: []const u8) -> DebugInfo = decode_debug(bytes, code_sections(), 3, 0) match
+    Ok(d) -> d
+    Err(e) -> panic(s"refused at ${e.at}: ${e.message}")
+
+private complaint(bytes: []const u8) -> ObjError = decode_debug(bytes, code_sections(), 3, 0) match
+    Ok(_) -> panic("debug records were read out of bytes that are not records")
+    Err(e) -> e
+
+private bytes_of(xs: []const u8) -> Buf[u8]
+    var b: Buf[u8] = buf()
+
+    b.extend(xs)
+    b
+end bytes_of
+
+@test
+debug_records_round_trip_through_an_object()
+    val bytes = write(with_debug(sample_debug()))
+    val o = read(bytes.view()) match
+        Ok(o) -> o
+        Err(e) -> panic(s"refused at ${e.at}: ${e.message}")
+
+    assert_eq(o.sections[3].kind, Debug)
+    assert_eq(o.sections[3].name, ".debug")
+
+    val d = debug_of(o, 3) match
+        Ok(d) -> d
+        Err(e) -> panic(e.message)
+
+    assert_same_debug(d, sample_debug())
+end debug_records_round_trip_through_an_object
+
+@test
+debug_empty_records_round_trip()
+    val bytes = encode_debug(debug_info())
+
+    assert_eq(bytes.len(), 1)
+    assert_eq(bytes[0], 1)
+    assert(decoded(bytes.view()).is_empty())
+end debug_empty_records_round_trip
+
+// The layout spelled out byte by byte, against § Debug section.
+@test
+debug_layout_spelled_out()
+    var d = debug_info()
+
+    d.files.push("a.c")
+    d.funcs.push(FuncRecord(2, 0x0102, 0x0003, "f"))
+    d.lines.push(LineRecord(0, 0x000A, 0, 0x0105))
+
+    val want: []u8 = [1,
+        1, u8('a'), u8('.'), u8('c'), 0,
+        2, 2, 0x02, 0x01, 0x03, 0x00, u8('f'), 0,
+        3, 0, 0x0A, 0x00, 0x00, 0x00, 0x05, 0x01]
+    val got = encode_debug(d)
+
+    assert_eq(got.len(), want.len)
+
+    for i in 0..<want.len do assert_eq(got[i], want[i])
+end debug_layout_spelled_out
+
+// Records may come in any order: a line before the file it names still reads.
+@test
+debug_records_read_in_any_order()
+    val bytes: []u8 = [1, 3, 0, 4, 0, 1, 0, 7, 0, 1, u8('x'), 0, 1, u8('y'), 0]
+    val d = decoded(bytes)
+
+    assert_eq(d.files.len(), 2)
+    assert_eq(d.files[1], "y")
+    assert_eq(d.lines[0], LineRecord(0, 4, 1, 7))
+end debug_records_read_in_any_order
+
+// Every cut that falls inside a record is refused as one; a cut between records leaves fewer records.
+@test
+debug_refuses_every_truncation()
+    val bytes = encode_debug(sample_debug())
+    var ends: Buf[usize] = buf()
+    var at: usize = 1
+
+    // The record boundaries: two files, two functions, four lines.
+    at += 8
+    ends.push(at)
+    at += 12
+    ends.push(at)
+    at += 11
+    ends.push(at)
+    at += 13
+    ends.push(at)
+
+    for _ in 0..<4
+        at += 8
+        ends.push(at)
+
+    assert_eq(at, bytes.len())
+    assert_eq(complaint(bytes.view()[0..<0]).message, "debug section 3 ends inside its version byte")
+
+    for n in 1..<bytes.len()
+        var boundary = n == 1
+
+        for k in 0..<ends.len() do boundary = boundary || ends[k] == n
+
+        decode_debug(bytes.view()[0..<n], code_sections(), 3, 0) match
+            Ok(_) -> assert(boundary)
+            Err(e) ->
+                assert(!boundary)
+                assert(e.message.starts_with("debug section 3 ends inside a "))
+end debug_refuses_every_truncation
+
+private refuses(bytes: []const u8, want: string, at: usize)
+    val e = complaint(bytes)
+
+    assert_eq(e.message, want)
+    assert_eq(e.at, at)
+end refuses
+
+// Each complaint, and the byte it names: the record's tag, or the field that is wrong.
+@test
+debug_refuses_each_bad_record_exactly()
+    refuses([2], "debug section 3 has version 2; this reader knows version 1", 0)
+    refuses([1, 9], "debug section 3 has a record of tag 9; the tags are 1 file, 2 function, 3 line", 1)
+    refuses([1, 1, u8('a'), 0, 0], "debug section 3 has a record of tag 0; the tags are 1 file, 2 function, 3 line", 4)
+    refuses([1, 1, 0], "debug section 3 has a file record with an empty name", 2)
+    refuses([1, 1, u8('a')], "debug section 3 ends inside a file record", 3)
+    refuses([1, 2, 0, 0, 0, 1, 0, 0], "debug section 3 has a function record with an empty name", 7)
+    refuses([1, 2, 0, 0, 0, 1, 0], "debug section 3 ends inside a function record", 7)
+    refuses([1, 2, 7, 0, 0, 1, 0, u8('f'), 0], "debug section 3 has a function record in section 7, and the object has 3", 2)
+    refuses([1, 2, 1, 0, 0, 1, 0, u8('f'), 0], "debug section 3 has a function record in section 1, which is rodata, not text", 2)
+    refuses([1, 2, 0, 1, 0, 16, 0, u8('f'), 0], "debug section 3 has function 'f' running to 0x0011, past the end of its 16-byte section", 3)
+    refuses([1, 3, 3, 0, 0, 0, 0, 1, 0], "debug section 3 has a line record in section 3, and the object has 3", 2)
+    refuses([1, 3, 1, 0, 0, 0, 0, 1, 0], "debug section 3 has a line record in section 1, which is rodata, not text", 2)
+    refuses([1, 3, 0, 16, 0, 0, 0, 1, 0], "debug section 3 has a line record at offset 0x0010, outside its 16-byte section", 3)
+    refuses([1, 3, 0, 0, 0, 0, 0, 1], "debug section 3 ends inside a line record", 7)
+    refuses([1, 1, u8('a'), 0, 3, 0, 0, 0, 0, 0, 0, 0], "debug section 3 has a line record for line 0; lines count from 1", 10)
+    refuses([1, 1, u8('a'), 0, 3, 0, 0, 0, 1, 0, 1, 0], "debug section 3 has a line record naming file 1, and the section has 1 files", 8)
+    refuses([1, 3, 0, 0, 0, 0, 0, 1, 0], "debug section 3 has a line record naming file 0, and the section has 0 files", 5)
+end debug_refuses_each_bad_record_exactly
+
+// A function may end exactly at its section's end, and a line may begin at its last byte.
+@test
+debug_accepts_records_at_the_section_end()
+    val bytes: []u8 = [1, 1, u8('a'), 0, 2, 0, 4, 0, 12, 0, u8('f'), 0, 3, 0, 15, 0, 0, 0, 1, 0, 2, 2, 8, 0, 0, 0, u8('g'), 0]
+    val d = decoded(bytes)
+
+    assert_eq(d.funcs[0], FuncRecord(0, 4, 12, "f"))
+    assert_eq(d.lines[0], LineRecord(0, 15, 0, 1))
+    assert_eq(d.funcs[1], FuncRecord(2, 8, 0, "g"))
+end debug_accepts_records_at_the_section_end
+
+// A complaint about a debug section read from a file names the file offset of the bad byte.
+@test
+debug_complaint_names_the_file_offset()
+    var d = sample_debug()
+
+    d.lines.push(LineRecord(0, 3, 0, 0))
+
+    val bytes = write(with_debug(d))
+    val e = read(bytes.view()) match
+        Ok(_) -> panic("a line 0 was read")
+        Err(e) -> e
+
+    assert_eq(e.message, "debug section 3 has a line record for line 0; lines count from 1")
+    // The header, the three code sections' entries and contents, then the debug section's entry.
+    val contents = 12 + (5 + 16) + (5 + 4) + (5 + 8) + 5
+    val last = encode_debug(d).len() - 8
+
+    assert_eq(e.at, contents + last + 6)
+    assert_eq(bytes[e.at], 0)
+end debug_complaint_names_the_file_offset
+
+private read_refusal(o: Object) -> string = read(write(o).view()) match
+    Ok(_) -> panic("an object that breaks the rules was read")
+    Err(e) -> e.message
+
+@test
+debug_section_holds_no_symbols_and_takes_no_relocations()
+    var o = with_debug(sample_debug())
+
+    o.symbols.push(Symbol("in_debug", 3, false, 0))
+    assert_eq(read_refusal(o), "symbol 0 is in section 3, which is debug and holds no symbols")
+
+    var p = with_debug(sample_debug())
+
+    p.symbols.push(Symbol("main", 0, true, 0))
+    p.relocs.push(Reloc(3, Abs16, 1, 0, 0))
+    assert_eq(read_refusal(p), "relocation 0 patches a debug section, whose places are sections and offsets")
+end debug_section_holds_no_symbols_and_takes_no_relocations
+
+// An object without a debug section is exactly the bytes it was before there was one.
+@test
+debug_absent_leaves_the_object_as_it_was()
+    var o = object()
+
+    o.sections.push(Section(".text", Text, 1, bytes_of([0xE0])))
+
+    val bytes = write(o)
+    val want: []u8 = [u8('B'), u8('8'), u8('O'), 1, 1, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0, 1, 0, 0xE0,
+        u8('.'), u8('t'), u8('e'), u8('x'), u8('t'), 0]
+
+    assert_eq(bytes.len(), want.len)
+
+    for i in 0..<want.len do assert_eq(bytes[i], want[i])
+end debug_absent_leaves_the_object_as_it_was
+
+// -- the `.dbg` file ----------------------------------------------------------------------------------
+
+private sample_table() -> DebugTable
+    var t = debug_table()
+
+    t.files.push("main.c")
+    t.files.push("dir with space/util.h")
+    t.funcs.push(DebugFunc(0x0100, 0x0010, "main"))
+    t.funcs.push(DebugFunc(0x0110, 0x0008, "helper"))
+    t.lines.push(DebugLine(0x0100, 0, 3))
+    t.lines.push(DebugLine(0x0104, 0, 5))
+    t.lines.push(DebugLine(0x010A, 0, 5))
+    t.lines.push(DebugLine(0x0110, 1, 2))
+    t
+end sample_table
+
+@test
+dbg_text_spelled_out_and_read_back()
+    val text = dbg_text(sample_table())
+
+    assert_eq(text, "file 0 main.c\nfile 1 dir with space/util.h\nfunc 0100 0010 main\nfunc 0110 0008 helper\n" +
+        "line 0100 0 3\nline 0104 0 5\nline 010A 0 5\nline 0110 1 2\n")
+
+    val t = parse_dbg(text).unwrap()
+
+    assert_eq(t.files.len(), 2)
+    assert_eq(t.files[1], "dir with space/util.h")
+
+    for i in 0..<2 do assert_eq(t.funcs[i], sample_table().funcs[i])
+
+    for i in 0..<4 do assert_eq(t.lines[i], sample_table().lines[i])
+
+    assert_eq(dbg_text(t), text)
+    assert(parse_dbg("").unwrap().is_empty())
+end dbg_text_spelled_out_and_read_back
+
+private dbg_refuses(text: string, want: string)
+    parse_dbg(text) match
+        Ok(_) -> panic(s"'${text}' was read as a .dbg file")
+        Err(e) -> assert_eq(e, want)
+end dbg_refuses
+
+@test
+dbg_refuses_each_bad_line_exactly()
+    dbg_refuses("file 1 a.c\n", "line 1: 'file 1 a.c' is not file 0 and its name")
+    dbg_refuses("file 0 a.c\nfile 0 b.c\n", "line 2: 'file 0 b.c' is not file 1 and its name")
+    dbg_refuses("func 100 0010 main\n", "line 1: 'func 100 0010 main' is not an address, a size and a name")
+    dbg_refuses("func 0100 001G main\n", "line 1: 'func 0100 001G main' is not an address, a size and a name")
+    dbg_refuses("func 0110 0001 b\nfunc 0100 0001 a\n", "line 2: 'func 0100 0001 a' is out of address order")
+    dbg_refuses("line 0100 0 3\n", "line 1: 'line 0100 0 3' names file 0, which no earlier line gives")
+    dbg_refuses("file 0 a.c\nline 0100 0 0\n", "line 2: 'line 0100 0 0' is line 0; lines count from 1")
+    dbg_refuses("file 0 a.c\nline 0100 0 70000\n", "line 2: 'line 0100 0 70000' is not an address, a file and a line")
+    dbg_refuses("file 0 a.c\nline 0100 0 2\nline 00FF 0 1\n", "line 3: 'line 00FF 0 1' is out of address order")
+    dbg_refuses("symbol 0100 main\n", "line 1: 'symbol 0100 main' is not a file, func or line entry")
+    dbg_refuses("func 0100 0010\n", "line 1: 'func 0100 0010' is not a file, func or line entry")
+end dbg_refuses_each_bad_line_exactly
+
+@test
+dbg_answers_the_three_questions()
+    val t = sample_table()
+
+    assert_eq(t.function_at(0x0100).unwrap().name, "main")
+    assert_eq(t.function_at(0x010F).unwrap().name, "main")
+    assert_eq(t.function_at(0x0110).unwrap().name, "helper")
+    assert(t.function_at(0x0118).is_none())
+    assert(t.function_at(0x00FF).is_none())
+
+    assert(t.line_at(0x00FF).is_none())
+    assert_eq(t.line_at(0x0100).unwrap(), DebugLine(0x0100, 0, 3))
+    assert_eq(t.line_at(0x0103).unwrap(), DebugLine(0x0100, 0, 3))
+    assert_eq(t.line_at(0x010F).unwrap(), DebugLine(0x010A, 0, 5))
+    assert_eq(t.line_at(0x0117).unwrap(), DebugLine(0x0110, 1, 2))
+    // Past every function, the last line still answers.
+    assert_eq(t.line_at(0x0200).unwrap(), DebugLine(0x0110, 1, 2))
+
+    val fives = t.addresses_of("main.c", 5)
+
+    assert_eq(fives.len(), 2)
+    assert_eq(fives[0], 0x0104)
+    assert_eq(fives[1], 0x010A)
+    assert_eq(t.addresses_of("main.c", 4).len(), 0)
+    assert_eq(t.addresses_of("dir with space/util.h", 2).len(), 1)
+end dbg_answers_the_three_questions
+
+// A function whose first line entry is below it — the entry belongs to the function before — has no
+// line at its start.
+@test
+dbg_line_stays_inside_its_function()
+    var t = debug_table()
+
+    t.files.push("a.s")
+    t.funcs.push(DebugFunc(0x0010, 4, "f"))
+    t.funcs.push(DebugFunc(0x0014, 4, "g"))
+    t.lines.push(DebugLine(0x0010, 0, 1))
+    t.lines.push(DebugLine(0x0016, 0, 9))
+
+    assert(t.line_at(0x0014).is_none())
+    assert_eq(t.line_at(0x0016).unwrap().line, 9)
+    assert_eq(t.line_at(0x0013).unwrap().line, 1)
+end dbg_line_stays_inside_its_function

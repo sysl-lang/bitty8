@@ -183,8 +183,8 @@ obj_refuses_a_bad_section_kind()
 
     var bytes = write(o)
 
-    bytes[14] = 4
-    assert(refusal(bytes.view()).message.contains("kind 4"))
+    bytes[14] = 5
+    assert_eq(refusal(bytes.view()).message, "section 0 has kind 5; the kinds are 0 text, 1 rodata, 2 data, 3 bss, 4 debug")
 end obj_refuses_a_bad_section_kind
 
 @test
@@ -281,13 +281,15 @@ end obj_refuses_a_name_past_the_table
 
 @test
 obj_kind_tables_agree()
-    for k in [Text, Rodata, Data, Bss]
+    for k in [Text, Rodata, Data, Bss, Debug]
         assert_eq(kind_of(kind_code(k)), Some(k))
 
     for k in [Abs16, Lo8, Hi8, Rel8]
         assert_eq(reloc_of(reloc_code(k)), Some(k))
 
-    assert_eq(kind_of(4), None)
+    assert_eq(kind_code(Debug), 4)
+    assert_eq(kind_of(5), None)
+    assert_eq(kind_named("debug"), None)
     assert_eq(reloc_of(0), None)
     assert_eq(reloc_of(5), None)
     assert_eq(kind_named("rodata"), Some(Rodata))

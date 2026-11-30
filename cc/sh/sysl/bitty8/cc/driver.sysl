@@ -1,17 +1,18 @@
 module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
-import sysl.fs.{make_dir_all, read_bytes, read_text, remove_file, write_bytes}
+import sysl.fs.{exists, make_dir_all, read_bytes, read_text, remove_file, write_bytes}
 import sysl.text.str_builder
 import asm.sh.sysl.bitty8.asm.assemble
-import ld.sh.sysl.bitty8.ld.{ArchiveInput, Input, ObjectInput, default_map, hex4, image_bytes, link, map_text, parse_map, sym_text}
+import ld.sh.sysl.bitty8.ld.{ArchiveInput, Input, ObjectInput, debug_text, default_map, has_debug, hex4, image_bytes, link, map_text,
+    parse_map, sym_text}
 import obj.sh.sysl.bitty8.obj.{Object, read, read_archive, write}
 import sh.sysl.parsing.source_of
 
 // The `b8cc` command line: the compiler driver (`docs/cc.md` § The driver). It is here rather than in
 // the program so the suite can run it.
 //
-//     b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-T map] [--base]
+//     b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g] [-T map] [--base]
 //          [-nostdlib] [--sysroot dir] [-v] file…
 //     b8cc --make-sysroot dir [-O0|-O1] [-v]
 //
@@ -20,7 +21,7 @@ import sh.sysl.parsing.source_of
 // image and its map and symbol files, or one `.b8o` per input for `-c`, one `.s` for `-S`, the text of
 // `-E`), and only once every stage has succeeded, so an error leaves nothing behind.
 
-val USAGE = "usage: b8cc [-c|-S|-E] [-o <out>] [-I <dir>] [-D <name>[=<value>]] [-U <name>] [-O0|-O1] [-T <map>] [--base]\n" +
+val USAGE = "usage: b8cc [-c|-S|-E] [-o <out>] [-I <dir>] [-D <name>[=<value>]] [-U <name>] [-O0|-O1] [-g] [-T <map>] [--base]\n" +
     "            [-nostdlib] [--sysroot <dir>] [-v] <file.c|file.s|file.b8o|file.b8a>...\n" +
     "       b8cc --make-sysroot <dir> [-O0|-O1] [-v]"
 
@@ -58,6 +59,9 @@ struct Invocation
     // `--make-sysroot`'s directory, or `""`.
     make_sysroot: string
     help: bool
+    // `-g`: C sources compiled with line entries and function ranges, which the link gathers into
+    // the `.dbg` file.
+    debug: bool
 end Invocation
 
 // A file a run writes once everything has succeeded: its path and its bytes.
@@ -81,7 +85,7 @@ private takes_value(a: string) -> bool =
 // What `args` (program name first) ask for, or what is wrong with them. Of `-E`, `-S` and `-c` the
 // earliest stage wins, as with clang.
 parse_args(args: []const string) -> Result[Invocation, string]
-    var inv = Invocation(Stage.Link, buf(), "", buf(), "", true, "", false, false, "", false, "", false)
+    var inv = Invocation(Stage.Link, buf(), "", buf(), "", true, "", false, false, "", false, "", false, false)
     var e = false
     var s = false
     var c = false
@@ -123,6 +127,8 @@ parse_args(args: []const string) -> Result[Invocation, string]
             inv.base = true
         elif a == "-nostdlib"
             inv.nostdlib = true
+        elif a == "-g"
+            inv.debug = true
         elif a == "-v"
             inv.verbose = true
         elif a == "-h" || a == "--help"
@@ -243,7 +249,7 @@ private struct Driver
         self.step(s"compile ${name}")
 
         var files = DiskFiles()
-        val (g, c) = compile_file(&files, name, dirs, inv.optimize, inv.predefined)
+        val (g, c) = compile_file(&files, name, dirs, inv.optimize, inv.predefined, inv.debug)
 
         if !g.report.is_empty() then self.report(g.report.render_in(c.parsed.sources.set))
 
@@ -484,7 +490,17 @@ private link_image(d: *Driver, inv: Invocation, inputs: Buf[Input], names: Buf[s
     d.produce(s"${stem}.map", map_text(l, m))
     d.produce(s"${stem}.sym", sym_text(l))
 
+    if has_debug(l) then d.produce(s"${stem}.dbg", debug_text(l))
+
     if !d.write_all() then return false
+
+    // A `.dbg` an earlier link left would describe another program.
+    if !has_debug(l) && exists(s"${stem}.dbg") then
+        d.step(s"remove ${stem}.dbg")
+
+        if remove_file(s"${stem}.dbg").is_err() then
+            d.fail(s"cannot remove '${stem}.dbg'")
+            return false
 
     if inv.base then out.write(s"base ${hex4(ulong(l.low))}\n".bytes)
 

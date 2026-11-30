@@ -1,0 +1,88 @@
+module sh.sysl.bitty8.ld
+
+import sysl.buf.{Buf, buf}
+import sysl.container.{Map, map}
+import sysl.slices.sort_by
+import obj.sh.sysl.bitty8.obj.{DebugFunc, DebugLine, DebugTable, SectionKind, debug_of, debug_table}
+
+// The debug sections of a link merged into one table (`docs/object-format.md` § Debug information):
+// every place, a text section and an offset, becomes the address the section was placed at plus the
+// offset; every unit's file numbers become the link's, each distinct name once in the order first
+// met; functions and lines are sorted by address, and of two lines at one address the one met later
+// stands; functions at one address go shortest first, then by name. A debug section is not placed
+// and adds nothing to the image.
+
+// What one unit's debug sections gave the link, for the map file.
+struct DebugUse
+    unit: string
+    files: usize
+    funcs: usize
+    lines: usize
+
+// A line with its place in the order the units gave it, so a sort keeps that order among equals.
+private struct Ranked
+    line: DebugLine
+    seq: usize
+
+// The merged table and what each unit with a debug section gave, or why a section did not read.
+merged_debug(units: Buf[Unit], base: Buf[Buf[u32]]) -> Result[(DebugTable, Buf[DebugUse]), Buf[string]]
+    var t = debug_table()
+    var uses: Buf[DebugUse] = buf()
+    var errors: Buf[string] = buf()
+    var number: Map[string, u16] = map()
+    var ranked: Buf[Ranked] = buf()
+
+    for u in 0..<units.len()
+        val o = units[u].object
+
+        for s in 0..<o.sections.len()
+            if o.sections[s].kind != SectionKind.Debug then continue
+
+            val d = debug_of(o, s) match
+                Ok(d) -> d
+                Err(e) ->
+                    errors.push(s"${units[u].name}: ${e.message}")
+                    continue
+            var files: Buf[u16] = buf()
+
+            for i in 0..<d.files.len()
+                val name = d.files[i]
+
+                number.get(name) match
+                    Some(n) -> files.push(n)
+                    None ->
+                        val n = u16.wrap(t.files.len())
+
+                        number.put(name, n)
+                        t.files.push(name)
+                        files.push(n)
+
+            for i in 0..<d.funcs.len()
+                val f = d.funcs[i]
+
+                t.funcs.push(DebugFunc(u16.wrap(base[u][usize(f.section)] + u32(f.start)), f.size, f.name))
+
+            for i in 0..<d.lines.len()
+                val l = d.lines[i]
+                val at = u16.wrap(base[u][usize(l.section)] + u32(l.offset))
+
+                ranked.push(Ranked(DebugLine(at, files[usize(l.file)], l.line), ranked.len()))
+
+            uses.push(DebugUse(units[u].name, d.files.len(), d.funcs.len(), d.lines.len()))
+
+    if errors.len() > 0 then return Err(errors)
+
+    sort_by(t.funcs.view_mut(), (a, b) -> a.address < b.address || (a.address == b.address && (a.size < b.size ||
+        (a.size == b.size && a.name < b.name))))
+    sort_by(ranked.view_mut(), (a, b) -> a.line.address < b.line.address || (a.line.address == b.line.address && a.seq < b.seq))
+
+    for i in 0..<ranked.len()
+        val l = ranked[i].line
+
+        if t.lines.len() > 0 && t.lines[t.lines.len() - 1].address == l.address then
+            t.lines[t.lines.len() - 1] = l
+        else
+            t.lines.push(l)
+
+    Ok((t, uses))
+end merged_debug

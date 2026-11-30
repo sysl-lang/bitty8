@@ -25,7 +25,7 @@ A sysl workspace of several projects:
 | `isa/` | the opcode table, encodings, modes and flags — the one source of truth for everything below |
 | `obj/` | the `.b8o` object and `.b8a` archive formats, written and read |
 | `asm/` | the assembler library; `bin/b8as.sysl` is its command, `b8as in.s [-o out.b8o]` |
-| `ld/` | the linker library; `bin/b8ld.sysl` is its command, `b8ld [-T map] [-o prog.bin] [--base] input…` |
+| `ld/` | the linker library; `bin/b8ld.sysl` is its command, `b8ld [-T map] [-o prog.bin] [--base] input…`, which writes the image with its map and symbol files, and a `prog.dbg` of line entries and function ranges when an input was compiled with `b8cc -g` ([`docs/object-format.md`](docs/object-format.md) § Debug information) |
 | `ar/` | the archiver library; `bin/b8ar.sysl` is its command, `b8ar c\|t\|x lib.b8a [file…]` |
 | `emu/` | the emulator library; `bin/b8emu.sysl` is its command, `b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]`, which runs an image hosted, serving its system calls (files only beneath `--root`, `docs/abi.md` § System calls), and exits with its status, or 134 when it aborts; `b8emu --debug prog.bin` runs it under an instruction-level debugger with breakpoints, watchpoints and the linker's symbols ([`docs/debugger.md`](docs/debugger.md)) |
 | `objdump/` | the object dumper library; `bin/b8objdump.sysl` is its command, `b8objdump file.b8o\|lib.b8a`; beside it `bin/b8nm.sysl`, `b8nm [-n] [-u] [-g] [-A] file…`, lists symbols as Unix `nm`, and `bin/b8size.sysl`, `b8size [-t] file…`, prints text, data and bss sizes as Berkeley `size` (`docs/object-format.md` § Tools) |

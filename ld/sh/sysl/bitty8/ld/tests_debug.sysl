@@ -1,0 +1,121 @@
+module sh.sysl.bitty8.ld
+@tests
+
+import sysl.buf.{Buf, buf}
+import obj.sh.sysl.bitty8.obj.{DebugInfo, FuncRecord, LineRecord, Object, Section, SectionKind, debug_info, encode_debug, object}
+
+// The linker's merge of debug sections (`debuginfo.sysl`, `docs/object-format.md` § Debug information).
+
+// `main` calls `f`, with two lines; it alone names `a.c`.
+private val a_s = "        .file 0, \"a.c\"\n        .global main\nmain:   .func\n        .loc 0, 1\n        CALL f\n" +
+    "        .loc 0, 2\n        RET\n        .endfunc\n"
+
+// `g`, with no debug directive at all.
+private val b_s = "        .global g\ng:      RET\n"
+
+// `f` calls `g`; it names `c.c` and `a.c` (a header both include, say), in that order.
+private val c_s = "        .file 0, \"c.c\"\n        .file 1, \"a.c\"\n        .global f\nf:      .func\n        .loc 1, 9\n" +
+    "        CALL g\n        .loc 0, 4\n        RET\n        .endfunc\n"
+
+// `h`, which nothing calls.
+private val d_s = "        .file 0, \"d.c\"\n        .global h\nh:      .func\n        .loc 0, 1\n        RET\n        .endfunc\n"
+
+// a.b8o and b.b8o named, f pulled from lib.b8a and h left in it.
+private three_units() -> Linked =
+    linked([object_file("a.b8o", a_s), object_file("b.b8o", b_s), archive_file("lib.b8a", ["c.b8o", "d.b8o"], [c_s, d_s])])
+
+@test
+ld_debug_merges_objects_and_a_pulled_member()
+    val l = three_units()
+
+    assert_eq(debug_text(l), "file 0 a.c\nfile 1 c.c\nfunc 0000 0004 main\nfunc 0005 0004 f\n" +
+        "line 0000 0 1\nline 0003 0 2\nline 0005 0 9\nline 0008 1 4\n")
+    assert(has_debug(l))
+end ld_debug_merges_objects_and_a_pulled_member
+
+// Each function's address is where the map file puts its unit's `.text`, and the symbol file agrees.
+@test
+ld_debug_addresses_agree_with_the_map_file()
+    val l = three_units()
+    val m = map_text(l, default_map())
+
+    assert(m.contains("\n.text 0x0000 0x0009 ram\n  0x0000 0x0004 a.b8o\n  0x0004 0x0001 b.b8o\n  0x0005 0x0004 lib.b8a(c.b8o)\n"))
+    assert(m.ends_with("\npulled lib.b8a(c.b8o) for f, used by a.b8o\n\n" +
+        "debug a.b8o: 1 file, 1 function, 2 lines\ndebug lib.b8a(c.b8o): 2 files, 1 function, 2 lines\n"))
+    assert_eq(l.debug.funcs[1].address, sym_address(l, "f"))
+    assert_eq(l.debug.funcs[0].address, sym_address(l, "main"))
+    // No debug section is a section of the map.
+    assert(!m.contains(".debug"))
+end ld_debug_addresses_agree_with_the_map_file
+
+// The places follow the sections wherever the map puts them.
+@test
+ld_debug_follows_a_fixed_placement()
+    val m = map_of("region ram 0x0000 0x8000\nplace .text at 0x8000\nplace .rodata ram\nplace .data ram\nplace .bss ram\n")
+    val l = linked_with(m, [object_file("b.b8o", b_s), object_file("a.b8o", a_s), archive_file("lib.b8a", ["c.b8o"], [c_s])])
+
+    assert_eq(debug_text(l), "file 0 a.c\nfile 1 c.c\nfunc 8001 0004 main\nfunc 8005 0004 f\n" +
+        "line 8001 0 1\nline 8004 0 2\nline 8005 0 9\nline 8008 1 4\n")
+end ld_debug_follows_a_fixed_placement
+
+// With no debug section anywhere there is no debug file and the map says nothing of one.
+@test
+ld_debug_none_without_debug_sections()
+    val l = linked([object_file("b.b8o", b_s), object_file("m.b8o", "        .global main\nmain:   CALL g\n        RET\n")])
+
+    assert(!has_debug(l))
+    assert(l.debug.is_empty())
+    assert(!map_text(l, default_map()).contains("debug"))
+end ld_debug_none_without_debug_sections
+
+// An object whose code is all elsewhere: its lines and functions in a second text section land where
+// that section was placed, after the first sections of every unit.
+@test
+ld_debug_second_text_section()
+    val two = "        .file 0, \"t.c\"\n        .global main\nmain:   .func\n        .loc 0, 1\n        RET\n        .endfunc\n" +
+        "        .section .text.cold, text\ncold:   .func\n        .loc 0, 7\n        RET\n        .endfunc\n"
+    val m = map_of("region ram 0x0000 0xFF00\nplace .text ram\nplace .text.cold ram\nplace .rodata ram\nplace .data ram\nplace .bss ram\n")
+    val l = linked_with(m, [object_file("t.b8o", two), object_file("b.b8o", b_s)])
+
+    assert_eq(debug_text(l), "file 0 t.c\nfunc 0000 0001 main\nfunc 0002 0001 cold\nline 0000 0 1\nline 0002 0 7\n")
+end ld_debug_second_text_section
+
+// Hand-built units: two lines at one address (the later stands), two functions at one address (the
+// shorter first), and a unit whose debug section has no records at all, which still makes a file.
+@test
+ld_debug_equal_addresses()
+    var d = debug_info()
+
+    d.files.push("x.c")
+    d.funcs.push(FuncRecord(0, 0, 2, "whole"))
+    d.funcs.push(FuncRecord(0, 0, 0, "empty"))
+    d.lines.push(LineRecord(0, 1, 0, 5))
+    d.lines.push(LineRecord(0, 1, 0, 6))
+    d.lines.push(LineRecord(0, 0, 0, 4))
+
+    val l = linked([ObjectInput("x.b8o", with_debug(d)), ObjectInput("y.b8o", with_debug(debug_info()))])
+
+    assert_eq(debug_text(l), "file 0 x.c\nfunc 0000 0000 empty\nfunc 0000 0002 whole\nline 0000 0 4\nline 0001 0 6\n")
+    assert(map_text(l, default_map()).ends_with("debug x.b8o: 1 file, 2 functions, 3 lines\ndebug y.b8o: 0 files, 0 functions, 0 lines\n"))
+    assert(has_debug(linked([ObjectInput("y.b8o", with_debug(debug_info()))])))
+end ld_debug_equal_addresses
+
+private with_debug(d: DebugInfo) -> Object
+    var o = object()
+    var code: Buf[u8] = buf()
+
+    code.push(0xE0)
+    code.push(0xE0)
+    o.sections.push(Section(".text", SectionKind.Text, 2, code))
+    o.sections.push(Section(".debug", SectionKind.Debug, u16.wrap(encode_debug(d).len()), encode_debug(d)))
+    o
+end with_debug
+
+// A unit built in memory with a debug section that does not read is a link error naming it.
+@test
+ld_debug_bad_section_is_an_error_naming_the_unit()
+    var d = debug_info()
+
+    d.lines.push(LineRecord(0, 0, 3, 1))
+    assert_link_refused([ObjectInput("bad.b8o", with_debug(d))], "bad.b8o: debug section 1 has a line record naming file 3, and the section has 0 files")
+end ld_debug_bad_section_is_an_error_naming_the_unit

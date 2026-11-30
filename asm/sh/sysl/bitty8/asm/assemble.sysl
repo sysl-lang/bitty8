@@ -3,7 +3,8 @@ module sh.sysl.bitty8.asm
 import sysl.buf.{Buf, buf}
 import sysl.container.{Map, map}
 import isa.sh.sysl.bitty8.isa.encode
-import obj.sh.sysl.bitty8.obj.{ABSOLUTE, Object, Reloc, RelocKind, Section, SectionKind, Symbol, UNDEFINED, object}
+import obj.sh.sysl.bitty8.obj.{ABSOLUTE, DebugInfo, FuncRecord, LineRecord, Object, Reloc, RelocKind, Section, SectionKind, Symbol,
+    UNDEFINED, debug_info, encode_debug, kind_name, object}
 import sh.sysl.parsing.{Diagnostic, Report, Source, Span, Spanned, error, full_report}
 
 // Statements to an object, in two passes.
@@ -187,6 +188,26 @@ private is_switch(s: Stmt) -> bool = s match
     Switch(_, _) -> true
     _ -> false
 
+// `l` recorded; where a line already begins at its place, `l` replaces it, the later statement
+// being the one whose code is there.
+private add_line(d: *DebugInfo, l: LineRecord)
+    var k = d.lines.len()
+
+    while k > 0
+        k -= 1
+
+        val m = d.lines[k]
+
+        if m.section == l.section then
+            if m.offset == l.offset then
+                d.lines[k] = l
+                return
+
+            break
+
+    d.lines.push(l)
+end add_line
+
 // `src` assembled.
 assemble(src: Source) -> Assembly
     var lexed = full_report()
@@ -209,6 +230,15 @@ assemble(src: Source) -> Assembly
     var label_order: Buf[string] = buf()
     var globals: Buf[Spanned[string]] = buf()
     var cur = no_section
+
+    // The debug records (`.file`, `.loc`, `.func`), the object's number for each `.file` number, and
+    // the `.func` waiting for its `.endfunc` with where it began.
+    var dbg = debug_info()
+    var debugging = false
+    var file_index: Map[long, usize] = map()
+    var open_func: Buf[Spanned[string]] = buf()
+    var open_section = no_section
+    var open_start: long = 0
 
     for i in 0..<p.stmts.len()
         val st = p.stmts[i]
@@ -267,6 +297,52 @@ assemble(src: Source) -> Assembly
                         report.add(d)
                         good = false
             Global(name) -> globals.push(Spanned(name, st.span))
+            File(n, name) ->
+                file_index.get(n) match
+                    Some(k) ->
+                        if dbg.files[k] != name then
+                            report.add(error(st.span, s"file ${n} is declared twice: as '${dbg.files[k]}' and here as '${name}'"))
+                            good = false
+                    None ->
+                        file_index.put(n, dbg.files.len())
+                        dbg.files.push(name)
+
+                debugging = true
+            Loc(n, line) ->
+                debugging = true
+
+                if kinds[cur] != SectionKind.Text then
+                    report.add(error(st.span, s"'.loc' is in section '${names[cur]}', which is ${kind_name(kinds[cur])}, and a line is recorded only in a text section"))
+                    good = false
+                else
+                    file_index.get(n) match
+                        Some(k) -> add_line(&dbg, LineRecord(u8.wrap(cur), u16.wrap(sizes[cur]), u16.wrap(k), u16.wrap(line)))
+                        None ->
+                            report.add(error(st.span, s"file ${n} has no '.file' before this '.loc'"))
+                            good = false
+            Func(name) ->
+                debugging = true
+
+                if !open_func.is_empty() then
+                    report.add(error(st.span, s"'.func' for '${name}' inside the function '${open_func[0].value}', which has no '.endfunc' yet"))
+                    good = false
+                elif kinds[cur] != SectionKind.Text then
+                    report.add(error(st.span, s"'.func' is in section '${names[cur]}', which is ${kind_name(kinds[cur])}, and a function is recorded only in a text section"))
+                    good = false
+                else
+                    open_func.push(Spanned(name, st.span))
+                    open_section = cur
+                    open_start = sizes[cur]
+            EndFunc ->
+                if open_func.is_empty() then
+                    report.add(error(st.span, "'.endfunc' with no '.func' open"))
+                    good = false
+                elif cur != open_section then
+                    report.add(error(st.span, s"'.endfunc' is in section '${names[cur]}', and its '.func' in '${names[open_section]}'"))
+                    good = false
+                else
+                    dbg.funcs.push(FuncRecord(u8.wrap(cur), u16.wrap(open_start), u16.wrap(sizes[cur] - open_start), open_func[0].value))
+                    val _ = open_func.pop()
 
         if good && cur != no_section && kinds[cur] == SectionKind.Bss && holds_contents(st.value) then
             report.add(error(st.span, s"section '${names[cur]}' is bss and holds no contents: reserve its space with .space"))
@@ -283,6 +359,19 @@ assemble(src: Source) -> Assembly
     for k in 0..<names.len()
         if sizes[k] > 65535 then
             report.add(error(heads[k], s"section '${names[k]}' is ${sizes[k]} bytes, and a section holds at most 65535"))
+
+    if !open_func.is_empty() then
+        report.add(error(open_func[0].span, s"'.func' for '${open_func[0].value}' has no '.endfunc'"))
+
+    // A `.loc` with no byte after it in its section marks no statement.
+    var kept: Buf[LineRecord] = buf()
+
+    for i in 0..<dbg.lines.len()
+        val l = dbg.lines[i]
+
+        if long(l.offset) < sizes[usize(l.section)] then kept.push(l)
+
+    dbg.lines = kept
 
     a.final = true
 
@@ -352,6 +441,15 @@ assemble(src: Source) -> Assembly
                 bytes.push(0)
 
         o.sections.push(Section(names[k], kinds[k], u16.wrap(sizes[k]), bytes))
+
+    // The debug section goes last, so no other section's number moves.
+    if debugging then
+        val records = encode_debug(dbg)
+
+        if records.len() > 65535 then
+            report.add(error(Span(0, 0), s"the debug records come to ${records.len()} bytes, and a section holds at most 65535"))
+        else
+            o.sections.push(Section(".debug", SectionKind.Debug, u16.wrap(records.len()), records))
 
     // Symbols: every label, then every exported constant and exported import, then every name a
     // relocation reaches that nothing defines.
