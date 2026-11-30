@@ -5,11 +5,13 @@ every node, a type for every declaration and expression, a report of every error
 assembly (`asm.md`) that follows the ABI (`abi.md`). Its command is `bin/b8cc.sysl`:
 
 ```
-b8cc in.c [-o out.s] [-I dir]…
+b8cc in.c [-o out.s] [-I dir]… [-O0|-O1]
 ```
 
 Without `-o` the assembly goes beside the source with `.s` in place of `.c`. `-I` adds a search
-directory for `#include`. Every diagnostic is printed; any error means exit status 1 and no
+directory for `#include`. `-O1`, the default, runs the peephole pass (§ The peephole pass); `-O0`
+writes the generator's code as it is, which is also `generate(c, optimize = false)` and
+`compile_file(…, optimize = false)` in the library. Every diagnostic is printed; any error means exit status 1 and no
 assembly. A program is then assembled and linked behind `crt0.b8o` (`runtime.md` § Start-up), with
 the C library, the target's system stubs — `libb8host.b8a` for the emulator — and the runtime, in
 that order (`libc.md`):
@@ -150,7 +152,10 @@ under `#pragma pack(1)` (which has this alignment).
 
 ## Code generation
 
-There is no intermediate form: code is written straight from the typed tree, one function at a time.
+There is no intermediate form: code is written straight from the typed tree, one function at a time,
+as `isa` instruction values (`emit.sysl`) — each with the symbol the linker finishes beside it, where
+it has one — labels and branches. The peephole pass then rewrites the function, and its branches are
+relaxed and it is written out with `isa.format`.
 
 - **Values.** Every expression leaves its value in D (A high). A value of a one-byte type is held
   extended to all of D — sign-extended for `signed char`, zero-extended for `char`, `unsigned char`
@@ -226,8 +231,51 @@ the emulator — and hold the two to the same output and exit status; they also 
 `.text` the generator counts to what the assembler makes. The corpus programs under `tests/c/` run
 the same way behind drivers of their own (`tests_gen_corpus.sysl`), except `format.c`, whose own
 `va_` macros walk the Bitty8 argument area and so run in the emulator alone, held to the text; their
-code is 746 bytes (`list.c`), 830 (`strings.c`), 921 (`state.c`) and 1151 (`format.c`) with no
-peephole pass.
+code is 587 bytes (`list.c`), 627 (`strings.c`), 848 (`state.c`) and 974 (`format.c`), from 746, 830,
+921 and 1151 with the pass off. Every program the tests run is run a second time compiled with the
+pass off, over a C library compiled with it off, and held to the same output and exit status.
+
+## The peephole pass
+
+`peephole.sysl` rewrites a whole function — the frame's set-up and give-back and the `RET` included —
+into code that leaves every register, flag and byte of memory a later instruction reads as it was.
+
+- **Effects are data.** `effect` reads each `isa` instruction off `bitty8.md` §5 and §6: the
+  registers and flags it reads and writes (ADC and SBC read C and the sticky Z), whether it reads or
+  writes memory, and whether it is a call or anything else that moves control. A call of a C function
+  reads only the stack; a runtime helper reads D and X too; every call writes A, B, X and the flags.
+- **Liveness, not assumption.** Every rule that needs a register or flag dead asks `live_after`, which
+  runs over the function's own branches and labels; a return reads the result (D, X too for a
+  `long`, nothing for `void`), Y and SP. It is computed again after every rewrite.
+- **Consecutive instructions only.** No rule matches across a label or moves code past one.
+- **`volatile`.** In a function that reaches an object through a `volatile` type, no rule removes,
+  merges or adds a memory read, so every access is made once, in order.
+
+The rules, each with its soundness argument beside it in the source, and what they do to `libc.b8a`:
+
+| Rule | What it rewrites | Fires | Bytes |
+| --- | --- | --- | --- |
+| `dead` | an instruction whose every write is dead | 156 | 239 |
+| `offset_fold` | `ADD B, #lo / ADC A, #hi / MOV X, D / LD r, [X+o]` → `MOV X, D / LD r, [X+k+o]` | 51 | 199 |
+| `pushed_copy` | `PUSH D … POP r` around a temporary: dropped, the word read where it was loaded from | 101 | 198 |
+| `jump_next` | a branch to the next line | 75 | 150 |
+| `add_via_x` | `LD D, m / ADD / ADC / ST m2, D` (or `PUSH D`) → `LD X, m / INC X / ST m2, X` | 71 | 140 |
+| `load_to_pointer` | `LD D, m / MOV X, D` → `LD X, m` | 138 | 138 |
+| `post_step` | `x++` whose old value is used: `MOV X, D / INC X / ST m, X` instead of a push and pop | 32 | 125 |
+| `stack_adjust` | `ADD SP, #n` for n of −4 to −1 as pushes, 2 and 4 as `POP X` | 76 | 123 |
+| `clear` | `LD D, #0` → `CLR B / CLR A`, `LD r, #0` → `CLR r` | 109 | 109 |
+| `store_load` | `ST m, r / LD r, m` → `ST m, r` | 31 | 61 |
+| `zero_test` | a test of D whose flags a load into D already set | 49 | 60 |
+| `char_test` | `LD B, s / CLR A / OR B, A` → `CLR A / LD B, s` | 46 | 46 |
+| `branch_over_jump` | `Jcc L1 / JR L2 / L1:` → `J!cc L2` | 7 | 14 |
+| `jump_to_ret` | `JR L` where L is a `RET` | 12 | 12 |
+| `high_test` | `CLR B / op A, s / OR B, A` → `CLR B / op A, s` | 7 | 7 |
+| `unreachable` | lines after `JR` or `RET` no branch reaches | 3 | 0 |
+
+The library is 8085 bytes of `.text` with the pass, 9715 without (`libc.md` § Size budget), and runs
+in fewer instructions: the allocator's fixed-seed stress test takes 10,271,227 steps against
+12,308,945, `printf` across its buffer at every offset 145,011 against 191,224. `clear` is the one
+rule that trades a step for a byte.
 
 ## What is refused
 
@@ -257,8 +305,6 @@ Each of these is a diagnostic, never a misreading.
 | reading or writing a bit-field (a struct that has them is fine) | `reading or writing the bit-field 'f' is not supported yet` |
 | an initializer for a bit-field | `initializing the bit-field 'f' is not supported yet` |
 | a subscript in `__builtin_offsetof` that is not a constant, `c[i]` (clang's extension; C99 §7.17 asks for an address constant) | `a subscript in '__builtin_offsetof' must be an integer constant expression` |
-
-There is no peephole pass yet.
 
 A variable-length array with a size expression, `int a[n]`, is syntactically an array and is read as
 one; the type checker refuses it. The rest of what the checker reports is C99's own rules, which

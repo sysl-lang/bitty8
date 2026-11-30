@@ -87,9 +87,9 @@ end libc_headers
 // The same for `t.c` among `t`.
 b8_compile_files(t: TestFiles) -> Generated = b8_compile_named(t, "t.c")
 
-// The assembly the compiler writes for `name` among `t`, with the C library's headers as `<…>`; any
-// diagnostic fails the test.
-b8_compile_named(t: TestFiles, name: string) -> Generated
+// The assembly the compiler writes for `name` among `t`, with the C library's headers as `<…>`, the
+// peephole pass run when `optimize`; any diagnostic fails the test.
+b8_compile_named(t: TestFiles, name: string, optimize: bool = true) -> Generated
     var files = t.reader()
     val h = libc_headers()
 
@@ -99,7 +99,7 @@ b8_compile_named(t: TestFiles, name: string) -> Generated
 
     dirs.push("include")
 
-    val (g, c) = compile_file(&files, name, dirs)
+    val (g, c) = compile_file(&files, name, dirs, optimize)
 
     if !g.report.is_empty() then panic(s"b8cc refused ${name}:\n${g.report.render_in(c.parsed.sources.set)}")
 
@@ -170,9 +170,10 @@ b8_run(text: string, input: string = "") -> B8Run
 // The same for `t.c` among `t`.
 b8_run_files(t: TestFiles, input: string = "") -> B8Run = b8_run_with(t, libc_console(), input)
 
-// The same with `libc` as the members of `libc.b8a`.
-b8_run_with(t: TestFiles, libc: Buf[AsmFile], input: string = "") -> B8Run
-    val g = b8_compile_files(t)
+// The same with `libc` as the members of `libc.b8a`, the program compiled with the peephole pass when
+// `optimize`.
+b8_run_with(t: TestFiles, libc: Buf[AsmFile], input: string = "", optimize: bool = true) -> B8Run
+    val g = b8_compile_named(t, "t.c", optimize)
     val size = text_size(g.text, g.text_bytes)
 
     run_program(pieces_with(g.text, libc).view(), STEPS, input.bytes) match
@@ -226,5 +227,18 @@ same(body: string, expected: string = "", input: string = "") -> B8Run
 
     if host != b8.outcome then panic(s"host: ${host}\nb8:   ${b8.outcome}\n${b8_compile(text).text}")
 
+    var t = test_files()
+
+    t.add("t.c", text)
+    unoptimized_same(t, libc_console(false), b8, input)
     b8
 end same
+
+// The differential check of the peephole pass: the program among `t` compiled with the pass off,
+// linked with `libc` (compiled with it off too) and run, must print and exit exactly as `optimized`,
+// the same program with the pass on, did.
+unoptimized_same(t: TestFiles, libc: Buf[AsmFile], optimized: B8Run, input: string = "")
+    val plain = b8_run_with(t, libc, input, false)
+
+    if plain.outcome != optimized.outcome then panic(s"with the peephole pass: ${optimized.outcome}\nwithout it:            ${plain.outcome}")
+end unoptimized_same

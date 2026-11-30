@@ -1,0 +1,248 @@
+module sh.sysl.bitty8.cc
+
+import sysl.buf.{Buf, buf}
+import sysl.container.{Map, map}
+import sysl.text.str_builder
+import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Mem16, Mem8, Reg, RegMem, Src, Word, WordMem, encode, format}
+
+// What the generator writes for a function: `isa` instruction values, labels and branches, kept apart
+// until the function is finished so the peephole pass (`peephole.sysl`) can rewrite them and the
+// branches can be relaxed. Each instruction is `isa`'s own value, so its length is `isa.encode`'s and
+// its text `isa.format`'s; the one thing an `Inst` cannot hold, a symbol the linker finishes, rides
+// beside it.
+
+// One line of a function's code.
+enum Line
+    // An instruction. When `sym` is not empty, the instruction's address or 16-bit immediate is the
+    // symbol `sym` plus the word the instruction holds (0 for the symbol itself).
+    Ins(i: Inst, sym: string)
+    Lab(name: string)
+    // A branch to a label of the function on the condition `cc` (`"Z"`, `"LT"`…), or always for `""`.
+    Br(cc: string, target: string)
+
+// Memory an instruction reaches, as the generator names it: `[SP+o]`, `[X+o]`, `[X]` (whose 16-bit
+// form is `[X+0]`), `[Y+o]`, `[Y]`, or the object with static storage at `label + off`.
+enum MemRef
+    Stk(o: i64)
+    IdxX(o: i64)
+    IndX
+    IdxY(o: i64)
+    IndY
+    Sym(label: string, off: i64)
+end MemRef
+
+// `m` as an 8-bit memory operand.
+mem8(m: MemRef) -> Mem8 = m match
+    Stk(o) -> Mem8.Stk(i8(o))
+    IdxX(o) -> Mem8.IdxX(i8(o))
+    IndX -> Mem8.IndX
+    IdxY(o) -> Mem8.IdxY(i8(o))
+    IndY -> Mem8.IndY
+    Sym(_, off) -> Mem8.Abs(u16.wrap(off))
+end mem8
+
+// `m` as a 16-bit memory operand; `[X]` and `[Y]` are `[X+0]` and `[Y+0]` there.
+mem16(m: MemRef) -> Mem16 = m match
+    Stk(o) -> Mem16.Stk(i8(o))
+    IdxX(o) -> Mem16.IdxX(i8(o))
+    IndX -> Mem16.IdxX(0)
+    IdxY(o) -> Mem16.IdxY(i8(o))
+    IndY -> Mem16.IdxY(0)
+    Sym(_, off) -> Mem16.Abs(u16.wrap(off))
+end mem16
+
+// The symbol `m` names, or `""`.
+mem_sym(m: MemRef) -> string = m match
+    Sym(label, _) -> label
+    _ -> ""
+
+// The 16-bit address or immediate `i` carries, if it has one.
+abs_word(i: Inst) -> Option[u16] = i match
+    Ld(_, s) -> src_word(s)
+    St(m, _) -> mem8_word(m)
+    Alu(_, _, s) -> src_word(s)
+    Sub(_, s) -> reg_mem_word(s)
+    Sbc(_, s) -> reg_mem_word(s)
+    LdMem16(_, m) -> mem16_word(m)
+    StMem16(m, _) -> mem16_word(m)
+    LdImm16(_, nn) -> Some(nn)
+    AddImm16(_, nn) -> Some(nn)
+    Jmp(nn) -> Some(nn)
+    Call(nn) -> Some(nn)
+    _ -> None
+end abs_word
+
+private mem8_word(m: Mem8) -> Option[u16] = m match
+    Abs(nn) -> Some(nn)
+    _ -> None
+
+private mem16_word(m: Mem16) -> Option[u16] = m match
+    Abs(nn) -> Some(nn)
+    _ -> None
+
+private src_word(s: Src) -> Option[u16] = s match
+    Mem(m) -> mem8_word(m)
+    _ -> None
+
+private reg_mem_word(s: RegMem) -> Option[u16] = s match
+    Mem(m) -> mem8_word(m)
+    _ -> None
+
+// A word as a signed offset.
+signed16(w: u16) -> i64 = if w >= 0x8000 then i64(w) - 0x10000 else i64(w)
+
+// The instruction `i`, finished by `sym` as `Line.Ins` says, as one line of assembly.
+ins_text(i: Inst, sym: string) -> string
+    if sym == "" then return format(i)
+
+    val w = abs_word(i).unwrap_or(0)
+
+    format(i).replace_all(f"0x${w}%04X", sym_ref(sym, signed16(w)))
+end ins_text
+
+// The bytes `i` encodes to.
+ins_len(i: Inst) -> i64 = i64(encode(i).len)
+
+// The lines of a function as text, each branch in the shortest form that reaches, and their length in
+// bytes.
+relaxed(lines: Buf[Line]) -> (string, i64)
+    var long: Buf[bool] = buf()
+    var total: i64 = 0
+
+    for _ in 0..<lines.len() do long.push(false)
+
+    loop
+        var at: Map[string, i64] = map()
+        var pos: Buf[i64] = buf()
+        var p: i64 = 0
+
+        for i in 0..<lines.len()
+            pos.push(p)
+
+            lines[i] match
+                Ins(ins, _) -> p += ins_len(ins)
+                Lab(name) -> at.put(name, p)
+                Br(cc, _) -> p += if !long[i] then 2 elif cc == "" then 3 else 5
+
+        total = p
+
+        var changed = false
+
+        for i in 0..<lines.len()
+            lines[i] match
+                Br(_, target) ->
+                    if !long[i] then
+                        val d = at.get(target).unwrap_or(0) - (pos[i] + 2)
+
+                        if d < -128 || d > 127 then
+                            long[i] = true
+                            changed = true
+                _ -> ()
+
+        if !changed then break
+
+    var b = str_builder()
+
+    for i in 0..<lines.len()
+        lines[i] match
+            Ins(ins, sym) -> b.push(s"        ${ins_text(ins, sym)}\n")
+            Lab(name) -> b.push(s"${name}:\n")
+            Br(cc, target) ->
+                if !long[i] then
+                    b.push(if cc == "" then s"        JR   ${target}\n" else s"        J${cc} ${target}\n")
+                elif cc == "" then
+                    b.push(s"        JMP  ${target}\n")
+                else
+                    b.push(s"        J${inverse(cc)} +3\n        JMP  ${target}\n")
+
+    (b.finish(), total)
+end relaxed
+
+impl Gen
+    // -- emitting ---------------------------------------------------------------------------------
+
+    ins(*self, i: Inst)
+        self.lines.push(Line.Ins(i, ""))
+
+    // `i`, whose address or immediate is `sym` plus the word it holds.
+    ins_sym(*self, i: Inst, sym: string)
+        self.lines.push(Line.Ins(i, sym))
+
+    label(*self, name: string)
+        self.lines.push(Line.Lab(name))
+
+    br(*self, cc: string, target: string)
+        self.lines.push(Line.Br(cc, target))
+
+    new_label(*self) -> string
+        self.labels += 1
+        s".L${self.labels}"
+
+    // `LD r, m`.
+    ld8(*self, r: Reg, m: MemRef)
+        self.ins_sym(Ld(r, Src.Mem(mem8(m))), mem_sym(m))
+
+    // `ST m, r`.
+    st8(*self, m: MemRef, r: Reg)
+        self.ins_sym(St(mem8(m), r), mem_sym(m))
+
+    // `op r, m`.
+    alu8(*self, op: AluOp, r: Reg, m: MemRef)
+        self.ins_sym(Alu(op, r, Src.Mem(mem8(m))), mem_sym(m))
+
+    // `op r, #n`, `n` taken as its low byte.
+    alu_imm(*self, op: AluOp, r: Reg, n: i64)
+        self.ins(Alu(op, r, Imm(u8.wrap(n))))
+
+    // `LD r, #n`, `n` taken as its low byte.
+    ld_imm8(*self, r: Reg, n: i64)
+        self.ins(Ld(r, Imm(u8.wrap(n))))
+
+    // `SUB r, m`.
+    sub8(*self, r: Reg, m: MemRef)
+        self.ins_sym(Sub(r, RegMem.Mem(mem8(m))), mem_sym(m))
+
+    // `SBC r, m`.
+    sbc8(*self, r: Reg, m: MemRef)
+        self.ins_sym(Sbc(r, RegMem.Mem(mem8(m))), mem_sym(m))
+
+    // `LD p, m`.
+    ld16(*self, p: WordMem, m: MemRef)
+        self.ins_sym(LdMem16(p, mem16(m)), mem_sym(m))
+
+    // `ST m, p`.
+    st16(*self, m: MemRef, p: WordMem)
+        self.ins_sym(StMem16(mem16(m), p), mem_sym(m))
+
+    // `LD p, #n`, `n` taken as its 16 bits.
+    ld_imm16(*self, p: Word, n: i64)
+        self.ins(LdImm16(p, u16.wrap(n)))
+
+    // `ADD p, #n`, `n` taken as its 16 bits.
+    add_imm16(*self, p: AddReg, n: i64)
+        self.ins(AddImm16(p, u16.wrap(n)))
+
+    // `CALL f`.
+    call_sym(*self, f: string)
+        self.ins_sym(Call(0), f)
+
+    // The 8-bit operation named `name` — `"ADD"`, `"ADC"`, `"SUB"`, `"SBC"`, `"AND"`, `"OR"` or
+    // `"XOR"` — of `r` with memory `m`.
+    op8(*self, name: string, r: Reg, m: MemRef)
+        if name == "SUB" then return self.sub8(r, m)
+
+        if name == "SBC" then return self.sbc8(r, m)
+
+        self.alu8(alu_op(name), r, m)
+    end op8
+end Gen
+
+// The `AluOp` named `name`, `"ADD"` to `"CMP"`.
+alu_op(name: string) -> AluOp = name match
+    "ADD" -> Add
+    "ADC" -> Adc
+    "AND" -> And
+    "OR" -> Or
+    "XOR" -> Xor
+    _ -> Cmp
+end alu_op

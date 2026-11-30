@@ -364,65 +364,69 @@ checksum — to host clang, and where each block lands, how far the break moves,
 
 ## Size budget
 
-Target sizes: `crt0` under 64 bytes, `string.h` complete under 1152 bytes, `printf` under 1840
-bytes, the stream core under 1280 bytes, the allocator under 1 KB.
+Target sizes: `crt0` under 64 bytes, `string.h` complete under 832 bytes, `printf` under 1728
+bytes, the stream core under 1024 bytes, the allocator under 768. Each budget is the measurement
+below with about a tenth more, room for a fix.
 
-Measured, as bytes of `.text` with no peephole pass (the test `lib_function_sizes_and_the_budgets`
-holds `string.h` under its 1152, `printf` — `printf`, `vfprintf` and `__format`, the C of its own a
-program calling `printf` links — under its 1840, the stream core — the members every program can
-reach through `putchar`, `getchar` and `exit` — under its 1280, and the allocator — `malloc`,
-`free`, `calloc` and `realloc` — under its 1 KB):
+Measured, as bytes of `.text` with the peephole pass (`cc.md` § The peephole pass), and in brackets
+without it, `b8cc -O0` (the test `lib_function_sizes_and_the_budgets` holds `string.h` under its
+832, `printf` — `printf`, `vfprintf` and `__format`, the C of its own a program calling `printf`
+links — under its 1728, the stream core — the members every program can reach through `putchar`,
+`getchar` and `exit` — under its 1024, and the allocator — `malloc`, `free`, `calloc` and
+`realloc` — under its 768; `lib_the_peephole_pass_shrinks_the_library` holds every member to no
+more than its size without the pass):
 
 | `string.h` | bytes | `ctype.h` | bytes | `stdlib.h` | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `memcpy` | 61 | `isalpha` | 43 | `abs` | 21 |
-| `memmove` | 137 | `isdigit` | 27 | `labs` | 77 |
-| `memset` | 47 | `isalnum` | 59 | `ldiv` | 81 |
-| `memcmp` | 93 | `isspace` | 35 | `atoi` | 163 |
-| `strlen` | 43 | `isupper` | 27 | `atol` | 256 |
-| `strcpy` | 47 | `islower` | 27 | `__b8_strto` | 612 |
-| `strncpy` | 102 | `isxdigit` | 59 | `strtol` | 174 |
-| `strcat` | 67 | `ispunct` | 75 | `strtoul` | 110 |
-| `strcmp` | 81 | `toupper` | 29 | `rand` | 24 |
-| `strncmp` | 101 | `tolower` | 29 | `srand` | 6 |
-| `strchr` | 57 | | | `qsort` | 423 |
-| `strrchr` | 61 | | | `bsearch` | 116 |
-| `strstr` | 100 | | | `exit` | 84 |
-| `strerror` | 66 | | | `abort` | 4 |
-| | | | | `malloc` | 538 |
-| | | | | `free` | 29 |
-| | | | | `calloc` | 91 |
-| | | | | `realloc` | 146 |
-| **total** | **1063** | **total** | **410** | **total** | **2955** |
+| `memcpy` | 44 (61) | `isalpha` | 40 (43) | `abs` | 16 (21) |
+| `memmove` | 105 (137) | `isdigit` | 24 (27) | `labs` | 74 (77) |
+| `memset` | 32 (47) | `isalnum` | 56 (59) | `ldiv` | 79 (81) |
+| `memcmp` | 68 (93) | `isspace` | 32 (35) | `atoi` | 133 (163) |
+| `strlen` | 25 (43) | `isupper` | 24 (27) | `atol` | 232 (256) |
+| `strcpy` | 31 (47) | `islower` | 24 (27) | `__b8_strto` | 554 (612) |
+| `strncpy` | 65 (102) | `isxdigit` | 56 (59) | `strtol` | 163 (174) |
+| `strcat` | 43 (67) | `ispunct` | 72 (75) | `strtoul` | 104 (110) |
+| `strcmp` | 60 (81) | `toupper` | 26 (29) | `rand` | 19 (24) |
+| `strncmp` | 73 (101) | `tolower` | 26 (29) | `srand` | 6 (6) |
+| `strchr` | 44 (57) | | | `qsort` | 322 (423) |
+| `strrchr` | 49 (61) | | | `bsearch` | 97 (116) |
+| `strstr` | 71 (100) | | | `exit` | 65 (84) |
+| `strerror` | 46 (66) | | | `abort` | 4 (4) |
+| | | | | `malloc` | 459 (538) |
+| | | | | `free` | 21 (29) |
+| | | | | `calloc` | 80 (91) |
+| | | | | `realloc` | 131 (146) |
+| **total** | **756 (1063)** | **total** | **380 (410)** | **total** | **2559 (2955)** |
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__b8_files` | 0 | `__format` | 1635 | `fopen` | 392 |
-| `__b8_flush` | 168 | `printf` | 36 | `fclose` | 80 |
-| `__b8_put` | 287 | `vprintf` | 19 | `fflush` | 94 |
-| `__b8_in` | 121 | `fprintf` | 35 | `setvbuf` | 157 |
-| `__b8_get` | 367 | `vfprintf` | 156 | `setbuf` | 31 |
-| `fputc` | 44 | `sprintf` | 35 | `fgets` | 125 |
-| `fgetc` | 39 | `vsprintf` | 66 | `fputs` | 51 |
-| `putchar` | 15 | `snprintf` | 38 | `puts` | 45 |
-| `getchar` | 11 | `vsnprintf` | 76 | `fread` | 47 |
-| `putc` | 14 | | | `fwrite` | 47 |
-| `getc` | 10 | | | `ungetc` | 86 |
-| | | | | `feof`, `ferror` | 15 each |
-| | | | | `clearerr` | 24 |
-| | | | | `remove`, `rename` | 10, 14 |
-| | | | | `perror` | 80 |
-| | | | | `fseek` | 266 |
-| | | | | `ftell` | 372 |
-| | | | | `rewind` | 45 |
-| | | | | `fgetpos`, `fsetpos` | 94, 25 |
-| **total** | **1076** | **total** | **2096** | **total** | **2115** |
+| `__b8_files` | 0 (0) | `__format` | 1394 (1635) | `fopen` | 335 (392) |
+| `__b8_flush` | 118 (168) | `printf` | 28 (36) | `fclose` | 59 (80) |
+| `__b8_put` | 239 (287) | `vprintf` | 17 (19) | `fflush` | 76 (94) |
+| `__b8_in` | 88 (121) | `fprintf` | 27 (35) | `setvbuf` | 135 (157) |
+| `__b8_get` | 283 (367) | `vfprintf` | 126 (156) | `setbuf` | 29 (31) |
+| `fputc` | 39 (44) | `sprintf` | 27 (35) | `fgets` | 92 (125) |
+| `fgetc` | 35 (39) | `vsprintf` | 55 (66) | `fputs` | 42 (51) |
+| `putchar` | 13 (15) | `snprintf` | 30 (38) | `puts` | 41 (45) |
+| `getchar` | 9 (11) | `vsnprintf` | 66 (76) | `fread` | 41 (47) |
+| `putc` | 12 (14) | | | `fwrite` | 41 (47) |
+| `getc` | 8 (10) | | | `ungetc` | 64 (86) |
+| | | | | `feof`, `ferror` | 8 (15) each |
+| | | | | `clearerr` | 18 (24) |
+| | | | | `remove`, `rename` | 8 (10), 12 (14) |
+| | | | | `perror` | 72 (80) |
+| | | | | `fseek` | 231 (266) |
+| | | | | `ftell` | 326 (372) |
+| | | | | `rewind` | 37 (45) |
+| | | | | `fgetpos`, `fsetpos` | 80 (94), 21 (25) |
+| **total** | **844 (1076)** | **total** | **1770 (2096)** | **total** | **1776 (2115)** |
 
-`stdio.h` comes to 5287 bytes. Positioning — `fseek`, `ftell`, `rewind`, `fgetpos` and `fsetpos` —
-is 802 of them, linked only by a program that positions; `ftell` is the largest, its corrections
-being 32-bit arithmetic on the position, and `fopen` grew by 31 bytes to mark an appending stream.
-Positioning is outside the stream core, so the core's budget is unchanged. `__b8_files` is data: the table, 8 slots of 14 bytes in `.data`, and
-the console buffers, 257 bytes of `.bss`.
+The library comes to 8085 bytes, 9715 without the pass. `stdio.h` comes to 4390 bytes (5287).
+Positioning — `fseek`, `ftell`, `rewind`, `fgetpos` and `fsetpos` — is 695 of them (802), linked only
+by a program that positions; `ftell` is the largest, its corrections being 32-bit arithmetic on the
+position, and `fopen` carries the marking of an appending stream. Positioning is outside the stream
+core. `__b8_files` is data: the table, 8 slots of 14 bytes in `.data`, and the console buffers, 257
+bytes of `.bss`.
 
 The stubs these call are `libb8host.b8a`'s, not counted here (`rt_host_library_member_sizes`):
 `_write`, `_read`, `_open` and `_close` are 9 bytes each, sharing `__b8_errno`'s 14-byte tail,
@@ -430,32 +434,32 @@ The stubs these call are `libb8host.b8a`'s, not counted here (`rt_host_library_m
 same tail), `_isatty` 20, `_exit` 6 and `_abort` 2.
 
 **The stream core** — `putchar`, `getchar`, `fputc`, `fgetc`, the five `__b8_` members, `exit` and
-`abort` — comes to 1140 bytes of its 1280. Every program carries part of it, since `exit` flushes
-the streams: a program that only writes links `putchar`, `fputc`, `__b8_put`, `__b8_flush` and
-`exit`, 598 bytes, and reading adds `fgetc`, `__b8_in` and `__b8_get`, 527 more. The budget is that
-measurement with room for a fix.
+`abort` — comes to 893 bytes of its 1024 (1140 without the pass). Every program carries part of it,
+since `exit` flushes the streams: a program that only writes links `putchar`, `fputc`, `__b8_put`,
+`__b8_flush` and `exit`, 474 bytes (598), and reading adds `fgetc`, `__b8_in` and `__b8_get`, 406
+more (527).
 
-**`printf`** comes to 1827 bytes of its 1840, plus the stream core's writing half. `vfprintf` is 156
-of them: besides setting up the sink it saves, clears and restores the stream's error indicator so
-that a failed write answers `EOF`, as C99 asks, and `__format` puts each full chunk on the stream.
-`l` cost `__format` 237 bytes, from 1398: its value is an `unsigned long`, so every digit is a call
-to `__umod32` and one to `__udiv32` with both operands pushed, and the sign test, the negation and
-the `va_arg` of an `l` argument are 32-bit code of their own; the budget, 1600 before `l`, is the new
-measurement. To fit, `__format` keeps the sink and the `va_list` of the call in progress in two
+**`printf`** comes to 1548 bytes of its 1728 (1827 without the pass), plus the stream core's writing
+half. `vfprintf` is 126 of them: besides setting up the sink it saves, clears and restores the
+stream's error indicator so that a failed write answers `EOF`, as C99 asks, and `__format` puts each
+full chunk on the stream. `l` is a large part of `__format`: its value is an `unsigned long`, so
+every digit is a call to `__umod32` and one to `__udiv32` with both operands pushed, and the sign
+test, the negation and the `va_arg` of an `l` argument are 32-bit code of their own. To stay small, `__format` keeps the sink and the `va_list` of the call in progress in two
 static words rather than passing them to each helper — so it is not reentrant, which nothing needs,
 since nothing it calls formats again — and reads every argument but an `l` one as one word through a
 single helper. A program calling `printf` now also links the runtime's 32-bit divide.
 
-**`string.h`** comes to 1063 bytes of its 1152: the memory and string functions are 997 and
-`strerror`, whose messages are `.rodata` and not counted, 66.
+**`string.h`** comes to 756 bytes of its 832 (1063 without the pass): the memory and string
+functions are 710 and `strerror`, whose messages are `.rodata` and not counted, 46.
 
 `atoi` calls `isspace` and `isdigit`, and `rand`, `atoi`, `qsort` and `bsearch` call the runtime's multiply,
 so a program using them links those members too; `srand` links `rand`'s, which holds the state.
 The `long` functions are 32-bit code over the runtime's 32-bit helpers: `atol` calls `__mul32`,
-`ldiv` `__div32` and `__mod32`, and `__b8_strto` — 612 bytes, the bulk of `strtol` and `strtoul` —
+`ldiv` `__div32` and `__mod32`, and `__b8_strto` — 554 bytes, the bulk of `strtol` and `strtoul` —
 `__udiv32` and `__umod32` once for its overflow bound and `__mul32` per digit, with `isspace`,
 `isdigit`, `isalpha`, `isxdigit` and `tolower`.
 
-The allocator comes to 804 bytes of its 1024, plus the 64-byte `_sbrk` stub. `malloc`'s 538 hold the
+The allocator comes to 691 bytes of its 768 (804 without the pass), plus the 64-byte `_sbrk` stub.
+`malloc`'s 459 hold the
 heap walk, the merge and the cut that `realloc` shares, and the two-step move of the break; `calloc`
 calls the runtime's divide for its overflow test and `memset`, and `realloc` calls `memcpy`.

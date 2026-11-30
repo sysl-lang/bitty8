@@ -191,11 +191,11 @@ lib_putchar_of_a_negative_c_answers_its_low_byte()
     assert_eq(r.outcome.status, 7)
     assert_eq(r.outcome.output, "\u{FFFD}\u{FFFD}\u{0}\n")
 
-// The bytes of `.text` each function of `libc.b8a` compiles to; `string.h` must stay within its budget
-// of 1152 bytes, `printf` — the C of its own a program calling it links: `printf`, `vfprintf` and
-// `__format` — within its 1840, the stream core every program links — the console members — within
-// its 1280, and the allocator — `malloc`, `free`, `calloc` and `realloc` — within its 1 KB
-// (`docs/libc.md` § Size budget).
+// The bytes of `.text` each function of `libc.b8a` compiles to, the peephole pass on; `string.h` must
+// stay within its budget of 832 bytes, `printf` — the C of its own a program calling it links:
+// `printf`, `vfprintf` and `__format` — within its 1728, the stream core every program links — the
+// console members — within its 1024, and the allocator — `malloc`, `free`, `calloc` and `realloc` —
+// within its 768 (`docs/libc.md` § Size budget).
 @test
 lib_function_sizes_and_the_budgets()
     val sources = libc_c_sources()
@@ -231,11 +231,39 @@ lib_function_sizes_and_the_budgets()
             stdio_total += n
 
     print(s"libc size: string.h ${string_total} bytes, ctype.h ${ctype_total} bytes, stdlib.h ${stdlib_total} bytes, stdio.h ${stdio_total} bytes, printf ${printf_total} bytes, the stream core ${core_total} bytes, the allocator ${heap_total} bytes")
-    assert(string_total < 1152)
-    assert(printf_total < 1840)
-    assert(core_total < 1280)
-    assert(heap_total < 1024)
+    assert(string_total < 832)
+    assert(printf_total < 1728)
+    assert(core_total < 1024)
+    assert(heap_total < 768)
 end lib_function_sizes_and_the_budgets
+
+// The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
+// library as a whole comes out at least a tenth smaller than the generator writes it (9715 bytes;
+// `docs/libc.md` § Size budget).
+@test
+lib_the_peephole_pass_shrinks_the_library()
+    val sources = libc_c_sources()
+    var p = new_peephole()
+    var off: i64 = 0
+    var on: i64 = 0
+
+    for i in 0..<sources.len()
+        val g0 = libc_compiled(sources[i], false)
+        val g1 = libc_compiled(sources[i])
+        val n0 = text_size(g0.text, g0.text_bytes)
+        val n1 = text_size(g1.text, g1.text_bytes)
+
+        assert(n1 <= n0)
+        p.absorb(g1.peephole)
+        off += n0
+        on += n1
+
+    assert_eq(off, 9715)
+    assert(on * 10 <= off * 9)
+
+    for r in 0..<RULES.len
+        if p.fired[r] == 0 then panic(s"the rule ${RULES[r]} never fires on the library")
+end lib_the_peephole_pass_shrinks_the_library
 
 private is_stdlib_source(name: string) -> bool
     val stdlib = ["abs.c", "atoi.c", "labs.c", "ldiv.c", "atol.c", "__b8_strto.c", "strtol.c", "strtoul.c", "rand.c", "srand.c",

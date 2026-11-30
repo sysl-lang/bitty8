@@ -2,6 +2,7 @@ module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
 import sysl.text.str_builder
+import isa.sh.sysl.bitty8.isa.{Reg, WordMem}
 
 // Objects and their initializers: locals in the frame, and objects with static storage as data —
 // `.data`, `.rodata` when the object is `const`, `.bss` when it is all zeros — with string literals
@@ -64,6 +65,8 @@ impl Gen
             val s = self.c.sym(idx)
 
             if s.kind != SymKind.Object || storage == "extern" then continue
+
+            if mentions_volatile(s.ty) then self.volatile = true
 
             if storage == "static" then
                 val l = s"__${self.fname}_${s.name}_${self.strings}"
@@ -341,16 +344,11 @@ impl Gen
 
                 self.load_const(lo | (hi << 8))
 
-                val m = self.stack_mem(self.depth + at + k)
-
-                self.op(s"ST ${m.text}, D", 1 + m.extra)
+                self.st16(self.stack_mem(self.depth + at + k), WordMem.D)
                 k += 2
             else
-                self.op(s"LD B, #${lo}", 2)
-
-                val m = self.stack_mem(self.depth + at + k)
-
-                self.op(s"ST ${m.text}, B", 1 + m.extra)
+                self.ld_imm8(Reg.B, lo)
+                self.st8(self.stack_mem(self.depth + at + k), Reg.B)
                 k += 1
     end store_string
 

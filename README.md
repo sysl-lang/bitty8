@@ -62,11 +62,12 @@ assembler made.
 The assembler, archiver, linker, emulator and object dumper run assembly programs end to end. The C
 compiler reads C99 — preprocessor included — type-checks it at Bitty8's widths and generates Bitty8
 assembly for it: integers, pointers, arrays, structs and unions, static data, every statement and
-calls by value and through pointers, variadic definitions, every program checked against host clang;
+calls by value and through pointers, variadic definitions, every program checked against host clang
+and against itself compiled without the peephole pass, which makes the code a sixth smaller;
 reading or writing a bit-field is refused. The C library has `string.h`, `ctype.h`, `stdio.h`'s
 console functions, `errno.h` and `stdlib.h` but for allocation and the `long` functions, all portable
-C over the system stubs, compiled by `cc` and checked against the host's C library; `long`, the
-peephole pass and the rest of the C library are next.
+C over the system stubs, compiled by `cc` and checked against the host's C library; `long` and the
+rest of the C library are next.
 
 ## License
 

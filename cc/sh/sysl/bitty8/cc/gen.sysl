@@ -4,6 +4,7 @@ import sysl.buf.{Buf, buf}
 import sysl.container.{Map, map}
 import sysl.text.{StrBuilder, str_builder, to_upper}
 import sh.sysl.parsing.{Report, Span, error, report}
+import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, RegMem, Src, StackReg, UnaryOp, Word, WordMem}
 
 // The code generator: a type-checked translation unit straight to Bitty8 assembly text (`docs/asm.md`)
 // that follows `docs/abi.md`.
@@ -20,23 +21,11 @@ import sh.sysl.parsing.{Report, Span, error, report}
 // frame. The first walk measures the frame; its code, data and diagnostics are dropped; the second
 // is kept.
 //
-// **Branches are relaxed per function.** A branch is kept apart from the other instructions, with
-// every instruction's length known as it is emitted, so a branch whose target is out of reach of a
-// relative one becomes a `JMP` (behind the inverse condition), until every one reaches.
-
-// One line of a function's code.
-enum Line
-    // An instruction and its length in bytes.
-    Ins(text: string, len: i64)
-    Lab(name: string)
-    // A branch to a label of the function on the condition `cc` (`"Z"`, `"LT"`…), or always for `""`.
-    Br(cc: string, target: string)
-
-// An operand that reaches memory: its text, and the bytes the mode adds to an instruction (`[X]` none,
-// `[SP+o]` and `[X+o]` one, an absolute address two).
-struct Mem
-    text: string
-    extra: i64
+// **A function is a list of `isa` instructions, labels and branches** (`emit.sysl`) until it is
+// finished: the peephole pass rewrites it (`peephole.sysl`) unless the unit is compiled with
+// `optimize` off, and then the branches are relaxed — a branch is kept apart from the other
+// instructions, whose lengths are `isa.encode`'s, so one whose target is out of reach of a relative
+// branch becomes a `JMP` (behind the inverse condition), until every one reaches.
 
 // Where an object is that the code can name without computing its address: in the frame at an offset
 // from its base, or at a symbol plus an offset.
@@ -51,12 +40,13 @@ struct SwitchGen
     default_label: string
     next: usize
 
-// What generating a unit made: the assembly text, how many bytes of `.text` it assembles to, and every
-// diagnostic (the front end's included).
+// What generating a unit made: the assembly text, how many bytes of `.text` it assembles to, every
+// diagnostic (the front end's included), and what the peephole pass did.
 struct Generated
     text: string
     text_bytes: i64
     report: Report
+    peephole: Peephole
 
     ok(self) -> bool = !self.report.has_errors()
 
@@ -91,39 +81,46 @@ struct Gen
     ret_label: string
     // The frame offset of the first variadic argument: just past the named parameters.
     va_area: i64
+    // Whether the peephole pass runs, and what it has done to the unit so far.
+    optimize: bool
+    peephole: Peephole
+    // Whether the function being generated reaches an object through a `volatile` type: the peephole
+    // pass then leaves its memory accesses exactly as they were written.
+    volatile: bool
 end Gen
 
-new_gen(c: Checked) -> Gen =
+new_gen(c: Checked, optimize: bool) -> Gen =
     Gen(c, report(), buf(), buf(), buf(), buf(), 0, 0, 0, map(), map(), buf(), map(), 0, 0, 0, 0, buf(), buf(), buf(), t_void(), -1, "",
-        "", 0)
+        "", 0, optimize, new_peephole(), false)
 
-// `c` generated; a unit with errors generates nothing.
-generate(c: Checked) -> Generated
+// `c` generated; a unit with errors generates nothing. With `optimize` off the peephole pass does not
+// run, and the code is what the generator writes (`b8cc -O0`).
+generate(c: Checked, optimize: bool = true) -> Generated
     var all = c.report()
 
-    if all.has_errors() then return Generated("", 0, all)
+    if all.has_errors() then return Generated("", 0, all, new_peephole())
 
-    var g = new_gen(c)
+    var g = new_gen(c, optimize)
 
     g.unit(c.parsed.unit)
     all.absorb(g.report)
 
-    if all.has_errors() then return Generated("", 0, all)
+    if all.has_errors() then return Generated("", 0, all, new_peephole())
 
-    Generated(g.finish(), g.text_bytes, all)
+    Generated(g.finish(), g.text_bytes, all, g.peephole)
 end generate
 
 // The C program `text`, named `name`, compiled to assembly; `#include` reads through `reader` with
 // `dirs` to search.
-compile_file(reader: *FileReader, path: string, dirs: Buf[string]) -> (Generated, Checked)
+compile_file(reader: *FileReader, path: string, dirs: Buf[string], optimize: bool = true) -> (Generated, Checked)
     val c = check_file(reader, path, dirs)
 
-    (generate(c), c)
+    (generate(c, optimize), c)
 
-compile_text(name: string, text: string) -> (Generated, Checked)
+compile_text(name: string, text: string, optimize: bool = true) -> (Generated, Checked)
     val c = check_text(name, text)
 
-    (generate(c), c)
+    (generate(c, optimize), c)
 
 // A C name that the assembler would read as a register is written in parentheses.
 asm_name(name: string) -> string
@@ -217,35 +214,22 @@ impl Gen
         self.report.add(error(at, message))
     end refuse
 
-    // -- emitting ---------------------------------------------------------------------------------
-
-    op(*self, text: string, len: i64)
-        self.lines.push(Line.Ins(text, len))
-
-    label(*self, name: string)
-        self.lines.push(Line.Lab(name))
-
-    br(*self, cc: string, target: string)
-        self.lines.push(Line.Br(cc, target))
-
-    new_label(*self) -> string
-        self.labels += 1
-        s".L${self.labels}"
+    // -- the stack and memory ---------------------------------------------------------------------
 
     push_d(*self)
-        self.op("PUSH D", 1)
+        self.ins(Push(StackReg.D))
         self.depth += 2
 
     push_x(*self)
-        self.op("PUSH X", 1)
+        self.ins(Push(StackReg.X))
         self.depth += 2
 
     pop_x(*self)
-        self.op("POP X", 1)
+        self.ins(Pop(StackReg.X))
         self.depth -= 2
 
     pop_d(*self)
-        self.op("POP D", 1)
+        self.ins(Pop(StackReg.D))
         self.depth -= 2
 
     // `n` bytes of the stack given back; D and the flags are kept.
@@ -256,55 +240,55 @@ impl Gen
             self.pop_x()
             self.pop_x()
         elif n > 0 then
-            self.op(s"ADD SP, #${n}", 3)
+            self.add_imm16(AddReg.SP, n)
             self.depth -= n
     end drop
 
     // `n` bytes of stack taken.
     reserve(*self, n: i64)
         if n > 0 then
-            self.op(s"ADD SP, #${-n}", 3)
+            self.add_imm16(AddReg.SP, -n)
             self.depth += n
 
     load_const(*self, v: i64)
-        self.op(s"LD D, #${word(v)}", 3)
+        self.ld_imm16(Word.D, v)
 
     // The bytes `[SP+o]` names, `o` counted from the current SP; past the reach of an offset, X is
     // made to point there.
-    stack_mem(*self, o: i64) -> Mem
-        if o <= 127 then return Mem(s"[SP+${o}]", 1)
+    stack_mem(*self, o: i64) -> MemRef
+        if o <= 127 then return MemRef.Stk(o)
 
-        self.op("MOV X, SP", 1)
-        self.op(s"ADD X, #${o}", 3)
-        Mem("[X+0]", 1)
+        self.ins(MovXSp)
+        self.add_imm16(AddReg.X, o)
+        MemRef.IdxX(0)
     end stack_mem
 
     // The memory of `p`. A frame place out of reach of `[SP+o]` goes through X.
-    place_mem(*self, p: Place) -> Mem = p match
+    place_mem(*self, p: Place) -> MemRef = p match
         Frame(off) -> self.stack_mem(self.depth + off)
-        Static(label, off) -> Mem(s"[${sym_ref(label, off)}]", 2)
+        Static(label, off) -> MemRef.Sym(label, off)
 
     // The address of `p` in D.
     place_addr(*self, p: Place)
         p match
             Frame(off) ->
-                self.op("MOV X, SP", 1)
-                self.op(s"ADD X, #${self.depth + off}", 3)
-                self.op("MOV D, X", 1)
-            Static(label, off) -> self.op(s"LD D, #${sym_ref(label, off)}", 3)
+                self.ins(MovXSp)
+                self.add_imm16(AddReg.X, self.depth + off)
+                self.ins(MovDPtr(Ptr.X))
+            Static(label, off) -> self.ins_sym(LdImm16(Word.D, u16.wrap(off)), label)
 
     // D from memory `m` holding a `t`.
-    load_mem(*self, m: Mem, t: CType)
+    load_mem(*self, m: MemRef, t: CType)
         if self.size(t) == 1 then
-            self.op(s"LD B, ${m.text}", 1 + m.extra)
+            self.ld8(Reg.B, m)
             self.extend_b(t)
         else
-            self.op(s"LD D, ${m.text}", 1 + m.extra)
+            self.ld16(WordMem.D, m)
     end load_mem
 
     // D, a `t`, to memory `m`.
-    store_mem(*self, m: Mem, t: CType)
-        if self.size(t) == 1 then self.op(s"ST ${m.text}, B", 1 + m.extra) else self.op(s"ST ${m.text}, D", 1 + m.extra)
+    store_mem(*self, m: MemRef, t: CType)
+        if self.size(t) == 1 then self.st8(m, Reg.B) else self.st16(m, WordMem.D)
 
     load_place(*self, p: Place, t: CType)
         if self.by_address(t) then return self.place_addr(p)
@@ -330,20 +314,23 @@ impl Gen
 
         if self.is_long(t) then return self.load_indirect_long()
 
-        self.op("MOV X, D", 1)
-
-        if self.size(t) == 1 then self.load_mem(Mem("[X]", 0), t) else self.load_mem(Mem("[X+0]", 1), t)
+        self.ins(MovPtrD(Ptr.X))
+        self.load_mem(MemRef.IndX, t)
     end load_indirect
 
     // B extended to all of D as a `t` holds it.
     extend_b(*self, t: CType)
-        if self.signed(t) then self.sext_b() else self.op("CLR A", 1)
+        if self.signed(t) then self.sext_b() else self.ins(Unary(Clr, Reg.A))
 
     sext_b(*self)
-        self.op("CLR A", 1)
-        self.op("CMP B, #0", 2)
-        self.op("JNN +1", 2)
-        self.op("DEC A", 1)
+        val done = self.new_label()
+
+        self.ins(Unary(Clr, Reg.A))
+        self.alu_imm(Cmp, Reg.B, 0)
+        self.br("NN", done)
+        self.ins(Unary(Dec, Reg.A))
+        self.label(done)
+    end sext_b
 
     // D (X:D for a `long`), a value of `from`, converted to `to` (§6.3). A `long` narrows to its low
     // word, which is D.
@@ -371,24 +358,24 @@ impl Gen
         if self.signed(to) then
             if !(from_one && self.signed(from)) then self.sext_b()
         elif !from_one || self.signed(from) then
-            self.op("CLR A", 1)
+            self.ins(Unary(Clr, Reg.A))
     end convert
 
     // D becomes 1 when it is not zero.
     bool_of_d(*self)
-        self.op("OR B, A", 1)
-        self.op("NEG B", 1)
-        self.op("CLR A", 1)
-        self.op("LD B, #0", 2)
-        self.op("ADC B, A", 1)
+        self.ins(Alu(Or, Reg.B, Src.Other))
+        self.ins(Unary(Neg, Reg.B))
+        self.ins(Unary(Clr, Reg.A))
+        self.ld_imm8(Reg.B, 0)
+        self.ins(Alu(Adc, Reg.B, Src.Other))
 
     // D becomes 1 when it is zero, and 0 otherwise.
     not_of_d(*self)
-        self.op("OR B, A", 1)
-        self.op("NEG B", 1)
-        self.op("CLR A", 1)
-        self.op("LD B, #1", 2)
-        self.op("SBC B, A", 1)
+        self.ins(Alu(Or, Reg.B, Src.Other))
+        self.ins(Unary(Neg, Reg.B))
+        self.ins(Unary(Clr, Reg.A))
+        self.ld_imm8(Reg.B, 1)
+        self.ins(Sbc(Reg.B, RegMem.Other))
 
     // `n` bytes copied from the address in Y to the address in X; A, B, X and Y are clobbered.
     copy_y_to_x(*self, n: i64)
@@ -396,13 +383,13 @@ impl Gen
             var k: i64 = 0
 
             while k + 2 <= n
-                self.op(s"LD D, [Y+${k}]", 2)
-                self.op(s"ST [X+${k}], D", 2)
+                self.ld16(WordMem.D, MemRef.IdxY(k))
+                self.st16(MemRef.IdxX(k), WordMem.D)
                 k += 2
 
             if k < n then
-                self.op(s"LD A, [Y+${k}]", 2)
-                self.op(s"ST [X+${k}], A", 2)
+                self.ld8(Reg.A, MemRef.IdxY(k))
+                self.st8(MemRef.IdxX(k), Reg.A)
 
             return
 
@@ -412,13 +399,13 @@ impl Gen
             val chunk = if left > 255 then 255 else left
             val top = self.new_label()
 
-            self.op(s"LD B, #${chunk}", 2)
+            self.ld_imm8(Reg.B, chunk)
             self.label(top)
-            self.op("LD A, [Y]", 1)
-            self.op("ST [X], A", 1)
-            self.op("INC X", 1)
-            self.op("INC Y", 1)
-            self.op("DEC B", 1)
+            self.ld8(Reg.A, MemRef.IndY)
+            self.st8(MemRef.IndX, Reg.A)
+            self.ins(IncPtr(Ptr.X))
+            self.ins(IncPtr(Ptr.Y))
+            self.ins(Unary(Dec, Reg.B))
             self.br("NZ", top)
             left -= chunk
     end copy_y_to_x
@@ -427,12 +414,12 @@ impl Gen
     // which is left in D; the source address is popped.
     copy_from_stack(*self, n: i64)
         self.push_d()
-        self.op("PUSH Y", 1)
+        self.ins(Push(StackReg.Y))
         self.depth += 2
-        self.op("MOV X, D", 1)
-        self.op("LD Y, [SP+4]", 2)
+        self.ins(MovPtrD(Ptr.X))
+        self.ld16(WordMem.Y, MemRef.Stk(4))
         self.copy_y_to_x(n)
-        self.op("POP Y", 1)
+        self.ins(Pop(StackReg.Y))
         self.depth -= 2
         self.pop_d()
         self.pop_x()
@@ -443,22 +430,22 @@ impl Gen
         if n <= 0 then return
 
         if n <= 12 then
-            self.op("LD D, #0", 3)
+            self.load_const(0)
 
             var k: i64 = 0
 
             while k < n
                 val m = self.stack_mem(self.depth + off + k)
 
-                if k + 2 <= n then self.op(s"ST ${m.text}, D", 1 + m.extra) else self.op(s"ST ${m.text}, B", 1 + m.extra)
+                if k + 2 <= n then self.st16(m, WordMem.D) else self.st8(m, Reg.B)
 
                 k += 2
 
             return
 
-        self.op("MOV X, SP", 1)
-        self.op(s"ADD X, #${self.depth + off}", 3)
-        self.op("CLR A", 1)
+        self.ins(MovXSp)
+        self.add_imm16(AddReg.X, self.depth + off)
+        self.ins(Unary(Clr, Reg.A))
 
         var left = n
 
@@ -466,11 +453,11 @@ impl Gen
             val chunk = if left > 255 then 255 else left
             val top = self.new_label()
 
-            self.op(s"LD B, #${chunk}", 2)
+            self.ld_imm8(Reg.B, chunk)
             self.label(top)
-            self.op("ST [X], A", 1)
-            self.op("INC X", 1)
-            self.op("DEC B", 1)
+            self.st8(MemRef.IndX, Reg.A)
+            self.ins(IncPtr(Ptr.X))
+            self.ins(Unary(Dec, Reg.B))
             self.br("NZ", top)
             left -= chunk
     end zero_frame
@@ -553,6 +540,18 @@ impl Gen
         self.bss.truncate(bs)
         self.body(f, name, params, ret, frame)
 
+        // The frame set up and given back around the body.
+        var lines: Buf[Line] = buf()
+
+        if frame > 0 then lines.push(Line.Ins(AddImm16(AddReg.SP, u16.wrap(-frame)), ""))
+
+        lines.extend(self.lines.view())
+
+        if frame > 0 then lines.push(Line.Ins(AddImm16(AddReg.SP, u16.wrap(frame)), ""))
+
+        lines.push(Line.Ins(Ret, ""))
+
+        val code = if self.optimize then self.peephole.run(lines, result_regs(is_void(ret), self.is_long(ret)), !self.volatile) else lines
         var b = str_builder()
 
         b.push("\n")
@@ -561,17 +560,11 @@ impl Gen
 
         b.push(s"${name}:\n")
 
-        if frame > 0 then b.push(s"        ADD SP, #${-frame}\n")
+        val (text, n) = relaxed(code)
 
-        val (code, n) = relaxed(self.lines)
-
-        b.push(code)
-
-        if frame > 0 then b.push(s"        ADD SP, #${frame}\n")
-
-        b.push("        RET\n")
+        b.push(text)
         self.text.push(b.finish())
-        self.text_bytes += n + 1 + (if frame > 0 then 6 else 0)
+        self.text_bytes += n
     end function
 
     // One walk of the body of `f` with a frame of `frame` bytes.
@@ -588,6 +581,7 @@ impl Gen
         self.switches = buf()
         self.ret = ret
         self.fname = name
+        self.volatile = false
         self.ret_label = self.new_label()
 
         // The return address, then the hidden result pointer, then the parameters.
@@ -733,20 +727,14 @@ impl Gen
         if is_record(self.ret) then
             // Copied to the space the hidden pointer names, which is the result.
             self.gen(e)
-            self.op("PUSH Y", 1)
+            self.ins(Push(StackReg.Y))
             self.depth += 2
-            self.op("MOV Y, D", 1)
-
-            val m = self.stack_mem(self.depth + self.hidden)
-
-            self.op(s"LD X, ${m.text}", 1 + m.extra)
+            self.ins(MovPtrD(Ptr.Y))
+            self.ld16(WordMem.X, self.stack_mem(self.depth + self.hidden))
             self.copy_y_to_x(self.size(self.ret))
-            self.op("POP Y", 1)
+            self.ins(Pop(StackReg.Y))
             self.depth -= 2
-
-            val r = self.stack_mem(self.depth + self.hidden)
-
-            self.op(s"LD D, ${r.text}", 1 + r.extra)
+            self.ld16(WordMem.D, self.stack_mem(self.depth + self.hidden))
             return
 
         self.gen(e)
@@ -826,16 +814,16 @@ impl Gen
 
             if long then self.load_place(Place.Frame(held), t_int())
 
-            self.op(s"CMP B, #${v & 0xFF}", 2)
+            self.alu_imm(Cmp, Reg.B, v & 0xFF)
             self.br("NZ", next)
-            self.op(s"CMP A, #${(v >> 8) & 0xFF}", 2)
+            self.alu_imm(Cmp, Reg.A, (v >> 8) & 0xFF)
 
             if long then
                 self.br("NZ", next)
                 self.load_place(Place.Frame(held + 2), t_int())
-                self.op(s"CMP B, #${(v >> 16) & 0xFF}", 2)
+                self.alu_imm(Cmp, Reg.B, (v >> 16) & 0xFF)
                 self.br("NZ", next)
-                self.op(s"CMP A, #${v >> 24}", 2)
+                self.alu_imm(Cmp, Reg.A, (v >> 24) & 0xFF)
 
             self.br("Z", l)
             self.label(next)
@@ -851,58 +839,3 @@ impl Gen
         self.label(end)
     end switch_stmt
 end Gen
-
-// The lines of a function as text, each branch in the shortest form that reaches, and their length in
-// bytes.
-relaxed(lines: Buf[Line]) -> (string, i64)
-    var long: Buf[bool] = buf()
-    var total: i64 = 0
-
-    for _ in 0..<lines.len() do long.push(false)
-
-    loop
-        var at: Map[string, i64] = map()
-        var pos: Buf[i64] = buf()
-        var p: i64 = 0
-
-        for i in 0..<lines.len()
-            pos.push(p)
-
-            lines[i] match
-                Ins(_, n) -> p += n
-                Lab(name) -> at.put(name, p)
-                Br(cc, _) -> p += if !long[i] then 2 elif cc == "" then 3 else 5
-
-        total = p
-
-        var changed = false
-
-        for i in 0..<lines.len()
-            lines[i] match
-                Br(_, target) ->
-                    if !long[i] then
-                        val d = at.get(target).unwrap_or(0) - (pos[i] + 2)
-
-                        if d < -128 || d > 127 then
-                            long[i] = true
-                            changed = true
-                _ -> ()
-
-        if !changed then break
-
-    var b = str_builder()
-
-    for i in 0..<lines.len()
-        lines[i] match
-            Ins(text, _) -> b.push(s"        ${text}\n")
-            Lab(name) -> b.push(s"${name}:\n")
-            Br(cc, target) ->
-                if !long[i] then
-                    b.push(if cc == "" then s"        JR   ${target}\n" else s"        J${cc} ${target}\n")
-                elif cc == "" then
-                    b.push(s"        JMP  ${target}\n")
-                else
-                    b.push(s"        J${inverse(cc)} +3\n        JMP  ${target}\n")
-
-    (b.finish(), total)
-end relaxed

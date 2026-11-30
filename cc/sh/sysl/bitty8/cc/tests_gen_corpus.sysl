@@ -62,6 +62,7 @@ corpus_same(name: string, text: string, main_c: string) -> B8Run
 
     if h != r.outcome then panic(s"host: ${h}\nb8:   ${r.outcome}")
 
+    unoptimized_same(b8, libc_console(false), r)
     r
 end corpus_same
 
@@ -100,6 +101,7 @@ gen_corpus_formatter_runs()
     val r = b8_run_files(b8)
 
     assert_eq(r.outcome.output, "[-42|    7|ab  |00be|BEEF|z|65535|%|%q]\n39 k=0055 ")
+    unoptimized_same(b8, libc_console(false), r)
 
 @test
 gen_corpus_linked_list_runs()

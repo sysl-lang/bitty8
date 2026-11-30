@@ -1,0 +1,506 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Mem16, Mem8, Ptr, Reg, RegMem, Src, StackReg, UnaryOp, Word, WordMem}
+
+// The peephole pass rule by rule (`peephole.sysl`): for each, lines it rewrites, and as separate
+// tests the near misses it must leave alone — a register or flag read later, a label or call
+// between, another address, a `volatile` function. Every list ends in `RET`, which reads D (X too
+// where the result is a `long`, nothing for `void`), Y and SP.
+
+private op(i: Inst) -> Line = Line.Ins(i, "")
+
+private lab(name: string) -> Line = Line.Lab(name)
+
+private jump(cc: string, target: string) -> Line = Line.Br(cc, target)
+
+// `lines` as text: instructions as `isa.format` writes them, `L:` for a label, `JR L` / `Jcc L` for
+// a branch, separated by `; `.
+private shown(lines: Buf[Line]) -> string
+    var s = ""
+
+    for i in 0..<lines.len()
+        if i > 0 then s = s + "; "
+
+        val one = lines[i] match
+            Ins(ins, sym) -> ins_text(ins, sym)
+            Lab(name) -> s"${name}:"
+            Br(cc, t) -> if cc == "" then s"JR ${t}" else s"J${cc} ${t}"
+
+        s = s + one
+
+    s
+end shown
+
+// `lines` through the pass: the text, and the pass's counts.
+private peeped(lines: []const Line, result: u16 = R_D, memory: bool = true) -> (string, Peephole)
+    var b: Buf[Line] = buf()
+
+    b.extend(lines)
+
+    var p = new_peephole()
+    val out = p.run(b, result, memory)
+
+    (shown(out), p)
+end peeped
+
+private peep(lines: []const Line, result: u16 = R_D, memory: bool = true) -> string
+    val (s, _) = peeped(lines, result, memory)
+
+    s
+
+// `lines` must come out as they went in.
+private untouched(lines: []const Line, result: u16 = R_D, memory: bool = true)
+    var b: Buf[Line] = buf()
+
+    b.extend(lines)
+    assert_eq(peep(lines, result, memory), shown(b))
+
+// -- the effect table and liveness ------------------------------------------------------------------
+
+@test
+peep_effects_follow_the_flag_table()
+    // §6: loads set N, Z and V and keep C; ADC reads C and the sticky Z; stores write nothing.
+    assert_eq(effect(Ld(Reg.B, Src.Mem(Mem8.Stk(2)))).writes, R_B | F_NZV)
+    assert(effect(Ld(Reg.B, Src.Mem(Mem8.Stk(2)))).loads)
+    assert_eq(effect(Alu(Adc, Reg.A, Imm(0))).reads, R_A | F_C | F_Z)
+    assert_eq(effect(Alu(Cmp, Reg.B, Src.Other)).writes, FLAGS)
+    assert_eq(effect(StMem16(Mem16.IdxX(0), WordMem.D)).writes, 0)
+    assert_eq(effect(StMem16(Mem16.IdxX(0), WordMem.D)).reads, R_D | R_X)
+    assert_eq(effect(Unary(Clr, Reg.A)).reads, 0)
+    assert_eq(effect(Unary(Rol, Reg.A)).reads, R_A | F_C)
+    assert_eq(effect(IncPtr(Ptr.X)).writes, R_X | F_Z)
+    assert_eq(effect(AddImm16(AddReg.SP, 2)).writes, R_SP)
+    assert_eq(effect(LdImm16(Word.SP, 0)).writes, R_SP)
+    assert_eq(effect(MovXSp).writes, R_X | F_NZV)
+    assert_eq(effect(Push(StackReg.F)).reads, FLAGS | R_SP)
+    assert(effect(Trap).other)
+    assert(effect(Call(0)).call)
+
+@test
+peep_a_c_call_reads_no_register_and_a_helper_reads_d_and_x()
+    assert_eq(line_effect(Call(0), "strlen").reads & (R_D | R_X), 0)
+    assert_eq(line_effect(Call(0), "__mul16").reads & (R_D | R_X), R_D | R_X)
+    assert_eq(line_effect(CallX, "").reads & R_X, R_X)
+    assert_eq(line_effect(Call(0), "strlen").writes, R_D | R_X | FLAGS)
+
+@test
+peep_liveness_follows_branches_and_the_return()
+    var b: Buf[Line] = buf()
+
+    b.extend([op(LdImm16(Word.X, 1)), jump("Z", ".L1"), op(Unary(Clr, Reg.B)), lab(".L1"), op(Ret)])
+
+    val live = live_after(b, R_D | R_Y | R_SP)
+
+    // After `LD X`: Z for the branch, D and Y and SP for the return; X is read by nothing.
+    assert_eq(live[0], F_Z | R_D | R_Y | R_SP)
+    assert_eq(live[2], R_D | R_Y | R_SP)
+    assert_eq(live[4], 0)
+
+// -- jump_next --------------------------------------------------------------------------------------
+
+@test
+peep_jump_next_removes_a_branch_to_the_next_line()
+    assert_eq(peep([jump("", ".L1"), lab(".L1"), op(Ret)]), ".L1:; RET")
+    assert_eq(peep([jump("NZ", ".L1"), lab(".L2"), lab(".L1"), op(Ret)]), ".L2:; .L1:; RET")
+
+@test
+peep_jump_next_leaves_a_branch_over_an_instruction()
+    untouched([jump("Z", ".L1"), op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)])
+
+// -- branch_over_jump -------------------------------------------------------------------------------
+
+@test
+peep_branch_over_jump_inverts_the_condition()
+    val (s, p) = peeped([jump("LT", ".L1"), jump("", ".L2"), lab(".L1"), op(Unary(Inc, Reg.B)), lab(".L2"), op(Ret)])
+
+    assert_eq(s, "JGE .L2; .L1:; INC B; .L2:; RET")
+    assert_eq(p.count("branch_over_jump"), 1)
+
+@test
+peep_branch_over_jump_needs_the_label_right_after_the_jump()
+    untouched([jump("Z", ".L3"), jump("", ".L2"), lab(".L1"), op(Unary(Inc, Reg.B)), lab(".L2"), op(Unary(Inc, Reg.A)), op(Ret),
+        lab(".L3"), op(Unary(Dec, Reg.B)), jump("", ".L1")])
+
+// -- unreachable ------------------------------------------------------------------------------------
+
+@test
+peep_unreachable_code_after_a_jump_is_removed()
+    val (s, p) = peeped([jump("", ".L2"), op(Unary(Inc, Reg.B)), lab(".L1"), op(Unary(Inc, Reg.A)), lab(".L2"), op(Ret)])
+
+    assert_eq(s, ".L2:; RET")
+    assert_eq(p.count("unreachable"), 1)
+    assert_eq(peep([op(Ret), op(Unary(Inc, Reg.B)), op(Ret)]), "RET")
+
+@test
+peep_unreachable_stops_at_a_label_a_branch_reaches()
+    untouched([jump("", ".L2"), lab(".L1"), op(Unary(Inc, Reg.B)), lab(".L2"), op(Unary(Inc, Reg.A)), jump("NZ", ".L1"), op(Ret)])
+
+// -- jump_to_ret ------------------------------------------------------------------------------------
+
+@test
+peep_jump_to_ret_becomes_the_ret()
+    assert_eq(peep([jump("Z", ".L3"), op(Unary(Inc, Reg.A)), jump("", ".L1"), lab(".L3"), op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)]),
+        "JZ .L3; INC A; RET; .L3:; INC B; .L1:; RET")
+
+@test
+peep_jump_to_ret_leaves_a_jump_to_an_epilogue()
+    untouched([jump("Z", ".L3"), op(Unary(Inc, Reg.A)), jump("", ".L1"), lab(".L3"), op(Unary(Inc, Reg.B)), lab(".L1"),
+        op(Pop(StackReg.Y)), op(Ret)])
+
+// -- dead -------------------------------------------------------------------------------------------
+
+@test
+peep_dead_removes_a_write_nothing_reads()
+    assert_eq(peep([op(LdImm16(Word.X, 5)), op(Ret)]), "RET")
+    // `CLR A` after a byte load whose A the store never reads.
+    assert_eq(peep([op(Ld(Reg.B, Src.Mem(Mem8.Stk(2)))), op(Unary(Clr, Reg.A)), op(St(Mem8.Stk(4), Reg.B)), op(LdImm16(Word.D, 7)), op(Ret)]),
+        "LD B, [SP+2]; ST [SP+4], B; LD D, #0x0007; RET")
+
+@test
+peep_dead_keeps_x_for_a_long_result()
+    untouched([op(LdImm16(Word.X, 5)), op(Ret)], R_D | R_X)
+
+@test
+peep_dead_keeps_flags_a_branch_reads()
+    untouched([op(Alu(Cmp, Reg.B, Imm(1))), jump("Z", ".L1"), op(Unary(Inc, Reg.A)), lab(".L1"), op(Ret)])
+
+@test
+peep_dead_keeps_d_for_the_result_and_drops_it_for_void()
+    untouched([op(LdImm16(Word.D, 5)), op(Ret)])
+    assert_eq(peep([op(LdImm16(Word.D, 5)), op(Ret)], 0), "RET")
+
+@test
+peep_dead_keeps_stores_and_calls()
+    untouched([op(St(Mem8.Stk(0), Reg.B)), op(Ret)])
+    untouched([Line.Ins(Call(0), "f"), op(Ret)], 0)
+
+@test
+peep_dead_keeps_a_load_in_a_volatile_function()
+    untouched([op(LdMem16(WordMem.X, Mem16.Stk(2))), op(Ret)], R_D, false)
+    assert_eq(peep([op(LdMem16(WordMem.X, Mem16.Stk(2))), op(Ret)]), "RET")
+
+// -- offset_fold ------------------------------------------------------------------------------------
+
+@test
+peep_offset_fold_moves_a_constant_into_the_offset()
+    val (s, p) = peeped([op(Alu(Add, Reg.B, Imm(2))), op(Alu(Adc, Reg.A, Imm(0))), op(MovPtrD(Ptr.X)), op(LdMem16(WordMem.D, Mem16.IdxX(0))),
+        op(Ret)])
+
+    assert_eq(s, "MOV X, D; LD D, [X+2]; RET")
+    assert_eq(p.count("offset_fold"), 1)
+    assert_eq(peep([op(Alu(Add, Reg.B, Imm(3))), op(Alu(Adc, Reg.A, Imm(0))), op(MovPtrD(Ptr.X)), op(Ld(Reg.B, Src.Mem(Mem8.IndX))),
+        op(Unary(Clr, Reg.A)), op(Ret)]), "MOV X, D; LD B, [X+3]; CLR A; RET")
+    // -1 and an offset of 2 meet at [X+1].
+    assert_eq(peep([op(Alu(Add, Reg.B, Imm(0xFF))), op(Alu(Adc, Reg.A, Imm(0xFF))), op(MovPtrD(Ptr.X)),
+        op(LdMem16(WordMem.D, Mem16.IdxX(2))), op(Ret)]), "MOV X, D; LD D, [X+1]; RET")
+
+@test
+peep_offset_fold_keeps_x_when_it_is_read_later()
+    untouched([op(Alu(Add, Reg.B, Imm(2))), op(Alu(Adc, Reg.A, Imm(0))), op(MovPtrD(Ptr.X)), op(LdMem16(WordMem.D, Mem16.IdxX(0))),
+        op(Ret)], R_D | R_X)
+
+@test
+peep_offset_fold_keeps_the_byte_of_d_the_load_leaves()
+    untouched([op(Alu(Add, Reg.B, Imm(3))), op(Alu(Adc, Reg.A, Imm(1))), op(MovPtrD(Ptr.X)), op(Ld(Reg.B, Src.Mem(Mem8.IndX))),
+        op(Ret)])
+
+@test
+peep_offset_fold_keeps_the_carry_when_it_is_read_later()
+    untouched([op(Alu(Add, Reg.B, Imm(2))), op(Alu(Adc, Reg.A, Imm(0))), op(MovPtrD(Ptr.X)), op(LdMem16(WordMem.D, Mem16.IdxX(0))),
+        op(Alu(Adc, Reg.A, Imm(0))), op(Ret)])
+
+@test
+peep_offset_fold_needs_the_offset_to_fit()
+    untouched([op(Alu(Add, Reg.B, Imm(0x80))), op(Alu(Adc, Reg.A, Imm(0))), op(MovPtrD(Ptr.X)), op(LdMem16(WordMem.D, Mem16.IdxX(0))),
+        op(Ret)])
+
+@test
+peep_offset_fold_leaves_a_store()
+    untouched([op(Alu(Add, Reg.B, Imm(2))), op(Alu(Adc, Reg.A, Imm(0))), op(MovPtrD(Ptr.X)), op(St(Mem8.IndX, Reg.B)), op(Ret)], 0)
+
+// -- load_to_pointer --------------------------------------------------------------------------------
+
+@test
+peep_load_to_pointer_loads_x_directly()
+    val (s, p) = peeped([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(MovPtrD(Ptr.X)), op(Ld(Reg.B, Src.Mem(Mem8.IndX))), op(Unary(Clr, Reg.A)),
+        op(Ret)])
+
+    assert_eq(s, "LD X, [SP+2]; LD B, [X]; CLR A; RET")
+    assert_eq(p.count("load_to_pointer"), 1)
+    assert_eq(peep([Line.Ins(LdImm16(Word.D, 0), "table"), op(MovPtrD(Ptr.X)), op(LdMem16(WordMem.D, Mem16.IdxX(0))), op(Ret)]),
+        "LD X, #table; LD D, [X+0]; RET")
+    assert_eq(peep([Line.Ins(LdMem16(WordMem.D, Mem16.Abs(2)), "s"), op(MovPtrD(Ptr.Y)), op(LdMem16(WordMem.D, Mem16.IdxY(0))), op(Ret)]),
+        "LD Y, [s+2]; LD D, [Y+0]; RET")
+
+@test
+peep_load_to_pointer_keeps_d_when_it_is_read_later()
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(MovPtrD(Ptr.X)), op(Ret)], R_D | R_X)
+
+// -- pushed_copy ------------------------------------------------------------------------------------
+
+@test
+peep_pushed_copy_reads_the_operand_where_it_was_loaded_from()
+    val (s, p) = peeped([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(6))),
+        op(Alu(Add, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Alu(Adc, Reg.A, Src.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), op(Ret)])
+
+    assert_eq(s, "LD D, [SP+4]; ADD B, [SP+2]; ADC A, [SP+3]; RET")
+    assert_eq(p.count("pushed_copy"), 1)
+    assert_eq(p.count("dead"), 1)
+
+@test
+peep_pushed_copy_of_a_constant_becomes_immediates()
+    assert_eq(peep([op(LdImm16(Word.D, 0x1234)), op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))),
+        op(Alu(And, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Alu(And, Reg.A, Src.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), op(Ret)]),
+        "LD D, [SP+2]; AND B, #0x34; AND A, #0x12; RET")
+
+@test
+peep_pushed_copy_of_a_static_word_reads_its_bytes()
+    assert_eq(peep([Line.Ins(LdMem16(WordMem.D, Mem16.Abs(4)), "tab"), op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))),
+        op(Alu(Cmp, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Sbc(Reg.A, RegMem.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), jump("C", ".L1"),
+        op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)]), "LD D, [SP+2]; CMP B, [tab+4]; SBC A, [tab+5]; JC .L1; INC B; .L1:; RET")
+
+@test
+peep_pushed_copy_with_no_use_drops_the_push_and_pop()
+    assert_eq(peep([op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))), op(Pop(StackReg.X)), op(Ret)]), "LD D, [SP+2]; RET")
+    // Without a read of the pushed word, a `volatile` function loses nothing.
+    assert_eq(peep([op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))), op(Pop(StackReg.X)), op(Ret)], R_D, false),
+        "LD D, [SP+2]; RET")
+
+@test
+peep_pushed_copy_keeps_a_constant_sbc_cannot_take()
+    untouched([op(LdImm16(Word.D, 0x1234)), op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))),
+        op(Alu(Cmp, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Sbc(Reg.A, RegMem.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), jump("C", ".L1"),
+        op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)])
+
+@test
+peep_pushed_copy_keeps_a_source_written_between()
+    // `[SP+4]` after the push is `[SP+2]`, the word that was pushed.
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), op(LdImm16(Word.D, 5)), op(StMem16(Mem16.Stk(4), WordMem.D)),
+        op(Alu(Add, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Alu(Adc, Reg.A, Src.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), op(Ret)])
+
+@test
+peep_pushed_copy_keeps_a_source_reached_through_a_register_written_between()
+    untouched([op(LdMem16(WordMem.D, Mem16.IdxX(0))), op(Push(StackReg.D)), op(LdMem16(WordMem.X, Mem16.Stk(4))),
+        op(LdMem16(WordMem.D, Mem16.IdxX(0))), op(Alu(Add, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Alu(Adc, Reg.A, Src.Mem(Mem8.Stk(1)))),
+        op(Pop(StackReg.X)), op(Ret)])
+
+@test
+peep_pushed_copy_keeps_a_live_pop()
+    untouched([op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))), op(Pop(StackReg.X)), op(Ret)], R_D | R_X)
+
+@test
+peep_pushed_copy_keeps_a_push_around_a_call()
+    untouched([op(Push(StackReg.D)), Line.Ins(Call(0), "f"), op(Pop(StackReg.X)), op(Ret)])
+
+@test
+peep_pushed_copy_keeps_a_push_across_a_label()
+    untouched([op(Push(StackReg.D)), lab(".L1"), op(Alu(Add, Reg.B, Src.Mem(Mem8.Stk(2)))), op(Pop(StackReg.X)), jump("NZ", ".L1"), op(Ret)])
+
+@test
+peep_pushed_copy_keeps_a_push_whose_word_is_written()
+    untouched([op(Push(StackReg.D)), op(St(Mem8.Stk(0), Reg.B)), op(Pop(StackReg.D)), op(Ret)])
+
+@test
+peep_pushed_copy_keeps_a_push_when_sp_is_read()
+    untouched([op(Push(StackReg.D)), op(MovXSp), op(LdMem16(WordMem.D, Mem16.IdxX(4))), op(Pop(StackReg.X)), op(Ret)])
+
+@test
+peep_pushed_copy_keeps_the_source_in_a_volatile_function()
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(6))),
+        op(Alu(Add, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Alu(Adc, Reg.A, Src.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), op(Ret)], R_D, false)
+
+// -- post_step --------------------------------------------------------------------------------------
+
+@test
+peep_post_step_steps_x_instead_of_saving_d()
+    val (s, p) = peeped([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), op(Alu(Add, Reg.B, Imm(1))), op(Alu(Adc, Reg.A, Imm(0))),
+        op(StMem16(Mem16.Stk(4), WordMem.D)), op(Pop(StackReg.D)), op(Ret)])
+
+    assert_eq(s, "LD D, [SP+2]; MOV X, D; INC X; ST [SP+2], X; RET")
+    assert_eq(p.count("post_step"), 1)
+    assert_eq(peep([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), op(Alu(Add, Reg.B, Imm(4))), op(Alu(Adc, Reg.A, Imm(0))),
+        op(StMem16(Mem16.Stk(4), WordMem.D)), op(Pop(StackReg.D)), op(Ret)]), "LD D, [SP+2]; MOV X, D; ADD X, #0x0004; ST [SP+2], X; RET")
+
+@test
+peep_post_step_keeps_x_and_the_flags_when_they_are_read()
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), op(Alu(Add, Reg.B, Imm(1))), op(Alu(Adc, Reg.A, Imm(0))),
+        op(StMem16(Mem16.Stk(4), WordMem.D)), op(Pop(StackReg.D)), op(Ret)], R_D | R_X)
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), op(Alu(Add, Reg.B, Imm(1))), op(Alu(Adc, Reg.A, Imm(0))),
+        op(StMem16(Mem16.Stk(4), WordMem.D)), op(Pop(StackReg.D)), jump("Z", ".L1"), op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)])
+
+@test
+peep_post_step_keeps_a_store_through_x()
+    untouched([op(Push(StackReg.D)), op(Alu(Add, Reg.B, Imm(1))), op(Alu(Adc, Reg.A, Imm(0))), op(StMem16(Mem16.IdxX(0), WordMem.D)),
+        op(Pop(StackReg.D)), op(Ret)])
+
+// -- add_via_x --------------------------------------------------------------------------------------
+
+@test
+peep_add_via_x_steps_a_word_in_x()
+    val (s, p) = peeped([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Add, Reg.B, Imm(0xFF))), op(Alu(Adc, Reg.A, Imm(0xFF))),
+        op(StMem16(Mem16.Stk(2), WordMem.D)), op(Ret)], 0)
+
+    assert_eq(s, "LD X, [SP+2]; DEC X; ST [SP+2], X; RET")
+    assert_eq(p.count("add_via_x"), 1)
+    // An argument `p + 2` pushed for a C function, which reads no register.
+    assert_eq(peep([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Add, Reg.B, Imm(2))), op(Alu(Adc, Reg.A, Imm(0))), op(Push(StackReg.D)),
+        Line.Ins(Call(0), "g"), op(Pop(StackReg.X)), op(Ret)]), "LD X, [SP+2]; INC X; INC X; PUSH X; CALL g; POP X; RET")
+
+@test
+peep_add_via_x_keeps_d_for_a_helper()
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Add, Reg.B, Imm(2))), op(Alu(Adc, Reg.A, Imm(0))), op(Push(StackReg.D)),
+        Line.Ins(Call(0), "__mul16"), op(Pop(StackReg.X)), op(Ret)])
+
+@test
+peep_add_via_x_keeps_d_when_it_is_read_later()
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Add, Reg.B, Imm(0xFF))), op(Alu(Adc, Reg.A, Imm(0xFF))),
+        op(StMem16(Mem16.Stk(2), WordMem.D)), op(Ret)])
+
+@test
+peep_add_via_x_keeps_the_carry_when_it_is_read_later()
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Add, Reg.B, Imm(0xFF))), op(Alu(Adc, Reg.A, Imm(0xFF))),
+        op(StMem16(Mem16.Stk(2), WordMem.D)), jump("C", ".L1"), op(LdImm16(Word.Y, 1)), lab(".L1"), op(Ret)], 0)
+
+// -- store_load -------------------------------------------------------------------------------------
+
+@test
+peep_store_load_drops_the_load_of_what_was_stored()
+    val (s, p) = peeped([op(StMem16(Mem16.Stk(2), WordMem.D)), op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Ret)])
+
+    assert_eq(s, "ST [SP+2], D; RET")
+    assert_eq(p.count("store_load"), 1)
+    assert_eq(peep([op(St(Mem8.Stk(2), Reg.B)), op(Ld(Reg.B, Src.Mem(Mem8.Stk(2)))), op(Ret)]), "ST [SP+2], B; RET")
+    assert_eq(peep([op(StMem16(Mem16.Stk(2), WordMem.D)), op(LdMem16(WordMem.X, Mem16.Stk(2))), op(Ret)], R_D | R_X),
+        "ST [SP+2], D; MOV X, D; RET")
+
+@test
+peep_store_load_keeps_a_load_whose_flags_are_read()
+    untouched([op(StMem16(Mem16.Stk(2), WordMem.D)), op(LdMem16(WordMem.D, Mem16.Stk(2))), jump("Z", ".L1"), op(Unary(Inc, Reg.B)), lab(".L1"),
+        op(Ret)])
+
+@test
+peep_store_load_keeps_a_load_from_elsewhere()
+    untouched([op(StMem16(Mem16.Stk(2), WordMem.D)), op(LdMem16(WordMem.D, Mem16.Stk(3))), op(Ret)])
+    untouched([Line.Ins(StMem16(Mem16.Abs(0), WordMem.D), "a"), Line.Ins(LdMem16(WordMem.D, Mem16.Abs(0)), "b"), op(Ret)])
+
+@test
+peep_store_load_keeps_the_load_in_a_volatile_function()
+    untouched([op(StMem16(Mem16.Stk(2), WordMem.D)), op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Ret)], R_D, false)
+
+// -- char_test and high_test ------------------------------------------------------------------------
+
+@test
+peep_char_test_lets_the_load_set_the_flags()
+    val (s, p) = peeped([op(Ld(Reg.B, Src.Mem(Mem8.IndX))), op(Unary(Clr, Reg.A)), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
+        op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)])
+
+    assert_eq(s, "CLR A; LD B, [X]; JZ .L1; INC B; .L1:; RET")
+    assert_eq(p.count("char_test"), 1)
+    assert_eq(peep([op(Alu(And, Reg.B, Imm(0x0F))), op(Unary(Clr, Reg.A)), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
+        op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)]), "CLR A; AND B, #0x0F; JZ .L1; INC B; .L1:; RET")
+
+@test
+peep_char_test_keeps_a_load_of_a()
+    untouched([op(Ld(Reg.B, Src.Other)), op(Unary(Clr, Reg.A)), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"), op(Unary(Inc, Reg.B)),
+        lab(".L1"), op(Ret)])
+
+@test
+peep_high_test_lets_the_operation_on_a_set_the_flags()
+    val (s, p) = peeped([op(Unary(Clr, Reg.B)), op(Alu(And, Reg.A, Imm(0x01))), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
+        op(LdImm16(Word.Y, 1)), lab(".L1"), op(Ret)], 0)
+
+    // With the OR gone, nothing reads the 0 in B, and `dead` takes the `CLR B` too.
+    assert_eq(s, "AND A, #0x01; JZ .L1; LD Y, #0x0001; .L1:; RET")
+    assert_eq(p.count("high_test"), 1)
+
+@test
+peep_high_test_keeps_the_or_when_b_is_read()
+    untouched([op(Unary(Clr, Reg.B)), op(Alu(And, Reg.A, Imm(0x01))), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
+        op(LdImm16(Word.D, 1)), lab(".L1"), op(Ret)])
+
+// -- zero_test --------------------------------------------------------------------------------------
+
+@test
+peep_zero_test_uses_the_flags_of_the_load()
+    // Each test below ends in a branch to a `void` return around a write of Y (which the caller
+    // reads): D is dead on both ways, and only the flags the branch reads are live.
+    val (s, p) = peeped([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"), op(LdImm16(Word.Y, 3)),
+        lab(".L1"), op(Ret)], 0)
+
+    assert_eq(s, "LD D, [SP+2]; JZ .L1; LD Y, #0x0003; .L1:; RET")
+    assert_eq(p.count("zero_test"), 1)
+    // `<` against 0 reads N, which the load set; a store between changes no flag.
+    assert_eq(peep([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(StMem16(Mem16.Stk(4), WordMem.D)), op(Alu(Or, Reg.A, Imm(0))),
+        jump("N", ".L1"), op(LdImm16(Word.Y, 3)), lab(".L1"), op(Ret)], 0), "LD D, [SP+2]; ST [SP+4], D; JN .L1; LD Y, #0x0003; .L1:; RET")
+    // `>` reads Z, N and V, which the load set; the C the ADD would clear is not read.
+    assert_eq(peep([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Add, Reg.B, Imm(0))), op(Alu(Adc, Reg.A, Imm(0))), jump("GT", ".L1"),
+        op(LdImm16(Word.Y, 3)), lab(".L1"), op(Ret)], 0), "LD D, [SP+2]; JGT .L1; LD Y, #0x0003; .L1:; RET")
+
+@test
+peep_zero_test_after_a_sum_needs_v_dead()
+    // `ADD B / ADC A` leaves Z for all of D: `JZ` reads nothing else.
+    assert_eq(peep([op(Alu(Add, Reg.B, Imm(0xFF))), op(Alu(Adc, Reg.A, Imm(0xFF))), op(StMem16(Mem16.Stk(2), WordMem.D)),
+        op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"), op(LdImm16(Word.Y, 3)), lab(".L1"), op(Ret)], 0),
+        "ADD B, #0xFF; ADC A, #0xFF; ST [SP+2], D; JZ .L1; LD Y, #0x0003; .L1:; RET")
+    // `OR A, #0` for `<`: the sum's V is not the OR's 0.
+    untouched([op(Alu(Add, Reg.B, Imm(0xFF))), op(Alu(Adc, Reg.A, Imm(0xFF))), op(StMem16(Mem16.Stk(2), WordMem.D)), op(Alu(Or, Reg.A, Imm(0))),
+        jump("LT", ".L1"), op(LdImm16(Word.Y, 3)), lab(".L1"), op(Ret)], 0)
+
+@test
+peep_zero_test_keeps_the_test_when_b_or_n_is_read()
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"), op(Unary(Inc, Reg.A)), lab(".L1"), op(Ret)])
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Or, Reg.B, Src.Other)), jump("N", ".L1"), op(LdImm16(Word.Y, 3)), lab(".L1"),
+        op(Ret)], 0)
+
+@test
+peep_zero_test_keeps_the_test_of_or_a_when_z_is_read()
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Or, Reg.A, Imm(0))), jump("LE", ".L1"), op(LdImm16(Word.Y, 3)), lab(".L1"),
+        op(Ret)], 0)
+
+@test
+peep_zero_test_keeps_the_test_of_add_when_c_is_read()
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Add, Reg.B, Imm(0))), op(Alu(Adc, Reg.A, Imm(0))), jump("HI", ".L1"),
+        op(LdImm16(Word.Y, 3)), lab(".L1"), op(Ret)], 0)
+
+@test
+peep_zero_test_keeps_the_test_after_a_call()
+    untouched([Line.Ins(Call(0), "g"), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"), op(LdImm16(Word.Y, 3)), lab(".L1"), op(Ret)], 0)
+
+@test
+peep_zero_test_keeps_the_test_across_a_label()
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), lab(".L2"), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"), op(LdImm16(Word.D, 3)),
+        jump("", ".L2"), lab(".L1"), op(Ret)], 0)
+
+// -- clear ------------------------------------------------------------------------------------------
+
+@test
+peep_clear_writes_zero_with_clr()
+    val (s, p) = peeped([op(LdImm16(Word.D, 0)), op(Ret)])
+
+    assert_eq(s, "CLR B; CLR A; RET")
+    assert_eq(p.count("clear"), 1)
+    assert_eq(peep([op(Ld(Reg.B, Imm(0))), op(Ret)]), "CLR B; RET")
+
+@test
+peep_clear_keeps_the_address_of_a_symbol()
+    untouched([Line.Ins(LdImm16(Word.D, 0), "table"), op(Ret)])
+
+// -- stack_adjust -----------------------------------------------------------------------------------
+
+@test
+peep_stack_adjust_reserves_with_pushes_and_frees_with_pops()
+    val (s, p) = peeped([op(AddImm16(AddReg.SP, 0xFFFE)), op(LdImm16(Word.D, 1)), op(AddImm16(AddReg.SP, 2)), op(Ret)])
+
+    assert_eq(s, "PUSH X; LD D, #0x0001; POP X; RET")
+    assert_eq(p.count("stack_adjust"), 2)
+    assert_eq(peep([op(AddImm16(AddReg.SP, 0xFFFF)), op(AddImm16(AddReg.SP, 1)), op(Ret)]), "PUSH F; ADD SP, #0x0001; RET")
+    assert_eq(peep([op(AddImm16(AddReg.SP, 0xFFFD)), op(AddImm16(AddReg.SP, 0xFFFC)), op(AddImm16(AddReg.SP, 7)), op(Ret)]),
+        "PUSH F; PUSH X; PUSH X; PUSH X; ADD SP, #0x0007; RET")
+    assert_eq(peep([op(AddImm16(AddReg.SP, 4)), op(Ret)]), "POP X; POP X; RET")
+
+@test
+peep_stack_adjust_keeps_x_for_a_long_result()
+    untouched([op(AddImm16(AddReg.SP, 2)), op(Ret)], R_D | R_X)
+    untouched([op(AddImm16(AddReg.SP, 6)), op(Ret)])

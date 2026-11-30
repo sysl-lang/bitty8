@@ -2,6 +2,7 @@ module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
 import sh.sysl.parsing.Span
+import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, Src, StackReg, UnaryOp, Word, WordMem}
 
 // Expressions: each leaves its value in D, extended as `gen.sysl` says, a `long` in X:D
 // (`gen_long.sysl`), or its address when it has a struct, union, array or function type.
@@ -27,6 +28,15 @@ log2(n: i64) -> Option[i64]
     Some(k)
 end log2
 
+// Whether `t` is `volatile`, or a pointer to or array of something that is.
+mentions_volatile(t: CType) -> bool
+    if t.q.is_volatile then return true
+
+    t.kind match
+        TPtr(to) -> mentions_volatile(to)
+        TArray(of, _) -> mentions_volatile(of)
+        _ -> false
+
 // The comparison `op` with its operands swapped: `k < x` is `x > k`.
 swapped(op: string) -> string = op match
     "<" -> ">"
@@ -40,6 +50,10 @@ is_comparison(op: string) -> bool = op == "<" || op == ">" || op == "<=" || op =
 impl Gen
     // `e` evaluated for its effects.
     discard(*self, e: Expr) = self.gen(e)
+
+    // The function being generated marked as reaching a `volatile` object when `e`'s type says so.
+    note_volatile(*self, e: Expr)
+        if mentions_volatile(self.type_of(e)) then self.volatile = true
 
     // -- places -----------------------------------------------------------------------------------
 
@@ -66,6 +80,8 @@ impl Gen
 
     // Where the object `e` designates is, when that needs no code to find.
     place_of(*self, e: Expr) -> Option[Place]
+        self.note_volatile(e)
+
         e.kind match
             Name(_) ->
                 val idx = self.sym_of(e) match
@@ -123,12 +139,14 @@ impl Gen
     // The address of the object `e` designates in D. An expression of struct or union type that is
     // not an lvalue (a call, an assignment) answers the address of its value.
     addr(*self, e: Expr)
+        self.note_volatile(e)
+
         self.place_of(e) match
             Some(p) -> return self.place_addr(p)
             None -> ()
 
         e.kind match
-            Name(name) -> self.op(s"LD D, #${asm_name(name)}", 3)
+            Name(name) -> self.ins_sym(LdImm16(Word.D, 0), name)
             Unary(op, x) ->
                 if op == "*" then self.gen(x) else self.gen(e)
             Index(base, index) -> self.element_addr(base, index, self.size(self.type_of(e)))
@@ -159,8 +177,8 @@ impl Gen
                 self.scale(size)
                 self.push_d()
                 self.gen(p)
-                self.op("ADD B, [SP+0]", 2)
-                self.op("ADC A, [SP+1]", 2)
+                self.alu8(Add, Reg.B, MemRef.Stk(0))
+                self.alu8(Adc, Reg.A, MemRef.Stk(1))
                 self.pop_x()
     end element_addr
 
@@ -171,8 +189,8 @@ impl Gen
         log2(size) match
             Some(k) -> self.shift_const("<<", k, false)
             None ->
-                self.op(s"LD X, #${size}", 3)
-                self.op("CALL __mul16", 3)
+                self.ld_imm16(Word.X, size)
+                self.call_sym("__mul16")
     end scale
 
     // D plus the constant `k`.
@@ -181,14 +199,16 @@ impl Gen
 
         if w == 0 then return
 
-        self.op(s"ADD B, #${w & 0xFF}", 2)
-        self.op(s"ADC A, #${w >> 8}", 2)
+        self.alu_imm(Add, Reg.B, w & 0xFF)
+        self.alu_imm(Adc, Reg.A, w >> 8)
     end add_const
 
     // -- values -----------------------------------------------------------------------------------
 
     gen(*self, e: Expr)
         val t = self.type_of(e)
+
+        self.note_volatile(e)
 
         if is_integer(t) then
             self.value_of(e) match
@@ -199,7 +219,7 @@ impl Gen
             Name(name) ->
                 self.place_of(e) match
                     Some(p) -> self.load_place(p, t)
-                    None -> self.op(s"LD D, #${asm_name(name)}", 3)
+                    None -> self.ins_sym(LdImm16(Word.D, 0), name)
             StrLit(_) -> self.addr(e)
             Unary(op, x) -> self.unary(op, x, e)
             Postfix(op, x) -> self.incdec(x, op, false)
@@ -264,15 +284,15 @@ impl Gen
             if long then
                 self.not_long()
             else
-                self.op("NOT A", 1)
-                self.op("NOT B", 1)
+                self.ins(Unary(Not, Reg.A))
+                self.ins(Unary(Not, Reg.B))
     end unary
 
     negate(*self)
-        self.op("NOT A", 1)
-        self.op("NOT B", 1)
-        self.op("ADD B, #1", 2)
-        self.op("ADC A, #0", 2)
+        self.ins(Unary(Not, Reg.A))
+        self.ins(Unary(Not, Reg.B))
+        self.alu_imm(Add, Reg.B, 1)
+        self.alu_imm(Adc, Reg.A, 0)
 
     // `e`, a truth value, as 1 or 0 in D.
     materialize(*self, e: Expr)
@@ -312,16 +332,16 @@ impl Gen
             None -> ()
 
         self.addr(x)
-        self.op("MOV X, D", 1)
+        self.ins(MovPtrD(Ptr.X))
         self.push_x()
-        self.load_mem(Mem("[X+0]", 1), t)
+        self.load_mem(MemRef.IdxX(0), t)
 
         if !prefix then self.push_d()
 
         self.add_const(delta)
         self.convert(self.promote(t), t)
-        self.op(s"LD X, [SP+${if prefix then 0 else 2}]", 2)
-        self.store_mem(Mem("[X+0]", 1), t)
+        self.ld16(WordMem.X, MemRef.Stk(if prefix then 0 else 2))
+        self.store_mem(MemRef.IdxX(0), t)
 
         if !prefix then self.pop_d()
 
@@ -394,37 +414,28 @@ impl Gen
         log2(size) match
             Some(k) -> self.shift_const(">>", k, true)
             None ->
-                self.op(s"LD X, #${size}", 3)
-                self.op("CALL __div16", 3)
+                self.ld_imm16(Word.X, size)
+                self.call_sym("__div16")
     end pointer_difference
 
     // D `op` the 16-bit value on the top of the stack, which is popped; `signed` says how `/`, `%`
     // and `>>` read the operands.
     apply_stack(*self, op: string, signed: bool)
-        op match
-            "+" ->
-                self.op("ADD B, [SP+0]", 2)
-                self.op("ADC A, [SP+1]", 2)
-                self.pop_x()
-            "-" ->
-                self.op("SUB B, [SP+0]", 2)
-                self.op("SBC A, [SP+1]", 2)
-                self.pop_x()
-            "&" ->
-                self.op("AND B, [SP+0]", 2)
-                self.op("AND A, [SP+1]", 2)
-                self.pop_x()
-            "|" ->
-                self.op("OR B, [SP+0]", 2)
-                self.op("OR A, [SP+1]", 2)
-                self.pop_x()
-            "^" ->
-                self.op("XOR B, [SP+0]", 2)
-                self.op("XOR A, [SP+1]", 2)
-                self.pop_x()
-            _ ->
-                self.pop_x()
-                self.op(s"CALL ${helper(op, signed)}", 3)
+        val (first, rest) = op match
+            "+" -> ("ADD", "ADC")
+            "-" -> ("SUB", "SBC")
+            "&" -> ("AND", "AND")
+            "|" -> ("OR", "OR")
+            "^" -> ("XOR", "XOR")
+            _ -> ("", "")
+
+        if first == "" then
+            self.pop_x()
+            return self.call_sym(helper(op, signed))
+
+        self.op8(first, Reg.B, MemRef.Stk(0))
+        self.op8(rest, Reg.A, MemRef.Stk(1))
+        self.pop_x()
     end apply_stack
 
     // D `op` the constant `k`.
@@ -435,14 +446,14 @@ impl Gen
             "+" -> self.add_const(w)
             "-" -> self.add_const(-w)
             "&" ->
-                self.byte_op("AND", "B", w & 0xFF)
-                self.byte_op("AND", "A", w >> 8)
+                self.byte_op(And, Reg.B, w & 0xFF)
+                self.byte_op(And, Reg.A, w >> 8)
             "|" ->
-                self.byte_op("OR", "B", w & 0xFF)
-                self.byte_op("OR", "A", w >> 8)
+                self.byte_op(Or, Reg.B, w & 0xFF)
+                self.byte_op(Or, Reg.A, w >> 8)
             "^" ->
-                self.byte_op("XOR", "B", w & 0xFF)
-                self.byte_op("XOR", "A", w >> 8)
+                self.byte_op(Xor, Reg.B, w & 0xFF)
+                self.byte_op(Xor, Reg.A, w >> 8)
             "<<" -> if w < 16 then self.shift_const("<<", w, false) else self.call_helper(op, w, signed)
             ">>" -> if w < 16 then self.shift_const(">>", w, signed) else self.call_helper(op, w, signed)
             "*" ->
@@ -462,29 +473,29 @@ impl Gen
                 if !signed then
                     log2(w) match
                         Some(_) ->
-                            self.byte_op("AND", "B", (w - 1) & 0xFF)
-                            self.byte_op("AND", "A", (w - 1) >> 8)
+                            self.byte_op(And, Reg.B, (w - 1) & 0xFF)
+                            self.byte_op(And, Reg.A, (w - 1) >> 8)
                             return
                         None -> ()
 
                 self.call_helper(op, w, signed)
     end apply_const
 
-    // `r op #v` on one byte, left out where it changes nothing.
-    byte_op(*self, op: string, r: string, v: i64)
-        if op == "AND" then
+    // `r op #v` on one byte (`op` is `And`, `Or` or `Xor`), left out where it changes nothing.
+    byte_op(*self, op: AluOp, r: Reg, v: i64)
+        if op == And then
             if v == 0xFF then return
 
-            if v == 0 then return self.op(s"CLR ${r}", 1)
+            if v == 0 then return self.ins(Unary(Clr, r))
         elif v == 0 then
             return
 
-        self.op(s"${op} ${r}, #${v}", 2)
+        self.alu_imm(op, r, v)
     end byte_op
 
     call_helper(*self, op: string, k: i64, signed: bool)
-        self.op(s"LD X, #${k}", 3)
-        self.op(s"CALL ${helper(op, signed)}", 3)
+        self.ld_imm16(Word.X, k)
+        self.call_sym(helper(op, signed))
 
     // D shifted by the constant `n` (0 to 15): left, or right arithmetically when `signed`.
     shift_const(*self, dir: string, n: i64, signed: bool)
@@ -492,41 +503,41 @@ impl Gen
 
         if dir == "<<" then
             if left >= 8 then
-                self.op("LD A, B", 1)
-                self.op("CLR B", 1)
+                self.ins(Ld(Reg.A, Src.Other))
+                self.ins(Unary(Clr, Reg.B))
                 left -= 8
 
                 while left > 0
-                    self.op("SHL A", 1)
+                    self.ins(Unary(Shl, Reg.A))
                     left -= 1
 
                 return
 
             while left > 0
-                self.op("SHL B", 1)
-                self.op("ROL A", 1)
+                self.ins(Unary(Shl, Reg.B))
+                self.ins(Unary(Rol, Reg.A))
                 left -= 1
 
             return
 
-        val hi = if signed then "SAR" else "SHR"
+        val hi = if signed then UnaryOp.Sar else UnaryOp.Shr
 
         if left >= 8 then
-            self.op("LD B, A", 1)
+            self.ins(Ld(Reg.B, Src.Other))
 
-            if signed then self.sext_b() else self.op("CLR A", 1)
+            if signed then self.sext_b() else self.ins(Unary(Clr, Reg.A))
 
             left -= 8
 
             while left > 0
-                self.op(s"${hi} B", 1)
+                self.ins(Unary(hi, Reg.B))
                 left -= 1
 
             return
 
         while left > 0
-            self.op(s"${hi} A", 1)
-            self.op("ROR B", 1)
+            self.ins(Unary(hi, Reg.A))
+            self.ins(Unary(Ror, Reg.B))
             left -= 1
     end shift_const
 
@@ -558,8 +569,8 @@ impl Gen
         self.gen(r)
         self.push_d()
         self.gen(l)
-        self.op("CMP B, [SP+0]", 2)
-        self.op("SBC A, [SP+1]", 2)
+        self.alu8(Cmp, Reg.B, MemRef.Stk(0))
+        self.sbc8(Reg.A, MemRef.Stk(1))
         self.pop_x()
         Test.Cc(condition(op, signed))
     end compare
@@ -569,7 +580,7 @@ impl Gen
     compare_const(*self, op: string, w: i64, signed: bool) -> Test
         if op == "==" || op == "!=" then
             if w == 0 then
-                self.op("OR B, A", 1)
+                self.ins(Alu(Or, Reg.B, Src.Other))
             else
                 self.add_const(-w)
 
@@ -593,10 +604,10 @@ impl Gen
             // need Z of both bytes too.
             if w == 0 then
                 if op == "<" || op == ">=" then
-                    self.op("OR A, #0", 2)
+                    self.alu_imm(Or, Reg.A, 0)
                 else
-                    self.op("ADD B, #0", 2)
-                    self.op("ADC A, #0", 2)
+                    self.alu_imm(Add, Reg.B, 0)
+                    self.alu_imm(Adc, Reg.A, 0)
 
                 return Test.Cc(condition(op, true))
 
@@ -671,7 +682,7 @@ impl Gen
 
         self.gen(e)
 
-        if self.is_long(self.rtype(e)) then self.test_long() else self.op("OR B, A", 1)
+        if self.is_long(self.rtype(e)) then self.test_long() else self.ins(Alu(Or, Reg.B, Src.Other))
 
         self.br(if when then "NZ" else "Z", target)
     end branch
@@ -706,7 +717,7 @@ impl Gen
                 return self.drop_keep_x(2)
 
             self.pop_x()
-            return self.store_mem(Mem("[X+0]", 1), tt)
+            return self.store_mem(MemRef.IdxX(0), tt)
 
         val bop = op[0..<op.len - 1]
         val pointer = is_ptr(tt)
@@ -743,12 +754,12 @@ impl Gen
         if pointer then self.scale(self.size(pointee(tt)))
 
         self.push_d()
-        self.op("LD X, [SP+2]", 2)
-        self.load_mem(Mem("[X+0]", 1), tt)
+        self.ld16(WordMem.X, MemRef.Stk(2))
+        self.load_mem(MemRef.IdxX(0), tt)
         self.apply_stack(bop, signed)
         self.convert(ct, tt)
         self.pop_x()
-        self.store_mem(Mem("[X+0]", 1), tt)
+        self.store_mem(MemRef.IdxX(0), tt)
     end assign
 
     // -- calls ------------------------------------------------------------------------------------
@@ -788,12 +799,12 @@ impl Gen
 
                 self.gen(a)
                 self.reserve(even)
-                self.op("PUSH Y", 1)
-                self.op("MOV Y, D", 1)
-                self.op("MOV X, SP", 1)
-                self.op("ADD X, #2", 3)
+                self.ins(Push(StackReg.Y))
+                self.ins(MovPtrD(Ptr.Y))
+                self.ins(MovXSp)
+                self.add_imm16(AddReg.X, 2)
                 self.copy_y_to_x(n)
-                self.op("POP Y", 1)
+                self.ins(Pop(StackReg.Y))
                 pushed += even
             elif self.is_long(pt) then
                 self.gen(a)
@@ -816,11 +827,11 @@ impl Gen
             _ -> None
 
         direct match
-            Some(name) -> self.op(s"CALL ${asm_name(name)}", 3)
+            Some(name) -> self.call_sym(name)
             None ->
                 self.gen(callee)
-                self.op("MOV X, D", 1)
-                self.op("CALL X", 1)
+                self.ins(MovPtrD(Ptr.X))
+                self.ins(CallX)
 
         // A `long` result's high word is in X, which popping the arguments would overwrite.
         if self.is_long(ret) then self.drop_keep_x(pushed) else self.drop(pushed)
@@ -848,7 +859,7 @@ impl Gen
             Some(p) -> self.store_place(p, ptr_to(t_char()))
             None ->
                 self.pop_x()
-                self.store_mem(Mem("[X+0]", 1), ptr_to(t_char()))
+                self.store_mem(MemRef.IdxX(0), ptr_to(t_char()))
     end va_set
 
     // `va_arg(ap, t)`: `ap` moved past the next argument, and the argument read where `ap` was. A
@@ -864,11 +875,11 @@ impl Gen
                 self.store_place(p, ptr_to(t_char()))
             None ->
                 self.addr(ap)
-                self.op("MOV X, D", 1)
-                self.load_mem(Mem("[X+0]", 1), ptr_to(t_char()))
+                self.ins(MovPtrD(Ptr.X))
+                self.load_mem(MemRef.IdxX(0), ptr_to(t_char()))
                 self.push_d()
                 self.add_const(slot)
-                self.store_mem(Mem("[X+0]", 1), ptr_to(t_char()))
+                self.store_mem(MemRef.IdxX(0), ptr_to(t_char()))
 
         self.pop_d()
         self.load_indirect(t)

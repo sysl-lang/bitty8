@@ -1,14 +1,15 @@
-// `b8cc in.c [-o out.s] [-I dir]…`: compile one C file to Bitty8 assembly. Without `-o` the assembly is
-// written beside the source with `.s` in place of `.c`. `#include "…"` searches the including file's
-// directory and then each `-I` directory, in order; `#include <…>` the `-I` directories. Every
-// diagnostic is printed to stderr, and the exit status is 1 when any of them is an error, in which
-// case no assembly is written.
+// `b8cc in.c [-o out.s] [-I dir]… [-O0|-O1]`: compile one C file to Bitty8 assembly. Without `-o` the
+// assembly is written beside the source with `.s` in place of `.c`. `#include "…"` searches the
+// including file's directory and then each `-I` directory, in order; `#include <…>` the `-I`
+// directories. `-O0` writes the generator's code without the peephole pass; `-O1`, the default, runs
+// it. Every diagnostic is printed to stderr, and the exit status is 1 when any of them is an error,
+// in which case no assembly is written.
 
 import sysl.buf.{Buf, buf}
 import sysl.fs.{read_text, write_text}
 import sh.sysl.bitty8.cc.{FileReader, compile_file}
 
-private val usage = "usage: b8cc <in.c> [-o <out.s>] [-I <dir>]..."
+private val usage = "usage: b8cc <in.c> [-o <out.s>] [-I <dir>]... [-O0|-O1]"
 
 private fail(message: string) -> never
     eprints(s"b8cc: ${message}\n")
@@ -27,6 +28,7 @@ main(args: []string)
     var input = ""
     var output = ""
     var dirs: Buf[string] = buf()
+    var optimize = true
     var i = 1
 
     while i < args.len
@@ -38,6 +40,9 @@ main(args: []string)
             if arg == "-o" then output = args[i + 1] else dirs.push(args[i + 1])
 
             i += 2
+        elif arg == "-O0" || arg == "-O1" then
+            optimize = arg == "-O1"
+            i += 1
         elif arg == "-h" || arg == "--help" then
             print(usage)
             exit(0)
@@ -56,7 +61,7 @@ main(args: []string)
 
     if read_text(input).is_err() then fail(s"cannot read '${input}'")
 
-    val (g, c) = compile_file(&files, input, dirs)
+    val (g, c) = compile_file(&files, input, dirs, optimize)
 
     if !g.report.is_empty() then eprints(g.report.render_in(c.parsed.sources.set))
 

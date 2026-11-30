@@ -204,30 +204,31 @@ libc_c_sources() -> Buf[CSource]
 end libc_c_sources
 
 // What the compiler makes of the library source `s`, with the library's headers and the internal
-// `__stdio.h` and `__heap.h` beside it, as they are under `libc/src/`.
-libc_compiled(s: CSource) -> Generated
+// `__stdio.h` and `__heap.h` beside it, as they are under `libc/src/`; the peephole pass runs when
+// `optimize`.
+libc_compiled(s: CSource, optimize: bool = true) -> Generated
     var t = test_files()
 
     t.add(s.name, s.text)
     t.add("__stdio.h", stdio_internal_h)
     t.add("__heap.h", heap_internal_h)
-    b8_compile_named(t, s.name)
+    b8_compile_named(t, s.name, optimize)
 
 // `memcpy.c` is assembled as `memcpy.s`.
 asm_name_of(c_name: string) -> string = s"${c_name[0..<c_name.len - 2]}.s"
 
 // The members of `libc.b8a`: every C source compiled.
-libc_members() -> Buf[AsmFile] = compiled_members(libc_c_sources())
+libc_members(optimize: bool = true) -> Buf[AsmFile] = compiled_members(libc_c_sources(), optimize)
 
 // The console members alone, which is what a program that calls nothing else links of `libc.b8a`.
-libc_console() -> Buf[AsmFile] = compiled_members(libc_console_sources())
+libc_console(optimize: bool = true) -> Buf[AsmFile] = compiled_members(libc_console_sources(), optimize)
 
 // Each of `sources` compiled, as the member it becomes.
-private compiled_members(sources: Buf[CSource]) -> Buf[AsmFile]
+private compiled_members(sources: Buf[CSource], optimize: bool) -> Buf[AsmFile]
     var m: Buf[AsmFile] = buf()
 
     for i in 0..<sources.len()
-        m.push(AsmFile(asm_name_of(sources[i].name), libc_compiled(sources[i]).text))
+        m.push(AsmFile(asm_name_of(sources[i].name), libc_compiled(sources[i], optimize).text))
 
     m
 
@@ -257,5 +258,6 @@ libc_same(body: string, expected: string = "") -> B8Run
 
     if host != b8.outcome then panic(s"host: ${host}\nb8:   ${b8.outcome}")
 
+    unoptimized_same(t, libc_members(false), b8)
     b8
 end libc_same

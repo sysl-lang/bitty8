@@ -1,0 +1,61 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// The peephole pass on whole programs: `volatile` accesses survive it, and `b8cc -O0` is the
+// generator's code as written. (Every program the code generator's tests run is also run with the
+// pass off and held to the same output: `unoptimized_same`.)
+
+private compiled(text: string, optimize: bool) -> string
+    var t = test_files()
+
+    t.add("t.c", text)
+    b8_compile_named(t, "t.c", optimize).text
+
+// The instructions of `asm` that reach memory: those with an operand in brackets.
+private memory_accesses(asm: string) -> i64
+    var n: i64 = 0
+
+    for line in asm.split("\n")
+        if line.starts_with("        ") && line.contains("[") then n += 1
+
+    n
+
+private val volatile_local = "int main(void) { volatile int v = 5; int w; v; v; w = v; return v + w; }\n"
+private val plain_local ="int main(void) { int v = 5; int w; v; v; w = v; return v + w; }\n"
+
+// C99 §5.1.2.3: every read of a `volatile` object is made — the discarded `v;` statements and the
+// load right after `w = v`'s store included — so the pass leaves every access of such a function.
+@test
+peep_volatile_reads_are_all_made()
+    assert_eq(memory_accesses(compiled(volatile_local, true)), memory_accesses(compiled(volatile_local, false)))
+    // The same function without `volatile` loses accesses, so the check above can fail.
+    assert(memory_accesses(compiled(plain_local, true)) < memory_accesses(compiled(plain_local, false)))
+
+@test
+peep_volatile_through_a_pointer_is_kept()
+    val text = "#include <stdint.h>\nint main(void) { volatile uint8_t *p = (volatile uint8_t *)0x7000; uint8_t a; a = *p; a = *p; *p = a; return *p; }\n"
+
+    assert_eq(memory_accesses(compiled(text, true)), memory_accesses(compiled(text, false)))
+
+@test
+peep_volatile_programs_run_the_same()
+    val _ = same("int main(void) { volatile int16_t v = 5; int16_t w; v; v; w = v; pd(v + w); v++; pd(v); return v; }\n", "10 6 ")
+
+// With the pass off the code is the generator's own: the same `.text` it counts, and more of it.
+@test
+peep_off_writes_the_code_unrewritten()
+    val text = "#include <stdint.h>\nint16_t f(int16_t *p, int16_t n) { int16_t s = 0; while (n--) s += *p++; return s; }\nint main(void) { int16_t a[3] = {1, 2, 3}; return f(a, 3); }\n"
+    var t = test_files()
+
+    t.add("t.c", text)
+
+    val on = b8_compile_named(t, "t.c", true)
+    val off = b8_compile_named(t, "t.c", false)
+    var fired: i64 = 0
+
+    for r in 0..<RULES.len do fired += off.peephole.fired[r]
+
+    assert_eq(fired, 0)
+    assert(text_size(off.text, off.text_bytes) > text_size(on.text, on.text_bytes))
+    assert_eq(b8_run_with(t, libc_console(false), "", false).outcome.status, 6)
+    assert_eq(b8_run_with(t, libc_console()).outcome.status, 6)

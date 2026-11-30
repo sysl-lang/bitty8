@@ -41,7 +41,7 @@ gen_a_struct_with_bit_fields_is_fine_where_they_are_not_touched()
 gen_calls_a_variadic_function_through_its_prototype()
     val g = b8_compile("int vf(int a, ...);\nint main(void) { char c = 'x'; return vf(1, c, \"s\"); }\n")
 
-    assert(g.text.contains("CALL vf\n        ADD SP, #6\n"))
+    assert(g.text.contains("CALL vf\n        ADD SP, #0x0006\n"))
 
 // A C name the assembler would read as a register (`f` is the flags) is written in parentheses.
 @test
