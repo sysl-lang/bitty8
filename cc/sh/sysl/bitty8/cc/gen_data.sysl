@@ -1,6 +1,7 @@
 module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
+import sysl.container.map
 import sysl.text.str_builder
 import isa.sh.sysl.bitty8.isa.{Reg, WordMem}
 
@@ -14,12 +15,33 @@ import isa.sh.sysl.bitty8.isa.{Reg, WordMem}
 // writes the entries into an image of its bytes, an address becoming a `.word` the linker finishes.
 
 // One subobject an initializer gives a value: at `off` bytes into the object, of type `ty`, from
-// `e` — or, for a string filling a character array, its bytes.
+// `e` — or, for a string filling a character array, its bytes. A bit-field has a `width`, and its
+// first bit is `bit` (0 to 7) of the byte at `off`; anything else has a `width` of 0.
 struct Entry
     off: i64
     ty: CType
     e: Expr
     is_string: bool
+    bit: i64
+    width: i64
+
+    // The bytes it reaches.
+    bytes(self, size: i64) -> i64 = if self.width > 0 then (self.bit + self.width + 7) / 8 else size
+
+entry_of(off: i64, ty: CType, e: Expr, is_string: bool) -> Entry = Entry(off, ty, e, is_string, 0, 0)
+
+// The entries of `out` from `first` on — those of the member `m` — marked with its bits when it is a
+// bit-field (whose initializer is one scalar).
+mark_field(out: *Buf[Entry], first: usize, m: Member)
+    val width = m.width match
+        Some(w) -> i64(w)
+        None -> return
+
+    for k in first..<out.len()
+        val en = out[k]
+
+        out[k] = Entry(en.off, en.ty, en.e, false, i64(m.bit - m.offset * 8), width)
+end mark_field
 
 is_char_array_type(t: CType) -> bool = t.kind match
     TArray(of, _) -> of.kind match
@@ -142,7 +164,7 @@ impl Gen
             IList(items) ->
                 if is_char_array_type(ty) && items.len() == 1 && items[0].designators.is_empty() then
                     items[0].init.kind match
-                        IExpr(e) -> if e.kind is StrLit(_) then return out.push(Entry(off, ty, e, true))
+                        IExpr(e) -> if e.kind is StrLit(_) then return out.push(entry_of(off, ty, e,true))
                         _ -> ()
 
                 if !is_array(ty) && !is_record(ty) then return self.flatten(ty, items[0].init, off, out)
@@ -152,7 +174,7 @@ impl Gen
     end flatten
 
     entry(*self, ty: CType, e: Expr, off: i64, out: *Buf[Entry])
-        out.push(Entry(off, ty, e, is_char_array_type(ty) && e.kind is StrLit(_)))
+        out.push(entry_of(off, ty, e,is_char_array_type(ty) && e.kind is StrLit(_)))
 
     fill(*self, ty: CType, items: Buf[InitItem], i: *usize, top: bool, off: i64, out: *Buf[Entry]) -> u64
         ty.kind match
@@ -202,14 +224,39 @@ impl Gen
 
                     val m = rec.members[k]
 
-                    if m.width.is_some() then self.refuse(items[*i].init.span, s"initializing the bit-field '${m.name}' is not supported yet")
+                    if rec.is_union then self.choose_member(id, off, k, out)
+
+                    val first = out.len()
 
                     self.init_element(m.ty, items, i, off + i64(m.offset), out)
+                    mark_field(out, first, m)
                     k += 1
 
                 0
             _ -> 0
     end fill
+
+    // The member `m` of the union `id` at `off` made the one its initializer gives a value: the
+    // entries of another member it was given before are dropped (§6.7.8p17), and its bytes are then
+    // only what `m`'s entries say, zero elsewhere.
+    choose_member(*self, id: usize, off: i64, m: usize, out: *Buf[Entry])
+        val key = s"${id}@${off}"
+
+        self.union_members.get(key) match
+            Some(was) ->
+                if was != m then
+                    val end = off + i64(self.c.checker.tables.records[id].size)
+                    var k: usize = 0
+
+                    while k < out.len()
+                        if out[k].off >= off && out[k].off < end then
+                            val _ = out.remove(k)
+                        else
+                            k += 1
+            None -> ()
+
+        self.union_members.put(key, m)
+    end choose_member
 
     init_element(*self, ty: CType, items: Buf[InitItem], i: *usize, off: i64, out: *Buf[Entry])
         val item = items[*i]
@@ -220,13 +267,13 @@ impl Gen
                 *i += 1
             IExpr(e) ->
                 if is_char_array_type(ty) && e.kind is StrLit(_) then
-                    out.push(Entry(off, ty, e, true))
+                    out.push(entry_of(off, ty, e,true))
                     *i += 1
                     return
 
                 if is_record(ty) then
                     if self.c.checker.tables.compatible_unqual(ty, self.rtype(e)) then
-                        out.push(Entry(off, ty, e, false))
+                        out.push(entry_of(off, ty, e,false))
                         *i += 1
                         return
 
@@ -237,7 +284,7 @@ impl Gen
                     val _ = self.fill(ty, items, i, false, off, out)
                     return
 
-                out.push(Entry(off, ty, e, false))
+                out.push(entry_of(off, ty, e,false))
                 *i += 1
     end init_element
 
@@ -267,11 +314,12 @@ impl Gen
 
                 for m in 0..<rec.members.len()
                     if rec.members[m].name == name then
-                        if rec.members[m].width.is_some() then
-                            self.refuse(item.init.span, s"initializing the bit-field '${name}' is not supported yet")
+                        if rec.is_union then self.choose_member(id, off, m, out)
 
+                        val first = out.len()
                         val _ = self.designated(rec.members[m].ty, item, k + 1, off + i64(rec.members[m].offset), out)
 
+                        mark_field(out, first, rec.members[m])
                         return u64(m)
 
                 0
@@ -283,6 +331,7 @@ impl Gen
     init_frame(*self, off: i64, ty: CType, init: Init)
         var entries: Buf[Entry] = buf()
 
+        self.union_members = map()
         self.flatten(ty, init, 0, &entries)
 
         val n = self.size(ty)
@@ -290,8 +339,12 @@ impl Gen
 
         for _ in 0..<n do covered.push(false)
 
+        // A bit-field's bytes are zeroed, and its bits then stored into them.
         for i in 0..<entries.len()
             val en = entries[i]
+
+            if en.width > 0 then continue
+
             val w = self.size(en.ty)
 
             for b in en.off..<en.off + w
@@ -323,6 +376,14 @@ impl Gen
                 self.push_d()
                 self.place_addr(Place.Frame(at))
                 self.copy_from_stack(self.size(en.ty))
+            elif en.width > 0 then
+                val ty = unqual(en.ty)
+                val op = self.c.checker.tables.bit_field_promote(ty, u64(en.width))
+
+                self.gen(en.e)
+                self.convert(self.rtype(en.e), ty)
+                self.convert(ty, op)
+                self.store_field(Field(FieldAt.At(Place.Frame(at)), en.bit, en.width, ty, op), false)
             else
                 self.gen(en.e)
                 self.convert(self.rtype(en.e), unqual(en.ty))
@@ -372,6 +433,7 @@ impl Gen
             Some(i) ->
                 var entries: Buf[Entry] = buf()
 
+                self.union_members = map()
                 self.flatten(ty, i, 0, &entries)
 
                 for k in 0..<entries.len()
@@ -411,9 +473,8 @@ impl Gen
 
     // One entry of a static initializer written into `image`, or its address into `at` and `addrs`.
     static_entry(*self, en: Entry, image: *Buf[u8], at: *Buf[i64], addrs: *Buf[string])
-        val w = self.size(en.ty)
+        val w = en.bytes(self.size(en.ty))
 
-        // Only a bit-field, already refused, reaches past the object.
         if en.off + w > i64(image.len()) then return
 
         // A later entry overrides an earlier address in the same bytes.
@@ -435,6 +496,8 @@ impl Gen
                 image[usize(en.off + j)] = if usize(j) < bytes.len() then bytes[usize(j)] else 0
 
             return
+
+        if en.width > 0 then return self.static_field(en, image)
 
         // An integer, or a null pointer constant.
         if is_scalar(en.ty) then
@@ -470,6 +533,26 @@ impl Gen
                 addrs.insert(p, sym_ref(l, v))
             None -> self.refuse(en.e.span, "the initializer of an object with static storage must be a constant")
     end static_entry
+
+    // The bit-field entry `en` written into `image`: its value converted to the bit-field's type, cut
+    // to its width, into its bits, the bits around them kept.
+    static_field(*self, en: Entry, image: *Buf[u8])
+        val message = "the initializer of an object with static storage must be a constant"
+        val v = self.value_of(en.e) match
+            Some(v) -> v
+            None -> self.addr_const(en.e) match
+                Some((l, v)) -> if l == "" then v else return self.refuse(en.e.span, message)
+                None -> return self.refuse(en.e.span, message)
+        val x = if en.ty.kind is TInt(Bool) then (if v != 0 then 1 else 0) else v
+        val mask = ((i64(1) << en.width) - 1) << en.bit
+        val bits = (x << en.bit) & mask
+
+        for k in 0..<en.bytes(0)
+            val at = usize(en.off + k)
+            val mk = (mask >> (8 * k)) & 0xFF
+
+            image[at] = u8((i64(image[at]) & (0xFF ^ mk)) | ((bits >> (8 * k)) & 0xFF))
+    end static_field
 
     // `e` as an address constant (§6.6p9): a label and an offset, or the label `""` and a number.
     addr_const(*self, e: Expr) -> Option[(string, i64)]
@@ -524,7 +607,7 @@ impl Gen
                     Some((l, v)) -> Some((l, v + k * self.size(self.type_of(e))))
                     None -> None
             Member(base, name, arrow) ->
-                val (off, _) = self.member_of(if arrow then pointee(self.rtype(base)) else self.type_of(base), name, e.span)
+                val (off, _) = self.member_of(if arrow then pointee(self.rtype(base)) else self.type_of(base), name)
                 val inner = if arrow then self.addr_const(base) else self.lvalue_const(base)
 
                 inner match

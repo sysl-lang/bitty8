@@ -15,27 +15,11 @@ private assert_refused(text: string, message: string)
     if !shown.contains(message) then panic(s"wanted '${message}', got:\n${shown}")
 end assert_refused
 
+// A bit-field holds no address the linker could finish, as clang has it too.
 @test
-gen_refuses_bit_field_reads_and_writes()
-    assert_refused("struct b { unsigned f : 3; unsigned g : 5; } s;\nint main(void) { return s.g; }\n",
-        "reading or writing the bit-field 'g' is not supported yet")
-    assert_refused("struct b { unsigned f : 3; } s;\nint main(void) { s.f = 1; return 0; }\n",
-        "reading or writing the bit-field 'f' is not supported yet")
-    assert_refused("struct b { unsigned f : 3; } *p;\nint main(void) { p->f++; return 0; }\n",
-        "reading or writing the bit-field 'f' is not supported yet")
-
-@test
-gen_refuses_bit_field_initializers()
-    assert_refused("struct b { int n; unsigned f : 3; } s = { 1, 2 };\nint main(void) { return s.n; }\n",
-        "initializing the bit-field 'f' is not supported yet")
-    assert_refused("struct b { int n; unsigned f : 3; };\nint main(void) { struct b s = { .f = 1 }; return s.n; }\n",
-        "initializing the bit-field 'f' is not supported yet")
-
-@test
-gen_a_struct_with_bit_fields_is_fine_where_they_are_not_touched()
-    val g = b8_compile("#include <stdint.h>\nstruct b { int16_t n; unsigned f : 3; } s;\nint main(void) { s.n = 4; return s.n; }\n")
-
-    assert(g.ok())
+gen_refuses_an_address_for_a_static_bit_field()
+    assert_refused("int y;\nstruct b { int n; unsigned f : 16; } s = { 1, (unsigned)&y };\nint main(void) { return s.n; }\n",
+        "the initializer of an object with static storage must be a constant")
 
 @test
 gen_calls_a_variadic_function_through_its_prototype()

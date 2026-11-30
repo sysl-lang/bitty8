@@ -1,0 +1,364 @@
+module sh.sysl.bitty8.cc
+
+import isa.sh.sysl.bitty8.isa.{AluOp, Inst, Ptr, Reg, Src, UnaryOp, WordMem}
+
+// Bit-fields: a read, a store keeping the bits around it, and the assignments, `++` and `--` built on
+// the two. A bit-field lies at the bits `cc.md` § Layout gives it, from bit 0 to 7 of its first byte,
+// over as many bytes as it reaches — up to three for one of 16 bits or fewer, five for a `long` one.
+//
+// **Its value is held as its promotion holds it** (`TypeTables.bit_field_promote`): in D, extended to
+// 16 bits, or in X:D for a `long` one wider than 16 — zero-extended, or sign-extended when its
+// declared type is signed (a plain `int` one is signed, as in clang). What reads one, a member access
+// or an assignment, a prefix `++`/`--` or a comma ending in one (`bit_source`), leaves its value so.
+//
+// **A read within two bytes stays in D**: the byte or word loaded, shifted down, masked or extended.
+// Any other read builds the value in a temporary on the stack a byte at a time, each byte taken from
+// the pair of bytes it straddles, then extends its top byte and fills the bytes above. **A store reads
+// and rewrites each byte the bit-field reaches once, in order**, keeping the bits outside it — a byte
+// it fills whole is only written — from the value pushed and shifted a byte pair at a time; it leaves
+// the value the bit-field then holds, which is what an assignment answers.
+
+// Where a bit-field's bytes are.
+enum FieldAt
+    // At a place the code names without computing an address.
+    At(p: Place)
+    // Through the address pushed when `depth` became `slot`.
+    Saved(slot: i64)
+    // Through the address X holds.
+    InX
+
+// A bit-field being reached: where its bytes are, its first bit in the first of them and its width,
+// its declared type unqualified and the type its value computes in.
+struct Field
+    at: FieldAt
+    bit: i64
+    width: i64
+    ty: CType
+    op: CType
+
+    // How many bytes it reaches.
+    bytes(self) -> i64 = (self.bit + self.width + 7) / 8
+
+// The register an 8-bit operation pairs with `r`.
+other(r: Reg) -> Reg = if r == Reg.A then Reg.B else Reg.A
+
+impl Gen
+    // The member `e` names, when `e` is a member access naming a bit-field.
+    bit_member(self, e: Expr) -> Option[Member]
+        val (base, name, arrow) = e.kind match
+            Member(b, n, a) -> (b, n, a)
+            _ -> return None
+        val t = if arrow then pointee(self.rtype(base)) else self.type_of(base)
+        val id = t.kind match
+            TRecord(i) -> i
+            _ -> return None
+        val rec = self.c.checker.tables.records[id]
+
+        for i in 0..<rec.members.len()
+            if rec.members[i].name == name then return if rec.members[i].width.is_some() then Some(rec.members[i]) else None
+
+        None
+    end bit_member
+
+    // The bit-field whose value `e` is, as clang reads one for its promotion: a member access naming
+    // it, an assignment to it, a prefix `++` or `--` of it, or a comma whose right side is one.
+    bit_source(self, e: Expr) -> Option[Member] = e.kind match
+        Member(_, _, _) -> self.bit_member(e)
+        Assign(_, target, _) -> self.bit_member(target)
+        Unary(op, x) -> if op == "++" || op == "--" then self.bit_member(x) else None
+        Binary(op, _, r) -> if op == "," then self.bit_source(r) else None
+        _ -> None
+
+    // The bit-field `m` that `e` designates, its bytes reached at a place when they are at one, else
+    // through their address: pushed when `push`, which `drop_field` gives back, or else held in X.
+    field_of(*self, e: Expr, m: Member, push: bool) -> Field
+        val width = m.width.unwrap_or(0)
+        val ty = unqual(m.ty)
+        val op = self.c.checker.tables.bit_field_promote(ty, width)
+        val bit = i64(m.bit - m.offset * 8)
+
+        self.place_of(e) match
+            Some(p) -> return Field(FieldAt.At(p), bit, i64(width), ty, op)
+            None -> ()
+
+        self.addr(e)
+
+        if push then
+            self.push_d()
+            return Field(FieldAt.Saved(self.depth), bit, i64(width), ty, op)
+
+        self.ins(MovPtrD(Ptr.X))
+        Field(FieldAt.InX, bit, i64(width), ty, op)
+    end field_of
+
+    // The address `field_of` pushed given back, the value in D (and X, when `long`) kept.
+    drop_field(*self, f: Field, long: bool)
+        f.at match
+            Saved(_) -> if long then self.drop_keep_x(2) else self.pop_x()
+            _ -> ()
+
+    // X made to hold the address of the field's bytes, where they are reached through a saved one.
+    field_base(*self, f: Field)
+        f.at match
+            Saved(slot) -> self.ld16(WordMem.X, MemRef.Stk(self.depth - slot))
+            _ -> ()
+
+    // Byte `k` of the field's bytes; one reached through an address needs `field_base` first.
+    field_mem(*self, f: Field, k: i64) -> MemRef = f.at match
+        At(p) -> self.place_mem(moved(p, k))
+        _ -> MemRef.IdxX(k)
+
+    // D shifted right `n` bits (1 to 7) as far as its low byte goes: the register answered holds bits
+    // `n` to `n + 7` of D. The shift takes the shorter way, right `n` into B or left `8 - n` into A.
+    pair_shift(*self, n: i64) -> Reg
+        if n <= 4 then
+            for _ in 0..<n
+                self.ins(Unary(Shr, Reg.A))
+                self.ins(Unary(Ror, Reg.B))
+
+            return Reg.B
+
+        for _ in 0..<8 - n
+            self.ins(Unary(Shl, Reg.B))
+            self.ins(Unary(Rol, Reg.A))
+
+        Reg.A
+    end pair_shift
+
+    // D, holding a bit-field's value of `width` bits (1 to 16) in its low bits, extended from them.
+    extend_d(*self, width: i64, signed: bool)
+        if width >= 16 then return
+
+        if signed then
+            self.shift_const("<<", 16 - width, false)
+            self.shift_const(">>", 16 - width, true)
+        else
+            self.apply_const("&", (i64(1) << width) - 1, false)
+    end extend_d
+
+    // The `n` bytes on the top of the stack, holding a value of `width` bits in their low bits,
+    // extended from them: the byte holding the top bit masked or sign-extended, and the bytes above it
+    // filled.
+    extend_stack(*self, n: i64, width: i64, signed: bool)
+        val top = (width - 1) / 8
+        val above = 8 * (top + 1) - width
+
+        if top + 1 == n && above == 0 then return
+
+        self.ld8(Reg.B, MemRef.Stk(top))
+
+        if signed then
+            for _ in 0..<above do self.ins(Unary(Shl, Reg.B))
+
+            for _ in 0..<above do self.ins(Unary(Sar, Reg.B))
+
+            self.sext_b()
+        else
+            if above > 0 then self.alu_imm(And, Reg.B, 0xFF >> above)
+
+            self.ins(Unary(Clr, Reg.A))
+
+        if above > 0 then self.st8(MemRef.Stk(top), Reg.B)
+
+        for j in (top + 1)..<n do self.st8(MemRef.Stk(j), Reg.A)
+    end extend_stack
+
+    // The value of the field in D, or X:D when it computes in a `long`.
+    load_field(*self, f: Field)
+        val n = f.bytes()
+        val signed = self.signed(f.ty)
+        val long = self.is_long(f.op)
+
+        self.field_base(f)
+
+        if !long && n == 1 then
+            self.ld8(Reg.B, self.field_mem(f, 0))
+
+            if signed then
+                for _ in 0..<8 - f.bit - f.width do self.ins(Unary(Shl, Reg.B))
+
+                for _ in 0..<8 - f.width do self.ins(Unary(Sar, Reg.B))
+
+                return self.sext_b()
+
+            for _ in 0..<f.bit do self.ins(Unary(Shr, Reg.B))
+
+            if f.bit + f.width < 8 then self.alu_imm(And, Reg.B, (i64(1) << f.width) - 1)
+
+            return self.ins(Unary(Clr, Reg.A))
+
+        if !long && n == 2 then
+            self.ld16(WordMem.D, self.field_mem(f, 0))
+
+            if signed then
+                self.shift_const("<<", 16 - f.bit - f.width, false)
+                return self.shift_const(">>", 16 - f.width, true)
+
+            self.shift_const(">>", f.bit, false)
+
+            if f.bit + f.width < 16 then self.apply_const("&", (i64(1) << f.width) - 1, false)
+
+            return
+
+        // The value's bytes, built in a temporary of a word or two.
+        val words = if long then 2 else 1
+
+        for _ in 0..<words do self.push_d()
+
+        for j in 0..<2 * words
+            if 8 * j >= f.width then break
+
+            if f.bit == 0 then
+                self.ld8(Reg.B, self.field_mem(f, j))
+                self.st8(MemRef.Stk(j), Reg.B)
+            elif j + 1 < n then
+                self.ld8(Reg.B, self.field_mem(f, j))
+                self.ld8(Reg.A, self.field_mem(f, j + 1))
+
+                val r = self.pair_shift(f.bit)
+
+                self.st8(MemRef.Stk(j), r)
+            else
+                self.ld8(Reg.B, self.field_mem(f, j))
+
+                for _ in 0..<f.bit do self.ins(Unary(Shr, Reg.B))
+
+                self.st8(MemRef.Stk(j), Reg.B)
+
+        self.extend_stack(2 * words, f.width, signed)
+
+        if long then self.pop_long() else self.pop_d()
+    end load_field
+
+    // D, or X:D when the field computes in a `long` — a value of `f.op` — stored into the field, the
+    // bits around it kept. When `keep`, the value the field then holds is left as `load_field` leaves
+    // it.
+    store_field(*self, f: Field, keep: bool)
+        val n = f.bytes()
+        val long = self.is_long(f.op)
+        val words = if long then 2 else 1
+        val mask = ((i64(1) << f.width) - 1) << f.bit
+
+        if long then self.push_long() else self.push_d()
+
+        self.field_base(f)
+
+        for k in 0..<n
+            val mk = (mask >> (8 * k)) & 0xFF
+
+            // The value's bits for byte `k`: its byte `k` shifted up by `bit`, with the top of byte
+            // `k - 1` shifted in.
+            var r = Reg.B
+
+            if f.bit == 0 then
+                self.ld8(Reg.B, MemRef.Stk(k))
+            elif k == 0 then
+                self.ld8(Reg.B, MemRef.Stk(0))
+
+                for _ in 0..<f.bit do self.ins(Unary(Shl, Reg.B))
+            elif k >= 2 * words then
+                self.ld8(Reg.B, MemRef.Stk(k - 1))
+
+                for _ in 0..<8 - f.bit do self.ins(Unary(Shr, Reg.B))
+            else
+                self.ld8(Reg.B, MemRef.Stk(k - 1))
+                self.ld8(Reg.A, MemRef.Stk(k))
+                r = self.pair_shift(8 - f.bit)
+
+            if mk == 0xFF then
+                self.st8(self.field_mem(f, k), r)
+            else
+                val o = other(r)
+
+                self.alu_imm(And, r, mk)
+                self.ld8(o, self.field_mem(f, k))
+                self.alu_imm(And, o, 0xFF ^ mk)
+                self.ins(Alu(Or, r, Src.Other))
+                self.st8(self.field_mem(f, k), r)
+
+        if !keep then return self.drop(2 * words)
+
+        val signed = self.signed(f.ty)
+
+        if long then
+            self.extend_stack(4, f.width, signed)
+            self.pop_long()
+        else
+            self.pop_d()
+            self.extend_d(f.width, signed)
+    end store_field
+
+    // `target op value` where `target` designates the bit-field `m`: the value converted to the
+    // bit-field's type, or for a compound assignment computed in the usual arithmetic conversions of
+    // the bit-field's promotion and the value's type, stored, and left as the bit-field then reads.
+    assign_field(*self, op: string, target: Expr, value: Expr, m: Member)
+        val f = self.field_of(target, m, true)
+        val vt = self.rtype(value)
+
+        if op == "=" then
+            self.gen(value)
+            self.convert(vt, f.ty)
+        else
+            val bop = op[0..<op.len - 1]
+            val shift = bop == "<<" || bop == ">>"
+            val ct = if shift then f.op else self.common(f.op, vt)
+            val signed = self.signed(ct)
+
+            if self.is_long(ct) then
+                self.gen(value)
+
+                if shift then
+                    self.convert(vt, t_int())
+                    self.push_d()
+                else
+                    self.convert(vt, ct)
+                    self.push_long()
+
+                self.load_field(f)
+                self.convert(f.op, ct)
+                self.push_long()
+                self.long_apply(bop, signed)
+            else
+                self.value_of(value) match
+                    Some(k) ->
+                        self.load_field(f)
+                        self.apply_const(bop, k, signed)
+                    None ->
+                        self.gen(value)
+                        self.push_d()
+                        self.load_field(f)
+                        self.apply_stack(bop, signed)
+
+            self.convert(ct, f.ty)
+
+        self.convert(f.ty, f.op)
+        self.store_field(f, true)
+        self.drop_field(f, self.is_long(f.op))
+    end assign_field
+
+    // `++x`, `--x`, `x++` or `x--` where `x` designates the bit-field `m`. The prefix forms answer the
+    // value stored, as the bit-field reads it; the postfix ones the value before, of its declared type.
+    incdec_field(*self, x: Expr, op: string, prefix: bool, m: Member)
+        val f = self.field_of(x, m, true)
+        val long = self.is_long(f.op)
+        val delta = if op == "++" then 1 else -1
+
+        self.load_field(f)
+
+        if !prefix then
+            if long then self.push_long() else self.push_d()
+
+        if long then self.add_long_const(delta) else self.add_const(delta)
+
+        self.convert(f.op, f.ty)
+        self.convert(f.ty, f.op)
+        self.store_field(f, prefix)
+
+        if prefix then return self.drop_field(f, long)
+
+        if long then self.pop_long() else self.pop_d()
+
+        self.convert(f.op, f.ty)
+        self.drop_field(f, self.is_long(f.ty))
+    end incdec_field
+end Gen

@@ -183,6 +183,35 @@ typ_narrow_bit_field_promotes_to_int()
 typ_full_width_unsigned_bit_field_promotes_to_unsigned()
     assert_type("struct b { unsigned x : 3; unsigned y : 16; } v;", "v.y + 0", "unsigned int")
 
+// A `long` bit-field promotes by its width as an `int` one does; only a wider one stays a `long`.
+@test
+typ_long_bit_field_promotes_by_its_width()
+    val d = "struct b { long a : 10; long b : 16; unsigned long c : 16; long e : 17; unsigned long f : 32; char g : 8; } v;"
+
+    assert_type(d, "v.a + 0", "int")
+    assert_type(d, "v.b + 0", "int")
+    assert_type(d, "v.c + 0", "unsigned int")
+    assert_type(d, "v.e + 0", "long")
+    assert_type(d, "v.f + 0", "unsigned long")
+    assert_type(d, "v.g + 0", "int")
+end typ_long_bit_field_promotes_by_its_width
+
+// What reads a bit-field promotes as it does: an assignment to it, a prefix `++` or `--` of it, a
+// comma ending in it — but not a postfix `++`, whose value has the bit-field's declared type.
+@test
+typ_values_that_read_a_bit_field_promote_by_its_width()
+    val d = "struct b { unsigned x : 3; unsigned long y : 16; } v;"
+
+    assert_type(d, "0 + (v.x = 1) + 0", "int")
+    assert_type(d, "0 + (v.x += 1) + 0", "int")
+    assert_type(d, "++v.x + 0", "int")
+    assert_type(d, "--v.y + 0", "unsigned int")
+    assert_type(d, "0 + (0, v.x) + 0", "int")
+    assert_type(d, "v.x++ + 0", "unsigned int")
+    assert_type(d, "v.y-- + 0", "unsigned long")
+    assert_type(d, "0 + (v.x ? v.x : v.x) + 0", "int")
+end typ_values_that_read_a_bit_field_promote_by_its_width
+
 @test
 typ_enum_with_no_negative_value_is_unsigned()
     assert_type("enum e { A, B } v;", "v", "enum e")

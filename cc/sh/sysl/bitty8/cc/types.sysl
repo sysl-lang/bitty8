@@ -214,6 +214,18 @@ struct TypeTables
         if int_long(k) then t_int_of(k) elif k == UShort || k == UInt then t_uint() else t_int()
     end promote
 
+    // The promotion of a bit-field of type `t` and `width` bits, as clang gives it (§6.3.1.1p2): one
+    // narrower than `int`, or as wide and signed, is an `int`, one as wide and unsigned an `unsigned
+    // int`, whatever its declared type; a wider one, which only a `long` may be, promotes as its type.
+    bit_field_promote(self, t: CType, width: u64) -> CType
+        if width < 16 || (width == 16 && int_signed(self.int_kind(t))) then
+            t_int()
+        elif width == 16 then
+            t_uint()
+        else
+            self.promote(t)
+    end bit_field_promote
+
     // The usual arithmetic conversions (§6.3.1.8) of the promoted operands: an `unsigned long` on
     // either side wins; then a `long`, which holds every `unsigned int`; then an `unsigned int`.
     common(self, a: CType, b: CType) -> CType = t_int_of(common_kind(self.int_kind(self.promote(a)), self.int_kind(self.promote(b))))

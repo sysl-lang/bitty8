@@ -1,7 +1,6 @@
 module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
-import sh.sysl.parsing.Span
 import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, Src, StackReg, UnaryOp, Word, WordMem}
 
 // Expressions: each leaves its value in D, extended as `gen.sysl` says, a `long` in X:D
@@ -99,7 +98,7 @@ impl Gen
             Member(base, name, arrow) ->
                 if arrow then return None
 
-                val (off, _) = self.member_of(self.type_of(base), name, e.span)
+                val (off, _) = self.member_of(self.type_of(base), name)
 
                 self.place_of(base) match
                     Some(p) -> Some(moved(p, off))
@@ -118,8 +117,9 @@ impl Gen
             _ -> None
     end place_of
 
-    // The offset and type of the member `name` of the struct or union `t`; a bit-field is refused.
-    member_of(*self, t: CType, name: string, at: Span) -> (i64, CType)
+    // The offset and type of the member `name` of the struct or union `t`; a bit-field's offset is
+    // that of the byte holding its first bit.
+    member_of(self, t: CType, name: string) -> (i64, CType)
         val id = t.kind match
             TRecord(i) -> i
             _ -> return (0, t_error())
@@ -128,10 +128,7 @@ impl Gen
         for i in 0..<rec.members.len()
             val m = rec.members[i]
 
-            if m.name == name then
-                if m.width.is_some() then self.refuse(at, s"reading or writing the bit-field '${name}' is not supported yet")
-
-                return (i64(m.offset), m.ty)
+            if m.name == name then return (i64(m.offset), m.ty)
 
         (0, t_error())
     end member_of
@@ -151,7 +148,7 @@ impl Gen
                 if op == "*" then self.gen(x) else self.gen(e)
             Index(base, index) -> self.element_addr(base, index, self.size(self.type_of(e)))
             Member(base, name, arrow) ->
-                val (off, _) = self.member_of(if arrow then pointee(self.rtype(base)) else self.type_of(base), name, e.span)
+                val (off, _) = self.member_of(if arrow then pointee(self.rtype(base)) else self.type_of(base), name)
 
                 self.gen(base)
                 self.add_const(off)
@@ -250,7 +247,10 @@ impl Gen
             Call(callee, args) -> self.call(callee, args, t)
             VaArg(ap, _) -> self.va_arg(ap, t)
             Index(_, _) -> self.load_object(e, t)
-            Member(_, _, _) -> self.load_object(e, t)
+            Member(_, _, _) ->
+                self.bit_member(e) match
+                    Some(m) -> self.load_field(self.field_of(e, m, false))
+                    None -> self.load_object(e, t)
             CompoundLit(_, _) -> self.load_object(e, t)
             _ -> ()
     end gen
@@ -309,6 +309,10 @@ impl Gen
 
     // `++x`, `--x`, `x++` or `x--`.
     incdec(*self, x: Expr, op: string, prefix: bool)
+        self.bit_member(x) match
+            Some(m) -> return self.incdec_field(x, op, prefix, m)
+            None -> ()
+
         val t = self.rtype(x)
 
         if self.is_long(t) then return self.incdec_long(x, op, prefix)
@@ -690,6 +694,10 @@ impl Gen
     // -- assignment -------------------------------------------------------------------------------
 
     assign(*self, op: string, target: Expr, value: Expr)
+        self.bit_member(target) match
+            Some(m) -> return self.assign_field(op, target, value, m)
+            None -> ()
+
         val tt = unqual(self.type_of(target))
         val vt = self.rtype(value)
 

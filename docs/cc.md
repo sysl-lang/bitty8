@@ -93,8 +93,12 @@ under `#pragma pack(1)` (which has this alignment).
   declaration and the reverse are errors; a block-scope `extern` meets the file-scope declaration.
   A typedef may not be repeated (C99, not C11).
 - **Conversions**: the integer promotions at 16-bit `int` — `unsigned char + unsigned char` is
-  `int`, but `unsigned short` promotes to `unsigned int`, a bit-field narrower than 16 bits to
-  `int`, and `long` and `unsigned long` stay as they are; the usual arithmetic conversions (`int +
+  `int`, but `unsigned short` promotes to `unsigned int`, and `long` and `unsigned long` stay as
+  they are. A bit-field promotes by its width, whatever its declared type, as clang has it: narrower
+  than 16 bits, or 16 and signed, to `int`, 16 and unsigned to `unsigned int`, and only a wider
+  one — a `long` — as its type; an assignment to one, a prefix `++` or `--` of one and a comma ending
+  in one promote the same way, a postfix `++` or `--` by its declared type. A bit-field of a signed
+  type, plain `int` among them, holds a signed value; the usual arithmetic conversions (`int +
   unsigned` is `unsigned`; `unsigned + long` is `long`, which holds every `unsigned int`; only
   `unsigned long` makes a `long` operation unsigned). An enum's compatible type is `unsigned int`
   when no enumerator is negative and `int` otherwise, as clang chooses; the enumerators are `int`.
@@ -177,6 +181,17 @@ relaxed and it is written out with `isa.format`.
   operand from the right, since the loads between the bytes would spoil Z. A `long`'s truth ORs all
   four bytes. A `switch` on one keeps it in the frame and compares each case's low word, then its
   high one.
+- **Bit-fields** (`gen_bits.sysl`). A bit-field's value is held as its promotion is: in D, extended
+  from its width (sign-extended when its declared type is signed), or in X:D for a `long` one wider
+  than 16 bits. A read within one or two bytes loads the byte or word and shifts and masks it in D;
+  any other read builds the value a byte at a time in a temporary on the stack, each byte shifted out
+  of the pair of bytes it straddles. A store reads and rewrites each byte the bit-field reaches once,
+  in order, keeping the bits outside it (a byte it fills whole is only written), and leaves the value
+  the bit-field then holds — what an assignment, a compound assignment and a prefix `++` or `--`
+  answer; a postfix one answers the value before, of the declared type. A compound assignment
+  computes in the usual arithmetic conversions of the bit-field's promotion and the value's type.
+  With the peephole pass, a read within a byte takes 4 bytes more than reading an ordinary member
+  and a store of a constant into one byte 14 more (`gen_bit_field_access_sizes`).
 - **The frame.** A function reserves one frame for every local of every block (sibling blocks share
   space) and every temporary object, with `ADD SP, #-n`; there is no frame pointer. A temporary is
   pushed, and the generator counts the bytes pushed, so a local or parameter is `[SP+o]`; past 127
@@ -215,10 +230,12 @@ relaxed and it is written out with `isa.format`.
 - **`switch`** is a chain of compares of the promoted value with each case, then a jump to `default`
   or past the end.
 - **Data.** An object with static storage is written from its initializer — flattened the way the
-  type checker reads it, with brace elision and designators, later items overriding earlier ones —
-  into `.data`, `.rodata` when every byte is `const`, or `.bss` when it is all zeros; an address
-  constant is a `.word` the linker finishes. String literals are in `.rodata`. A local's initializer
-  zeroes the bytes it does not name and stores the rest. A file-scope object defined with no
+  type checker reads it, with brace elision and designators, later items overriding earlier ones (a
+  union's designated member drops what another of its members was given, §6.7.8p17), a
+  bit-field's value cut to its width into its bits — into `.data`, `.rodata` when every byte is
+  `const`, or `.bss` when it is all zeros; an address constant is a `.word` the linker finishes, and
+  is refused for a bit-field. String literals are in `.rodata`. A local's initializer zeroes the
+  bytes it does not name, a bit-field's among them, and stores the rest. A file-scope object defined with no
   initializer is in `.bss`.
 - **Symbols.** C names are the assembly names (`abi.md` § Symbols), exported with `.global` unless
   `static`; a `static` local is `__<function>_<name>_<n>`, a string `__str<n>`, a label of the
@@ -302,8 +319,6 @@ Each of these is a diagnostic, never a misreading.
 | a floating constant, `1.5` | `floating constants are not supported` |
 | an integer constant C would make a `long long`: an `ll` suffix, a decimal past 2147483647 (C99 gives a decimal constant no `unsigned long` step, so `2147483648` is never read as one), any past 4294967295 | `the integer constant '1LL' is a 'long long', and 'long long' types are not supported`, `the integer constant '2147483648' does not fit 'long', and 'long long' types are not supported`, `the integer constant '0x100000000' does not fit 'unsigned long', and 'long long' types are not supported` |
 | a variable-length array, `int a[n]` | `variable-length arrays are not supported: the size must be an integer constant expression` |
-| reading or writing a bit-field (a struct that has them is fine) | `reading or writing the bit-field 'f' is not supported yet` |
-| an initializer for a bit-field | `initializing the bit-field 'f' is not supported yet` |
 | a subscript in `__builtin_offsetof` that is not a constant, `c[i]` (clang's extension; C99 §7.17 asks for an address constant) | `a subscript in '__builtin_offsetof' must be an integer constant expression` |
 
 A variable-length array with a size expression, `int a[n]`, is syntactically an array and is read as

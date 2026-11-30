@@ -87,11 +87,14 @@ struct Gen
     // Whether the function being generated reaches an object through a `volatile` type: the peephole
     // pass then leaves its memory accesses exactly as they were written.
     volatile: bool
+    // While an initializer is flattened: the member each union in it was last given a value through,
+    // by the union's record and offset (`choose_member`).
+    union_members: Map[string, usize]
 end Gen
 
 new_gen(c: Checked, optimize: bool) -> Gen =
     Gen(c, report(), buf(), buf(), buf(), buf(), 0, 0, 0, map(), map(), buf(), map(), 0, 0, 0, 0, buf(), buf(), buf(), t_void(), -1, "",
-        "", 0, optimize, new_peephole(), false)
+        "", 0, optimize, new_peephole(), false, map())
 
 // `c` generated; a unit with errors generates nothing. With `optimize` off the peephole pass does not
 // run, and the code is what the generator writes (`b8cc -O0`).
@@ -182,14 +185,21 @@ impl Gen
         None -> t_error()
 
     // The type `e` has as an operand: an array is a pointer to its first element, a function a pointer
-    // to it, and qualifiers are dropped.
+    // to it, and qualifiers are dropped. A value that reads a bit-field has its promotion
+    // (`bit_source`), and is held as one.
     rtype(self, e: Expr) -> CType
         val t = self.type_of(e)
 
         t.kind match
             TArray(of, _) -> ptr_to(of)
             TFunc(_, _, _, _) -> ptr_to(t)
-            _ -> unqual(t)
+            _ ->
+                if is_integer(t) then
+                    self.bit_source(e) match
+                        Some(m) -> return self.c.checker.tables.bit_field_promote(m.ty, m.width.unwrap_or(0))
+                        None -> ()
+
+                unqual(t)
     end rtype
 
     // The value of `e` when it is an integer constant expression.

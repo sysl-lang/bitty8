@@ -32,6 +32,11 @@ einfo(ty: CType) -> EInfo = EInfo(ty, false, None, false, false, None, None, fal
 
 private bad() -> EInfo = einfo(t_error())
 
+// A value of type `ty` that is not an lvalue and reads the bit-field of `bits` bits, if any: what an
+// assignment to a bit-field, a prefix `++` or `--` of one and a comma ending in one are as clang has
+// them, so their values promote by the bit-field's width.
+private bit_read(ty: CType, bits: Option[u64]) -> EInfo = EInfo(ty, false, None, false, false, bits, None, false)
+
 private int_value(ty: CType, v: i64) -> EInfo = EInfo(ty, false, Some(v), false, false, None, None, v == 0)
 
 impl Checker
@@ -69,15 +74,11 @@ impl Checker
         v.value
     end constant
 
-    // The type an operand computes in: its promotion, where a bit-field narrower than `int` is an
-    // `int` whatever its declared signedness (§6.3.1.1p2).
-    promoted(self, v: EInfo) -> CType
-        v.bits match
-            Some(w) -> if w < 16 then return t_int()
-            None -> ()
-
-        self.tables.promote(v.ty)
-    end promoted
+    // The type an operand computes in: its promotion, a bit-field's by its width
+    // (`TypeTables.bit_field_promote`).
+    promoted(self, v: EInfo) -> CType = v.bits match
+        Some(w) -> self.tables.bit_field_promote(v.ty, w)
+        None -> self.tables.promote(v.ty)
 
     private common_of(self, a: EInfo, b: EInfo) -> CType =
         t_int_of(common_kind(self.tables.int_kind(self.promoted(a)), self.tables.int_kind(self.promoted(b))))
@@ -94,7 +95,7 @@ impl Checker
 
             EInfo(t, true, None, true, false, None, None, false)
         Unary(op, x) -> self.unary(op, x, e.span)
-        Postfix(op, x) -> self.incdec(op, x, e.span)
+        Postfix(op, x) -> self.incdec(op, x, false, e.span)
         Binary(op, l, r) -> self.binary(op, l, r, e.span)
         Assign(op, t, v) -> self.assign(op, t, v, e.span)
         Cond(t, y, n) -> self.conditional(t, y, n, e.span)
@@ -177,7 +178,7 @@ impl Checker
     end int_literal
 
     private unary(*self, op: string, x: Expr, at: Span) -> EInfo
-        if op == "++" || op == "--" then return self.incdec(op, x, at)
+        if op == "++" || op == "--" then return self.incdec(op, x, true, at)
 
         if op == "&" then
             val v = self.expr(x)
@@ -262,7 +263,9 @@ impl Checker
         true
     end modifiable
 
-    private incdec(*self, op: string, x: Expr, at: Span) -> EInfo
+    // `++x` or `--x` (`prefix`), `x++` or `x--`. A prefix one of a bit-field reads the bit-field, as
+    // clang has it: its value promotes by the bit-field's width.
+    private incdec(*self, op: string, x: Expr, prefix: bool, at: Span) -> EInfo
         val v = self.expr(x)
 
         if !self.modifiable(v, op, at) then return bad()
@@ -275,7 +278,7 @@ impl Checker
             self.err(at, s"'${op}' needs an integer or a pointer, not '${self.show(v.ty)}'")
             return bad()
 
-        einfo(unqual(v.ty))
+        bit_read(unqual(v.ty), if prefix then v.bits else None)
     end incdec
 
     private binary(*self, op: string, l: Expr, r: Expr, at: Span) -> EInfo
@@ -284,7 +287,7 @@ impl Checker
 
         if is_error(a.ty) || is_error(b.ty) then return bad()
 
-        if op == "," then return einfo(b.ty)
+        if op == "," then return bit_read(b.ty, b.bits)
 
         if op == "&&" || op == "||" then
             if !is_scalar(a.ty) || !is_scalar(b.ty) then
@@ -428,7 +431,7 @@ impl Checker
         elif !is_integer(t.ty) || !is_integer(v.ty) then
             self.err(at, s"'${op}' needs integers, not '${self.show(t.ty)}' and '${self.show(v.ty)}'")
 
-        einfo(unqual(t.ty))
+        bit_read(unqual(t.ty), t.bits)
     end assign
 
     // Whether the value `v` may be assigned to an object of type `to` (§6.5.16.1p1); reports why
@@ -542,7 +545,7 @@ impl Checker
             self.err(at, s"'sizeof' of the function type '${self.show(v.ty)}'")
             return bad()
 
-        if v.bits.is_some() then
+        if v.bits.is_some() && v.lvalue then
             self.err(at, "'sizeof' of a bit-field")
             return bad()
 

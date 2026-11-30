@@ -88,6 +88,14 @@ tee_address_of_an_rvalue()
 @test
 tee_address_of_a_bit_field()
     assert_check_error("struct s { int b : 3; } v;\nvoid g(void) { &v.b; }", "t.c:2:16: '&' cannot take the address of a bit-field")
+    assert_check_error("struct s { int b : 3; } *p;\nvoid g(void) { &p->b; }", "t.c:2:16: '&' cannot take the address of a bit-field")
+
+// An assignment to a bit-field reads it but is no lvalue: `&` needs one, and `sizeof` measures its
+// declared type, as clang has it.
+@test
+tee_an_assignment_to_a_bit_field_is_not_one()
+    assert_check_error("struct s { int b : 3; } v;\nvoid g(void) { &(v.b = 1); }", "t.c:2:16: '&' needs an lvalue")
+    assert_value("struct s { int b : 3; unsigned long c : 5; } v;", "0 + sizeof(v.b = 1) + sizeof(++v.c) + sizeof(0, v.b) + 0", 8)
 
 @test
 tee_address_of_a_register_variable()
