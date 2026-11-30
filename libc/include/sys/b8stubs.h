@@ -17,6 +17,7 @@ int _read(int fd, void *buf, unsigned n);
 int _write(int fd, const void *buf, unsigned n);
 int _open(const char *path, int flags, int mode);
 int _close(int fd);
+long _lseek(int fd, long offset, int whence);
 int _isatty(int fd);
 int _unlink(const char *path);
 int _rename(const char *old, const char *new);

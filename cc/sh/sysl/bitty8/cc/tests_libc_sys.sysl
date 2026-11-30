@@ -67,7 +67,7 @@ libc_archive_holds_no_trap()
     val a = libc_archive()
     val found = traps_in(a)
 
-    assert_eq(a.members.len(), 79)
+    assert_eq(a.members.len(), 84)
 
     for i in 0..<found.len() do print(s"TRAP in libc.b8a: ${found[i]}")
 
@@ -82,7 +82,7 @@ libc_trap_scan_finds_the_stubs_traps()
 
     for i in 0..<found.len() do all = all + found[i] + " "
 
-    assert_eq(all, "_read.b8o+4 _write.b8o+4 _open.b8o+4 _close.b8o+4 _isatty.b8o+4 _unlink.b8o+4 _rename.b8o+4 _exit.b8o+4 _abort.b8o+0 ")
+    assert_eq(all, "_read.b8o+4 _write.b8o+4 _open.b8o+4 _close.b8o+4 _lseek.b8o+4 _isatty.b8o+4 _unlink.b8o+4 _rename.b8o+4 _exit.b8o+4 _abort.b8o+0 ")
 
 // `putchar` writes the low byte of its argument and answers it as an `unsigned char`, whatever the
 // high byte (C99 §7.19.7.3).
@@ -311,7 +311,7 @@ libc_errno_h_numbers_are_the_abi_table()
     var calls = ""
     var expected = ""
 
-    assert_eq(table.len(), 18)
+    assert_eq(table.len(), 20)
 
     for e in table
         sysl.text.parse_int(e.value).unwrap()

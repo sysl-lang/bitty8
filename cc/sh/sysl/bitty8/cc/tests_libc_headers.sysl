@@ -246,7 +246,7 @@ private is_stdlib_source(name: string) -> bool
 
     false
 
-// Each function is its own member, named after it: the seventy-nine C sources.
+// Each function is its own member, named after it: the eighty-four C sources.
 @test
 lib_archive_has_one_member_per_function()
     val m = libc_members()
@@ -254,8 +254,8 @@ lib_archive_has_one_member_per_function()
 
     for i in 0..<m.len() do names = names + m[i].name + " "
 
-    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __b8_files.s __b8_flush.s __b8_put.s __b8_in.s __b8_get.s exit.s abort.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s strerror.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __b8_strto.s strtol.s strtoul.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s ")
-    assert_eq(m.len(), 79)
+    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __b8_files.s __b8_flush.s __b8_put.s __b8_in.s __b8_get.s exit.s abort.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s strerror.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __b8_strto.s strtol.s strtoul.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s rewind.s fgetpos.s fsetpos.s ")
+    assert_eq(m.len(), 84)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

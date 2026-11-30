@@ -404,7 +404,9 @@ files_strerror_of_every_errno_number()
 
     val r = files_same("int main(void) { " + calls + "return 0; }\n", [], [])
 
-    assert(r.output.starts_with("Operation not permitted\nInvalid argument\n"))
+    assert(r.output.starts_with("Operation not permitted\nToo many open files\n"))
+    assert(r.output.contains("\nNumerical argument out of domain\n"))
+    assert(r.output.ends_with("\nIllegal byte sequence\n"))
 
 // A `+` stream read to its end may be written without a flush (C99 §7.19.5.3p6), and the write lands
 // at the end.

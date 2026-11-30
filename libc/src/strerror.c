@@ -19,10 +19,12 @@ static const char messages[] =
     "\031" "Inappropriate ioctl for device\0"
     "\034" "No space left on device\0"
     "\035" "Illegal seek\0"
+    "\041" "Numerical argument out of domain\0"
     "\042" "Result too large\0"
     "\044" "File name too long\0"
     "\046" "Function not implemented\0"
     "\047" "Directory not empty\0"
+    "\124" "Illegal byte sequence\0"
     "\377" "Unknown error";
 
 char *strerror(int n)

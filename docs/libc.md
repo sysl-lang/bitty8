@@ -49,7 +49,7 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr`, `strerror` |
 | `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
 | `stdlib.h` | `abs`, `labs`, `atoi`, `atol`, `strtol`, `strtoul`, `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `exit`, `abort` |
-| `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf` (§ Streams) |
+| `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf` (§ Streams) |
 | `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
 | `sys/b8stubs.h` | the system stubs of `abi.md` § Stubs and `_open`'s `O_` flags (Bitty8's own header) |
 | `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address) |
@@ -154,13 +154,16 @@ written. `fwrite` answers its count of elements, fewer only when a write fails. 
 open for reading, or writing one not open for writing, sets its error indicator and EBADF and moves
 nothing. `fread` and `fwrite` take size × nmemb to fit the address space.
 
-**Updating.** C99 §7.19.5.3p6 asks a program to flush or position a `+` stream between writing and
-reading, and to position it between reading and writing unless the read met the end of the file.
-With no positioning functions the defined uses are: write, `fflush`, read; read to the end, write.
-The library also turns a stream around without them: a read after a write flushes the output first,
-so no `fflush` is needed, and a write after a read drops the unread input and writes where the fd
-stands, which is past the bytes the buffer read ahead — C99 leaves both undefined. `a+` reads from
-the start of the file until its first write, as its fd does; every write goes to the end.
+**Updating.** A `+` stream follows C99 §7.19.5.3p6: between writing and reading it is flushed or
+positioned (`fflush`, `fseek`, `fsetpos` or `rewind`), and between reading and writing it is
+positioned, unless the read met the end of the file. One turn C99 leaves undefined is defined here,
+because it costs nothing: a read after a write flushes the output first, so no `fflush` is needed —
+the reading path flushes anyway when a stream turns. The other is not: a write straight after a read
+drops the unread input and writes where the fd stands, past the bytes the buffer read ahead, not
+where the reads stopped; `fseek(f, 0L, SEEK_CUR)` writes there. Making that turn land where the reads
+stopped would put `_lseek` in every program that writes, for a use C99 already spells with `fseek`.
+`a+` reads from the start of the file until it is positioned or written, as its fd does; every write
+of `a` or `a+` goes to the end, wherever the stream was positioned.
 
 **`fflush(f)`** writes `f`'s waiting output and answers 0, or `EOF` when a write fails; a stream that
 is reading keeps its input (C99 leaves it undefined). `fflush(NULL)` flushes every open stream and
@@ -171,8 +174,31 @@ handler, which this library does not have, would run before the flushing. **`abo
 `_abort`, and **`_exit`** ends the program at once: neither flushes, so buffered output is lost.
 `b8emu` exits 134 on an abort.
 
-`fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos` and `fpos_t` are not declared: they take or answer a
-`long`, and their stub `_lseek` takes one too (`abi.md` § Stubs).
+### Positioning
+
+A stream's file position is a byte offset, a `long`, over the stub `_lseek` (`abi.md` § Stubs). There
+is no text translation, so every position `ftell` answers is a byte count and `fseek` takes any
+offset from any whence (C99 §7.19.9.2 limits a text stream; there is none).
+
+**`ftell(f)`** asks the fd where it stands and corrects for the buffer: a stream that is reading is
+behind by the input read ahead and not yet taken, and by one for ungetc's byte (C99 §7.19.7.11p5); a
+stream that is writing is ahead by the output waiting in its buffer. An `a` or `a+` stream's waiting
+output lands at the end of the file, so its position is the end's plus those bytes, even after an
+`fseek` elsewhere (macOS's `ftell` counts them from where the stream was moved). Nothing is flushed. Where the fd cannot seek — the console's are ESPIPE — `ftell` answers −1L with `errno` set;
+an `ungetc` at position 0, which C99 leaves indeterminate, answers −1L with EINVAL.
+
+**`fseek(f, offset, whence)`** writes the waiting output first, then moves the fd: `SEEK_CUR` counts
+from the position `ftell` answers, read-ahead and ungetc's byte taken off. Once the fd has moved, the
+read-ahead and ungetc's byte are dropped and the end-of-file indicator is cleared, so the next read
+refills from the new position; the error indicator stays. It answers 0, or −1 with `errno` set: a
+failed flush (the error indicator set, as § Buffering says), ESPIPE on the console, EINVAL for a
+position below 0 or a whence of none of the three — the last two leave the stream as it was. A
+position past the end is allowed, and a write there leaves zeros behind.
+
+**`rewind(f)`** is `(void)fseek(f, 0L, SEEK_SET)` that also clears the error indicator (C99
+§7.19.9.5), whether or not the move succeeded. **`fpos_t`** is a `long`, the offset `ftell` answers:
+there is no multibyte state for it to hold. `fgetpos` stores `ftell`'s answer and answers 0, or −1
+with its `errno`; `fsetpos` is `fseek` from the start.
 
 ### Buffering
 
@@ -371,7 +397,7 @@ reach through `putchar`, `getchar` and `exit` — under its 1280, and the alloca
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__b8_files` | 0 | `__format` | 1635 | `fopen` | 361 |
+| `__b8_files` | 0 | `__format` | 1635 | `fopen` | 392 |
 | `__b8_flush` | 168 | `printf` | 36 | `fclose` | 80 |
 | `__b8_put` | 287 | `vprintf` | 19 | `fflush` | 94 |
 | `__b8_in` | 121 | `fprintf` | 35 | `setvbuf` | 157 |
@@ -386,14 +412,22 @@ reach through `putchar`, `getchar` and `exit` — under its 1280, and the alloca
 | | | | | `clearerr` | 24 |
 | | | | | `remove`, `rename` | 10, 14 |
 | | | | | `perror` | 80 |
-| **total** | **1076** | **total** | **2096** | **total** | **1282** |
+| | | | | `fseek` | 266 |
+| | | | | `ftell` | 372 |
+| | | | | `rewind` | 45 |
+| | | | | `fgetpos`, `fsetpos` | 94, 25 |
+| **total** | **1076** | **total** | **2096** | **total** | **2115** |
 
-`stdio.h` comes to 4454 bytes. `__b8_files` is data: the table, 8 slots of 14 bytes in `.data`, and
+`stdio.h` comes to 5287 bytes. Positioning — `fseek`, `ftell`, `rewind`, `fgetpos` and `fsetpos` —
+is 802 of them, linked only by a program that positions; `ftell` is the largest, its corrections
+being 32-bit arithmetic on the position, and `fopen` grew by 31 bytes to mark an appending stream.
+Positioning is outside the stream core, so the core's budget is unchanged. `__b8_files` is data: the table, 8 slots of 14 bytes in `.data`, and
 the console buffers, 257 bytes of `.bss`.
 
 The stubs these call are `libb8host.b8a`'s, not counted here (`rt_host_library_member_sizes`):
 `_write`, `_read`, `_open` and `_close` are 9 bytes each, sharing `__b8_errno`'s 14-byte tail,
-`_isatty` 20, `_exit` 6 and `_abort` 2.
+`_lseek` 21 (its answer read back from its arguments, and −1 in X as well on failure, before the
+same tail), `_isatty` 20, `_exit` 6 and `_abort` 2.
 
 **The stream core** — `putchar`, `getchar`, `fputc`, `fgetc`, the five `__b8_` members, `exit` and
 `abort` — comes to 1140 bytes of its 1280. Every program carries part of it, since `exit` flushes

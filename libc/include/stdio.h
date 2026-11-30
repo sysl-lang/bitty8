@@ -50,6 +50,9 @@ extern FILE __b8_files[FOPEN_MAX];
 #define stdout (&__b8_files[1])
 #define stderr (&__b8_files[2])
 
+/* A file position for fgetpos and fsetpos: the byte offset ftell answers. */
+typedef long fpos_t;
+
 /* stdarg.h's va_list, which stdio.h may not define under that name (C99 §7.19.1p1). */
 typedef char *__b8_va_list;
 
@@ -72,6 +75,11 @@ int fputs(const char *s, FILE *stream);
 int puts(const char *s);
 size_t fread(void *ptr, size_t size, size_t nmemb, FILE *stream);
 size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream);
+int fgetpos(FILE *stream, fpos_t *pos);
+int fseek(FILE *stream, long offset, int whence);
+int fsetpos(FILE *stream, const fpos_t *pos);
+long ftell(FILE *stream);
+void rewind(FILE *stream);
 int feof(FILE *stream);
 int ferror(FILE *stream);
 void clearerr(FILE *stream);

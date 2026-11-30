@@ -39,6 +39,11 @@ val clearerr_c = from_utf8_lossy(embed("../../../../../libc/src/clearerr.c"))
 val remove_c = from_utf8_lossy(embed("../../../../../libc/src/remove.c"))
 val rename_c = from_utf8_lossy(embed("../../../../../libc/src/rename.c"))
 val perror_c = from_utf8_lossy(embed("../../../../../libc/src/perror.c"))
+val fseek_c = from_utf8_lossy(embed("../../../../../libc/src/fseek.c"))
+val ftell_c = from_utf8_lossy(embed("../../../../../libc/src/ftell.c"))
+val rewind_c = from_utf8_lossy(embed("../../../../../libc/src/rewind.c"))
+val fgetpos_c = from_utf8_lossy(embed("../../../../../libc/src/fgetpos.c"))
+val fsetpos_c = from_utf8_lossy(embed("../../../../../libc/src/fsetpos.c"))
 val strerror_c = from_utf8_lossy(embed("../../../../../libc/src/strerror.c"))
 val fprintf_c = from_utf8_lossy(embed("../../../../../libc/src/fprintf.c"))
 val vfprintf_c = from_utf8_lossy(embed("../../../../../libc/src/vfprintf.c"))
@@ -190,6 +195,11 @@ libc_c_sources() -> Buf[CSource]
     b.push(CSource("remove.c", remove_c))
     b.push(CSource("rename.c", rename_c))
     b.push(CSource("perror.c", perror_c))
+    b.push(CSource("fseek.c", fseek_c))
+    b.push(CSource("ftell.c", ftell_c))
+    b.push(CSource("rewind.c", rewind_c))
+    b.push(CSource("fgetpos.c", fgetpos_c))
+    b.push(CSource("fsetpos.c", fsetpos_c))
     b
 end libc_c_sources
 

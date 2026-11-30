@@ -142,7 +142,8 @@ Any other service byte is not a system call: the emulator stops and reports it.
   position (`SEEK_CUR`) or the end (`SEEK_END`), and writes the new position back into the block.
   A position below 0 or above 0x7FFFFFFF is EINVAL and moves nothing; any other whence is EINVAL; a
   console fd is ESPIPE. A position past the end is allowed, and a write there leaves zeroes behind.
-  Its C stub, `long _lseek(int fd, long offset, int whence)`, arrives with the compiler's `long`.
+  The block's offset is where a `long` argument sits, so its stub `_lseek` passes its own arguments
+  like the others and reads the new position back from them (§ Stubs).
 - **isatty** answers about the console fds as the host's own are (a pipe is not a terminal); a file
   is never one.
 - **unlink** removes a name, never a directory (EISDIR); a link is removed itself, not what it names.
@@ -160,19 +161,22 @@ Any other bit is EINVAL. `SEEK_SET`, `SEEK_CUR` and `SEEK_END` are 0, 1 and 2.
 
 | errno | Value | errno | Value |
 | --- | --- | --- | --- |
-| `EPERM` | 1 | `EINVAL` | 22 |
-| `ENOENT` | 2 | `EMFILE` | 24 |
-| `EIO` | 5 | `ENOTTY` | 25 |
-| `EBADF` | 9 | `ENOSPC` | 28 |
-| `ENOMEM` | 12 | `ESPIPE` | 29 |
+| `EPERM` | 1 | `EMFILE` | 24 |
+| `ENOENT` | 2 | `ENOTTY` | 25 |
+| `EIO` | 5 | `ENOSPC` | 28 |
+| `EBADF` | 9 | `ESPIPE` | 29 |
+| `ENOMEM` | 12 | `EDOM` | 33 |
 | `EACCES` | 13 | `ERANGE` | 34 |
 | `EEXIST` | 17 | `ENAMETOOLONG` | 36 |
 | `ENOTDIR` | 20 | `ENOSYS` | 38 |
 | `EISDIR` | 21 | `ENOTEMPTY` | 39 |
+| `EINVAL` | 22 | `EILSEQ` | 84 |
 
-They are Bitty8's own numbers, chosen to be the traditional Unix ones, all below 128. A host failure
-none of them names is EIO. ERANGE is the C library's alone (`strtol` and `strtoul` out of range); no
-service answers it. ENOSYS is for a target's stubs, answering a service the target does not
+They are Bitty8's own numbers, chosen to be the traditional Unix ones (Version 7's, 1 to 34) and,
+past those, Linux's, all below 128. A host failure none of them names is EIO. EDOM, ERANGE and
+EILSEQ are the C library's alone, the three C99 §7.5 requires (ERANGE: `strtol` and `strtoul` out
+of range; nothing in the library answers EDOM or EILSEQ, which name a math function's domain and a
+multibyte character); no service answers them. ENOSYS is for a target's stubs, answering a service the target does not
 have (a board with no files); the emulator serves every service.
 
 ### The sandbox
@@ -212,6 +216,7 @@ the emulator, each stub a TRAP; a board supplies its own.
 | `int _write(int fd, const void *buf, unsigned n)` | 3 |
 | `int _open(const char *path, int flags, int mode)` | 4 |
 | `int _close(int fd)` | 5 |
+| `long _lseek(int fd, long offset, int whence)` | 6 |
 | `int _isatty(int fd)` | 7 |
 | `int _unlink(const char *path)` | 8 |
 | `int _rename(const char *old, const char *new)` | 9 |
@@ -220,7 +225,8 @@ the emulator, each stub a TRAP; a board supplies its own.
 | `void *_sbrk(int incr)` | none |
 
 A stub answers what the service did; on a negative D it stores −D in `int __b8_errno` and answers
-−1, except `_isatty`, which answers 0 then (C's `isatty`). `_exit` and `_abort` do not return.
+−1, except `_isatty`, which answers 0 then (C's `isatty`). `_lseek` answers the position the service
+wrote back into its offset argument, low word in D and high in X as a `long` is returned, or −1L. `_exit` and `_abort` do not return.
 C declares the stubs in `sys/b8stubs.h` and reads `__b8_errno` as `errno.h`'s `errno` (`libc.md`
 § Errors); the C library calls nothing else of the target's.
 

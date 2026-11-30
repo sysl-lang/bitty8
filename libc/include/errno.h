@@ -21,9 +21,11 @@ extern int __b8_errno;
 #define ENOTTY 25
 #define ENOSPC 28
 #define ESPIPE 29
+#define EDOM 33
 #define ERANGE 34
 #define ENAMETOOLONG 36
 #define ENOSYS 38
 #define ENOTEMPTY 39
+#define EILSEQ 84
 
 #endif

@@ -11,7 +11,7 @@
 /* A stream's flags. R and W are what it was opened for; IN says its buffer holds input; EOF and ERR
    are its indicators; LBF and NBF its buffering, full when neither; PROBE that stdout's buffering is
    decided by _isatty at its first write; BACK that ungetc's byte waits; HEAP that the buffer came
-   from malloc. */
+   from malloc; APP that its fd appends, so its waiting output lands at the end (ftell). */
 #define __B8_R 1u
 #define __B8_W 2u
 #define __B8_IN 4u
@@ -22,6 +22,7 @@
 #define __B8_PROBE 128u
 #define __B8_BACK 256u
 #define __B8_HEAP 512u
+#define __B8_APP 1024u
 
 /* Writes the output waiting in f's buffer to its fd, again after a short count; answers 0, or EOF
    with the error indicator set and the waiting bytes dropped when a write fails. Nothing while f is

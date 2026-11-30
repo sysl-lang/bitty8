@@ -34,8 +34,10 @@ FILE *fopen(const char *path, const char *mode)
     if (fd < 0)
         return NULL;
     f->fd = fd;
-    /* The access mode 0, 1 or 2 is R, W or both. */
+    /* The access mode 0, 1 or 2 is R, W or both; a and a+ append. */
     f->flags = (unsigned)((o & 3) + 1);
+    if (o & O_APPEND)
+        f->flags |= __B8_APP;
     f->len = 0;
     f->buf = malloc(__B8_BUF);
     if (f->buf) {
