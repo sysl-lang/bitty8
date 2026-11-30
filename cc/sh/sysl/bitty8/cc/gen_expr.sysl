@@ -48,11 +48,11 @@ swapped(op: string) -> string = op match
 is_comparison(op: string) -> bool = op == "<" || op == ">" || op == "<=" || op == ">=" || op == "==" || op == "!="
 
 impl Gen
-    // `e` evaluated for its effects; a `long long` it pushed is dropped.
+    // `e` evaluated for its effects; a `long long` or a `double` it pushed is dropped.
     discard(*self, e: Expr)
         self.gen(e)
 
-        if self.is_llong(self.type_of(e)) then self.drop(8)
+        if self.on_stack(self.type_of(e)) then self.drop(8)
 
     // The function being generated marked as reaching a `volatile` object when `e`'s type says so.
     note_volatile(*self, e: Expr)
@@ -212,6 +212,11 @@ impl Gen
 
         self.note_volatile(e)
 
+        if is_floating(t) then
+            self.fvalue_of(e) match
+                Some(x) -> return self.load_float_const(unqual(t), x)
+                None -> ()
+
         if is_integer(t) then
             self.value_of(e) match
                 Some(v) ->
@@ -295,6 +300,8 @@ impl Gen
 
         if op == "*" then
             self.load_indirect(self.type_of(e))
+        elif is_floating(self.type_of(e)) then
+            if op == "-" then self.negate_float(self.type_of(e))
         elif self.is_llong(self.type_of(e)) then
             if op == "-" then self.negate_llong() elif op == "~" then self.not_llong()
         elif op == "-" then
@@ -340,6 +347,8 @@ impl Gen
         if self.is_long(t) then return self.incdec_long(x, op, prefix)
 
         if self.is_llong(t) then return self.incdec_llong(x, op, prefix)
+
+        if is_floating(t) then return self.incdec_float(x, op, prefix)
 
         val step = if is_ptr(t) then self.size(pointee(t)) else 1
         val delta = if op == "++" then step else -step
@@ -391,6 +400,8 @@ impl Gen
 
         val ct = unqual(self.type_of(e))
         val signed = self.signed(ct)
+
+        if is_floating(ct) then return self.float_binary(op, l, r, ct)
 
         if self.is_long(ct) then return self.long_binary(op, l, r, ct)
 
@@ -584,6 +595,10 @@ impl Gen
     compare(*self, op: string, l: Expr, r: Expr) -> Test
         val lt = self.rtype(l)
         val rt = self.rtype(r)
+
+        if is_arithmetic(lt) && is_arithmetic(rt) && (is_floating(lt) || is_floating(rt)) then
+            return self.compare_float(op, l, r, self.common(lt, rt))
+
         val ints = is_integer(lt) && is_integer(rt)
         val ct = if ints then self.common(lt, rt) else t_uint()
         val signed = ints && self.signed(ct)
@@ -678,6 +693,14 @@ impl Gen
 
     // A jump to `target` when `e` is true (`when`) or false (not `when`).
     branch(*self, e: Expr, target: string, when: bool)
+        if is_floating(self.type_of(e)) then
+            self.fvalue_of(e) match
+                Some(x) ->
+                    if (x != 0.0) == when then self.br("", target)
+
+                    return
+                None -> ()
+
         if is_integer(self.type_of(e)) then
             self.value_of(e) match
                 Some(v) ->
@@ -721,7 +744,11 @@ impl Gen
 
         self.gen(e)
 
-        if self.is_long(self.rtype(e)) then
+        if self.is_float(self.rtype(e)) then
+            self.test_float()
+        elif self.is_double(self.rtype(e)) then
+            self.test_double()
+        elif self.is_long(self.rtype(e)) then
             self.test_long()
         elif self.is_llong(self.rtype(e)) then
             self.test_llong()
@@ -760,11 +787,11 @@ impl Gen
             self.gen(value)
             self.convert(vt, tt)
 
-            if self.is_long(tt) then
+            if self.in_xd(tt) then
                 self.store_long_through(0)
                 return self.drop_keep_x(2)
 
-            if self.is_llong(tt) then return self.store_llong_through()
+            if self.on_stack(tt) then return self.store_llong_through()
 
             self.pop_x()
             return self.store_mem(MemRef.IdxX(0), tt)
@@ -773,6 +800,8 @@ impl Gen
         val pointer = is_ptr(tt)
         val ct = if pointer then tt elif bop == "<<" || bop == ">>" then self.promote(tt) else self.common(tt, vt)
         val signed = self.signed(ct)
+
+        if is_floating(ct) then return self.assign_float(bop, target, value, tt, ct)
 
         if !pointer && self.is_long(ct) then return self.assign_long(bop, target, value, tt, ct)
 
@@ -840,16 +869,16 @@ impl Gen
         var pushed: i64 = 0
         var i = args.len()
 
-        // A `long long` result's eight bytes, under the arguments: once they are dropped, it is on the
-        // top as any 64-bit value is.
-        if self.is_llong(ret) then self.reserve(8)
+        // A `long long` or `double` result's eight bytes, under the arguments: once they are dropped, it
+        // is on the top as any such value is.
+        if self.on_stack(ret) then self.reserve(8)
 
         while i > 0
             i -= 1
 
             val a = args[i]
             val at = self.rtype(a)
-            val pt = if prototype && i < params.len() then unqual(params[i]) else self.promote(at)
+            val pt = if prototype && i < params.len() then unqual(params[i]) else self.arg_promote(at)
 
             if is_record(at) then
                 val n = self.size(at)
@@ -864,12 +893,12 @@ impl Gen
                 self.copy_y_to_x(n)
                 self.ins(Pop(StackReg.Y))
                 pushed += even
-            elif self.is_long(pt) then
+            elif self.in_xd(pt) then
                 self.gen(a)
                 self.convert(at, pt)
                 self.push_long()
                 pushed += 4
-            elif self.is_llong(pt) then
+            elif self.on_stack(pt) then
                 self.gen(a)
                 self.convert(at, pt)
                 pushed += 8
@@ -884,7 +913,7 @@ impl Gen
             self.push_d()
             pushed += 2
 
-        if self.is_llong(ret) then
+        if self.on_stack(ret) then
             self.ins(MovXSp)
             self.add_imm16(AddReg.X, pushed)
             self.ins(MovDPtr(Ptr.X))
@@ -902,8 +931,8 @@ impl Gen
                 self.ins(MovPtrD(Ptr.X))
                 self.ins(CallX)
 
-        // A `long` result's high word is in X, which popping the arguments would overwrite.
-        if self.is_long(ret) then self.drop_keep_x(pushed) else self.drop(pushed)
+        // A `long` or `float` result's high word is in X, which popping the arguments would overwrite.
+        if self.in_xd(ret) then self.drop_keep_x(pushed) else self.drop(pushed)
     end call
 
     // -- `stdarg.h` ------------------------------------------------------------------------------

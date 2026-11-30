@@ -304,7 +304,12 @@ impl Gen
             val ct = if shift then f.op else self.common(f.op, vt)
             val signed = self.signed(ct)
 
-            if self.is_long(ct) then
+            if is_floating(ct) then
+                self.load_field(f)
+                self.convert(f.op, ct)
+                self.push_float(ct)
+                self.float_operand(bop, value, ct)
+            elif self.is_long(ct) then
                 self.gen(value)
 
                 if shift then

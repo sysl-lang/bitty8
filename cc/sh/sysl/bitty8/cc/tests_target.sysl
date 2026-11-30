@@ -236,7 +236,9 @@ private clang_msp430_macros(signed: bool) -> string
 end clang_msp430_macros
 
 // Every macro the target predefines is one clang predefines, with the same value, either way plain
-// `char` goes; `__CHAR_UNSIGNED__` exactly when it is unsigned.
+// `char` goes; `__CHAR_UNSIGNED__` exactly when it is unsigned. clang keeps `__FLT_EVAL_METHOD__` as a
+// built-in macro, which `-dM` does not list; `clang --target=msp430 -E` expands it to 0, and
+// `tests_float.sysl` holds `<float.h>`'s `FLT_EVAL_METHOD` to the host's.
 @test
 target_predefined_macros_are_clangs()
     for signed in [false, true]
@@ -248,11 +250,13 @@ target_predefined_macros_are_clangs()
         for i in 0..<lines.len
             if lines[i] == "" then continue
 
-            if !clangs.contains("\n" + lines[i] + "\n") then panic(s"clang does not predefine '${lines[i]}' (signed ${signed})")
+            val builtin = lines[i] == "#define __FLT_EVAL_METHOD__ 0"
+
+            if !builtin && !clangs.contains("\n" + lines[i] + "\n") then panic(s"clang does not predefine '${lines[i]}' (signed ${signed})")
 
             n += 1
 
-        assert_eq(n, if signed then 17 else 18)
+        assert_eq(n, if signed then 68 else 69)
         assert_eq(ours.contains("__CHAR_UNSIGNED__"), !signed)
         assert_eq(clangs.contains("#define __CHAR_UNSIGNED__ "), !signed)
 end target_predefined_macros_are_clangs

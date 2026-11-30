@@ -1,6 +1,6 @@
 module sh.sysl.bitty8.cc
 
-import sysl.text.str_builder
+import sysl.text.{StrBuilder, str_builder}
 
 // The target description: every fact of the C ABI the compiler reads rather than assumes (`docs/abi.md`,
 // `docs/cc.md` § The target). The driver makes one from its options and hands it to `preprocess`, which
@@ -8,8 +8,8 @@ import sysl.text.str_builder
 // by it, and the generator takes it from the checked unit. No module-level value holds one.
 //
 // **`default_target()` is the ABI as it stands**: `char` 8 bits and unsigned, `short` and `int` 16,
-// `long` 32, `long long` 64, pointers 16, every alignment 1, `size_t` `unsigned int`, `ptrdiff_t` `int`, a variadic
-// argument in a slot of whole words. `-fsigned-char` makes plain `char` signed and `-mint32` makes
+// `long` 32, `long long` 64, pointers 16, `float` 32 and `double` and `long double` 64, every
+// alignment 1, `size_t` `unsigned int`, `ptrdiff_t` `int`, a variadic argument in a slot of whole words. `-fsigned-char` makes plain `char` signed and `-mint32` makes
 // `int` 32 bits (`with_int_size`); every other field is there for the options to come, and
 // `target_problem` refuses a value the compiler does not handle yet.
 struct Target derives Eq
@@ -35,6 +35,14 @@ struct Target derives Eq
     // An argument on the stack, named or variadic, takes its size rounded up to a multiple of this
     // many bytes, and `va_arg` steps by the same.
     arg_slot: u64
+    // The size in bytes of `float`, `double` and `long double` (IEEE binary32, binary64 and, as clang
+    // has it for msp430, binary64 again), and their alignments.
+    float_size: u64
+    double_size: u64
+    long_double_size: u64
+    float_align: u64
+    double_align: u64
+    long_double_align: u64
 end Target
 
 // The symbol every unit compiled for a 32-bit `int` imports and only a C library built for one
@@ -43,7 +51,7 @@ end Target
 val INT32_MARK = "__b8_abi_int32"
 
 // The ABI of `docs/abi.md`.
-default_target() -> Target = Target(false, 2, 2, 4, 8, 2, 1, 1, 1, 1, 1, UInt, IInt, 2)
+default_target() -> Target = Target(false, 2, 2, 4, 8, 2, 1, 1, 1, 1, 1, UInt, IInt, 2, 4, 8, 8, 1, 1, 1)
 
 // `t` with `int` and `unsigned int` 32 bits wide (`-mint32`) or 16 (`-mint16`). Pointers stay 16 bits,
 // so `size_t` and `ptrdiff_t` stay the 16-bit types: `unsigned short` and `short` beside a 32-bit
@@ -65,9 +73,14 @@ target_problem(t: Target) -> Option[string]
     if t.long_size != 4 then return Some(s"${t.long_size * 8}-bit long is not supported")
     if t.long_long_size != 8 then return Some(s"${t.long_long_size * 8}-bit long long is not supported")
     if t.ptr_size != 2 then return Some(s"${t.ptr_size * 8}-bit pointers are not supported: the address space is 16 bits")
+    if t.float_size != 4 then return Some(s"${t.float_size * 8}-bit float is not supported: float is IEEE binary32")
+    if t.double_size != 8 then return Some(s"${t.double_size * 8}-bit double is not supported: double is IEEE binary64")
+
+    if t.long_double_size != 8 then
+        return Some(s"${t.long_double_size * 8}-bit long double is not supported: long double is IEEE binary64")
 
     val aligns = [("short", t.short_align), ("int", t.int_align), ("long", t.long_align), ("long long", t.long_long_align),
-        ("a pointer", t.ptr_align)]
+        ("a pointer", t.ptr_align), ("float", t.float_align), ("double", t.double_align), ("long double", t.long_double_align)]
 
     for i in 0..<aligns.len
         val (name, a) = aligns[i]
@@ -84,6 +97,47 @@ target_problem(t: Target) -> Option[string]
 
     None
 end target_problem
+
+// The characteristics of one IEEE format as `<float.h>` names them (C99 §5.2.4.2.2), each value
+// spelled as clang spells it, without the type's suffix.
+struct FloatLimits
+    mant_dig: int
+    dig: int
+    decimal_dig: int
+    min_exp: int
+    min_10_exp: int
+    max_exp: int
+    max_10_exp: int
+    max: string
+    min: string
+    epsilon: string
+    denorm_min: string
+
+binary32_limits() -> FloatLimits =
+    FloatLimits(24, 6, 9, -125, -37, 128, 38, "3.40282347e+38", "1.17549435e-38", "1.19209290e-7", "1.40129846e-45")
+
+binary64_limits() -> FloatLimits =
+    FloatLimits(53, 15, 17, -1021, -307, 1024, 308, "1.7976931348623157e+308", "2.2250738585072014e-308",
+        "2.2204460492503131e-16", "4.9406564584124654e-324")
+
+// `__<p>_*__` for one floating type, `suffix` its constants' suffix.
+private float_macros(b: *StrBuilder, p: string, suffix: string, l: FloatLimits)
+    b.push(s"#define __${p}_MANT_DIG__ ${l.mant_dig}\n")
+    b.push(s"#define __${p}_DIG__ ${l.dig}\n")
+    b.push(s"#define __${p}_DECIMAL_DIG__ ${l.decimal_dig}\n")
+    b.push(s"#define __${p}_MIN_EXP__ (${l.min_exp})\n")
+    b.push(s"#define __${p}_MIN_10_EXP__ (${l.min_10_exp})\n")
+    b.push(s"#define __${p}_MAX_EXP__ ${l.max_exp}\n")
+    b.push(s"#define __${p}_MAX_10_EXP__ ${l.max_10_exp}\n")
+    b.push(s"#define __${p}_MAX__ ${l.max}${suffix}\n")
+    b.push(s"#define __${p}_NORM_MAX__ ${l.max}${suffix}\n")
+    b.push(s"#define __${p}_MIN__ ${l.min}${suffix}\n")
+    b.push(s"#define __${p}_EPSILON__ ${l.epsilon}${suffix}\n")
+    b.push(s"#define __${p}_DENORM_MIN__ ${l.denorm_min}${suffix}\n")
+    b.push(s"#define __${p}_HAS_DENORM__ 1\n")
+    b.push(s"#define __${p}_HAS_INFINITY__ 1\n")
+    b.push(s"#define __${p}_HAS_QUIET_NAN__ 1\n")
+end float_macros
 
 // The unsigned type of `k`'s rank; `_Bool` and plain `char` are their own.
 unsigned_of(k: IntKind) -> IntKind = k match
@@ -103,6 +157,12 @@ impl Target
         val a = i64(self.arg_slot)
 
         (n + a - 1) / a * a
+
+    // The size of the floating type `k` in bytes.
+    float_size_of(self, k: FloatKind) -> u64 = k match
+        Float -> self.float_size
+        Double -> self.double_size
+        LDouble -> self.long_double_size
 
     // The size of `k` in bytes.
     size(self, k: IntKind) -> u64 = k match
@@ -182,7 +242,9 @@ impl Target
 
     // The macros every translation unit starts with, as `#define` lines, named and valued as gcc and
     // clang predefine them: `__CHAR_UNSIGNED__` when plain `char` is unsigned, `__CHAR_BIT__`, the
-    // `__SIZEOF_*__` sizes, the `__*_MAX__` limits, and `__SIZE_TYPE__` and `__PTRDIFF_TYPE__`.
+    // `__SIZEOF_*__` sizes, the `__*_MAX__` limits, `__SIZE_TYPE__` and `__PTRDIFF_TYPE__`, and the
+    // floating types' characteristics `<float.h>` is made of (`__FLT_EVAL_METHOD__`, which clang keeps
+    // as a built-in macro, among them).
     predefined(self) -> string
         var b = str_builder()
 
@@ -205,6 +267,15 @@ impl Target
         b.push(s"#define __PTRDIFF_MAX__ ${self.max(self.ptrdiff_type)}${self.suffix(self.ptrdiff_type)}\n")
         b.push(s"#define __SIZE_TYPE__ ${int_name(self.size_type)}\n")
         b.push(s"#define __PTRDIFF_TYPE__ ${int_name(self.ptrdiff_type)}\n")
+        b.push(s"#define __SIZEOF_FLOAT__ ${self.float_size}\n")
+        b.push(s"#define __SIZEOF_DOUBLE__ ${self.double_size}\n")
+        b.push(s"#define __SIZEOF_LONG_DOUBLE__ ${self.long_double_size}\n")
+        b.push("#define __FLT_EVAL_METHOD__ 0\n")
+        b.push("#define __FLT_RADIX__ 2\n")
+        float_macros(&b, "FLT", "F", binary32_limits())
+        float_macros(&b, "DBL", "", binary64_limits())
+        float_macros(&b, "LDBL", "L", binary64_limits())
+        b.push("#define __DECIMAL_DIG__ __LDBL_DECIMAL_DIG__\n")
         b.finish()
     end predefined
 

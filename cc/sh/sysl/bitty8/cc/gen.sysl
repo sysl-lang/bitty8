@@ -345,34 +345,35 @@ impl Gen
     load_place(*self, p: Place, t: CType)
         if self.by_address(t) then return self.place_addr(p)
 
-        if self.is_long(t) then return self.load_place_long(p)
+        if self.in_xd(t) then return self.load_place_long(p)
 
-        if self.is_llong(t) then return self.load_place_llong(p)
+        if self.on_stack(t) then return self.load_place_llong(p)
 
         val m = self.place_mem(p)
 
         self.load_mem(m, t)
     end load_place
 
-    // D (X:D for a `long`), kept, stored as the `t` at `p`; a `long long` is stored from the top of the
-    // stack and kept there.
+    // D (X:D for a `long` or a `float`), kept, stored as the `t` at `p`; a `long long` or a `double` is
+    // stored from the top of the stack and kept there.
     store_place(*self, p: Place, t: CType)
-        if self.is_long(t) then return self.store_place_long(p)
+        if self.in_xd(t) then return self.store_place_long(p)
 
-        if self.is_llong(t) then return self.store_place_llong(p)
+        if self.on_stack(t) then return self.store_place_llong(p)
 
         val m = self.place_mem(p)
 
         self.store_mem(m, t)
     end store_place
 
-    // D (X:D for a `long`, pushed for a `long long`) from the `t` at the address in D.
+    // D (X:D for a `long` or a `float`, pushed for a `long long` or a `double`) from the `t` at the
+    // address in D.
     load_indirect(*self, t: CType)
         if self.by_address(t) then return
 
-        if self.is_long(t) then return self.load_indirect_long()
+        if self.in_xd(t) then return self.load_indirect_long()
 
-        if self.is_llong(t) then return self.load_indirect_llong()
+        if self.on_stack(t) then return self.load_indirect_llong()
 
         self.ins(MovPtrD(Ptr.X))
         self.load_mem(MemRef.IndX, t)
@@ -394,11 +395,14 @@ impl Gen
 
     // D (X:D for a `long`, the top of the stack for a `long long`), a value of `from`, converted to
     // `to` (§6.3). A `long` narrows to its low word, which is D; a `long long` widens from X:D and
-    // narrows to X:D or D, and a `long long` converted to `void` is dropped.
+    // narrows to X:D or D, and a `long long` or a `double` converted to `void` is dropped. A conversion
+    // to or from a floating type is `convert_float`'s.
     convert(*self, from: CType, to: CType)
-        if is_void(to) && self.is_llong(from) then return self.drop(8)
+        if is_void(to) && self.on_stack(from) then return self.drop(8)
 
         if is_void(to) || !is_scalar(to) || !is_scalar(from) then return
+
+        if is_floating(from) || is_floating(to) then return self.convert_float(from, to)
 
         if self.is_llong(from) && self.is_llong(to) then return
 
@@ -689,7 +693,7 @@ impl Gen
 
                 tags[m.at + prologue] = loc_tag(m.file, m.line)
 
-        val result = result_regs(is_void(ret), self.is_long(ret))
+        val result = result_regs(is_void(ret), self.in_xd(ret))
         val (code, code_tags) = if self.optimize then self.peephole.run_tagged(lines, tags, result, !self.volatile) else (lines, tags)
         var b = str_builder()
 
@@ -915,8 +919,8 @@ impl Gen
         self.gen(e)
         self.convert(self.rtype(e), self.ret)
 
-        // A `long long` goes where the hidden pointer says, and the pointer is returned in D.
-        if self.is_llong(self.ret) then
+        // A `long long` or a `double` goes where the hidden pointer says, and the pointer is returned in D.
+        if self.on_stack(self.ret) then
             self.ld16(WordMem.X, self.stack_mem(self.depth + self.hidden))
             self.store_llong_at_x()
             self.drop(8)

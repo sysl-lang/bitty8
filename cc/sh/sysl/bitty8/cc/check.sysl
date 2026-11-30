@@ -3,7 +3,7 @@ module sh.sysl.bitty8.cc
 import sysl.buf.{Buf, buf}
 import sysl.container.{Map, map}
 import sysl.slices.contains
-import sh.sysl.parsing.{Report, ScopedKinds, Span, error, report, scoped_kinds}
+import sh.sysl.parsing.{Report, ScopedKinds, Span, error, report, scoped_kinds, warning}
 
 // The type checker: a pass over a parsed translation unit that gives every declaration a resolved
 // type and every expression a C type (C99 §6.2 to §6.9, at Bitty8's widths), and reports what C99
@@ -56,12 +56,14 @@ struct SwitchCtx
     has_default: bool
 
 // The type of one expression, by the span it was read from, its value when it is an integer
-// constant expression, and the symbol it names when it is a name.
+// constant expression (or an integer arithmetic constant, `EInfo.arith`), the symbol it names when it
+// is a name, and its value when it is a floating arithmetic constant.
 struct Typed
     span: Span
     ty: CType
     value: Option[i64]
     sym: Option[usize]
+    fval: Option[real]
 
 // The parameters of the function a declarator declares, for its body.
 struct ParamInfo
@@ -194,6 +196,9 @@ impl Checker
     err(*self, at: Span, message: string)
         self.report.add(error(at, message))
 
+    warn(*self, at: Span, message: string)
+        self.report.add(warning(at, message))
+
     show(self, t: CType) -> string = self.tables.show(t)
 
     // The largest size of an object: the largest `size_t`, which spans the address space.
@@ -250,6 +255,9 @@ impl Checker
         "unsigned long" -> t_int_of(ULong)
         "long long" -> t_int_of(LLong)
         "unsigned long long" -> t_int_of(ULLong)
+        "float" -> t_float_of(Float)
+        "double" -> t_float_of(Double)
+        "long double" -> t_float_of(LDouble)
         _ ->
             self.err(at, s"'${words}' types are not supported")
             t_error()
@@ -556,7 +564,7 @@ impl Checker
                             self.err(e.span, s"the size of an array has the type '${self.show(v.ty)}', which is not an integer type")
                             return self.derive(inner, t_error(), is_param, out)
 
-                        v.value match
+                        (if v.arith then None else v.value) match
                             None ->
                                 self.err(e.span, "variable-length arrays are not supported: the size must be an integer constant expression")
                                 return self.derive(inner, t_error(), is_param, out)

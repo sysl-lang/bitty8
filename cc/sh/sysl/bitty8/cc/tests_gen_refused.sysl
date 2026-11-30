@@ -38,7 +38,7 @@ gen_names_of_registers_are_parenthesized()
 
 @test
 gen_a_unit_with_front_end_errors_generates_nothing()
-    assert_refused("double x;\nint main(void) { return 0; }\n", "'double' types are not supported")
+    assert_refused("double x = 1 % 2.0;\nint main(void) { return 0; }\n", "'%' needs integers, not 'int' and 'double'")
     assert_refused("int main(void) { return y; }\n", "'y' is not declared")
 
 @test

@@ -132,12 +132,15 @@ in [`docs/debugger.md`](docs/debugger.md).
 The assembler, archiver, linker, emulator and object dumper run assembly programs end to end. The C
 compiler reads C99 — preprocessor included — type-checks it at Bitty8's widths and generates Bitty8
 assembly for it: integers up to `long long` (64 bits, held on the stack, with its multiply, divide and
-shifts in `libb8rt.b8a`), pointers, arrays, structs, unions and bit-fields, static data, every statement and
+shifts in `libb8rt.b8a`), `float`, `double` and `long double` (IEEE binary32 and binary64, every
+operation and conversion an IEEE soft-float helper in `libb8rt.b8a`, written in Bitty8 assembly and
+checked bit for bit against the host's arithmetic), pointers, arrays, structs, unions and bit-fields,
+static data, every statement and
 calls by value and through pointers, variadic definitions, every program checked against host clang
 and against itself compiled without the peephole pass, which makes the code a sixth smaller. The C
 library has `string.h`, `ctype.h`, `stdio.h` (streams, files and the `printf` family, `%lld` and
-`%jd` among its conversions), `errno.h`, `stdlib.h` (`strtoll` and the other `long long` functions
-among it), `stdint.h`, `inttypes.h`, `limits.h`, `setjmp.h` and `assert.h`, all portable C over the
+`%jd` among its conversions, no floating ones yet), `errno.h`, `stdlib.h` (`strtoll` and the other `long long` functions
+among it), `stdint.h`, `inttypes.h`, `limits.h`, `float.h`, `setjmp.h` and `assert.h`, all portable C over the
 system stubs but `setjmp` and `longjmp`, compiled by `cc` and checked against the host's C library.
 
 ## License

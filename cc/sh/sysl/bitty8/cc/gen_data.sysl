@@ -391,7 +391,7 @@ impl Gen
                 self.convert(self.rtype(en.e), unqual(en.ty))
                 self.store_place(Place.Frame(at), en.ty)
 
-                if self.is_llong(en.ty) then self.drop(8)
+                if self.on_stack(en.ty) then self.drop(8)
     end init_frame
 
     // The bytes of the string literal `e`, then zeros, filling the `n` bytes at the frame offset `at`.
@@ -503,9 +503,9 @@ impl Gen
 
         if en.width > 0 then return self.static_field(en, image)
 
-        // An integer, or a null pointer constant.
+        // An arithmetic constant, or a null pointer constant.
         if is_scalar(en.ty) then
-            self.value_of(en.e) match
+            self.static_value(en.ty, en.e) match
                 Some(v) ->
                     val x = if en.ty.kind is TInt(Bool) then (if v != 0 then 1 else 0) else v
 
@@ -542,7 +542,7 @@ impl Gen
     // to its width, into its bits, the bits around them kept.
     static_field(*self, en: Entry, image: *Buf[u8])
         val message = "the initializer of an object with static storage must be a constant"
-        val v = self.value_of(en.e) match
+        val v = self.static_value(en.ty, en.e) match
             Some(v) -> v
             None -> self.addr_const(en.e) match
                 Some((l, v)) -> if l == "" then v else return self.refuse(en.e.span, message)
@@ -557,6 +557,31 @@ impl Gen
 
             image[at] = u8((i64(image[at]) & (0xFF ^ mk)) | ((bits >> (8 * k)) & 0xFF))
     end static_field
+
+    // The bytes, as a little-endian pattern, of the arithmetic constant `e` converted to the scalar type
+    // `ty` (§6.7.8p11): an integer's value as it is, cut by the width it is stored in; a floating one
+    // rounded to its type and stored as its bits; an integer from a floating constant as the generated
+    // code converts it (`int_of_float`).
+    static_value(self, ty: CType, e: Expr) -> Option[i64]
+        val target = self.target()
+
+        self.fvalue_of(e) match
+            Some(x) ->
+                if is_floating(ty) then return Some(i64.wrap(float_bits(float_kind(ty), round_float(float_kind(ty), x))))
+
+                if is_ptr(ty) then return None
+
+                return Some(int_of_float(target, self.c.checker.tables.int_kind(ty), x))
+            None -> ()
+
+        val v = self.value_of(e)?
+
+        if !is_floating(ty) then return Some(v)
+
+        val k = float_kind(ty)
+
+        Some(i64.wrap(float_bits(k, float_of_int(target, self.c.checker.tables.int_kind(self.rtype(e)), v, k))))
+    end static_value
 
     // `e` as an address constant (§6.6p9): a label and an offset, or the label `""` and a number.
     addr_const(*self, e: Expr) -> Option[(string, i64)]

@@ -127,7 +127,7 @@ tee_remainder_of_a_pointer()
 
 @test
 tee_unary_minus_of_a_pointer()
-    assert_check_error("int *p;\nvoid g(void) { -p; }", "t.c:2:16: '-' needs an integer, not 'int *'")
+    assert_check_error("int *p;\nvoid g(void) { -p; }", "t.c:2:16: '-' needs an arithmetic type, not 'int *'")
 
 @test
 tee_logical_not_of_a_struct()

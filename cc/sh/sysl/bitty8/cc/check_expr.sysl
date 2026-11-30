@@ -10,7 +10,10 @@ import sh.sysl.parsing.Span
 // around it need**: whether it is an lvalue, its value when it is an integer constant expression,
 // whether it is an address constant (what a static initializer may hold), and the width of the
 // bit-field it reads. Constant arithmetic is done in the type the operators compute in, wrapped to
-// its width after every step, so `32767 + 1` is `-32768` and `-1 < 1u` is `0`, as on the target.
+// its width after every step, so `32767 + 1` is `-32768` and `-1 < 1u` is `0`, as on the target. A
+// floating constant expression is folded too (`fval`, `check_float.sysl`), and so is an integer made
+// from one, which is an arithmetic constant but, unless a cast converts a floating constant at once,
+// not an integer constant expression (`arith`).
 
 struct EInfo
     ty: CType
@@ -27,18 +30,44 @@ struct EInfo
     sym: Option[usize]
     // A null pointer constant (§6.3.2.3p3).
     is_null: bool
+    // Its value, when it is an arithmetic constant of a floating type (§6.6p8): a `float`'s is one
+    // `f32` holds exactly (`check_float.sysl`).
+    fval: Option[real]
+    // Whether `value` is an arithmetic constant expression's but not an integer constant expression's
+    // (§6.6p6): an integer computed from a floating operand that is not a floating constant a cast
+    // converts at once, such as `(int)(1.5 + 1.0)` or `1.0 < 2.0`. A static initializer may hold one;
+    // an array's size, a case label, an enumerator and a bit-field's width may not.
+    arith: bool
 end EInfo
 
-einfo(ty: CType) -> EInfo = EInfo(ty, false, None, false, false, None, None, false)
+einfo(ty: CType) -> EInfo = EInfo(ty, false, None, false, false, None, None, false, None, false)
 
 private bad() -> EInfo = einfo(t_error())
 
 // A value of type `ty` that is not an lvalue and reads the bit-field of `bits` bits, if any: what an
 // assignment to a bit-field, a prefix `++` or `--` of one and a comma ending in one are as clang has
 // them, so their values promote by the bit-field's width.
-private bit_read(ty: CType, bits: Option[u64]) -> EInfo = EInfo(ty, false, None, false, false, bits, None, false)
+private bit_read(ty: CType, bits: Option[u64]) -> EInfo = EInfo(ty, false, None, false, false, bits, None, false, None, false)
 
-private int_value(ty: CType, v: i64) -> EInfo = EInfo(ty, false, Some(v), false, false, None, None, v == 0)
+private int_value(ty: CType, v: i64) -> EInfo = EInfo(ty, false, Some(v), false, false, None, None, v == 0, None, false)
+
+// An integer constant that is an integer constant expression unless `arith`.
+private int_result(ty: CType, v: i64, arith: bool) -> EInfo =
+    if arith then EInfo(ty, false, Some(v), false, false, None, None, false, None, true) else int_value(ty, v)
+
+private float_value(ty: CType, v: real) -> EInfo = EInfo(ty, false, None, false, false, None, None, false, Some(v), false)
+
+// What a constant operand says about its truth: a floating one is true unless it is zero (a NaN is
+// true); `None` when it is not a constant.
+private truth(v: EInfo) -> Option[bool]
+    v.fval match
+        Some(x) -> return Some(x != 0.0)
+        None -> ()
+
+    v.value match
+        Some(n) -> Some(n != 0)
+        None -> None
+end truth
 
 impl Checker
     // `e` checked, its type recorded against its span.
@@ -46,7 +75,7 @@ impl Checker
         val r = self.expr_kind(e)
 
         self.nodes.put(e.kind, self.typed.len())
-        self.typed.push(Typed(e.span, r.ty, r.value, r.sym))
+        self.typed.push(Typed(e.span, r.ty, r.value, r.sym, r.fval))
         r
     end expr
 
@@ -55,9 +84,9 @@ impl Checker
     rvalue(*self, e: Expr) -> EInfo = self.convert(self.expr(e))
 
     convert(self, v: EInfo) -> EInfo = v.ty.kind match
-        TArray(of, _) -> EInfo(ptr_to(of), false, None, false, v.stat, None, None, false)
-        TFunc(_, _, _, _) -> EInfo(ptr_to(v.ty), false, None, false, true, None, v.sym, false)
-        _ -> EInfo(unqual(v.ty), false, v.value, false, v.addr, v.bits, v.sym, v.is_null)
+        TArray(of, _) -> EInfo(ptr_to(of), false, None, false, v.stat, None, None, false, None, false)
+        TFunc(_, _, _, _) -> EInfo(ptr_to(v.ty), false, None, false, true, None, v.sym, false, None, false)
+        _ -> EInfo(unqual(v.ty), false, v.value, false, v.addr, v.bits, v.sym, v.is_null, v.fval, v.arith)
 
     // The value of the integer constant expression `e`, or `None` after a diagnostic naming it as
     // `what`.
@@ -70,7 +99,9 @@ impl Checker
             self.err(e.span, s"${what} has the type '${self.show(v.ty)}', which is not an integer type")
             return None
 
-        if v.value.is_none() then self.err(e.span, s"${what} must be an integer constant expression")
+        if v.value.is_none() || v.arith then
+            self.err(e.span, s"${what} must be an integer constant expression")
+            return None
 
         v.value
     end constant
@@ -81,22 +112,37 @@ impl Checker
         Some(w) -> self.tables.bit_field_promote(v.ty, w)
         None -> self.tables.promote(v.ty)
 
-    private common_of(self, a: EInfo, b: EInfo) -> CType =
-        t_int_of(self.tables.target.common(self.tables.int_kind(self.promoted(a)), self.tables.int_kind(self.promoted(b))))
+    private common_of(self, a: EInfo, b: EInfo) -> CType = self.tables.common(self.promoted(a), self.promoted(b))
+
+    // The value of the arithmetic constant `v` converted to the floating type `k`, when it is one.
+    private as_float(self, v: EInfo, k: FloatKind) -> Option[real]
+        v.fval match
+            Some(x) -> return Some(round_float(k, x))
+            None -> ()
+
+        v.value match
+            Some(n) -> Some(float_of_int(self.tables.target, self.tables.int_kind(v.ty), n, k))
+            None -> None
+    end as_float
 
     private expr_kind(*self, e: Expr) -> EInfo = e.kind match
         Name(name) -> self.name(name, e.span)
         IntLit(text, value) -> self.int_literal(text, value, e.span)
-        FloatLit(_) ->
-            self.err(e.span, "floating constants are not supported")
-            bad()
+        FloatLit(text) ->
+            val (k, v) = float_constant(text)
+
+            float_range_warning(k, text, v) match
+                Some(w) -> self.warn(e.span, w)
+                None -> ()
+
+            float_value(t_float_of(k), v)
         // An `int` holding the `char` the byte is (§6.4.4.4p10): `'\xff'` is 255, or -1 where plain
         // `char` is signed.
         CharLit(_, value) -> int_value(t_int(), self.tables.target.wrap(Char, i64(value & 0xFF)))
         StrLit(bytes) ->
             val t = ctype(TArray(t_char(), Some(u64(bytes.len() + 1))))
 
-            EInfo(t, true, None, true, false, None, None, false)
+            EInfo(t, true, None, true, false, None, None, false, None, false)
         Unary(op, x) -> self.unary(op, x, e.span)
         Postfix(op, x) -> self.incdec(op, x, false, e.span)
         Binary(op, l, r) -> self.binary(op, l, r, e.span)
@@ -114,7 +160,7 @@ impl Checker
             val is_static = self.names.depth() == 0
             val t = self.initializer(self.type_name(tn), init, is_static)
 
-            EInfo(t, true, None, is_static, false, None, None, false)
+            EInfo(t, true, None, is_static, false, None, None, false, None, false)
         Bad -> bad()
 
     // The type a type name names.
@@ -129,8 +175,8 @@ impl Checker
         val s = self.syms[i]
 
         s.kind match
-            Object -> EInfo(s.ty, true, None, s.is_static, false, None, Some(i), false)
-            Function -> EInfo(s.ty, false, None, true, false, None, Some(i), false)
+            Object -> EInfo(s.ty, true, None, s.is_static, false, None, Some(i), false, None, false)
+            Function -> EInfo(s.ty, false, None, true, false, None, Some(i), false, None, false)
             EnumConst -> int_value(t_int(), s.value)
             Typedef ->
                 self.err(at, s"'${name}' is a type, not a value")
@@ -183,7 +229,7 @@ impl Checker
 
             if is_error(v.ty) then return bad()
 
-            if is_func(v.ty) then return EInfo(ptr_to(v.ty), false, None, false, true, None, None, false)
+            if is_func(v.ty) then return EInfo(ptr_to(v.ty), false, None, false, true, None, None, false, None, false)
 
             if !v.lvalue then
                 self.err(at, "'&' needs an lvalue")
@@ -200,7 +246,7 @@ impl Checker
                         return bad()
                 None -> ()
 
-            return EInfo(ptr_to(v.ty), false, None, false, v.stat, None, None, false)
+            return EInfo(ptr_to(v.ty), false, None, false, v.stat, None, None, false, None, false)
 
         val v = self.rvalue(x)
 
@@ -213,32 +259,40 @@ impl Checker
 
             val t = pointee(v.ty)
 
-            if is_func(t) then return EInfo(t, false, None, true, false, None, None, false)
+            if is_func(t) then return EInfo(t, false, None, true, false, None, None, false, None, false)
 
             if is_void(t) then
                 self.err(at, s"'*' cannot read through the pointer type '${self.show(v.ty)}'")
                 return bad()
 
-            return EInfo(t, true, None, false, false, None, None, false)
+            return EInfo(t, true, None, false, false, None, None, false, None, false)
 
         if op == "!" then
             if !is_scalar(v.ty) then
                 self.err(at, s"'!' needs a scalar, not '${self.show(v.ty)}'")
                 return bad()
 
-            return v.value match
-                Some(n) -> int_value(t_int(), if n == 0 then 1 else 0)
+            return truth(v) match
+                Some(x) -> int_result(t_int(), if x then 0 else 1, v.arith || v.fval.is_some())
                 None -> einfo(t_int())
 
+        // `-` and `+` keep a floating operand's type; `-` flips its sign, a NaN's too.
+        if is_floating(v.ty) && op != "~" then
+            return v.fval match
+                Some(x) -> float_value(v.ty, if op == "-" then -x else x)
+                None -> einfo(v.ty)
+
         if !is_integer(v.ty) then
-            self.err(at, s"'${op}' needs an integer, not '${self.show(v.ty)}'")
+            val want = if op == "~" then "an integer" else "an arithmetic type"
+
+            self.err(at, s"'${op}' needs ${want}, not '${self.show(v.ty)}'")
             return bad()
 
         val t = self.promoted(v)
         val k = self.tables.int_kind(t)
 
         v.value match
-            Some(n) -> int_value(t, self.tables.target.wrap(k, if op == "-" then 0 -% n elif op == "~" then ~n else n))
+            Some(n) -> int_result(t, self.tables.target.wrap(k, if op == "-" then 0 -% n elif op == "~" then ~n else n), v.arith)
             None -> einfo(t)
     end unary
 
@@ -292,15 +346,24 @@ impl Checker
                 self.err(at, s"'${op}' needs scalars, not '${self.show(a.ty)}' and '${self.show(b.ty)}'")
                 return bad()
 
-            if a.value.is_some() && b.value.is_some() then
-                val x = a.value.unwrap() != 0
-                val y = b.value.unwrap() != 0
+            val arith = a.arith || b.arith || a.fval.is_some() || b.fval.is_some()
 
-                return int_value(t_int(), if (if op == "&&" then x && y else x || y) then 1 else 0)
-
-            return einfo(t_int())
+            return (truth(a), truth(b)) match
+                (Some(x), Some(y)) -> int_result(t_int(), if (if op == "&&" then x && y else x || y) then 1 else 0, arith)
+                _ -> einfo(t_int())
 
         val both_int = is_integer(a.ty) && is_integer(b.ty)
+        val floating = is_arithmetic(a.ty) && is_arithmetic(b.ty) && (is_floating(a.ty) || is_floating(b.ty))
+
+        if floating && (op == "+" || op == "-" || op == "*" || op == "/") then
+            val t = self.common_of(a, b)
+            val k = float_kind(t)
+
+            return (self.as_float(a, k), self.as_float(b, k)) match
+                (Some(x), Some(y)) -> float_value(t, fold_float(k, op, x, y))
+                _ -> einfo(t)
+
+        val arith = a.arith || b.arith
 
         if op == "+" || op == "-" then
             if is_ptr(a.ty) && is_integer(b.ty) then return self.pointer_offset(a, b, op, at)
@@ -327,6 +390,13 @@ impl Checker
 
                 return self.fold_compare(op, self.tables.int_kind(t), a, b)
 
+            if floating then
+                val k = float_kind(self.common_of(a, b))
+
+                return (self.as_float(a, k), self.as_float(b, k)) match
+                    (Some(x), Some(y)) -> int_result(t_int(), if compare_float(op, x, y) then 1 else 0, true)
+                    _ -> einfo(t_int())
+
             return self.compare_pointers(op, a, b, at)
 
         if !both_int then
@@ -348,14 +418,14 @@ impl Checker
             val x = target.wrap(k, a.value.unwrap())
             val r = if op == "<<" then i64.wrap(u64.wrap(x) << u64(c)) elif target.signed(k) then x >> c else i64.wrap(u64.wrap(x) >> u64(c))
 
-            return int_value(t, target.wrap(k, r))
+            return int_result(t, target.wrap(k, r), arith)
 
         val t = self.common_of(a, b)
 
         if a.value.is_none() || b.value.is_none() then return einfo(t)
 
         fold(self.tables.target, op, self.tables.int_kind(t), a.value.unwrap(), b.value.unwrap()) match
-            Some(n) -> int_value(t, n)
+            Some(n) -> int_result(t, n, arith)
             None -> einfo(t)
     end binary
 
@@ -367,7 +437,7 @@ impl Checker
             self.err(at, s"'${op}' on a pointer to the incomplete type '${self.show(to)}'")
             return bad()
 
-        EInfo(p.ty, false, None, false, p.addr && n.value.is_some(), None, None, false)
+        EInfo(p.ty, false, None, false, p.addr && n.value.is_some(), None, None, false, None, false)
     end pointer_offset
 
     private fold_compare(self, op: string, k: IntKind, a: EInfo, b: EInfo) -> EInfo
@@ -387,7 +457,7 @@ impl Checker
             "==" -> x == y
             _ -> x != y
 
-        int_value(t_int(), if r then 1 else 0)
+        int_result(t_int(), if r then 1 else 0, a.arith || b.arith)
     end fold_compare
 
     // A comparison with a pointer on either side (§6.5.8p2, §6.5.9p2).
@@ -433,6 +503,8 @@ impl Checker
                 self.err(at, s"'${op}' on a pointer needs an integer, not '${self.show(v.ty)}'")
             elif !self.tables.is_complete(pointee(t.ty)) then
                 self.err(at, s"'${op}' on a pointer to the incomplete type '${self.show(pointee(t.ty))}'")
+        elif (op == "+=" || op == "-=" || op == "*=" || op == "/=") && is_arithmetic(t.ty) && is_arithmetic(v.ty) then
+            ()
         elif !is_integer(t.ty) || !is_integer(v.ty) then
             self.err(at, s"'${op}' needs integers, not '${self.show(t.ty)}' and '${self.show(v.ty)}'")
 
@@ -446,7 +518,7 @@ impl Checker
 
         if is_error(t) || is_error(v.ty) then return true
 
-        if is_integer(t) && is_integer(v.ty) then return true
+        if is_arithmetic(t) && is_arithmetic(v.ty) then return true
 
         if t.kind is TInt(Bool) && is_ptr(v.ty) then return true
 
@@ -489,10 +561,20 @@ impl Checker
             val t = self.common_of(y, n)
             val k = self.tables.int_kind(t)
 
-            if c.value.is_some() && y.value.is_some() && n.value.is_some() then
-                return int_value(t, self.tables.target.wrap(k, if c.value.unwrap() != 0 then y.value.unwrap() else n.value.unwrap()))
+            if truth(c).is_some() && y.value.is_some() && n.value.is_some() then
+                val v = if truth(c).unwrap() then y.value.unwrap() else n.value.unwrap()
+
+                return int_result(t, self.tables.target.wrap(k, v), c.arith || c.fval.is_some() || y.arith || n.arith)
 
             return einfo(t)
+
+        if is_arithmetic(y.ty) && is_arithmetic(n.ty) then
+            val t = self.common_of(y, n)
+            val k = float_kind(t)
+
+            return (truth(c), self.as_float(y, k), self.as_float(n, k)) match
+                (Some(p), Some(a), Some(b)) -> float_value(t, if p then a else b)
+                _ -> einfo(t)
 
         if is_void(y.ty) && is_void(n.ty) then return einfo(t_void())
 
@@ -533,14 +615,38 @@ impl Checker
 
         val t = unqual(to)
 
+        // C99 §6.5.4p4: no conversion between a pointer and a floating type.
+        if is_ptr(t) && is_floating(v.ty) then
+            self.err(at, s"operand of type '${self.show(v.ty)}' cannot be cast to a pointer type")
+            return bad()
+
+        if is_floating(t) && is_ptr(v.ty) then
+            self.err(at, s"pointer cannot be cast to type '${self.show(to)}'")
+            return bad()
+
         if is_integer(t) then
-            if is_integer(v.ty) && v.value.is_some() then return int_value(t, self.tables.target.wrap(self.tables.int_kind(t), v.value.unwrap()))
+            val k = self.tables.int_kind(t)
+
+            if is_integer(v.ty) && v.value.is_some() then return int_result(t, self.tables.target.wrap(k, v.value.unwrap()), v.arith)
+
+            // A floating constant converted at once is an integer constant expression (§6.6p6); any
+            // other floating constant converted makes an arithmetic constant.
+            val immediate = x.kind is FloatLit(_)
+
+            v.fval match
+                Some(f) -> return int_result(t, int_of_float(self.tables.target, k, f), !immediate)
+                None -> ()
 
             return einfo(t)
 
+        if is_floating(t) then
+            return self.as_float(v, float_kind(t)) match
+                Some(x) -> float_value(t, x)
+                None -> einfo(t)
+
         val is_null = v.is_null && is_void(pointee(t)) && !pointee(t).q.any()
 
-        EInfo(t, false, None, false, v.addr || (is_integer(v.ty) && v.value.is_some()), None, None, is_null)
+        EInfo(t, false, None, false, v.addr || (is_integer(v.ty) && v.value.is_some() && !v.arith), None, None, is_null, None, false)
     end cast
 
     private size_of_value(*self, v: EInfo, at: Span) -> EInfo
@@ -761,7 +867,7 @@ impl Checker
             self.err(at, s"'[ ]' on a pointer to the incomplete type '${self.show(t)}'")
             return bad()
 
-        EInfo(t, true, None, p.addr && n.value.is_some(), false, None, None, false)
+        EInfo(t, true, None, p.addr && n.value.is_some(), false, None, None, false, None, false)
     end index
 
     private member(*self, base: Expr, name: string, arrow: bool, at: Span) -> EInfo
@@ -791,7 +897,7 @@ impl Checker
             if m.name == name then
                 val stat = if arrow then b.addr else b.stat
 
-                return EInfo(add_quals(m.ty, rt.q), arrow || b.lvalue, None, stat, false, m.width, None, false)
+                return EInfo(add_quals(m.ty, rt.q), arrow || b.lvalue, None, stat, false, m.width, None, false, None, false)
 
         self.err(at, s"'${self.show(rt)}' has no member '${name}'")
         bad()
@@ -867,7 +973,7 @@ impl Checker
 
         if !self.assignable(ty, v, "initialization", e.span) then return
 
-        if is_static && !is_error(v.ty) && v.value.is_none() && !v.addr && !v.is_null then
+        if is_static && !is_error(v.ty) && v.value.is_none() && v.fval.is_none() && !v.addr && !v.is_null then
             self.err(e.span, "the initializer of an object with static storage must be a constant")
     end scalar_init
 

@@ -23,9 +23,9 @@ impl Gen
     // Whether `t` is an integer type of 64 bits: `long long` and `unsigned long long`.
     is_llong(self, t: CType) -> bool = is_integer(t) && self.size(t) == 8
 
-    // Whether a function returning `t` takes a hidden pointer to its result: a struct, a union or a
-    // 64-bit integer.
-    by_hidden(self, t: CType) -> bool = is_record(t) || self.is_llong(t)
+    // Whether a function returning `t` takes a hidden pointer to its result: a struct, a union, a
+    // 64-bit integer or a `double`.
+    by_hidden(self, t: CType) -> bool = is_record(t) || self.on_stack(t)
 
     // -- the value on the stack -------------------------------------------------------------------
 

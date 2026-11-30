@@ -1,0 +1,350 @@
+module sh.sysl.bitty8.cc
+
+import isa.sh.sysl.bitty8.isa.{AluOp, Inst, Ptr, Reg, Src, Word, WordMem}
+
+// `float`, `double` and `long double`. **A `float` is held as a `long` is, in X:D** (the high word,
+// with the sign and the exponent, in X), and is loaded, stored, passed and returned exactly as one;
+// **a `double` (and a `long double`, the same binary64) is held as a `long long` is, on the top of the
+// stack**, and returned through a hidden pointer. Only what a value means differs: every arithmetic
+// operation, comparison and conversion calls a soft-float helper of `docs/runtime.md`, written to take
+// its operands where these homes leave them.
+//
+// A binary operation pushes the left operand, then the right one, and calls the helper: a `float`
+// helper answers in X:D and the caller drops both operands, a `double` helper writes the result over
+// the left one and the caller drops the right. Negation flips the sign bit in place and a test against
+// zero ORs the bytes with the sign masked off, so `-0.0` is false and a NaN true; neither calls anything.
+
+impl Gen
+    // Whether `t` is `float`, held in X:D.
+    is_float(self, t: CType) -> bool = t.kind is TFloat(Float)
+
+    // Whether `t` is `double` or `long double`, held on the top of the stack.
+    is_double(self, t: CType) -> bool = is_floating(t) && !self.is_float(t)
+
+    // Whether a value of `t` is held in X:D: a 32-bit integer or a `float`.
+    in_xd(self, t: CType) -> bool = self.is_long(t) || self.is_float(t)
+
+    // Whether a value of `t` is held on the top of the stack: a 64-bit integer or a `double`.
+    on_stack(self, t: CType) -> bool = self.is_llong(t) || self.is_double(t)
+
+    // The value of `e` when it is a floating arithmetic constant.
+    fvalue_of(self, e: Expr) -> Option[real] = self.c.typed_of(e) match
+        Some(t) -> t.fval
+        None -> None
+
+    // The type an argument of `t` is passed as where no prototype says (C99 §6.5.2.2p6, p7): the
+    // integer promotion, and `double` for a `float`.
+    arg_promote(self, t: CType) -> CType = if self.is_float(t) then t_double() else self.promote(t)
+
+    // The floating constant `x` of type `t` in its home.
+    load_float_const(*self, t: CType, x: real)
+        val bits = float_bits(float_kind(t), x)
+
+        if self.is_float(t) then self.load_long_const(i64.wrap(bits)) else self.push_llong_const(i64.wrap(bits))
+
+    // -- conversions ------------------------------------------------------------------------------
+
+    // The value of `from` in its home converted to `to`, one of them floating (`convert`). Between a
+    // `float` and a `double` the helpers widen exactly and narrow rounded; an integer of 32 bits or
+    // fewer is widened to X:D and converted from there, a 64-bit one from the stack. To an integer, a
+    // 64-bit type has its own helpers, a 32-bit one its own, and a narrower one takes the signed 32-bit
+    // conversion and its low bits; `_Bool` is a test against zero.
+    convert_float(*self, from: CType, to: CType)
+        if is_floating(from) && is_floating(to) then
+            if self.is_float(from) && self.is_double(to) then
+                self.slot_from_xd()
+                self.call_sym("__extendsfdf2")
+            elif self.is_double(from) && self.is_float(to) then
+                self.call_sym("__truncdfsf2")
+                self.drop_keep_x(8)
+
+            return
+
+        if is_floating(to) then
+            val signed = self.signed(from)
+            val sf = self.is_float(to)
+
+            if self.is_llong(from) then
+                self.call_sym(if sf then (if signed then "__floatdisf" else "__floatundisf") else (if signed then "__floatdidf" else "__floatundidf"))
+
+                if sf then self.drop_keep_x(8)
+
+                return
+
+            // A narrower type widened to 32 bits fits a signed `long` whatever its signedness.
+            val wide_signed = signed || !self.is_long(from)
+
+            if !self.is_long(from) then self.widen(signed)
+
+            if sf then
+                self.push_long()
+                self.call_sym(if wide_signed then "__floatsisf" else "__floatunsisf")
+                return self.drop_keep_x(4)
+
+            self.slot_from_xd()
+            return self.call_sym(if wide_signed then "__floatsidf" else "__floatunsidf")
+
+        // From a floating type to an integer one.
+        val sf = self.is_float(from)
+
+        if to.kind is TInt(Bool) then
+            if sf then self.test_float() else self.test_double()
+
+            return self.bool_of_d()
+
+        val signed = self.signed(to)
+
+        if self.is_llong(to) then
+            if sf then self.slot_from_xd()
+
+            val name = if sf then (if signed then "__fixsfdi" else "__fixunssfdi") else (if signed then "__fixdfdi" else "__fixunsdfdi")
+
+            return self.call_sym(name)
+
+        val wide = self.is_long(to)
+        val s = signed || !wide
+
+        if sf then
+            self.push_long()
+            self.call_sym(if s then "__fixsfsi" else "__fixunssfsi")
+            self.drop_keep_x(4)
+        else
+            self.call_sym(if s then "__fixdfsi" else "__fixunsdfsi")
+            self.drop_keep_x(8)
+
+        if !wide then self.convert(t_int_of(Long), to)
+    end convert_float
+
+    // X:D pushed as the low half of an eight-byte slot, which a helper converts in place.
+    slot_from_xd(*self)
+        self.reserve(8)
+        self.st16(MemRef.Stk(0), WordMem.D)
+        self.st16(MemRef.Stk(2), WordMem.X)
+
+    // -- tests ------------------------------------------------------------------------------------
+
+    // The flags' Z set when the `float` in X:D is zero of either sign; A and B are clobbered, X kept.
+    test_float(*self)
+        self.push_x()
+        self.ins(Alu(Or, Reg.B, Src.Other))
+        self.alu8(Or, Reg.B, MemRef.Stk(0))
+        self.ld8(Reg.A, MemRef.Stk(1))
+        self.alu_imm(And, Reg.A, 0x7F)
+        self.ins(Alu(Or, Reg.B, Src.Other))
+        self.pop_x()
+    end test_float
+
+    // The flags' Z set when the `double` on the top is zero of either sign; it is dropped.
+    test_double(*self)
+        self.ld8(Reg.B, MemRef.Stk(0))
+
+        for i in 1..<7 do self.alu8(Or, Reg.B, MemRef.Stk(i))
+
+        self.ld8(Reg.A, MemRef.Stk(7))
+        self.alu_imm(And, Reg.A, 0x7F)
+        self.ins(Alu(Or, Reg.B, Src.Other))
+        self.drop(8)
+    end test_double
+
+    // -- arithmetic -------------------------------------------------------------------------------
+
+    // The value of the floating type `t` negated: its sign bit flipped.
+    negate_float(*self, t: CType)
+        if self.is_float(t) then
+            self.push_d()
+            self.ins(MovDPtr(Ptr.X))
+            self.alu_imm(Xor, Reg.A, 0x80)
+            self.ins(MovPtrD(Ptr.X))
+            self.pop_d()
+        else
+            self.ld8(Reg.A, MemRef.Stk(7))
+            self.alu_imm(Xor, Reg.A, 0x80)
+            self.st8(MemRef.Stk(7), Reg.A)
+    end negate_float
+
+    // A value of the floating type `t`, just made, pushed as a helper's operand: a `float` from X:D, a
+    // `double` where it already is.
+    push_float(*self, t: CType)
+        if self.is_float(t) then self.push_long()
+
+    // `l op r` computed in the floating type `ct`.
+    float_binary(*self, op: string, l: Expr, r: Expr, ct: CType)
+        self.gen(l)
+        self.convert(self.rtype(l), ct)
+        self.push_float(ct)
+        self.gen(r)
+        self.convert(self.rtype(r), ct)
+        self.push_float(ct)
+        self.float_apply(op, ct)
+    end float_binary
+
+    // The two pushed operands of the floating type `ct` replaced by `left op right`, in its home.
+    float_apply(*self, op: string, ct: CType)
+        val name = op match
+            "+" -> "add"
+            "-" -> "sub"
+            "*" -> "mul"
+            _ -> "div"
+
+        if self.is_float(ct) then
+            self.call_sym(s"__${name}sf3")
+            self.drop_keep_x(8)
+        else
+            self.call_sym(s"__${name}df3")
+            self.drop(8)
+    end float_apply
+
+    // Code that compares `l op r` in the floating type `ct` and the condition then true: both pushed,
+    // the left first, and `__cmpsf2` or `__cmpdf2` answering -1, 0, 1 or 2 (unordered) in D, which one
+    // test of B or A turns into the answer (`docs/abi.md` § Comparisons).
+    compare_float(*self, op: string, l: Expr, r: Expr, ct: CType) -> Test
+        self.gen(l)
+        self.convert(self.rtype(l), ct)
+        self.push_float(ct)
+        self.gen(r)
+        self.convert(self.rtype(r), ct)
+        self.push_float(ct)
+
+        if self.is_float(ct) then
+            self.call_sym("__cmpsf2")
+            self.drop(8)
+        else
+            self.call_sym("__cmpdf2")
+            self.drop(16)
+
+        op match
+            "==" ->
+                self.alu_imm(Cmp, Reg.B, 0)
+                Test.Cc("Z")
+            "!=" ->
+                self.alu_imm(Cmp, Reg.B, 0)
+                Test.Cc("NZ")
+            "<" ->
+                self.alu_imm(Cmp, Reg.A, 0)
+                Test.Cc("N")
+            "<=" ->
+                self.alu_imm(Cmp, Reg.B, 1)
+                Test.Cc("LT")
+            ">" ->
+                self.alu_imm(Cmp, Reg.B, 1)
+                Test.Cc("Z")
+            _ ->
+                self.alu_imm(Cmp, Reg.B, 2)
+                Test.Cc("C")
+    end compare_float
+
+    // 1 of the floating type `t` in its home, pushed as an operand.
+    push_float_one(*self, t: CType)
+        self.load_float_const(t, 1.0)
+        self.push_float(t)
+
+    // `++x`, `--x`, `x++` or `x--` on a floating `x`: `x + 1` or `x - 1` through the helpers. The value
+    // the expression has is left in its home.
+    incdec_float(*self, x: Expr, op: string, prefix: bool)
+        val t = self.rtype(x)
+        val bop = if op == "++" then "+" else "-"
+        val sf = self.is_float(t)
+
+        self.place_of(x) match
+            Some(p) ->
+                self.load_place(p, t)
+
+                if sf then
+                    if !prefix then self.push_long()
+
+                    self.push_long()
+                elif !prefix then
+                    self.dup_llong()
+
+                self.push_float_one(t)
+                self.float_apply(bop, t)
+                self.store_place(p, t)
+
+                if !prefix then
+                    if sf then self.pop_long() else self.drop(8)
+
+                return
+            None -> ()
+
+        self.addr(x)
+        self.push_d()
+
+        if sf then
+            self.load_indirect_long()
+
+            if !prefix then self.push_long()
+
+            self.push_long()
+            self.push_float_one(t)
+            self.float_apply(bop, t)
+            self.store_long_through(if prefix then 0 else 4)
+
+            if !prefix then self.pop_long()
+
+            return self.drop_keep_x(2)
+
+        self.load_indirect_llong()
+
+        if !prefix then self.dup_llong()
+
+        self.push_float_one(t)
+        self.float_apply(bop, t)
+        self.ld16(WordMem.X, MemRef.Stk(if prefix then 8 else 16))
+        self.store_llong_at_x()
+
+        if !prefix then self.drop(8)
+
+        self.slide_llong(2)
+    end incdec_float
+
+    // `target op= value` computed in the floating type `ct`; `tt` is the target's type, which may be
+    // an integer (`int i; i += 0.5;`). The value the expression has is left as `tt` holds it.
+    assign_float(*self, bop: string, target: Expr, value: Expr, tt: CType, ct: CType)
+        self.place_of(target) match
+            Some(p) ->
+                self.load_place(p, tt)
+                self.convert(tt, ct)
+                self.push_float(ct)
+                self.float_operand(bop, value, ct)
+                self.convert(ct, tt)
+                return self.store_place(p, tt)
+            None -> ()
+
+        self.addr(target)
+        self.push_d()
+        self.ins(MovPtrD(Ptr.X))
+
+        if self.on_stack(tt) then
+            for i in 0..<4
+                self.ld16(WordMem.D, MemRef.IdxX(2 * (3 - i)))
+                self.push_d()
+        elif self.in_xd(tt) then
+            self.ld16(WordMem.D, MemRef.IdxX(0))
+            self.ld16(WordMem.X, MemRef.IdxX(2))
+        else
+            self.load_mem(MemRef.IdxX(0), tt)
+
+        self.convert(tt, ct)
+        self.push_float(ct)
+        self.float_operand(bop, value, ct)
+        self.convert(ct, tt)
+
+        if self.on_stack(tt) then return self.store_llong_through()
+
+        if self.in_xd(tt) then
+            self.store_long_through(0)
+            return self.drop_keep_x(2)
+
+        self.pop_x()
+        self.store_mem(MemRef.IdxX(0), tt)
+    end assign_float
+
+    // The right operand `e` of a compound assignment converted to `ct` and pushed above the left one,
+    // and `bop` applied.
+    float_operand(*self, bop: string, e: Expr, ct: CType)
+        self.gen(e)
+        self.convert(self.rtype(e), ct)
+        self.push_float(ct)
+        self.float_apply(bop, ct)
+    end float_operand
+end Gen

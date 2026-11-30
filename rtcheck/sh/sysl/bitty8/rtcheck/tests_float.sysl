@@ -1,0 +1,534 @@
+module sh.sysl.bitty8.rtcheck
+@tests
+
+// The soft-float helpers, called as compiled code calls them (`docs/runtime.md` § Soft float), over
+// every pair of an edge set and seeded random pairs, compared bit for bit with host IEEE arithmetic in
+// `f32` and `real`: a result the host makes a NaN must be the canonical NaN, every other result the
+// host's exact bits. The conversions run at every integer limit. The driver also checks every call
+// left Y, SP and the I flag as they were.
+
+import sysl.buf.{Buf, buf}
+import sysl.text.str_builder
+import ld.sh.sysl.bitty8.ld.default_map
+import emu.sh.sysl.bitty8.emu.{Event, machine}
+import sysl.io.{bytes_reader, bytes_writer}
+
+val RANDOM_FLOAT: usize = 100_000
+
+// Entries per batch: 24 bytes each (16 of operands, 8 of result).
+val BATCH_FLOAT: usize = 2000
+
+val NAN32: u64 = 0x7FC0_0000
+val NAN64: u64 = 0x7FF8_0000_0000_0000
+
+// One call's operands, as bit patterns: a float or a 32-bit integer in the low half.
+struct FCase
+    a: u64
+    b: u64
+
+// How a helper takes its operands and answers.
+enum Shape
+    // Two floats, a pushed first; X:D, both dropped.
+    Float2
+    // Two doubles, a pushed first; the result over a, b dropped.
+    Double2
+    // As `Float2`, answering D.
+    FloatCmp
+    // As `Double2`, answering D, both dropped.
+    DoubleCmp
+    // An eight-byte slot with the operand in its low bytes; the result in place.
+    Slot8
+    // A four-byte operand pushed; X:D.
+    Four
+    // An eight-byte operand pushed; X:D.
+    Eight
+
+// The entry's words pushed, in order, and the bytes of the result compared.
+private pushes(s: Shape) -> []const u16 = s match
+    Float2 -> [2, 0, 10, 8]
+    FloatCmp -> [2, 0, 10, 8]
+    Double2 -> [6, 4, 2, 0, 14, 12, 10, 8]
+    DoubleCmp -> [6, 4, 2, 0, 14, 12, 10, 8]
+    Slot8 -> [6, 4, 2, 0]
+    Four -> [2, 0]
+    Eight -> [6, 4, 2, 0]
+
+private result_bits(s: Shape) -> u64 = s match
+    Float2 -> 32
+    FloatCmp -> 16
+    DoubleCmp -> 16
+    Four -> 32
+    Eight -> 32
+    _ -> 64
+
+// The driver calling `helper` on each entry of the table, storing the result at the entry's +16, and
+// stopping with status 1, 2 or 3 when a call did not keep Y, SP or the I flag.
+private driver_float(helper: string, shape: Shape) -> string
+    var s = str_builder()
+    val words = pushes(shape)
+
+    s.push("        .global main, table, tend, ysave\n")
+    s.push("main:   PUSH Y\n        EI\n        LD   Y, #table\n")
+    s.push(".next:  MOV  D, Y\n        CMP  B, [tend]\n        SBC  A, [tend+1]\n        JNZ  .call\n")
+    s.push("        POP  Y\n        LD   D, #0\n        RET\n")
+    s.push(".call:  ST   [ysave], Y\n        MOV  X, SP\n        ST   [spsave], X\n")
+
+    for w in words do s.push(s"        LD   D, [Y+${w}]\n        PUSH D\n")
+
+    s.push(s"        CALL ${helper}\n")
+
+    shape match
+        Double2 ->
+            s.push("        ADD  SP, #8\n")
+            s.push("        POP  D\n        ST   [Y+16], D\n        POP  D\n        ST   [Y+18], D\n")
+            s.push("        POP  D\n        ST   [Y+20], D\n        POP  D\n        ST   [Y+22], D\n")
+        Slot8 ->
+            s.push("        POP  D\n        ST   [Y+16], D\n        POP  D\n        ST   [Y+18], D\n")
+            s.push("        POP  D\n        ST   [Y+20], D\n        POP  D\n        ST   [Y+22], D\n")
+        _ ->
+            s.push("        ST   [Y+16], D\n        ST   [Y+18], X\n")
+            s.push(s"        ADD  SP, #${words.len * 2}\n")
+
+    s.push("        PUSH F\n        LD   A, [SP+0]\n        ADD  SP, #1\n        AND  A, #0x10\n        JZ   .bad_i\n")
+    s.push("        MOV  X, SP\n        MOV  D, X\n        CMP  B, [spsave]\n        SBC  A, [spsave+1]\n        JNZ  .bad_sp\n")
+    s.push("        MOV  D, Y\n        CMP  B, [ysave]\n        SBC  A, [ysave+1]\n        JNZ  .bad_y\n")
+    s.push("        ADD  Y, #24\n        JMP  .next\n")
+    s.push(".bad_y: LD   D, #1\n        JMP  .fail\n")
+    s.push(".bad_sp: LD  D, #2\n        JMP  .fail\n")
+    s.push(".bad_i: LD   D, #3\n")
+    s.push(".fail:  PUSH D\n        MOV  X, SP\n        TRAP\n        .byte 0\n")
+    s.push("        .data\ntend:   .word 0\nysave:  .word 0\nspsave: .word 0\n")
+    s.push(s"table:  .space ${24 * BATCH_FLOAT}\n")
+    s.finish()
+end driver_float
+
+// What each case gave when passed to `helper`, and how many instructions the most expensive call took.
+private results_float(helper: string, shape: Shape, cases: []const FCase) -> (Buf[u64], u64)
+    val l = linked(driver_float(helper, shape), default_map())
+    val table = address_of(l, "table")
+    val tend = address_of(l, "tend")
+    val ysave = address_of(l, "ysave")
+    var got: Buf[u64] = buf()
+    var out = bytes_writer()
+    var input = bytes_reader([])
+    var m = machine(&out, &out, &input)
+    var start: usize = 0
+    var steps: u64 = 0
+
+    while start < cases.len
+        val n = if cases.len - start < BATCH_FLOAT then cases.len - start else BATCH_FLOAT
+
+        m.load(l.image.view(), 0)
+
+        for i in 0..<n
+            val c = cases[start + i]
+            val at = table + u16(i) * 24
+
+            for w in 0..<4
+                m.write16(at + u16(2 * w), u16.wrap(c.a >> u64(16 * w)))
+                m.write16(at + 8 + u16(2 * w), u16.wrap(c.b >> u64(16 * w)))
+
+        m.write16(tend, table + u16(n) * 24)
+        m.reset()
+
+        val before = m.instructions
+        val status = m.run(u64(n) * 40_000 + 10_000) match
+            Event.Exited(st) -> st
+            e -> panic(f"${helper}: the driver stopped with ${e} at PC 0x${m.pc}%04X")
+
+        if status != 0
+            val i = usize((m.read16(ysave) - table) / 24) + start
+            val what = if status == 1 then "Y" elif status == 2 then "SP" else "the I flag"
+
+            panic(f"${helper} did not preserve ${what} for a = 0x${cases[i].a}%X, b = 0x${cases[i].b}%X")
+
+        steps += m.instructions - before
+
+        for i in 0..<n
+            val at = table + u16(i) * 24 + 16
+            var v: u64 = 0
+
+            for w in 0..<4 do v |= u64(m.read16(at + u16(2 * w))) << u64(16 * w)
+
+            got.push(v)
+
+        start += n
+
+    (got, steps)
+end results_float
+
+private f(bits: u64) -> f32 = f32.from_bits(u32.wrap(bits))
+
+private d(bits: u64) -> real = real.from_bits(bits)
+
+// A float result as the helpers give it: the canonical NaN for any NaN.
+private want32(x: f32) -> u64 = if x != x then NAN32 else u64(x.bits())
+
+private want64(x: real) -> u64 = if x != x then NAN64 else x.bits()
+
+private order(less: bool, equal: bool, greater: bool) -> u64 =
+    if less then 0xFFFF elif equal then 0 elif greater then 1 else 2
+
+// The integer a conversion to a `bits`-bit type gives `x` (`docs/runtime.md`): truncated toward zero,
+// saturated outside the type's range, 0 for a NaN.
+private fix_oracle(x: real, bits: int, signed: bool) -> u64
+    if x != x then return 0
+
+    if signed
+        val lim = if bits == 32 then 2147483648.0 else 9223372036854775808.0
+
+        if x >= lim then return if bits == 32 then 0x7FFF_FFFF else 0x7FFF_FFFF_FFFF_FFFF
+
+        if x < -lim then return if bits == 32 then 0xFFFF_FFFF_8000_0000 else 0x8000_0000_0000_0000
+
+        return u64.wrap(i64(x))
+
+    val lim = if bits == 32 then 4294967296.0 else 18446744073709551616.0
+
+    if x >= lim then return if bits == 32 then 0xFFFF_FFFF else 0xFFFF_FFFF_FFFF_FFFF
+
+    if x < 1.0 then return 0
+
+    u64(x)
+end fix_oracle
+
+// What `helper` must answer for `c`.
+private oracle_float(helper: string, c: FCase) -> u64 = helper match
+    "__addsf3" -> want32(f(c.a) + f(c.b))
+    "__subsf3" -> want32(f(c.a) - f(c.b))
+    "__mulsf3" -> want32(f(c.a) * f(c.b))
+    "__divsf3" -> want32(f(c.a) / f(c.b))
+    "__adddf3" -> want64(d(c.a) + d(c.b))
+    "__subdf3" -> want64(d(c.a) - d(c.b))
+    "__muldf3" -> want64(d(c.a) * d(c.b))
+    "__divdf3" -> want64(d(c.a) / d(c.b))
+    "__cmpsf2" -> order(f(c.a) < f(c.b), f(c.a) == f(c.b), f(c.a) > f(c.b))
+    "__cmpdf2" -> order(d(c.a) < d(c.b), d(c.a) == d(c.b), d(c.a) > d(c.b))
+    "__extendsfdf2" -> want64(real(f(c.a)))
+    "__truncdfsf2" -> want32(f32(d(c.a)))
+    "__floatsisf" -> want32(f32(i32.wrap(c.a)))
+    "__floatunsisf" -> want32(f32(u32.wrap(c.a)))
+    "__floatdisf" -> want32(f32(i64.wrap(c.a)))
+    "__floatundisf" -> want32(f32(c.a))
+    "__floatsidf" -> want64(real(i32.wrap(c.a)))
+    "__floatunsidf" -> want64(real(u32.wrap(c.a)))
+    "__floatdidf" -> want64(real(i64.wrap(c.a)))
+    "__floatundidf" -> want64(real(c.a))
+    "__fixsfsi" -> fix_oracle(real(f(c.a)), 32, true)
+    "__fixunssfsi" -> fix_oracle(real(f(c.a)), 32, false)
+    "__fixdfsi" -> fix_oracle(d(c.a), 32, true)
+    "__fixunsdfsi" -> fix_oracle(d(c.a), 32, false)
+    "__fixsfdi" -> fix_oracle(real(f(c.a)), 64, true)
+    "__fixunssfdi" -> fix_oracle(real(f(c.a)), 64, false)
+    "__fixdfdi" -> fix_oracle(d(c.a), 64, true)
+    "__fixunsdfdi" -> fix_oracle(d(c.a), 64, false)
+    _ -> panic(s"no oracle for ${helper}")
+
+// Runs `cases` through `helper` and compares each result's significant bits with `oracle_float`; any
+// mismatch panics listing the first few. Answers the instructions the run took.
+private check_float(helper: string, shape: Shape, cases: []const FCase) -> u64
+    val (got, steps) = results_float(helper, shape, cases)
+    val bits = result_bits(shape)
+    val mask = if bits == 64 then 0xFFFF_FFFF_FFFF_FFFFu64 else (u64(1) << bits) - 1
+    var bad = str_builder()
+    var misses: usize = 0
+
+    for i in 0..<cases.len
+        val want = oracle_float(helper, cases[i]) & mask
+
+        if got[i] & mask != want
+            if misses < 8 then
+                bad.push(f"\n  a = 0x${cases[i].a}%X, b = 0x${cases[i].b}%X: got 0x${got[i] & mask}%X, want 0x${want}%X")
+
+            misses += 1
+
+    if misses > 0 then panic(s"${helper}: ${misses} of ${cases.len} cases wrong:${bad.finish()}")
+
+    steps
+end check_float
+
+// `v` with its neighbours one unit in the last place either way, both signs, added to `out` once.
+private add_around(out: *Buf[u64], v: u64, sign: u64, top: u64)
+    for x in [v, v -% 1, v + 1]
+        if x <= top
+            for y in [x, x | sign]
+                var seen = false
+
+                for j in 0..<out.len() do seen = seen || out[j] == y
+
+                if !seen then out.push(y)
+end add_around
+
+// The float edge set: zeros, the smallest and largest subnormals, the smallest normal, 1, the largest
+// finite value, infinity, quiet and signalling NaNs, powers of two at the rounding and integer
+// boundaries, and values whose sums and products round at half way; each with the floats one unit
+// in the last place either side and with both signs.
+private edges32() -> Buf[u64]
+    var out: Buf[u64] = buf()
+
+    for v in [0u64, 1, 2, 0x0040_0000, 0x007F_FFFF, 0x0080_0000, 0x0100_0000, 0x3380_0000, 0x3300_0000, 0x3400_0000,
+            0x3F00_0000, 0x3F80_0000, 0x3FC0_0000, 0x4000_0000, 0x4040_0000, 0x3EAA_AAAB, 0x4B00_0000, 0x4B80_0000,
+            0x4EFF_FFFF, 0x4F00_0000, 0x4F80_0000, 0x5EFF_FFFF, 0x5F00_0000, 0x5F80_0000, 0x7F00_0000, 0x7F7F_FFFF,
+            0x7F80_0000, 0x7FC0_0000, 0x7FFF_FFFF, 0x0DA2_4260, 0x6122_0000]
+        add_around(&out, v, 0x8000_0000, 0x7FFF_FFFF)
+
+    out
+end edges32
+
+// The double edge set, as `edges32` for binary64.
+private edges64f() -> Buf[u64]
+    var out: Buf[u64] = buf()
+
+    for v in [0u64, 1, 2, 0x0008_0000_0000_0000, 0x000F_FFFF_FFFF_FFFF, 0x0010_0000_0000_0000, 0x0020_0000_0000_0000,
+            0x3CA0_0000_0000_0000, 0x3C90_0000_0000_0000, 0x3CB0_0000_0000_0000, 0x3FE0_0000_0000_0000,
+            0x3FF0_0000_0000_0000, 0x3FF8_0000_0000_0000, 0x4000_0000_0000_0000, 0x4008_0000_0000_0000,
+            0x3FD5_5555_5555_5555, 0x4330_0000_0000_0000, 0x4340_0000_0000_0000, 0x41DF_FFFF_FFC0_0000,
+            0x41E0_0000_0000_0000, 0x41F0_0000_0000_0000, 0x43DF_FFFF_FFFF_FFFF, 0x43E0_0000_0000_0000,
+            0x43F0_0000_0000_0000, 0x7FE0_0000_0000_0000, 0x7FEF_FFFF_FFFF_FFFF, 0x7FF0_0000_0000_0000,
+            0x7FF8_0000_0000_0000, 0x7FFF_FFFF_FFFF_FFFF, 0x47EF_FFFF_E000_0000, 0x3810_0000_0000_0000,
+            0x36A0_0000_0000_0000, 0x0000_0000_0000_0800]
+        add_around(&out, v, 0x8000_0000_0000_0000, 0x7FFF_FFFF_FFFF_FFFF)
+
+    out
+end edges64f
+
+// A seeded xorshift source of operands.
+private struct FRng
+    s: u64
+
+impl FRng
+    next(*self) -> u64
+        self.s ^= self.s << 13
+        self.s ^= self.s >> 7
+        self.s ^= self.s << 17
+        self.s
+
+    // A float: uniform bits a quarter of the time, else an exponent near 1, a small one or a large
+    // one, with a random significand and sign.
+    float(*self) -> u64
+        val r = self.next()
+        val v = self.next()
+        val sign = (r >> 8) & 0x8000_0000
+        val k = r & 3
+
+        if k == 0 then return v & 0xFFFF_FFFF
+
+        val e = if k == 1 then 112 + (r >> 16) % 32 elif k == 2 then (r >> 16) % 8 else 230 + (r >> 16) % 25
+
+        sign | (e << 23) | (v & 0x7F_FFFF)
+    end float
+
+    // `a` with its exponent moved a little and its low bits and sign changed at random: a partner
+    // whose sum or difference cancels and rounds.
+    near32(*self, a: u64) -> u64
+        val r = self.next()
+        val e = (a >> 23) & 0xFF
+        val e2 = e + (r % 5) -% 2
+
+        if e2 > 254 then return a ^ (r & 0xFF)
+
+        ((a & 0x8000_0000) ^ ((r >> 8) & 0x8000_0000)) | (e2 << 23) | ((a ^ (r >> 16)) & 0x7F_FFFF & ~(r >> 40))
+    end near32
+
+    double(*self) -> u64
+        val r = self.next()
+        val v = self.next()
+        val sign = (r << 32) & 0x8000_0000_0000_0000
+        val k = r & 3
+
+        if k == 0 then return v
+
+        val e = if k == 1 then 1000 + (r >> 16) % 48 elif k == 2 then (r >> 16) % 8 else 2000 + (r >> 16) % 46
+
+        sign | (e << 52) | (v & 0xF_FFFF_FFFF_FFFF)
+    end double
+
+    near64(*self, a: u64) -> u64
+        val r = self.next()
+        val e = (a >> 52) & 0x7FF
+        val e2 = e + (r % 5) -% 2
+
+        if e2 > 2046 then return a ^ (r & 0xFFFF)
+
+        val low = (a ^ self.next()) & 0xF_FFFF_FFFF_FFFF & ~(self.next() >> 12)
+
+        ((a & 0x8000_0000_0000_0000) ^ (r << 63)) | (e2 << 52) | low
+    end near64
+
+// Every pair of the edge set and `RANDOM_FLOAT` random pairs, half of them near each other.
+private pairs(double: bool, seed: u64) -> Buf[FCase]
+    val e = if double then edges64f() else edges32()
+    var cases: Buf[FCase] = buf()
+
+    for i in 0..<e.len()
+        for j in 0..<e.len() do cases.push(FCase(e[i], e[j]))
+
+    var r = FRng(seed)
+
+    for k in 0..<RANDOM_FLOAT
+        val a = if double then r.double() else r.float()
+        val b = if k % 2 == 0 then (if double then r.near64(a) else r.near32(a)) elif double then r.double() else r.float()
+
+        cases.push(FCase(a, b))
+
+    cases
+end pairs
+
+// One operand each: the edge set and random values, with garbage over a float's high half (an
+// eight-byte slot's helper must not read it).
+private singles(double: bool, seed: u64) -> Buf[FCase]
+    val e = if double then edges64f() else edges32()
+    var cases: Buf[FCase] = buf()
+    val junk = if double then 0 else 0xA5C3_5A3C_0000_0000u64
+
+    for v in e do cases.push(FCase(v | junk, 0))
+
+    var r = FRng(seed)
+
+    for _ in 0..<RANDOM_FLOAT do cases.push(FCase((if double then r.double() else r.float()) | junk, 0))
+
+    cases
+end singles
+
+// The integers a conversion meets at its limits: 0, small values, every power of two with its
+// neighbours and every all-ones run, and their negations, then random values of random lengths.
+private integers(seed: u64, junk: u64, bits: int) -> Buf[FCase]
+    var cases: Buf[FCase] = buf()
+    val mask = if bits == 64 then 0xFFFF_FFFF_FFFF_FFFFu64 else 0xFFFF_FFFF
+
+    for k in 0u64..<64
+        for v in [(u64(1) << k) -% 1, u64(1) << k, (u64(1) << k) +% 1, (u64(1) << k) + (u64(1) << k >> 24),
+                (u64(1) << k) + (u64(1) << k >> 25), (u64(1) << k) + (u64(1) << k >> 53), (u64(1) << k) + (u64(1) << k >> 54)]
+            cases.push(FCase((v & mask) | junk, 0))
+            cases.push(FCase(((0 -% v) & mask) | junk, 0))
+
+    var r = FRng(seed)
+
+    for _ in 0..<RANDOM_FLOAT
+        val n = r.next() % 65
+        val v = if n == 64 then r.next() else r.next() & ((u64(1) << n) - 1)
+
+        cases.push(FCase((v & mask) | junk, 0))
+
+    cases
+end integers
+
+@test
+rt_the_float_edge_sets_hold_the_boundaries()
+    val e = edges32()
+
+    for v in [0u64, 0x8000_0000, 1, 0x007F_FFFF, 0x0080_0000, 0x3F80_0000, 0xBF80_0000, 0x7F7F_FFFF, 0x7F80_0000, 0xFF80_0000,
+            0x7FC0_0000, 0x3F7F_FFFF, 0x3F80_0001]
+        var found = false
+
+        for x in e do found = found || x == v
+
+        assert(found)
+
+    val g = edges64f()
+
+    for v in [0u64, 0x8000_0000_0000_0000, 1, 0x000F_FFFF_FFFF_FFFF, 0x0010_0000_0000_0000, 0x7FEF_FFFF_FFFF_FFFF,
+            0x7FF0_0000_0000_0000, 0xFFF0_0000_0000_0000, 0x7FF8_0000_0000_0000]
+        var found = false
+
+        for x in g do found = found || x == v
+
+        assert(found)
+
+@test
+rt_addsf3_matches_host_float_addition()
+    check_float("__addsf3", Shape.Float2, pairs(false, 0x61646466).view())
+
+@test
+rt_subsf3_matches_host_float_subtraction()
+    check_float("__subsf3", Shape.Float2, pairs(false, 0x73756266).view())
+
+@test
+rt_mulsf3_matches_host_float_multiplication()
+    check_float("__mulsf3", Shape.Float2, pairs(false, 0x6D756C66).view())
+
+@test
+rt_divsf3_matches_host_float_division()
+    check_float("__divsf3", Shape.Float2, pairs(false, 0x64697666).view())
+
+@test
+rt_adddf3_matches_host_double_addition()
+    check_float("__adddf3", Shape.Double2, pairs(true, 0x61646464).view())
+
+@test
+rt_subdf3_matches_host_double_subtraction()
+    check_float("__subdf3", Shape.Double2, pairs(true, 0x73756264).view())
+
+@test
+rt_muldf3_matches_host_double_multiplication()
+    check_float("__muldf3", Shape.Double2, pairs(true, 0x6D756C64).view())
+
+@test
+rt_divdf3_matches_host_double_division()
+    check_float("__divdf3", Shape.Double2, pairs(true, 0x64697664).view())
+
+@test
+rt_cmpsf2_orders_floats_as_the_host_does()
+    check_float("__cmpsf2", Shape.FloatCmp, pairs(false, 0x636D7066).view())
+
+@test
+rt_cmpdf2_orders_doubles_as_the_host_does()
+    check_float("__cmpdf2", Shape.DoubleCmp, pairs(true, 0x636D7064).view())
+
+@test
+rt_float_double_conversions_match_the_host()
+    check_float("__extendsfdf2", Shape.Slot8, singles(false, 0x65787466).view())
+    check_float("__truncdfsf2", Shape.Eight, singles(true, 0x74726E64).view())
+
+@test
+rt_integer_to_float_conversions_match_the_host()
+    check_float("__floatsisf", Shape.Four, integers(0x73697366, 0, 32).view())
+    check_float("__floatunsisf", Shape.Four, integers(0x75736966, 0, 32).view())
+    check_float("__floatdisf", Shape.Eight, integers(0x64697366, 0, 64).view())
+    check_float("__floatundisf", Shape.Eight, integers(0x75646966, 0, 64).view())
+    check_float("__floatsidf", Shape.Slot8, integers(0x73696466, 0x5A5A_A5A5_0000_0000, 32).view())
+    check_float("__floatunsidf", Shape.Slot8, integers(0x75736964, 0x5A5A_A5A5_0000_0000, 32).view())
+    check_float("__floatdidf", Shape.Slot8, integers(0x64696466, 0, 64).view())
+    check_float("__floatundidf", Shape.Slot8, integers(0x75646964, 0, 64).view())
+
+@test
+rt_float_to_integer_conversions_truncate_and_saturate()
+    check_float("__fixsfsi", Shape.Four, singles(false, 0x66737369).view())
+    check_float("__fixunssfsi", Shape.Four, singles(false, 0x66757369).view())
+    check_float("__fixdfsi", Shape.Eight, singles(true, 0x66647369).view())
+    check_float("__fixunsdfsi", Shape.Eight, singles(true, 0x66756469).view())
+    check_float("__fixsfdi", Shape.Slot8, singles(false, 0x66736469).view())
+    check_float("__fixunssfdi", Shape.Slot8, singles(false, 0x66757364).view())
+    check_float("__fixdfdi", Shape.Slot8, singles(true, 0x66646469).view())
+    check_float("__fixunsdfdi", Shape.Slot8, singles(true, 0x66756464).view())
+
+// The cases the documentation names, each alone: the canonical NaN, signed zeros, inf - inf, 0 * inf,
+// 0 / 0, x / 0, the smallest subnormal halved (a tie to even, down to 0) and three halves of it (up),
+// overflow to infinity, a rounding carry into the exponent, the NaN comparisons, and the saturating
+// conversions.
+@test
+rt_float_helpers_at_the_named_edges()
+    val one = 0x3F80_0000u64
+    val inf = 0x7F80_0000u64
+
+    assert_eq(results_float("__addsf3", Shape.Float2, [FCase(0x8000_0000, 0x8000_0000)]).0[0] & 0xFFFF_FFFF, 0x8000_0000)
+    assert_eq(results_float("__subsf3", Shape.Float2, [FCase(one, one)]).0[0] & 0xFFFF_FFFF, 0)
+    assert_eq(results_float("__addsf3", Shape.Float2, [FCase(inf, 0xFF80_0000)]).0[0] & 0xFFFF_FFFF, NAN32)
+    assert_eq(results_float("__mulsf3", Shape.Float2, [FCase(0x8000_0000, one)]).0[0] & 0xFFFF_FFFF, 0x8000_0000)
+    assert_eq(results_float("__mulsf3", Shape.Float2, [FCase(0, inf)]).0[0] & 0xFFFF_FFFF, NAN32)
+    assert_eq(results_float("__divsf3", Shape.Float2, [FCase(0, 0)]).0[0] & 0xFFFF_FFFF, NAN32)
+    assert_eq(results_float("__divsf3", Shape.Float2, [FCase(0xBF80_0000, 0)]).0[0] & 0xFFFF_FFFF, 0xFF80_0000)
+    assert_eq(results_float("__mulsf3", Shape.Float2, [FCase(1, 0x3F00_0000)]).0[0] & 0xFFFF_FFFF, 0)
+    assert_eq(results_float("__mulsf3", Shape.Float2, [FCase(3, 0x3F00_0000)]).0[0] & 0xFFFF_FFFF, 2)
+    assert_eq(results_float("__addsf3", Shape.Float2, [FCase(0x7F7F_FFFF, 0x7F7F_FFFF)]).0[0] & 0xFFFF_FFFF, inf)
+    assert_eq(results_float("__addsf3", Shape.Float2, [FCase(0x3FFF_FFFF, 0x3400_0000)]).0[0] & 0xFFFF_FFFF, 0x4000_0000)
+    assert_eq(results_float("__adddf3", Shape.Double2, [FCase(0x7FF8_0000_0000_0001, 0x3FF0_0000_0000_0000)]).0[0], NAN64)
+    assert_eq(results_float("__cmpsf2", Shape.FloatCmp, [FCase(NAN32, NAN32)]).0[0] & 0xFFFF, 2)
+    assert_eq(results_float("__cmpsf2", Shape.FloatCmp, [FCase(0x8000_0000, 0)]).0[0] & 0xFFFF, 0)
+    assert_eq(results_float("__cmpdf2", Shape.DoubleCmp, [FCase(0xBFF0_0000_0000_0000, 0x3FF0_0000_0000_0000)]).0[0] & 0xFFFF, 0xFFFF)
+    assert_eq(results_float("__fixsfsi", Shape.Four, [FCase(0x7FC0_0000, 0)]).0[0] & 0xFFFF_FFFF, 0)
+    assert_eq(results_float("__fixsfsi", Shape.Four, [FCase(0xCF80_0000, 0)]).0[0] & 0xFFFF_FFFF, 0x8000_0000)
+    assert_eq(results_float("__fixunssfsi", Shape.Four, [FCase(0xBF80_0000, 0)]).0[0] & 0xFFFF_FFFF, 0)
+    assert_eq(results_float("__fixunsdfdi", Shape.Slot8, [FCase(0x43F0_0000_0000_0000, 0)]).0[0], 0xFFFF_FFFF_FFFF_FFFF)
+    assert_eq(results_float("__fixdfdi", Shape.Slot8, [FCase(0xC3E0_0000_0000_0000, 0)]).0[0], 0x8000_0000_0000_0000)
+end rt_float_helpers_at_the_named_edges

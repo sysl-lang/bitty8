@@ -12,8 +12,9 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
 | `short`, `int` | 2 | |
 | `long` | 4 | little-endian like every word: the low word at the lower address |
 | `long long` | 8 | little-endian, low word first; `unsigned long long` alike |
-| `float` | 4 | IEEE single precision, after `long`; software runtime (`runtime.md`) |
-| `double` | — | not supported; refused with a diagnostic |
+| `float` | 4 | IEEE 754 binary32, little-endian: the sign and exponent in the high word; software runtime (`runtime.md` § Soft float) |
+| `double` | 8 | IEEE 754 binary64, little-endian, low word first |
+| `long double` | 8 | binary64, the same format as `double`, as clang has it for MSP430; still a type of its own |
 | pointers | 2 | data and function pointers alike |
 | `size_t` / `ptrdiff_t` | 2 | `unsigned int` / `int` |
 | `_Bool` | 1 | |
@@ -32,13 +33,19 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
   target). These sizes and choices are the compiler's target description (`cc.md` § The target).
 - `b8cc -mint32` makes `int` 32 bits, with `size_t` and `ptrdiff_t` `unsigned short` and `short`:
   § The 32-bit int. The table above is the default, `-mint16`.
+- Floating arithmetic rounds to nearest, ties to even, in the type of its operands
+  (`FLT_EVAL_METHOD` 0): `float` arithmetic is done in `float`. There is no other rounding mode and
+  no exception flag, so there is no `fenv.h`. Subnormals, signed zeros and infinities are IEEE's;
+  every NaN an operation makes is the **canonical quiet NaN**, `0x7FC00000` or
+  `0x7FF8000000000000` (sign clear, no payload), whatever NaN it was given. Negation, which is a
+  sign flip, is the one operation that keeps a NaN's bits.
 
 ## Registers
 
 | Register | Role across a call |
 | --- | --- |
 | A, B (= D) | caller-saved; return value |
-| X | caller-saved; high word of a `long` return value |
+| X | caller-saved; high word of a `long` or `float` return value |
 | Y | **callee-saved** (free for register variables or a frame pointer) |
 | SP | preserved (the caller removes its own arguments) |
 | F | caller-saved; the I bit is never changed by a normal function |
@@ -56,19 +63,21 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
 - Arguments are pushed **right to left**, so the first argument is at the lowest address. On
   entry, `[SP+0..1]` is the return address and the first argument starts at `[SP+2]`.
 - Each argument occupies at least 2 bytes, because pushes are 16-bit. A `char` travels as an
-  `int` (its value in the low byte, which sits at the lower address). A `long` takes 4 bytes and a
-  `long long` 8, low word first. A struct passed by value is copied onto the stack, rounded up to an
-  even size.
+  `int` (its value in the low byte, which sits at the lower address). A `long` and a `float` take 4
+  bytes and a `long long`, a `double` and a `long double` 8, low word first. A struct passed by value
+  is copied onto the stack, rounded up to an even size.
 - The **caller** removes the arguments (`ADD SP, #n`).
 - **Variadic arguments always go on the stack**, even if a later register convention passes
   named arguments in registers (the rule Apple uses on ARM64). `va_list` is a pointer into the
   caller's argument area; `va_start`, `va_arg` and `va_end` are compiler builtins exposed by
-  `stdarg.h`. The compiler applies the default promotions (`char` and `short` become `int`) and
-  requires a prototype for every variadic call. With no `double`, a `float` travels as 4 bytes
-  unpromoted (a documented deviation from standard C: `printf`'s `%f` expects a `float`).
+  `stdarg.h`. The compiler applies the default argument promotions (C99 §6.5.2.2p6, p7: `char` and
+  `short` become `int`, and `float` becomes `double`) to a variadic argument and to every argument of
+  a call through a declaration without a prototype, and requires a prototype for every variadic
+  call; `va_arg(ap, double)` steps 8 bytes.
 - Return values:
   - `char`, `int`, pointers: in D. A `char` result is zero- or sign-extended to the full D.
-  - `long`: low word in D, high word in X.
+  - `long` and `float`: low word in D, high word in X.
+  - `double` and `long double`: as `long long`, below.
   - struct: the caller passes a hidden pointer to the result space as an extra first argument
     (pushed last); the callee fills it and returns the pointer in D.
   - `long long`: as a struct of 8 bytes — a hidden pointer to the result space as the extra first
@@ -119,13 +128,46 @@ Against a constant there is no `SBC r, #n`. Equality uses `CMP B, #lo` / `JNZ` /
 Ordering adds the negated constant (`ADD B, #lo(-k)` / `ADC A, #hi(-k)`): Z is still right, and
 C is inverted (C = 1 means D ≥ k unsigned, for k ≠ 0).
 
+Two floating values are compared by `__cmpsf2` or `__cmpdf2`, which answer in D: −1 when a < b, 0
+when a == b, 1 when a > b, 2 when they are unordered (either is a NaN). One test of that answer is
+each C comparison, so a NaN makes every one false but `!=`:
+
+| C | Test | True for |
+| --- | --- | --- |
+| `a == b` | `CMP B, #0` / `JZ` | 0 |
+| `a != b` | `CMP B, #0` / `JNZ` | −1, 1, 2 |
+| `a < b` | `CMP A, #0` / `JN` | −1 |
+| `a <= b` | `CMP B, #1` / `JLT` | −1, 0 |
+| `a > b` | `CMP B, #1` / `JZ` | 1 |
+| `a >= b` | `CMP B, #2` / `JC` | 0, 1 |
+
+A floating value tested against zero (`if (d)`, `!f`, `&&`, a conversion to `_Bool`) needs no helper:
+its bytes ORed with the sign bit masked off are zero exactly for ±0, so a NaN is true.
+
 ## Runtime helpers
 
-Operations the ISA lacks (multiply, divide, variable shifts) are calls to `__`-prefixed helpers
-with a **register** convention for 16 bits, the stack convention above for 32, and for 64 bits a
-stack convention of their own: the left operand pushed, then the right one (a shift's count as one
-word), the result written over the left operand and the right one removed by the caller. See
-`runtime.md`. Helpers preserve Y like any function.
+Operations the ISA lacks (multiply, divide, variable shifts, every floating operation) are calls to
+`__`-prefixed helpers with a **register** convention for 16 bits, the stack convention above for
+32, and for 64 bits a stack convention of their own: the left operand pushed, then the right one (a
+shift's count as one word), the result written over the left operand and the right one removed by
+the caller. See `runtime.md`. Helpers preserve Y like any function.
+
+The soft-float helpers take their operands where the compiler holds them — a `float` in X:D like a
+`long`, a `double` on the top of the stack like a `long long` (`cc.md` § Floating types):
+
+| Kind | Operands | Result | The caller then drops |
+| --- | --- | --- | --- |
+| `float` `+ - * /` (`__addsf3` …) | a pushed (4 bytes), then b | X:D | 8 |
+| `double` `+ - * /` (`__adddf3` …) | a pushed (8 bytes), then b | over a | 8 (b) |
+| `__cmpsf2`, `__cmpdf2` | a pushed, then b | D: −1, 0, 1, 2 | 8 or 16 |
+| to `float` or a 32-bit integer from a `float` or 32-bit integer | the operand pushed (4) | X:D | 4 |
+| to `float` or a 32-bit integer from a `double` or 64-bit integer | the operand pushed (8) | X:D | 8 |
+| to `double` or a 64-bit integer | an 8-byte slot, the operand in its low bytes | over the slot | nothing |
+
+The helpers' names are libgcc's, so the convention is visible from the call: `__addsf3`, `__subsf3`,
+`__mulsf3`, `__divsf3`, `__adddf3`, `__subdf3`, `__muldf3`, `__divdf3`, `__cmpsf2`, `__cmpdf2`,
+`__extendsfdf2`, `__truncdfsf2`, `__float{si,unsi,di,undi}{sf,df}`, `__fix{,uns}{sf,df}{si,di}`
+(`runtime.md` § Soft float). They are written for this convention, not libgcc's.
 
 ## Symbols
 

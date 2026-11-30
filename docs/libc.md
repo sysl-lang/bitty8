@@ -51,6 +51,7 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | `inttypes.h` | `stdint.h`, the `PRI` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
 | `limits.h` | `CHAR_BIT`, `INT_MAX`, `LONG_MAX`, `LLONG_MAX`, … |
+| `float.h` | every characteristic of C99 §5.2.4.2.2: `FLT_RADIX`, `FLT_ROUNDS`, `FLT_EVAL_METHOD`, `DECIMAL_DIG`, and `FLT_`, `DBL_` and `LDBL_` `MANT_DIG`, `DIG`, `MIN_EXP`, `MIN_10_EXP`, `MAX_EXP`, `MAX_10_EXP`, `MAX`, `EPSILON`, `MIN` (§ float.h) |
 | `stdarg.h` | `va_list` (a `char *`), `va_start`, `va_arg`, `va_end`, `va_copy` |
 | `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr`, `strerror` |
 | `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
@@ -61,7 +62,7 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address; § Non-local jumps) |
 | `assert.h` | `assert` (writes the expression, file, line and function on `stderr`, then `abort`; § Diagnostics) |
 
-`float` (with `%f` taking a `float`) arrives after `long`. `int16_t` and `uint16_t` are `int` and
+`int16_t` and `uint16_t` are `int` and
 `unsigned int` (clang's msp430 headers make them `short`; the widths are the same), `int32_t`
 and `uint32_t` are `long` and `unsigned long`, and `int64_t`, `uint64_t`, `intmax_t` and `uintmax_t`
 are `long long` and `unsigned long long`, as clang's are; each least and fast type is the exact type
@@ -73,6 +74,24 @@ macros, each making a constant of its type's promotion (`UINT16_C(c)` is `c ## U
 `int` takes `hh` or `h`, which its promoted argument reads the same); the `SCN` macros are absent with
 `scanf`, and `wcstoimax` and `wcstoumax` with the wide characters. `offsetof` is the compiler's `__builtin_offsetof` (`cc.md` § The type
 checker), so it is an integer constant expression, as C99 §7.17 asks.
+
+**`float.h`** describes `float` as IEEE binary32 and `double` and `long double` as binary64
+(`cc.md` § Floating types), each characteristic being the compiler's predefined macro of the same
+name (`FLT_MAX` is `__FLT_MAX__`, `3.40282347e+38F`), as clang's and gcc's `float.h` have it: so the
+values are clang's for MSP430 and the header depends on no configuration.
+
+| | `FLT_` | `DBL_` and `LDBL_` |
+| --- | --- | --- |
+| `MANT_DIG`, `DIG` | 24, 6 | 53, 15 |
+| `MIN_EXP`, `MIN_10_EXP` | −125, −37 | −1021, −307 |
+| `MAX_EXP`, `MAX_10_EXP` | 128, 38 | 1024, 308 |
+| `MAX` | `3.40282347e+38F` | `1.7976931348623157e+308` (`L` for `LDBL_`) |
+| `EPSILON` | `1.19209290e-7F` | `2.2204460492503131e-16` |
+| `MIN` | `1.17549435e-38F` | `2.2250738585072014e-308` |
+
+`FLT_RADIX` is 2, `DECIMAL_DIG` 17, `FLT_EVAL_METHOD` 0 (each operation in its operands' type) and
+`FLT_ROUNDS` 1, to nearest, the one rounding mode there is: there is no `fenv.h`. The library itself
+has no floating code yet: `printf`'s floating conversions, `strtod` and `math.h` are absent.
 
 **With a 32-bit `int`** (`b8cc -mint32`, `abi.md` § The 32-bit int) the headers are written in for
 it (§ Configuration): `size_t` and `ptrdiff_t` are `unsigned short` and `short`; `limits.h`'s
@@ -122,8 +141,8 @@ any order; `bsearch` passes the key as the first argument of every comparison (C
 
 The tests build `libc.b8a` from every source, link each test program as `crt0.b8o prog.b8o libc.b8a
 libb8host.b8a libb8rt.b8a`, and hold it to the same program built by host clang over the host's C
-library. Not provided: `double`, `scanf`, `freopen`, `tmpfile` and `tmpnam`, locales,
-wide characters, time, signals.
+library. Not provided: `printf`'s floating conversions, `strtod`, `atof`, `math.h` and `fenv.h`,
+`scanf`, `freopen`, `tmpfile` and `tmpnam`, locales, wide characters, time, signals.
 
 ## Errors
 
@@ -321,7 +340,7 @@ root, `abort` — to this section.
 - **A null `%s`** is undefined in C; this library writes `(null)`, cut by a precision like any other
   string.
 - **Deliberately absent**: `l` before `c` and `s` (wide characters), and `l`, `ll` and `j` before
-  `p`; `%f` and the other floating conversions, which wait for `float`; `L`, `z` and `t`; `%n`, with
+  `p`; `%f`, `%e`, `%g` and `%a`, not written yet; `L`, `z` and `t`; `%n`, with
   any modifier. A `%` sequence outside the set — an absent modifier
   or conversion, or a `%` that ends the format — is written as it stands, takes no argument, and is
   counted like any other output.

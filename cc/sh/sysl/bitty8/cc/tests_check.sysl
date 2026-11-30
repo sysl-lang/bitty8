@@ -17,22 +17,17 @@ trf_long_long_is_accepted_in_every_spelling()
         "long unsigned long int f; int long long g; long int long h; long signed long i;")
 
 @test
-trf_float_double_long_double()
-    assert_bitty8_refuses("float x;", "t.c:1:1: 'float' types are not supported")
-    assert_bitty8_refuses("double x;", "t.c:1:1: 'double' types are not supported")
-    assert_bitty8_refuses("long double x;", "t.c:1:1: 'long double' types are not supported")
-end trf_float_double_long_double
+trf_float_double_long_double_are_accepted()
+    assert_checks("float x; double y; long double z; float f(float a, double b); double g(long double c);")
 
 @test
 trf_floating_in_a_cast_sizeof_and_parameter()
     assert_checks("int f(void) { return (long long)1; } int n = sizeof(unsigned long long); void g(long long x);")
-    assert_bitty8_refuses("int n = sizeof(double);", "t.c:1:16: 'double' types are not supported")
-    assert_bitty8_refuses("void f(float x);", "t.c:1:8: 'float' types are not supported")
-end trf_floating_in_a_cast_sizeof_and_parameter
+    assert_checks("int n = sizeof(double); void f(float x); double h(int i) { return (double)i + (float)i; }")
 
 @test
-trf_floating_constant()
-    assert_bitty8_refuses("int f(void) { return 1.5 > 1; }", "t.c:1:22: floating constants are not supported")
+trf_floating_constants_are_accepted()
+    assert_checks("int f(void) { return 1.5 > 1; } double d = 0x1.8p3; float e = 1e-3f; long double l = .5L; double m = 1.;")
 
 @test
 trf_long_long_suffixes_and_constants_past_long()

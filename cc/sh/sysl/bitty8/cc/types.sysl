@@ -13,8 +13,8 @@ import sh.sysl.parsing.Span
 // struct may be inside the struct itself, so the type holds only which record it is and the record
 // holds the members. Two record types are the same type exactly when they are the same index.
 //
-// There is no `float` and no `double`: the checker refuses each where it is written, so no type here
-// needs them.
+// `float` is IEEE binary32 and `double` and `long double` are both binary64 (`Target.float_size`,
+// `double_size`, `long_double_size`), as clang has them for msp430; `long double` is still its own type.
 
 // The integer types, in rank order (C99 §6.3.1.1).
 enum IntKind
@@ -48,6 +48,22 @@ int_name(k: IntKind) -> string = k match
 
 // Its width, size and signedness are the target's (`Target.bits`, `size`, `signed`, `wrap`).
 
+// The real floating types, in rank order (C99 §6.3.1.8).
+enum FloatKind
+    Float
+    Double
+    LDouble
+
+float_name(k: FloatKind) -> string = k match
+    Float -> "float"
+    Double -> "double"
+    LDouble -> "long double"
+
+float_rank(k: FloatKind) -> int = k match
+    Float -> 1
+    Double -> 2
+    LDouble -> 3
+
 struct CType
     kind: &TypeKind
     q: Quals
@@ -55,6 +71,7 @@ struct CType
 enum TypeKind
     TVoid
     TInt(k: IntKind)
+    TFloat(k: FloatKind)
     TPtr(to: CType)
     // `len` is absent for an array of unknown size, `int a[]`.
     TArray(of: CType, len: Option[u64])
@@ -76,6 +93,8 @@ t_uint() -> CType = t_int_of(UInt)
 // A 16-bit word, whatever `int` is: `unsigned short`, which every target has 16 bits wide.
 t_word() -> CType = t_int_of(UShort)
 t_char() -> CType = t_int_of(Char)
+t_float_of(k: FloatKind) -> CType = ctype(TFloat(k))
+t_double() -> CType = t_float_of(Double)
 t_error() -> CType = ctype(TError)
 ptr_to(t: CType) -> CType = ctype(TPtr(t))
 
@@ -100,13 +119,23 @@ is_array(t: CType) -> bool = t.kind is TArray(_, _)
 is_func(t: CType) -> bool = t.kind is TFunc(_, _, _, _)
 is_record(t: CType) -> bool = t.kind is TRecord(_)
 
-// Integer types and enums: with no floating types, also the arithmetic types.
+// Integer types and enums.
 is_integer(t: CType) -> bool = t.kind match
     TInt(_) -> true
     TEnum(_) -> true
     _ -> false
 
-is_scalar(t: CType) -> bool = is_integer(t) || is_ptr(t)
+// `float`, `double` and `long double`.
+is_floating(t: CType) -> bool = t.kind is TFloat(_)
+
+// The floating kind of a floating type; `Double` for anything else.
+float_kind(t: CType) -> FloatKind = t.kind match
+    TFloat(k) -> k
+    _ -> Double
+
+is_arithmetic(t: CType) -> bool = is_integer(t) || is_floating(t)
+
+is_scalar(t: CType) -> bool = is_arithmetic(t) || is_ptr(t)
 
 // What a pointer points to; `void` for anything else.
 pointee(t: CType) -> CType = t.kind match
@@ -173,7 +202,8 @@ struct TypeTables
     // The integer promotions (§6.3.1.1p2): every type of lower rank becomes `int` when `int` holds
     // all its values — at 16-bit `int`, all but `unsigned short`, which becomes `unsigned int`;
     // `long` and `unsigned long` stay as they are (`Target.promote`).
-    promote(self, t: CType) -> CType = t_int_of(self.target.promote(self.int_kind(t)))
+    // A floating type is its own: `float` is not promoted (C99 §6.3.1.8, `FLT_EVAL_METHOD` 0).
+    promote(self, t: CType) -> CType = if is_floating(t) then unqual(t) else t_int_of(self.target.promote(self.int_kind(t)))
 
     // The promotion of a bit-field of type `t` and `width` bits, as clang gives it (§6.3.1.1p2): one
     // narrower than `int`, or as wide and signed, is an `int`, one as wide and unsigned an `unsigned
@@ -189,14 +219,24 @@ struct TypeTables
             self.promote(t)
     end bit_field_promote
 
-    // The usual arithmetic conversions (§6.3.1.8) of the promoted operands (`Target.common`).
-    common(self, a: CType, b: CType) -> CType = t_int_of(self.target.common(self.int_kind(self.promote(a)), self.int_kind(self.promote(b))))
+    // The usual arithmetic conversions (§6.3.1.8) of the promoted operands: the higher-ranked floating
+    // type when either is floating (an integer meeting one converts to it), else `Target.common`.
+    common(self, a: CType, b: CType) -> CType
+        if is_floating(a) || is_floating(b) then
+            val ka = if is_floating(a) then float_rank(float_kind(a)) else 0
+            val kb = if is_floating(b) then float_rank(float_kind(b)) else 0
+
+            return if ka >= kb then t_float_of(float_kind(a)) else t_float_of(float_kind(b))
+
+        t_int_of(self.target.common(self.int_kind(self.promote(a)), self.int_kind(self.promote(b))))
+    end common
 
     // The size in bytes of a complete object type; `None` for `void`, a function and an incomplete
     // type.
     size_of(self, t: CType) -> Option[u64] = t.kind match
         TVoid -> None
         TInt(k) -> Some(self.target.size(k))
+        TFloat(k) -> Some(self.target.float_size_of(k))
         TPtr(_) -> Some(self.target.ptr_size)
         TArray(of, len) -> len match
             Some(n) -> self.size_of(of) match
@@ -235,6 +275,10 @@ struct TypeTables
             TEnum(id) -> return b.kind match
                 TEnum(jd) -> jd == id
                 TInt(j) -> self.int_kind(a) == j
+                TError -> true
+                _ -> false
+            TFloat(k) -> return b.kind match
+                TFloat(j) -> j == k
                 TError -> true
                 _ -> false
             TRecord(id) -> return b.kind match
@@ -384,6 +428,7 @@ struct TypeTables
     private base_name(self, t: CType) -> string = t.kind match
         TVoid -> "void"
         TInt(k) -> int_name(k)
+        TFloat(k) -> float_name(k)
         TRecord(id) ->
             val r = self.records[id]
             val kw = if r.is_union then "union" else "struct"

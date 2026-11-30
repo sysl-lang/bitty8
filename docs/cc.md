@@ -189,11 +189,14 @@ to it.
 | `short_align`, `int_align`, `long_align`, `long_long_align`, `ptr_align` | 1, 1, 1, 1, 1 | held for layout to come; anything but 1 is refused |
 | `size_type`, `ptrdiff_type` | `unsigned int`, `int` | the type of `sizeof` and `__builtin_offsetof`, and of a pointer difference; the comparison of two pointers. `-mint32` makes them `unsigned short` and `short` |
 | `arg_slot` | 2 | an argument's slot on the stack, named or variadic (its size rounded up to it), and `va_arg`'s step (the size of the type's promotion, rounded up) |
+| `float_size`, `double_size`, `long_double_size` | 4, 8, 8 | IEEE binary32, binary64 and binary64 again (clang's MSP430 `long double`); `sizeof`, layout, and the generator's homes (§ Floating types) |
+| `float_align`, `double_align`, `long_double_align` | 1, 1, 1 | as the integer alignments |
 
 `target_problem(t)` says why the compiler cannot generate for `t`, naming the first field it refuses,
 and `check_parsed` gives a unit with such a target that one diagnostic, `this target is refused: …`,
 and generates nothing. Today it refuses: `int` of any size but 2 or 4; `short` other than 2,
-`long` other than 4 and `long long` other than 8; pointers other than 2 (`the address space is 16 bits`); any alignment but 1; a
+`long` other than 4 and `long long` other than 8; pointers other than 2 (`the address space is 16 bits`); a `float` other
+than 4, a `double` or `long double` other than 8 (`float is IEEE binary32`, …); any alignment but 1; a
 `size_t` that is not the unsigned type, or a `ptrdiff_t` that is not the signed type, as wide as a
 pointer (so a 4-byte `int` beside the default's `unsigned int` `size_t` is refused); an argument slot
 other than 2. The driver's options are plain `char`'s sign and `int`'s width, `with_int_size(t, n)`
@@ -234,8 +237,15 @@ when plain `char` is unsigned), `__CHAR_BIT__`, `__SIZEOF_SHORT__`, `__SIZEOF_IN
 `__SIZEOF_LONG__`, `__SIZEOF_LONG_LONG__`, `__SIZEOF_POINTER__`, `__SIZEOF_SIZE_T__`,
 `__SIZEOF_PTRDIFF_T__`, `__SCHAR_MAX__`, `__SHRT_MAX__`, `__INT_MAX__`, `__LONG_MAX__`,
 `__LONG_LONG_MAX__`, `__SIZE_MAX__`, `__PTRDIFF_MAX__`, `__SIZE_TYPE__` and
-`__PTRDIFF_TYPE__`. Before the target there were none (`__FILE__` and `__LINE__` are the
-preprocessor's own). `limits.h` gives `CHAR_MIN` and `CHAR_MAX` by `__CHAR_UNSIGNED__`.
+`__PTRDIFF_TYPE__`; for the floating types `__SIZEOF_FLOAT__`, `__SIZEOF_DOUBLE__`,
+`__SIZEOF_LONG_DOUBLE__`, `__FLT_RADIX__`, `__DECIMAL_DIG__`, and for each of `FLT`, `DBL` and `LDBL`
+the fifteen `__FLT_MANT_DIG__` … `__FLT_HAS_QUIET_NAN__` (`_DIG`, `_DECIMAL_DIG`, `_MIN_EXP`,
+`_MIN_10_EXP`, `_MAX_EXP`, `_MAX_10_EXP`, `_MAX`, `_NORM_MAX`, `_MIN`, `_EPSILON`, `_DENORM_MIN`,
+`_HAS_DENORM`, `_HAS_INFINITY`), spelled as clang spells them. `__FLT_EVAL_METHOD__` is 0; clang
+keeps it as a built-in macro that `-dM` does not list, and `clang --target=msp430 -E` expands it to
+0. Before the target there were none (`__FILE__` and `__LINE__` are the preprocessor's own).
+`limits.h` gives `CHAR_MIN` and `CHAR_MAX` by `__CHAR_UNSIGNED__`, and `float.h` every
+characteristic from the floating macros (`libc.md` § float.h).
 
 **The C library is built for the sysroot's target and is right under either `char`.** The members
 whose code differs when compiled signed are those that load a plain `char`; each only tests it
@@ -273,9 +283,8 @@ inner object, parameter or enumerator of the same name (`typedef int T; void f(v
 }` multiplies), struct, union and
 enum definitions and forward declarations, bit-fields, initializer lists nested and designated
 (`.f =`, `[i] =`, and chains of them), compound literals, function definitions and prototypes with
-`...`, array parameters with `static` and qualifiers, every statement, every operator. Floating
-constants and the `float`, `double` and `long double` types are read and kept in the tree; the type
-checker is what refuses them (`docs/abi.md`). One builtin is read beside C99: `__builtin_offsetof`,
+`...`, array parameters with `static` and qualifiers, every statement, every operator, the floating
+types and constants (§ Floating types). One builtin is read beside C99: `__builtin_offsetof`,
 which `stddef.h`'s `offsetof` is (§ The type checker).
 
 ## The type checker
@@ -284,7 +293,8 @@ Types are those of `docs/abi.md`, as the target description gives them (§ The t
 bits and unsigned unless `-fsigned-char`, `signed char` and `unsigned char`,
 `_Bool` a byte, `short` and `int` 16 bits, `long` and `unsigned long` 32 (in every spelling: `long
 int`, `signed long`, `long unsigned int`…), `long long` and `unsigned long long` 64 (`long long int`,
-`signed long long`, `long int long`…), pointers 16, every alignment 1. The tests hold every type,
+`signed long long`, `long int long`…), `float` IEEE binary32 and `double` and `long double` binary64,
+pointers 16, every alignment 1. The tests hold every type,
 value and layout to clang with `--target=msp430 -funsigned-char` (which has these widths), layouts
 under `#pragma pack(1)` (which has this alignment), and plain `char` both ways to host clang with
 `-fsigned-char` and `-funsigned-char`. A plain `char` bit-field is signed exactly when plain `char`
@@ -306,7 +316,11 @@ is, as with clang.
   unsigned` is `unsigned`; `unsigned + long` is `long`, which holds every `unsigned int`; only
   `unsigned long` makes a `long` operation unsigned; a `long long` holds every value of every
   narrower type, `unsigned long` among them, so only `unsigned long long` makes a `long long`
-  operation unsigned, at either width of `int`). An enum's compatible type is `unsigned int`
+  operation unsigned, at either width of `int`). Above every integer type the floating ones:
+  `long double` meeting anything is `long double`, then `double`, then `float`, and an integer
+  meeting a floating type converts to it; `float` meeting `float` or an integer stays `float`, and
+  `float` is never promoted but as a variadic argument or one passed without a prototype (§ Floating
+  types). An enum's compatible type is `unsigned int`
   when no enumerator is negative and `int` otherwise, as clang chooses; the enumerators are `int`.
 - **Integer constants** take the first type of C99 §6.4.4.1p5's list that holds the value: unsuffixed,
   a decimal one is `int`, `long`, `long long` (`32768` is a `long`, `2147483648` a `long long`), and
@@ -320,7 +334,11 @@ is, as with clang.
 - **Expressions**: lvalues and modifiable lvalues (no `const`, no array, no struct with a `const`
   member), array and function decay, pointer arithmetic and comparison, assignment compatibility as
   §6.5.16.1 says it (no implicit integer–pointer conversion, no dropped qualifiers, `char`, `signed
-  char` and `unsigned char` three types), casts between scalars, `sizeof`, `?:`, the comma. A call
+  char` and `unsigned char` three types), casts between scalars but between a pointer and a floating
+  type (§6.5.4p4: `operand of type 'double' cannot be cast to a pointer type`, `pointer cannot be cast
+  to type 'float'`, clang's words), `sizeof`, `?:`, the comma. `%`, the shifts, `~` and the bitwise
+  operators and their assignments take integers only; `[ ]` an integer index; `switch` an integer
+  value. A call
   through a prototype is checked against it; a variadic one checks its named arguments and promotes
   the rest. There are no implicit declarations; a declaration with no prototype, `int f();`, is
   incompatible with a variadic one, so a variadic function is called only through its prototype.
@@ -329,8 +347,12 @@ is, as with clang.
   `65535u + 1L` is `65536`, `0xFFFFFFFFul + 1` is `0`, `-1L < 1u` is `1`, `(int)70000L` is `4464`). They
   size arrays and bit-fields, give enumerators their values (which must fit `int`), label cases
   (duplicates are compared after conversion to the switch's promoted type), and check static
-  initializers, which must be integer constants, null pointers or address constants (`&x`, an array,
-  a function, a string, plus or minus a constant).
+  initializers, which must be arithmetic constants, null pointers or address constants (`&x`, an
+  array, a function, a string, plus or minus a constant). As §6.6p6 says, an integer constant
+  expression holds a floating constant only as the immediate operand of a cast: `int a[(int)2.5]` is
+  two elements, while `(int)(1.5 + 1.0)`, `(int)-1.5` (whose operand is a unary minus, not a
+  constant) and `1.0 < 2.0` are arithmetic constants a static initializer may hold but an array's
+  size, a case label, an enumerator or a bit-field's width may not.
 - **`__builtin_offsetof(type, member-designator)`**, spelled as clang and gcc spell it and behind
   `stddef.h`'s `offsetof`, is an integer constant expression of type `size_t` (C99 §7.17p3): the
   byte offset of the designated member, where the designator is a member name followed by any
@@ -408,6 +430,31 @@ relaxed and it is written out with `isa.format`.
   bytes and drops them. `++` and `--` add ±1 a byte at a time to a copy. A `switch` on one keeps it in
   the frame and compares each case word by word from the low one. A `long long` index or pointer
   offset uses its low word, which is all a 16-bit address takes.
+- **`float`, `double` and `long double`** (`gen_float.sysl`). A `float` is held where a `long` is, in
+  X:D (the sign and exponent in X), and a `double` or `long double` where a `long long` is, on the
+  top of the stack; each is loaded, stored, passed, returned, dropped and copied by the same code as
+  the integer type of its size. Only the operations differ, and each calls a soft-float helper
+  (`abi.md` § Runtime helpers): a binary `+`, `-`, `*` or `/` pushes the left operand, then the right
+  (a `float` from X:D, a `double` already pushed), and calls `__addsf3` … `__divdf3`; a comparison
+  calls `__cmpsf2` or `__cmpdf2` and tests B or A as `abi.md` § Comparisons tabulates; `++` and `--`
+  add or subtract 1.0 through the same helpers; a compound assignment computes in the usual
+  arithmetic conversions of the target's type and the value's, so `i += 0.5` for an `int i` converts
+  `i` to `double`, adds, and converts back. Unary `-` flips the sign bit in place (`XOR A, #0x80` on
+  X's high byte, or on the top byte of the pushed `double`), with no helper, and unary `+` is nothing.
+  A floating value's truth ORs its bytes with the sign bit masked, so `-0.0` is false and a NaN true.
+  A floating constant is loaded as its bits (`LD X` / `LD D`, or four pushed words), and a constant
+  condition is decided while generating.
+- **Floating conversions.** `float` to `double` reserves an 8-byte slot, stores X:D in its low half
+  and calls `__extendsfdf2` there; `double` to `float` calls `__truncdfsf2`, which answers in X:D. An
+  integer of 32 bits or fewer is widened to X:D first (by its signedness; a type narrower than 32
+  bits then fits a signed `long`), and pushed for `__floatsisf` or `__floatunsisf`, or stored in an
+  8-byte slot for `__floatsidf` or `__floatunsidf`; a 64-bit one is converted where it lies by
+  `__floatdisf`, `__floatundisf`, `__floatdidf` or `__floatundidf`. To an integer: a 64-bit type takes
+  `__fix{,uns}{sf,df}di` (a `float` first stored in an 8-byte slot), a 32-bit one `__fix{,uns}{sf,df}si`,
+  and a narrower one `__fixsfsi` or `__fixdfsi` and then its low bits, as a `long` narrows; `_Bool` is
+  the test against zero, no helper. A value out of the integer type's range — undefined in C —
+  saturates at the 32- or 64-bit conversion's limits (a NaN gives 0) and a narrower type keeps the
+  low bits of that, so `(int16_t)1e6` is 16960 and `(int32_t)1e10` is 2147483647 (§ Floating types).
 - **Bit-fields** (`gen_bits.sysl`). A bit-field's value is held as its promotion is: in D, extended
   from its width (sign-extended when its declared type is signed), or in X:D for a `long` one wider
   than 16 bits. A read within one or two bytes loads the byte or word and shifts and masks it in D;
@@ -445,23 +492,25 @@ relaxed and it is written out with `isa.format`.
   written. A branch whose target is beyond a relative branch's −128…127 becomes `JMP` (behind the
   inverse condition when it is conditional), repeated until every one reaches.
 - **Calls** follow `abi.md`: arguments right to left, converted to the parameter's type (or promoted
-  where there is no prototype or they are variadic), each a word, a `long`'s four bytes, a `long
-  long`'s eight, or a struct copied and rounded up to an even size; the caller removes them, by `ADD
-  SP` rather than `POP X` where the result is a `long`. A struct result goes to a frame temporary
-  whose address is the hidden first argument. A `long long` result goes to eight bytes the caller
-  reserves on the stack before the arguments, whose address is the hidden first argument, so once the
-  arguments are removed the result is on the top. A call through a pointer is `CALL X`.
+  where there is no prototype or they are variadic, a `float` to `double`), each a word, a `long`'s or
+  a `float`'s four bytes, a `long long`'s or a `double`'s eight, or a struct copied and rounded up to
+  an even size; the caller removes them, by `ADD SP` rather than `POP X` where the result is a `long`
+  or a `float`. A struct result goes to a frame temporary whose address is the hidden first argument.
+  A `long long` or `double` result goes to eight bytes the caller reserves on the stack before the
+  arguments, whose address is the hidden first argument, so once the arguments are removed the
+  result is on the top. A call through a pointer is `CALL X`.
 - **`stdarg.h`.** The variadic arguments lie above the named ones, the first just past the last
   named parameter's slot, so `va_start` stores that frame address in `ap` and `va_copy` copies a
   pointer. `va_arg(ap, t)` moves `ap` on by `t`'s size rounded up to an even one and reads a `t` where
-  `ap` was — a one-byte type is the low byte of its word, and a struct is left where it lies, its
-  address the value. `va_end` only evaluates `ap`.
+  `ap` was — a one-byte type is the low byte of its word, a `double` its eight bytes, and a struct is
+  left where it lies, its address the value. `va_end` only evaluates `ap`.
 - **`switch`** is a chain of compares of the promoted value with each case, then a jump to `default`
   or past the end.
 - **Data.** An object with static storage is written from its initializer — flattened the way the
   type checker reads it, with brace elision and designators, later items overriding earlier ones (a
   union's designated member drops what another of its members was given, §6.7.8p17), a
-  bit-field's value cut to its width into its bits — into `.data`, `.rodata` when every byte is
+  bit-field's value cut to its width into its bits, a floating value as its bits once converted to
+  the object's type as the checker folded it — into `.data`, `.rodata` when every byte is
   `const`, or `.bss` when it is all zeros; an address constant is a `.word` the linker finishes, and
   is refused for a bit-field. String literals are in `.rodata`. A local's initializer zeroes the
   bytes it does not name, a bit-field's among them, and stores the rest. A file-scope object defined with no
@@ -480,6 +529,65 @@ the same way behind drivers of their own (`tests_gen_corpus.sysl`), except `form
 code is 587 bytes (`list.c`), 627 (`strings.c`), 848 (`state.c`) and 974 (`format.c`), from 746, 830,
 921 and 1151 with the pass off. Every program the tests run is run a second time compiled with the
 pass off, over a C library compiled with it off, and held to the same output and exit status.
+
+## Floating types
+
+`float` is IEEE 754 binary32; `double` and `long double` are binary64, as clang has them for MSP430
+(`long double` stays a type of its own: `long double` meeting `double` is `long double`, and the two
+are not compatible). Arithmetic is IEEE's, in round to nearest, ties to even, with subnormals,
+signed zeros and infinities, done by the runtime's helpers (`runtime.md` § Soft float) in the type of
+the operands: `FLT_EVAL_METHOD` is 0, so `float` arithmetic is `float` arithmetic, rounded after
+every operation. There is no other rounding mode and there are no exception flags, so `fenv.h` is
+absent and `FLT_ROUNDS` is 1. Every NaN an operation makes is the canonical quiet NaN (`0x7FC00000`,
+`0x7FF8000000000000`); negation, a sign flip, is the one operation that keeps a NaN's bits.
+
+- **Constants.** A floating constant (C99 §6.4.4.2), decimal or hexadecimal (`0x1.8p3`, whose binary
+  exponent is required), is a `double`, a `float` with `f` or `F`, a `long double` with `l` or `L`, and
+  is rounded once, directly from its digits to its type, ties to even: `1.00000005960464477539062500001f`
+  is `0x3F800001`, while the same digits as a `double` constant converted to `float` round twice and
+  give `0x3F800000`. Subnormals are exact where the digits are (`0x1p-1074`, `4.9406564584124654e-324`),
+  and the halfway points round to even (`2.4703282292062327e-324` is 0, one more in the last digit the
+  smallest subnormal). Past the type's largest value a constant is an infinity, and a constant whose
+  digits are not all zero that still rounds to zero is a zero; each is a **warning** in clang's words
+  (`magnitude of floating-point constant too large for type 'double'; maximum is
+  1.7976931348623157E+308`, `… too small for type 'float'; minimum is 1.40129846E-45`), and the
+  program compiles. `#if` refuses a floating constant (§6.10.1p1).
+- **Constant folding.** `+`, `-`, `*`, `/`, the comparisons, `!`, `&&`, `||`, `?:`, casts and the
+  conversions are folded by the checker exactly as the generated code computes them — `float`
+  operations rounded in binary32, the others in binary64, on the host, whose arithmetic is IEEE's —
+  so a static initializer holds the bits a run would compute (the tests hold one to the other). A
+  floating constant expression is an arithmetic constant (§6.6p8); see § The type checker for where
+  an integer constant expression may hold one.
+- **Conversions** (§6.3.1.4, §6.3.1.5). An integer converted to a floating type is rounded once,
+  ties to even (`16777217` to `float` is 16777216, `9007199254740993` to `double` 2^53). A floating
+  value converted to an integer type is truncated toward zero; to `_Bool` it is a test against zero
+  (a NaN is 1). Where the truncated value is outside the type — undefined in C — Bitty8 answers by
+  **saturating**: a 64-bit type takes the 64-bit conversion, a 32-bit one the 32-bit conversion, each
+  giving its type's largest value past the top, its smallest under the bottom (0 for an unsigned
+  type) and 0 for a NaN; a type narrower than 32 bits takes the signed 32-bit conversion and keeps
+  its low bits, as a `long` narrows. Folded constants give the same answers. `float` to `double` is
+  exact; `double` to `float` rounds, to an infinity past `FLT_MAX` and into the subnormals.
+- **Calls.** A `float` argument passed through a prototype is four bytes; one passed to a variadic
+  function or without a prototype is promoted to `double` (§6.5.2.2p6, p7), so `va_arg(ap, double)`
+  reads it. `va_arg(ap, float)` reads four bytes of the eight, as the undefined behaviour it is.
+- **What C99 refuses**, refused as clang refuses it: `%`, shifts, `~`, `&`, `|`, `^` and their
+  assignments on a floating operand; a floating `switch` value, array index, case label, array size,
+  enumerator or bit-field width (`the size of an array has the type 'double', which is not an integer
+  type`); a bit-field of a floating type; a cast between a pointer and a floating type; assignment
+  between a pointer and a floating type.
+
+The tests (`tests_float.sysl`) hold every program to host clang, whose `float` and `double` are the
+same formats and, on its arm64 host, whose `long double` is binary64 too, with the pass on and off and
+under `-mint32`, printing each value as its bits (a NaN as `nan`, the host keeping payloads the
+runtime does not): every operator on every pair of a `float` and a `double` edge set, the NaN
+comparisons, the signed zeros, the constants at their halfway points, the subnormal and hexadecimal
+constants, the conversions at every integer width's limits and halfway points, `float` to `double`
+and back, calls, variadic promotion, struct members and returns, recursion, compound assignment
+between every integer and floating combination, and `<float.h>`. What Bitty8 answers by its own
+choice — the canonical NaN's bits and the saturating conversions — is held to the text. With the
+default target the output of every `tests/c` program, `-S` and `-c` at `-O0` and `-O1` under every
+`int` and `char`, and every member the eight sysroots had, is byte for byte what it was before the
+floating types; the sysroots gain `float.h` and the runtime's six soft-float members.
 
 ## The peephole pass
 
@@ -602,8 +710,6 @@ Each of these is a diagnostic, never a misreading.
 | the GNU case range `case a ... b:` | `case ranges 'case a ... b:' are not supported` |
 | an empty struct, enum or initializer list (C99 has none) | `a struct needs at least one member`, `an enum needs at least one enumerator`, `an initializer list needs at least one item` |
 | no type specifier (C99 has no implicit `int`) | `expected a type, found 'x'` |
-| `float`, `double`, `long double` | `'float' types are not supported` |
-| a floating constant, `1.5` | `floating constants are not supported` |
 | an integer constant with no type: a decimal one without `u` past 9223372036854775807 (C99 gives a decimal constant no unsigned step, so `9223372036854775808` is never read as an `unsigned long long`) | `the integer constant '9223372036854775808' does not fit 'long long', and a decimal constant without 'u' has no unsigned type` |
 | an integer constant past 64 bits, any base and suffix | `the integer constant '0x10000000000000000' is too large for any integer type` |
 | a bit-field of `long long` or `unsigned long long` (C99 §6.7.2.1p4 leaves every type past `_Bool`, `int` and `unsigned int` to the implementation; this one takes every integer type up to `long`) | `bit-field 'b' has the type 'long long', and a bit-field's type is at most 32 bits wide` |
