@@ -158,6 +158,33 @@ rt_a_program_defining_its_own_trap_handler_does_not_pull_the_default()
     assert(!names.contains("trap.b8o"))
     assert(names.contains("irq.b8o"))
 
+// With no C library, main's result reaches the archive's default `exit`, which ends the program with
+// it (`rt_main_returning_becomes_the_exit_status`).
+@test
+rt_a_program_with_no_exit_pulls_the_default()
+    assert(pulled_members(linked(program(0, 0, 0), default_map())).contains("exit.b8o"))
+
+// crt0 calls the program's own `exit` — a C library's — with main's result as its argument, and
+// the default is not pulled (C99 §5.1.2.2.3: returning from main is calling exit).
+@test
+rt_crt0_calls_the_programs_own_exit_with_mains_result()
+    val p = raw"""
+                .global main, exit
+        main:   LD   D, #0x1234
+                RET
+        exit:   LD   D, [SP+2]
+                ADD  B, #1
+                ADC  A, #0
+                PUSH D
+                MOV  X, SP
+                TRAP
+                .byte 0
+        """
+    val l = linked(p, default_map())
+
+    assert(!pulled_members(l).contains("exit.b8o"))
+    assert_eq(run_linked(l, [], 1000).status, 0x1235)
+
 @test
 rt_the_default_irq_handler_halts_with_interrupts_off()
     // main enables interrupts; the host raises the IRQ line before the first instruction runs.

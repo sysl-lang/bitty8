@@ -47,8 +47,10 @@ RESET lands on `_start`, which:
 3. copies `__data_size` bytes from `__data_load` to `__data_start`, unless the two are equal
    (`.data` loaded in place);
 4. calls `main` (no `argc`/`argv`);
-5. exits with `main`'s D as the status: pushes it and makes it service 0's block (`abi.md`
-   § System calls).
+5. calls `exit` with `main`'s D, since returning from `main` is calling `exit` (C99 §5.1.2.2.3).
+   The C library's `exit`, in `libc.b8a`, which a link searches first, flushes the streams
+   (`libc.md` § Streams); without a C library the archive's own `exit` member is pulled, which
+   makes the pushed status service 0's block (`abi.md` § System calls) and ends the program.
 
 Its `.vectors` section is `__trap`, `_start`, `__irq`. The archive's `__trap` and `__irq` are each
 `DI` then `HLT` for ever; each is its own member, pulled only when the program does not define the

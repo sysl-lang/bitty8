@@ -8,7 +8,7 @@ int vsprintf(char *s, const char *format, __b8_va_list arg)
 
     k.at = s;
     k.room = 0xFFFFu - (size_t)s;
-    k.start = 0;
+    k.file = 0;
     k.count = 0;
     __format(&k, format, arg);
     *k.at = '\0';

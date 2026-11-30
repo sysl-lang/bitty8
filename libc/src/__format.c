@@ -25,15 +25,15 @@ static const unsigned char bases[] = { 10, 10, 8, 16, 16, 10, 16 };
 static struct __sink *sink;
 static va_list args;
 
-/* c to the sink: stored while there is room, and when a console sink's buffer is full it is written
-   out. */
+/* c to the sink: stored while there is room, and when a stream sink's buffer is full it is put on
+   the stream. */
 static void put(char c)
 {
     struct __sink *s = sink;
 
-    if (!s->room && s->start) {
-        __write(s->start, (size_t)(s->at - s->start));
-        s->at = s->start;
+    if (!s->room && s->file) {
+        s->at -= __SINK_BUFFER;
+        __b8_put(s->file, s->at, __SINK_BUFFER);
         s->room = __SINK_BUFFER;
     }
     if (s->room) {

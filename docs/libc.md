@@ -46,10 +46,10 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | `stdbool.h` | `bool`, `true`, `false` |
 | `limits.h` | `CHAR_BIT`, `INT_MAX`, `LONG_MAX`, … |
 | `stdarg.h` | `va_list` (a `char *`), `va_start`, `va_arg`, `va_end`, `va_copy` |
-| `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr` |
+| `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr`, `strerror` |
 | `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
 | `stdlib.h` | `abs`, `labs`, `atoi`, `atol`, `strtol`, `strtoul`, `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `exit`, `abort` |
-| `stdio.h` | `putchar`, `getchar`, `puts`, `printf`, `sprintf`, `snprintf`, `vprintf`, `vsprintf`, `vsnprintf` |
+| `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf` (§ Streams) |
 | `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
 | `sys/b8stubs.h` | the system stubs of `abi.md` § Stubs and `_open`'s `O_` flags (Bitty8's own header) |
 | `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address) |
@@ -79,7 +79,7 @@ compiler's `long`.
 
 The tests build `libc.b8a` from every source, link each test program as `crt0.b8o prog.b8o libc.b8a
 libb8host.b8a libb8rt.b8a`, and hold it to the same program built by host clang over the host's C
-library. Not provided: `double`, `long long`, files and streams beyond the console, `scanf`, locales,
+library. Not provided: `double`, `long long`, `scanf`, `freopen`, `tmpfile` and `tmpnam`, locales,
 wide characters, time, signals.
 
 ## Errors
@@ -94,31 +94,140 @@ document itself, not to host clang.
 a `unistd.h`, because the stubs are not POSIX's functions: they take the underscore names a target
 supplies, `_isatty` answers 0 on failure, and `_sbrk` is the allocator's.
 
-## I/O
+`string.h`'s `strerror(n)` answers a message for each number of `errno.h`, in the words of the host C
+library (macOS's) for the same name — `strerror(ENOENT)` is "No such file or directory" — and
+"Unknown error" for any other number, 0 and negative ones among them. The messages are one table of
+`.rodata`, each after a byte of its number, walked from the first. `stdio.h`'s `perror(s)` writes `s`,
+a colon and a space — none of them when `s` is null or empty — then `strerror(errno)` and a newline,
+on `stderr`.
 
-`putchar`, `getchar`, `exit` and `abort` are C over the stubs. `putchar` writes the byte
-`(unsigned char)c` to fd 1 with `_write` and answers it (C99 §7.19.7.3), so `putchar(-1)` is 255;
-when the write fails — fd 1 closed — it answers `EOF`, with `errno` set. `getchar` reads one byte of
-fd 0 with `_read` and answers it as an `unsigned char`, so a byte from 0x80 up is never `EOF`; at the
-end of the input, and when the read fails, it answers `EOF`. `exit` hands its status to `_exit`,
-whose whole word is the emulator's outcome (`abi.md` § System calls); every byte written has already
-reached fd 1, so it has nothing to flush, and an `atexit` handler, which this library does not
-have, would run in it before `_exit`. `abort` calls `_abort`, which ends the program abnormally:
-`b8emu` exits 134.
+## Streams
 
-`puts` and `printf` write in chunks, so output is one `_write` per chunk rather than one per
-character: `__write(buf, n)`, which writes to fd 1 and writes again after a short count, is the
-family's one way out. `puts` is two writes, the string and the newline, and answers 0, or `EOF` when
-a write fails. `printf` and `vprintf` gather their output in a 32-byte buffer on their own frame and
-write it each time it fills and once at the end, so their output and `putchar`'s interleave in
-program order. Every function of the family answers the number of bytes it produced (for `snprintf`
-and `vsnprintf`, the number it would have produced with room enough), whether or not the console
-took them: `printf` and `vprintf` do not see a failed write.
+`stdio.h`'s streams are C over the stubs: a `FILE` is a slot of one static table, `__b8_files`, of
+`FOPEN_MAX` (8) slots, the emulator's number of descriptors (`abi.md` § System calls), since every
+stream holds one. `stdin`, `stdout` and `stderr` are its first three slots, open on fds 0, 1 and 2
+from the start; no `FILE` is ever allocated. `BUFSIZ` is 256, C99's least (§7.19.2) and the size
+`setbuf` takes its buffer to be; `FILENAME_MAX` is 128, a path of 127 bytes and its NUL (`abi.md`
+§ The sandbox); `EOF` is −1; `_IOFBF`, `_IOLBF` and `_IONBF` are 0, 1 and 2, and `SEEK_SET`,
+`SEEK_CUR` and `SEEK_END` 0, 1 and 2.
+
+**`fopen(path, mode)`** takes the first free slot — none is EMFILE, before anything is opened — and
+opens the file with `_open` and the permission bits 0666:
+
+| mode | `_open` flags | reads | writes |
+| --- | --- | --- | --- |
+| `r` | `O_RDONLY` | yes | no |
+| `w` | `O_WRONLY \| O_CREAT \| O_TRUNC` | no | yes |
+| `a` | `O_WRONLY \| O_CREAT \| O_APPEND` | no | yes, at the end |
+| `r+` | `O_RDWR` | yes | yes |
+| `w+` | `O_RDWR \| O_CREAT \| O_TRUNC` | yes | yes |
+| `a+` | `O_RDWR \| O_CREAT \| O_APPEND` | yes, from the start | yes, at the end |
+
+After the first letter every `b` is ignored, as there is no text translation, and a `+` anywhere
+makes the access both ways, so `rb+` and `r+b` are one mode. A mode starting with anything else is
+EINVAL. A failing `_open` leaves its own `errno`: ENOENT for a missing file under `r`, and EACCES for
+every path when the emulator has no `--root`. **`fclose`** flushes, closes the fd, frees a buffer
+`fopen` allocated, and frees the slot, `stdin`'s, `stdout`'s and `stderr`'s included; it answers
+`EOF` when the flush or the close fails. **`remove`** and **`rename`** are `_unlink` and `_rename`.
+
+**Reading.** `fgetc` answers the next byte as an `unsigned char`, so a byte from 0x80 up is never
+`EOF`; `getc` and `getchar` are `fgetc`, each a function and none a macro. At the end of the file the
+end-of-file indicator is set and the call answers `EOF`; once it is set nothing more is read until
+`clearerr` or `ungetc` clears it (C99 §7.19.7.1). A failed read sets the error indicator. `fgets(s,
+n, f)` stores bytes up to and including a newline, at most n − 1 of them, and a NUL; it answers `s`,
+or NULL with `s` untouched when the file ends before a byte, or on a failed read; n = 1 stores the
+NUL alone and answers `s`, and n ≤ 0 answers NULL. `fread` answers the whole elements read; a partial
+last one is stored but not counted. **`ungetc`** pushes back one byte, which the next read of any kind
+answers first, and clears the end-of-file indicator; a second push before that byte is read, `EOF`
+itself, or a stream that cannot read answers `EOF` and pushes nothing.
+
+**Writing.** `fputc` and `putc` answer the byte `(unsigned char)c` written, so `putchar(-1)` is 255,
+or `EOF`. `fputs` answers 0 and `puts` — `fputs` and a newline — 0, or `EOF` when a byte cannot be
+written. `fwrite` answers its count of elements, fewer only when a write fails. Reading a stream not
+open for reading, or writing one not open for writing, sets its error indicator and EBADF and moves
+nothing. `fread` and `fwrite` take size × nmemb to fit the address space.
+
+**Updating.** C99 §7.19.5.3p6 asks a program to flush or position a `+` stream between writing and
+reading, and to position it between reading and writing unless the read met the end of the file.
+With no positioning functions the defined uses are: write, `fflush`, read; read to the end, write.
+The library also turns a stream around without them: a read after a write flushes the output first,
+so no `fflush` is needed, and a write after a read drops the unread input and writes where the fd
+stands, which is past the bytes the buffer read ahead — C99 leaves both undefined. `a+` reads from
+the start of the file until its first write, as its fd does; every write goes to the end.
+
+**`fflush(f)`** writes `f`'s waiting output and answers 0, or `EOF` when a write fails; a stream that
+is reading keeps its input (C99 leaves it undefined). `fflush(NULL)` flushes every open stream and
+answers `EOF` if any flush failed. **`exit`** flushes every open stream and closes its fd, then hands
+its status to `_exit`, whose whole word is the emulator's outcome (C99 §7.20.4.3); `crt0` calls it
+with `main`'s result, so returning from `main` flushes too (`runtime.md` § Start-up). An `atexit`
+handler, which this library does not have, would run before the flushing. **`abort`** calls
+`_abort`, and **`_exit`** ends the program at once: neither flushes, so buffered output is lost.
+`b8emu` exits 134 on an abort.
+
+`fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos` and `fpos_t` are not declared: they take or answer a
+`long`, and their stub `_lseek` takes one too (`abi.md` § Stubs).
+
+### Buffering
+
+**Size.** The library's buffers are 128 bytes (`__B8_BUF` in `__stdio.h`). A `_write` or `_read` is
+a TRAP, a fixed cost per call; spread over 128 bytes it is small beside the per-byte work of putting
+each byte through the buffer, so a larger buffer would buy little a program could measure. 128 bytes
+holds a line of an 80-column console, and keeps the two console buffers to 256 bytes, under 0.4 % of
+a 64 KB machine, which every program that writes pays.
+
+**Where.** `stdin`'s and `stdout`'s buffers are static, in the table's member, because every program
+that writes uses `stdout`, and `exit`, which every program calls, links the table. `stderr` is
+unbuffered: its buffer is one static byte. A file's buffer is `malloc`ed by `fopen` and freed by
+`fclose`: a program with no files then pays no RAM for them, and one with files pays 130 bytes (the
+buffer and its heap header) for each open one, at most 650 for the five slots left — where static
+buffers would cost every program 640 bytes of `.bss` whether it opened a file or not. Only a program
+calling `fopen` links `malloc`. When the heap has no room, `fopen` still opens the file, unbuffered.
+
+**Modes.** A stream is fully buffered (output written when the buffer fills), line-buffered (also
+after each newline) or unbuffered (each byte written as it is put; its buffer is the one byte
+`FILE.one`). `stdout` is line-buffered when `_isatty(1)` says fd 1 is a terminal and fully buffered
+otherwise, decided at its first write — a write that leaves `errno` as it found it, though `_isatty`
+sets ENOTTY. `stdin` and every file are fully buffered, and `stderr` unbuffered. Before `stdin` is
+refilled from fd 0, `stdout` is flushed if it is line-buffered, so a prompt shows before the program
+waits; a fully buffered `stdout` is not. A refill is one `_read` of the buffer's size.
+
+**`setvbuf(f, buf, mode, size)`** sets the mode before the stream is used: `_IONBF` is unbuffered and
+ignores `buf`; `_IOFBF` and `_IOLBF` use `buf`'s `size` bytes, or with a null `buf` the buffer the
+stream has (`stderr`'s is one byte). Waiting output is flushed first, and a `malloc`ed buffer given up
+is freed. Any other mode, or a `buf` of 0 bytes, answers nonzero. `setbuf(f, buf)` is `setvbuf` with
+`_IOFBF` and `BUFSIZ` bytes, or `_IONBF` when `buf` is null.
+
+**Failures.** When a write of a buffer fails the stream's error indicator is set and the waiting
+bytes are dropped. A buffered write that only fills the buffer succeeds; the failure answers at the
+flush that meets it — the call that filled the buffer, the newline of a line-buffered stream,
+`fflush`, `fclose` — so with fd 1 closed, a fully buffered `putchar` answers its byte and `fflush`
+answers `EOF`, as C's buffering implies.
+
+### Formatted output
+
+`fprintf` and `vfprintf`, and `printf` and `vprintf` on `stdout`, gather their output in a 32-byte
+buffer on their own frame and put it on the stream each time it fills and once at the end, so it
+interleaves with every other write to the stream in program order. They answer the number of bytes
+produced, or `EOF` when one of them could not be written (C99 §7.19.6.1p14): `vfprintf` clears the
+stream's error indicator while it runs, so only its own call's failure counts, then sets it again if
+it was set. `sprintf`, `snprintf` and their `v` forms answer the bytes produced — for `snprintf` and
+`vsnprintf`, the number that would have been with room enough.
 
 `stdio.h` declares the `v` forms over `__b8_va_list`, a `char *` like `stdarg.h`'s `va_list`,
 because C99 §7.19.1 forbids `stdio.h` to define `va_list` itself. The family is written in C under
 `libc/src/` — one function to a file, all over one formatting core, `__format.c`, which writes into a
-*sink* (`__stdio.h`): a buffer and the room left in it, and for the console the buffer to flush.
+*sink* (`__stdio.h`): a buffer and the room left in it, and for a stream the stream to put a full
+buffer on.
+
+The streams sit on five internal members, `__b8_files` (the table and the console buffers),
+`__b8_flush`, `__b8_put` (every write, and the buffering modes), `__b8_in` and `__b8_get` (every
+read). The tests hold what is portable — every mode, missing files, reading back, append, truncation,
+the counts at the end of a file, `fgets` across the buffer's edge, `ungetc`, the indicators,
+`fflush(NULL)`, `exit`'s flush, `remove`, `rename`, `perror` and `strerror` — to host clang over the
+host's C library, run in a scratch directory and the emulator in another as its root, comparing the
+output and the files left behind; and what is Bitty8's own — the order stdout's and stderr's bytes
+reach the console under each mode, `setvbuf`, `printf`'s negative answer, EMFILE, EACCES with no
+root, `abort` — to this section.
 
 ### `printf` subset
 
@@ -216,39 +325,75 @@ checksum — to host clang, and where each block lands, how far the break moves,
 
 ## Size budget
 
-Target sizes: `crt0` under 64 bytes, `string.h` complete under 1 KB, `printf` under 1.5 KB, the
-allocator under 1 KB.
+Target sizes: `crt0` under 64 bytes, `string.h` complete under 1152 bytes, `printf` under 1600
+bytes, the stream core under 1280 bytes, the allocator under 1 KB.
 
 Measured, as bytes of `.text` with no peephole pass (the test `lib_function_sizes_and_the_budgets`
-holds `string.h` under its 1 KB, `printf` — `printf`, `vprintf` and `__format`, the C a program
-calling `printf` links — under its 1.5 KB, and the allocator — `malloc`, `free`, `calloc` and
-`realloc` — under its 1 KB):
+holds `string.h` under its 1152, `printf` — `printf`, `vfprintf` and `__format`, the C of its own a
+program calling `printf` links — under its 1600, the stream core — the members every program can
+reach through `putchar`, `getchar` and `exit` — under its 1280, and the allocator — `malloc`,
+`free`, `calloc` and `realloc` — under its 1 KB):
 
-| `string.h` | bytes | `ctype.h` | bytes | `stdlib.h` | bytes | `stdio.h` | bytes |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `memcpy` | 61 | `isalpha` | 43 | `abs` | 21 | `__format` | 1404 |
-| `memmove` | 137 | `isdigit` | 27 | `atoi` | 163 | `printf` | 31 |
-| `memset` | 47 | `isalnum` | 59 | `rand` | 24 | `vprintf` | 93 |
-| `memcmp` | 93 | `isspace` | 35 | `srand` | 6 | `sprintf` | 35 |
-| `strlen` | 43 | `isupper` | 27 | `qsort` | 423 | `vsprintf` | 66 |
-| `strcpy` | 47 | `islower` | 27 | `bsearch` | 116 | `snprintf` | 38 |
-| `strncpy` | 102 | `isxdigit` | 59 | `exit` | 8 | `vsnprintf` | 76 |
-| `strcat` | 67 | `ispunct` | 75 | `abort` | 4 | `puts` | 46 |
-| `strcmp` | 81 | `toupper` | 29 | `malloc` | 538 | `putchar` | 48 |
-| `strncmp` | 101 | `tolower` | 29 | `free` | 29 | `getchar` | 43 |
-| `strchr` | 57 | | | `calloc` | 91 | `__write` | 74 |
-| `strrchr` | 61 | | | `realloc` | 146 | | |
-| `strstr` | 100 | | | | | | |
-| **total** | **997** | **total** | **410** | **total** | **1569** | **total** | **1954** |
+| `string.h` | bytes | `ctype.h` | bytes | `stdlib.h` | bytes |
+| --- | --- | --- | --- | --- | --- |
+| `memcpy` | 61 | `isalpha` | 43 | `abs` | 21 |
+| `memmove` | 137 | `isdigit` | 27 | `atoi` | 163 |
+| `memset` | 47 | `isalnum` | 59 | `rand` | 24 |
+| `memcmp` | 93 | `isspace` | 35 | `srand` | 6 |
+| `strlen` | 43 | `isupper` | 27 | `qsort` | 423 |
+| `strcpy` | 47 | `islower` | 27 | `bsearch` | 116 |
+| `strncpy` | 102 | `isxdigit` | 59 | `exit` | 84 |
+| `strcat` | 67 | `ispunct` | 75 | `abort` | 4 |
+| `strcmp` | 81 | `toupper` | 29 | `malloc` | 538 |
+| `strncmp` | 101 | `tolower` | 29 | `free` | 29 |
+| `strchr` | 57 | | | `calloc` | 91 |
+| `strrchr` | 61 | | | `realloc` | 146 |
+| `strstr` | 100 | | | | |
+| `strerror` | 66 | | | | |
+| **total** | **1063** | **total** | **410** | **total** | **1645** |
+
+| `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
+| --- | --- | --- | --- | --- | --- |
+| `__b8_files` | 0 | `__format` | 1398 | `fopen` | 361 |
+| `__b8_flush` | 168 | `printf` | 36 | `fclose` | 80 |
+| `__b8_put` | 287 | `vprintf` | 19 | `fflush` | 94 |
+| `__b8_in` | 121 | `fprintf` | 35 | `setvbuf` | 157 |
+| `__b8_get` | 367 | `vfprintf` | 156 | `setbuf` | 31 |
+| `fputc` | 44 | `sprintf` | 35 | `fgets` | 125 |
+| `fgetc` | 39 | `vsprintf` | 66 | `fputs` | 51 |
+| `putchar` | 15 | `snprintf` | 38 | `puts` | 45 |
+| `getchar` | 11 | `vsnprintf` | 76 | `fread` | 47 |
+| `putc` | 14 | | | `fwrite` | 47 |
+| `getc` | 10 | | | `ungetc` | 86 |
+| | | | | `feof`, `ferror` | 15 each |
+| | | | | `clearerr` | 24 |
+| | | | | `remove`, `rename` | 10, 14 |
+| | | | | `perror` | 80 |
+| **total** | **1076** | **total** | **1859** | **total** | **1282** |
+
+`stdio.h` comes to 4217 bytes. `__b8_files` is data: the table, 8 slots of 14 bytes in `.data`, and
+the console buffers, 257 bytes of `.bss`.
 
 The stubs these call are `libb8host.b8a`'s, not counted here (`rt_host_library_member_sizes`):
-`_write` and `_read` are 9 bytes each, sharing `__b8_errno`'s 14-byte tail, `_exit` 6 and
-`_abort` 2.
+`_write`, `_read`, `_open` and `_close` are 9 bytes each, sharing `__b8_errno`'s 14-byte tail,
+`_isatty` 20, `_exit` 6 and `_abort` 2.
 
-`printf` comes to 1528 bytes of its 1536, plus `__write` and the `_write` stub. To fit, `__format` keeps the sink
-and the `va_list` of the call in progress in two static words rather than passing them to each helper
-— so it is not reentrant, which nothing needs, since nothing it calls formats again — and reads every
-argument as one word through a single helper.
+**The stream core** — `putchar`, `getchar`, `fputc`, `fgetc`, the five `__b8_` members, `exit` and
+`abort` — comes to 1140 bytes of its 1280. Every program carries part of it, since `exit` flushes
+the streams: a program that only writes links `putchar`, `fputc`, `__b8_put`, `__b8_flush` and
+`exit`, 598 bytes, and reading adds `fgetc`, `__b8_in` and `__b8_get`, 527 more. The budget is that
+measurement with room for a fix.
+
+**`printf`** comes to 1590 bytes of its 1600, plus the stream core's writing half. `vfprintf` is 156
+of them: besides setting up the sink it saves, clears and restores the stream's error indicator so
+that a failed write answers `EOF`, as C99 asks, and `__format` puts each full chunk on the stream. The
+budget is that measurement, the formatting core having no slack left to trade for it. To fit,
+`__format` keeps the sink and the `va_list` of the call in progress in two static words rather than
+passing them to each helper — so it is not reentrant, which nothing needs, since nothing it calls
+formats again — and reads every argument as one word through a single helper.
+
+**`string.h`** comes to 1063 bytes of its 1152: the memory and string functions are 997 and
+`strerror`, whose messages are `.rodata` and not counted, 66.
 
 `atoi` calls `isspace` and `isdigit`, and `rand`, `atoi`, `qsort` and `bsearch` call the runtime's multiply,
 so a program using them links those members too; `srand` links `rand`'s, which holds the state.

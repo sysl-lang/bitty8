@@ -1,25 +1,88 @@
-/* The console I/O of the C library (docs/libc.md § I/O). */
+/* Streams and formatted output (C99 §7.19, docs/libc.md § Streams). */
 #ifndef _STDIO_H
 #define _STDIO_H
-
-#define EOF (-1)
 
 #ifndef __B8_SIZE_T
 #define __B8_SIZE_T
 typedef unsigned int size_t;
 #endif
 
+#define NULL ((void *)0)
+
+#define EOF (-1)
+
+/* The size of the buffer setbuf is handed: C99's least (§7.19.2). The library's own buffers are
+   smaller (docs/libc.md § Buffering). */
+#define BUFSIZ 256
+
+/* Streams open at once, the three standard ones among them: the system's limit on descriptors. */
+#define FOPEN_MAX 8
+
+/* The longest path the system takes, 127 bytes, and its NUL (docs/abi.md § The sandbox). */
+#define FILENAME_MAX 128
+
+#define _IOFBF 0
+#define _IOLBF 1
+#define _IONBF 2
+
+#define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
+
+/* A stream. Its buffer holds input, buf[pos..len), while the stream is reading and output,
+   buf[0..len), otherwise; `one` is the one-byte buffer of an unbuffered stream and `back` ungetc's
+   byte. A slot of the table whose flags allow neither reading nor writing is free. */
+typedef struct __b8_file {
+    unsigned char *buf;
+    size_t size;
+    size_t pos;
+    size_t len;
+    int fd;
+    unsigned flags;
+    unsigned char one;
+    unsigned char back;
+} FILE;
+
+/* Every stream, stdin, stdout and stderr in the first three slots. */
+extern FILE __b8_files[FOPEN_MAX];
+
+#define stdin (&__b8_files[0])
+#define stdout (&__b8_files[1])
+#define stderr (&__b8_files[2])
+
 /* stdarg.h's va_list, which stdio.h may not define under that name (C99 §7.19.1p1). */
 typedef char *__b8_va_list;
 
-int putchar(int c);
+int remove(const char *filename);
+int rename(const char *old, const char *new);
+FILE *fopen(const char *filename, const char *mode);
+int fclose(FILE *stream);
+int fflush(FILE *stream);
+void setbuf(FILE *stream, char *buf);
+int setvbuf(FILE *stream, char *buf, int mode, size_t size);
+int fgetc(FILE *stream);
+int getc(FILE *stream);
 int getchar(void);
+char *fgets(char *s, int n, FILE *stream);
+int ungetc(int c, FILE *stream);
+int fputc(int c, FILE *stream);
+int putc(int c, FILE *stream);
+int putchar(int c);
+int fputs(const char *s, FILE *stream);
 int puts(const char *s);
+size_t fread(void *ptr, size_t size, size_t nmemb, FILE *stream);
+size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream);
+int feof(FILE *stream);
+int ferror(FILE *stream);
+void clearerr(FILE *stream);
+void perror(const char *s);
+int fprintf(FILE *stream, const char *format, ...);
 int printf(const char *format, ...);
-int vprintf(const char *format, __b8_va_list arg);
 int sprintf(char *s, const char *format, ...);
-int vsprintf(char *s, const char *format, __b8_va_list arg);
 int snprintf(char *s, size_t n, const char *format, ...);
+int vfprintf(FILE *stream, const char *format, __b8_va_list arg);
+int vprintf(const char *format, __b8_va_list arg);
+int vsprintf(char *s, const char *format, __b8_va_list arg);
 int vsnprintf(char *s, size_t n, const char *format, __b8_va_list arg);
 
 #endif

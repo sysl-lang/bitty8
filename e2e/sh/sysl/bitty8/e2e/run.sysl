@@ -90,9 +90,10 @@ end input_of
 // Assembles and links `pieces` under the default map and runs the image hosted for at most
 // `max_steps` instructions, with `input` as what it reads on fd 0, `root`, where given, the
 // directory its file paths are served beneath, and `ttys` the console fds it is told are terminals
-// (bit `fd`).
+// (bit `fd`). With `merged`, fd 2's bytes join fd 1's in `output` in the order they were written,
+// and `errors` stays empty.
 run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS, input: []const u8 = [],
-        root: Option[string] = None, ttys: u8 = 0) -> Result[Run, Failure]
+        root: Option[string] = None, ttys: u8 = 0, merged: bool = false) -> Result[Run, Failure]
     var inputs: Buf[Input] = buf()
 
     for p in pieces do inputs.push(input_of(p)?)
@@ -112,7 +113,7 @@ run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS, input: []cons
     var out = bytes_writer()
     var err = bytes_writer()
     var reader = bytes_reader(input)
-    var m = machine(&out, &err, &reader)
+    var m = if merged then machine(&out, &out, &reader) else machine(&out, &err, &reader)
 
     m.ttys = ttys
 

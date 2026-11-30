@@ -1,7 +1,7 @@
 module sh.sysl.bitty8.cc
 @tests
 
-// The C library over the system stubs (`docs/libc.md` § I/O, `docs/abi.md` § Stubs): `libc.b8a` is
+// The C library over the system stubs (`docs/libc.md` § Streams, `docs/abi.md` § Stubs): `libc.b8a` is
 // portable C that reaches the system only through `libb8host.b8a`'s stubs, so none of its members
 // holds a TRAP; `putchar`, `getchar`, `puts`, `exit` and `abort` answer and end as C99 says, and
 // `errno.h`'s `errno` is the word the stubs store an error number in, with the numbers of the ABI's
@@ -67,7 +67,7 @@ libc_archive_holds_no_trap()
     val a = libc_archive()
     val found = traps_in(a)
 
-    assert_eq(a.members.len(), 46)
+    assert_eq(a.members.len(), 73)
 
     for i in 0..<found.len() do print(s"TRAP in libc.b8a: ${found[i]}")
 
@@ -107,25 +107,46 @@ val fd2_prelude = raw"""
     static void ed(int v) { if (v < 0) { _write(2, "-", 1); e_u(0u - (unsigned)v); } else e_u((unsigned)v); _write(2, " ", 1); }
     """ + "\n"
 
-// With fd 1 closed, `putchar` and `puts` answer EOF and leave EBADF in `errno` (`docs/abi.md`
-// § System calls: a write to an fd that is not open).
+// With stdout unbuffered and fd 1 closed, `putchar` and `puts` answer EOF and leave EBADF in `errno`
+// (`docs/abi.md` § System calls: a write to an fd that is not open), and the error indicator is set.
 @test
 libc_putchar_and_puts_answer_eof_when_fd_1_is_closed()
     val r = hosted_run(fd2_prelude + raw"""
         int main(void) {
+            setvbuf(stdout, NULL, _IONBF, 0);
             ps("open ");
             _close(1);
             errno = 0;
             ed(putchar('x')); ed(errno);
             errno = 0;
-            ed(puts("x")); ed(errno == EBADF);
+            ed(puts("x")); ed(errno == EBADF); ed(ferror(stdout) != 0);
             return 0;
         }
         """, None, libc = libc_members())
 
     assert_eq(r.text(), "open ")
-    assert_eq(r.error_text(), "-1 9 -1 1 ")
+    assert_eq(r.error_text(), "-1 9 -1 1 1 ")
 end libc_putchar_and_puts_answer_eof_when_fd_1_is_closed
+
+// Fully buffered — fd 1 is not a terminal — `putchar` only fills the buffer, so it answers its byte
+// with fd 1 closed; the failure surfaces at the flush, which answers EOF with EBADF and the error
+// indicator set, and the bytes are dropped.
+@test
+libc_a_buffered_putchar_fails_at_the_flush()
+    val r = hosted_run(fd2_prelude + raw"""
+        int main(void) {
+            _close(1);
+            errno = 0;
+            ed(putchar('x')); ed(errno); ed(ferror(stdout) != 0);
+            ed(fflush(stdout)); ed(errno); ed(ferror(stdout) != 0);
+            ed(fflush(stdout));
+            return 0;
+        }
+        """, None, libc = libc_members())
+
+    assert_eq(r.text(), "")
+    assert_eq(r.error_text(), "120 0 0 -1 9 1 0 ")
+end libc_a_buffered_putchar_fails_at_the_flush
 
 // A byte from 0x80 up is an `unsigned char` value, never sign-extended into EOF (C99 §7.19.7.6).
 @test
@@ -155,21 +176,35 @@ libc_getchar_at_end_of_input()
     same(body, "122 -1 -1 \n", "z")
 end libc_getchar_at_end_of_input
 
-// With fd 0 closed, `getchar` answers EOF though input is waiting, with EBADF in `errno`.
+// With fd 0 closed, `getchar` answers EOF though input is waiting, with EBADF in `errno` and the
+// error indicator set; what stdin's buffer already holds is still read first.
 @test
 libc_getchar_answers_eof_when_fd_0_is_closed()
     val r = hosted_run(raw"""
         int main(void) {
+            _close(0);
+            errno = 0;
+            pd(getchar()); pd(errno); pd(ferror(stdin) != 0); pd(feof(stdin) != 0);
+            nl();
+            return 0;
+        }
+        """, None, input = "abc", libc = libc_members())
+
+    assert_eq(r.text(), "-1 9 1 0 \n")
+
+    val s = hosted_run(raw"""
+        int main(void) {
             pd(getchar());
             _close(0);
             errno = 0;
+            pd(getchar()); pd(getchar()); pd(errno);
             pd(getchar()); pd(errno);
             nl();
             return 0;
         }
         """, None, input = "abc")
 
-    assert_eq(r.text(), "97 -1 9 \n")
+    assert_eq(s.text(), "97 98 99 0 -1 9 \n")
 
 // `exit`'s status is the program's, as the host's low byte of it: 0, 1, 255, a negative value and one
 // past a byte, from below `main`; what was written before it stays written.
@@ -202,8 +237,8 @@ libc_exit_hands_the_whole_word_to_the_emulator()
     assert_eq(s.status, 0x1234)
     assert(!s.aborted)
 
-// `abort` ends the program abnormally from anywhere, nothing after it running; what was written
-// before stays written (C99 §7.20.4.1).
+// `abort` ends the program abnormally from anywhere, nothing after it running; it does not flush, so
+// what was put on the fully buffered stdout is lost (C99 §7.20.4.1 leaves that to the library).
 @test
 libc_abort_is_an_abnormal_end()
     val r = hosted_run(raw"""
@@ -218,7 +253,7 @@ libc_abort_is_an_abnormal_end()
 
     assert(r.aborted)
     assert_eq(r.status, 0)
-    assert_eq(r.text(), "before")
+    assert_eq(r.text(), "")
 
 // `errno` is a modifiable lvalue (C99 §7.5p2), the very word a failing stub stores its number in and
 // a succeeding one leaves alone.

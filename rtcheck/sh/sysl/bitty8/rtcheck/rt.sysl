@@ -16,6 +16,7 @@ import obj.sh.sysl.bitty8.obj.{Archive, Object, read, read_archive, write, write
 import sh.sysl.parsing.source_of
 
 val crt0_s = from_utf8_lossy(embed("../../../../../rt/crt0.s"))
+val rt_exit_s = from_utf8_lossy(embed("../../../../../rt/exit.s"))
 val trap_s = from_utf8_lossy(embed("../../../../../rt/trap.s"))
 val irq_s = from_utf8_lossy(embed("../../../../../rt/irq.s"))
 val mul16_s = from_utf8_lossy(embed("../../../../../rt/mul16.s"))
@@ -37,6 +38,7 @@ library_sources() -> Buf[Source]
     var b: Buf[Source] = buf()
 
     b.push(Source("crt0.s", crt0_s))
+    b.push(Source("exit.s", rt_exit_s))
     b.push(Source("trap.s", trap_s))
     b.push(Source("irq.s", irq_s))
     b.push(Source("mul16.s", mul16_s))

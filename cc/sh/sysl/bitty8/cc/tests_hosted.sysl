@@ -17,16 +17,17 @@ val stubs_prelude = raw"""
     """ + "\n"
 
 // `body` after both preludes, compiled and run hosted with `root` (when given) and `ttys`, over
-// `libc`'s members (the console ones unless it says).
+// `libc`'s members (the console ones unless it says); with `merged`, fd 2's bytes join fd 1's in the
+// order they were written.
 hosted_run(body: string, root: Option[string], ttys: u8 = 0, input: string = "",
-    libc: Buf[AsmFile] = libc_console()) -> Run
+    libc: Buf[AsmFile] = libc_console(), merged: bool = false) -> Run
     var t = test_files()
 
     t.add("t.c", prelude + stubs_prelude + body)
 
     val g = b8_compile_files(t)
 
-    run_program(pieces_with(g.text, libc).view(), STEPS, input.bytes, root, ttys) match
+    run_program(pieces_with(g.text, libc).view(), STEPS, input.bytes, root, ttys, merged) match
         Ok(r) -> r
         Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}\n${g.text}")
 end hosted_run
@@ -162,15 +163,15 @@ hosted_unlink_and_rename()
     remove_dir_all(dir).unwrap()
 
 // `_exit` ends the program from anywhere with its status, nothing after it running; what was written
-// before stays written.
+// to fd 1 before stays written.
 @test
 hosted_exit_ends_the_program_with_its_status()
     val r = hosted_run(raw"""
         static void deep(int n) { if (n == 0) _exit(0x1234); deep(n - 1); }
         int main(void) {
-            ps("before");
+            _write(1, "before", 6);
             deep(5);
-            ps("after");
+            _write(1, "after", 5);
             return 1;
         }
         """, None)
@@ -183,9 +184,9 @@ hosted_exit_ends_the_program_with_its_status()
 hosted_abort_is_an_abnormal_end()
     val r = hosted_run(raw"""
         int main(void) {
-            ps("before");
+            _write(1, "before", 6);
             _abort();
-            ps("after");
+            _write(1, "after", 5);
             return 1;
         }
         """, None)

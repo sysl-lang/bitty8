@@ -1,0 +1,420 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// Streams over files (`docs/libc.md` § Streams): each program runs twice, built by host clang over
+// the host's C library with a scratch directory as its working directory, and by this compiler over
+// `libc.b8a` in the emulator with a second scratch directory as its root, each starting with the same
+// files. The outputs, the statuses and the files left behind must match. Errors are printed as
+// comparisons with `errno.h`'s names, since the host's numbers differ from Bitty8's.
+
+import sysl.fs.{exists, make_temp_dir, read_text, remove_dir_all, write_text}
+import sysl.process.{Status, Stdio, capture}
+
+// A file a test starts with beneath its directory: its name and its text.
+struct Fixture
+    name: string
+    text: string
+
+// How a run with files ended: what it wrote to fd 1 and fd 2, its status as a byte, and `name: text`
+// on a line for each file the test asked about, `name: -` for one that is not there.
+struct FilesOutcome derives Eq, Display
+    output: string
+    errors: string
+    status: u16
+    files: string
+
+// What every program here may call besides the prelude's helpers: `show` prints a file's bytes, or
+// `(none)` when it does not open; `make` writes a file.
+val files_prelude = raw"""
+    #include <errno.h>
+    #include <string.h>
+    static void show(const char *name) { FILE *f = fopen(name, "r"); int c; if (!f) { ps("(none)"); return; } while ((c = fgetc(f)) != EOF) putchar(c); fclose(f); }
+    static void make(const char *name, const char *text) { FILE *f = fopen(name, "w"); fputs(text, f); fclose(f); }
+    """ + "\n"
+
+// A fresh scratch directory holding `fixtures`.
+root_with(fixtures: []const Fixture) -> string
+    val dir = make_temp_dir("b8files").unwrap()
+
+    for f in fixtures do write_text(dir + "/" + f.name, f.text).unwrap()
+
+    dir
+
+// `names` as they stand beneath `dir`, which is then removed.
+files_in(dir: string, names: []const string) -> string
+    var s = ""
+
+    for n in names
+        val p = dir + "/" + n
+
+        s = s + n + ": " + (if exists(p) then read_text(p).unwrap() else "-") + "\n"
+
+    remove_dir_all(dir).unwrap()
+    s
+
+// `body` after the preludes, run by this compiler over `libc.b8a` with a root holding `fixtures`,
+// reading `input`, with `ttys` marked terminals; `names` are the files reported. With `merged`, the
+// output is fd 1's and fd 2's bytes in the order they were written.
+b8_files_run(body: string, fixtures: []const Fixture, names: []const string, input: string = "",
+    ttys: u8 = 0, merged: bool = false) -> FilesOutcome
+    val dir = root_with(fixtures)
+    val r = hosted_run(files_prelude + body, Some(dir), ttys, input, libc_members(), merged)
+
+    FilesOutcome(r.text(), r.error_text(), r.status & 0xFF, files_in(dir, names))
+
+// The same run by host clang over the host's C library, in a directory holding `fixtures`.
+host_files_run(body: string, fixtures: []const Fixture, names: []const string, input: string = "") -> FilesOutcome
+    val build = make_temp_dir("b8host").unwrap()
+    val dir = root_with(fixtures)
+
+    write_text(build + "/t.c", prelude + files_prelude + body).unwrap()
+    write_text(build + "/in.txt", input).unwrap()
+
+    val built = capture("clang", ["-std=c99", "-funsigned-char", "-fno-builtin", "-w", "-o", build + "/t", build + "/t.c"],
+        stderr = true).unwrap()
+
+    if built.status != Status.Exited(0) then panic(s"clang refused the program:\n${built.err.unwrap_or("")}")
+
+    val ran = capture(build + "/t", dir = dir, stderr = true, stdin = Stdio.FromPath(build + "/in.txt")).unwrap()
+
+    remove_dir_all(build).unwrap()
+
+    val status = ran.status match
+        Exited(n) -> u16(n & 0xFF)
+        _ -> panic(s"the host program did not exit: ${ran.status}")
+
+    FilesOutcome(ran.text, ran.err.unwrap_or(""), status, files_in(dir, names))
+end host_files_run
+
+// `body` run both ways; the outcomes must match, and the output must be `expected` when it is given.
+files_same(body: string, fixtures: []const Fixture, names: []const string, expected: string = "",
+    input: string = "") -> FilesOutcome
+    val host = host_files_run(body, fixtures, names, input)
+    val b8 = b8_files_run(body, fixtures, names, input)
+
+    if expected != "" then assert_eq(host.output, expected)
+
+    if host != b8 then panic(s"host: ${host}\nb8:   ${b8}")
+
+    b8
+
+// `n` copies of `c`.
+repeated(c: string, n: int) -> string
+    var s = ""
+
+    for _ in 0..<n do s = s + c
+
+    s
+
+// Every mode C99 names, the `b` forms with `b` before and after `+`: each writes two bytes, flushes,
+// reads one, and leaves the file as the mode says — `r` refuses the write and reads from the start,
+// `w` and `w+` truncate, `a` and `a+` write at the end, `r+` writes over the start, and a write-only
+// stream refuses the read (C99 §7.19.5.3).
+@test
+files_every_fopen_mode()
+    files_same(raw"""
+        static void try_mode(const char *m) {
+            FILE *f;
+            make("f", "hello");
+            f = fopen("f", m);
+            ps(m); putchar(' ');
+            pd(fputs("XY", f) >= 0); pd(ferror(f) != 0); clearerr(f);
+            pd(fflush(f));
+            pd(fgetc(f)); pd(ferror(f) != 0); pd(feof(f) != 0);
+            pd(fclose(f));
+            show("f"); nl();
+        }
+        int main(void) {
+            const char *modes[] = { "r", "w", "a", "r+", "w+", "a+", "rb", "wb", "ab", "r+b", "rb+", "w+b", "wb+", "a+b", "ab+" };
+            int i;
+            for (i = 0; i < 15; i++) try_mode(modes[i]);
+            return 0;
+        }
+        """, [Fixture("f", "")], ["f"],
+        "r 0 1 0 104 0 0 0 hello\nw 1 0 0 -1 1 0 0 XY\na 1 0 0 -1 1 0 0 helloXY\n" +
+        "r+ 1 0 0 108 0 0 0 XYllo\nw+ 1 0 0 -1 0 1 0 XY\na+ 1 0 0 -1 0 1 0 helloXY\n" +
+        "rb 0 1 0 104 0 0 0 hello\nwb 1 0 0 -1 1 0 0 XY\nab 1 0 0 -1 1 0 0 helloXY\n" +
+        "r+b 1 0 0 108 0 0 0 XYllo\nrb+ 1 0 0 108 0 0 0 XYllo\nw+b 1 0 0 -1 0 1 0 XY\n" +
+        "wb+ 1 0 0 -1 0 1 0 XY\na+b 1 0 0 -1 0 1 0 helloXY\nab+ 1 0 0 -1 0 1 0 helloXY\n")
+end files_every_fopen_mode
+
+// A missing file: `r` and `r+` answer NULL with ENOENT, as does `w` in a missing directory, while
+// `w` and `a+` create it; a mode not starting with r, w or a is EINVAL.
+@test
+files_a_missing_file_and_a_bad_mode()
+    files_same(raw"""
+        int main(void) {
+            FILE *f;
+            errno = 0; pd(fopen("missing", "r") == NULL); pd(errno == ENOENT);
+            errno = 0; pd(fopen("missing", "r+") == NULL); pd(errno == ENOENT);
+            errno = 0; pd(fopen("nodir/x", "w") == NULL); pd(errno == ENOENT); nl();
+            f = fopen("made", "w"); pd(f != NULL); pd(fclose(f));
+            f = fopen("appended", "a+"); pd(f != NULL); pd(fclose(f)); nl();
+            errno = 0; pd(fopen("made", "x") == NULL); pd(errno == EINVAL);
+            errno = 0; pd(fopen("made", "") == NULL); pd(errno == EINVAL); nl();
+            return 0;
+        }
+        """, [], ["missing", "made", "appended"], "1 1 1 1 1 1 \n1 0 1 0 \n1 1 1 1 \n")
+
+// What was written reads back: 300 bytes across the 128-byte buffer with `fputc` and `putc`, a line
+// with `fputs`, `fprintf`'s count and `fwrite`'s, then `fgetc`, `getc`, `fgets` and `fread`.
+@test
+files_writing_then_reading_back()
+    files_same(raw"""
+        int main(void) {
+            FILE *f = fopen("out", "w");
+            char line[64];
+            int i, c;
+            uint16_t sum = 0;
+            for (i = 0; i < 300; i++) if (i & 1) putc('a' + i % 26, f); else fputc('a' + i % 26, f);
+            pd(fputs("\nsecond line\n", f) >= 0);
+            pd(fprintf(f, "%d-%s|", 42, "x"));
+            pd(fwrite("tail", 1, 4, f));
+            pd(fclose(f)); nl();
+            f = fopen("out", "rb");
+            for (i = 0; i < 300; i++) { c = i & 1 ? getc(f) : fgetc(f); sum = (uint16_t)(sum * 31 + c); }
+            pu(sum); pd(fgetc(f));
+            ps(fgets(line, sizeof line, f));
+            pd(fread(line, 1, 64, f)); line[9] = 0; ps(line); pd(feof(f) != 0); pd(fclose(f)); nl();
+            return 0;
+        }
+        """, [], ["out"])
+
+// Append mode writes at the end whatever else wrote there: two streams appending to one file each
+// land after the other's bytes (C99 §7.19.5.3p5).
+@test
+files_append_writes_at_the_end()
+    files_same(raw"""
+        int main(void) {
+            FILE *f = fopen("f", "a"), *g;
+            fputs("de", f); fclose(f);
+            f = fopen("f", "a"); g = fopen("f", "a");
+            fputs("1", f); fputs("2", g);
+            fflush(g); fflush(f);
+            fclose(f); fclose(g);
+            show("f"); nl();
+            return 0;
+        }
+        """, [Fixture("f", "abc")], ["f"], "abcde21\n")
+
+// `w` and `w+` empty an existing file at once; `r+` and `a` do not.
+@test
+files_w_truncates_and_r_plus_does_not()
+    files_same(raw"""
+        int main(void) {
+            FILE *f = fopen("f", "w");
+            show("f"); ps("|");
+            fclose(f);
+            f = fopen("g", "w+"); fputs("k", f); fclose(f);
+            f = fopen("h", "r+"); fputs("K", f); fclose(f);
+            f = fopen("i", "a"); fclose(f);
+            nl();
+            return 0;
+        }
+        """, [Fixture("f", "long content"), Fixture("g", "gone"), Fixture("h", "kept"), Fixture("i", "also")],
+        ["f", "g", "h", "i"], "|\n")
+
+// `fread` answers whole elements: fewer at the end of the file, the partial one read but not counted,
+// and 0 for a size or count of 0; ending exactly at the end sets no end-of-file indicator until the
+// next read. `fwrite` answers its count, 0 for a size or count of 0, and 0 on a stream not open for
+// writing.
+@test
+files_fread_and_fwrite_counts()
+    files_same(raw"""
+        int main(void) {
+            char b[16];
+            FILE *f = fopen("f", "r");
+            pd(fread(b, 3, 4, f)); pd(feof(f) != 0); b[9] = 0; ps(b); nl();
+            pd(fread(b, 1, 5, f)); pd(fread(b, 0, 5, f)); pd(fread(b, 5, 0, f)); nl();
+            fclose(f);
+            f = fopen("f", "r");
+            pd(fread(b, 5, 2, f)); pd(feof(f) != 0); pd(fread(b, 1, 1, f)); pd(feof(f) != 0); nl();
+            pd(fwrite("ab", 1, 2, f)); pd(ferror(f) != 0); nl();
+            fclose(f);
+            f = fopen("g", "w");
+            pd(fwrite("abcdef", 2, 3, f)); pd(fwrite("x", 0, 3, f)); pd(fwrite("x", 1, 0, f));
+            pd(fread(b, 1, 1, f)); pd(ferror(f) != 0); nl();
+            fclose(f);
+            return 0;
+        }
+        """, [Fixture("f", "0123456789")], ["f", "g"], "3 1 012345678\n0 0 0 \n2 0 0 1 \n0 1 \n3 0 0 0 1 \n")
+end files_fread_and_fwrite_counts
+
+// `fgets` stops after a newline or n - 1 bytes; the last line, with no newline, ends at the end of
+// the file; then NULL with the array untouched. n = 1 reads nothing and stores the NUL.
+@test
+files_fgets_lines_and_the_last_line()
+    files_same(raw"""
+        int main(void) {
+            char s[8];
+            FILE *f = fopen("f", "r");
+            ps(fgets(s, 5, f)); ps("|"); ps(fgets(s, 5, f)); ps("|"); ps(fgets(s, 5, f)); ps("|");
+            ps(fgets(s, 5, f)); ps("|");
+            memcpy(s, "keep", 5);
+            pd(fgets(s, 5, f) == NULL); ps(s); pd(feof(f) != 0); nl();
+            fclose(f);
+            f = fopen("f", "r");
+            s[0] = 'z';
+            pd(fgets(s, 1, f) == s); pd(s[0]); pd(fgetc(f));
+            pd(fgets(s, 2, f) == s); ps(s); nl();
+            fclose(f);
+            return 0;
+        }
+        """, [Fixture("f", "abc\ndefghij\nxyz")], ["f"], "abc\n|defg|hij\n|xyz|1 keep1 \n1 0 97 1 b\n")
+end files_fgets_lines_and_the_last_line
+
+// Lines of 126 to 129 bytes, read with room for 127, straddle the 128-byte buffer at every offset.
+@test
+files_fgets_across_the_buffer_boundary()
+    var text = ""
+
+    for n in 126..<130 do text = text + repeated("x", n - 1) + "y\n"
+
+    files_same(raw"""
+        int main(void) {
+            char s[200];
+            FILE *f = fopen("f", "r");
+            while (fgets(s, 128, f)) { pd(strlen(s)); putchar(s[strlen(s) - 1] == '\n' ? 'n' : s[strlen(s) - 1]); nl(); }
+            fclose(f);
+            f = fopen("f", "r");
+            while (fgets(s, 200, f)) pd(strlen(s));
+            nl();
+            return 0;
+        }
+        """, [Fixture("f", text)], [])
+
+// `ungetc` pushes a byte back — before any read, between reads and after the end, clearing the
+// end-of-file indicator — and it is the next byte read by `fgetc` or `fread`; `ungetc(EOF)` changes
+// nothing, and a value past a byte is pushed as an `unsigned char`.
+@test
+files_ungetc_then_reading_then_the_end()
+    files_same(raw"""
+        int main(void) {
+            char b[4];
+            FILE *f = fopen("f", "r");
+            pd(ungetc('z', f)); pd(fgetc(f));
+            pd(fgetc(f)); pd(ungetc('x', f)); pd(fgetc(f)); pd(fgetc(f)); nl();
+            pd(fgetc(f)); pd(feof(f) != 0); pd(ungetc('y', f)); pd(feof(f) != 0); pd(fgetc(f)); pd(fgetc(f)); pd(feof(f) != 0); nl();
+            pd(ungetc(EOF, f)); pd(fgetc(f)); pd(ungetc(0x1FF, f)); pd(fgetc(f)); nl();
+            fclose(f);
+            f = fopen("f", "r");
+            pd(ungetc('q', f)); pd(fread(b, 1, 3, f)); b[3] = 0; ps(b); nl();
+            fclose(f);
+            return 0;
+        }
+        """, [Fixture("f", "ab")], ["f"], "122 122 97 120 120 98 \n-1 1 121 0 121 -1 1 \n-1 -1 255 255 \n113 3 qab\n")
+
+// The end-of-file indicator is set by reading past the end, the error indicator by a write to a
+// stream open only for reading; `clearerr` clears both, and reading at the end sets the first again.
+@test
+files_feof_ferror_and_clearerr()
+    files_same(raw"""
+        int main(void) {
+            FILE *f = fopen("f", "r");
+            pd(feof(f) != 0); pd(ferror(f) != 0);
+            while (fgetc(f) != EOF) ;
+            pd(feof(f) != 0); pd(ferror(f) != 0); clearerr(f); pd(feof(f) != 0); nl();
+            errno = 0;
+            pd(fputc('x', f)); pd(errno == EBADF); pd(ferror(f) != 0); pd(feof(f) != 0); clearerr(f); pd(ferror(f) != 0); nl();
+            pd(fgetc(f)); pd(feof(f) != 0); pd(ferror(f) != 0); nl();
+            fclose(f);
+            f = fopen("g", "w");
+            errno = 0;
+            pd(fgetc(f)); pd(errno == EBADF); pd(ferror(f) != 0); pd(feof(f) != 0); nl();
+            fclose(f);
+            return 0;
+        }
+        """, [Fixture("f", "abc")], ["f"], "0 0 1 0 0 \n-1 1 1 0 0 \n-1 1 0 \n-1 1 1 0 \n")
+end files_feof_ferror_and_clearerr
+
+// `fflush(NULL)` writes every stream's waiting output, and leaves a stream that is reading as it was.
+@test
+files_fflush_of_null_flushes_every_stream()
+    files_same(raw"""
+        int main(void) {
+            FILE *a = fopen("a", "w"), *b = fopen("b", "w"), *r;
+            char s[8];
+            fputs("one", a); fputs("two", b);
+            r = fopen("a", "r"); pd(fgets(s, 8, r) == NULL); fclose(r);
+            pd(fflush(NULL));
+            r = fopen("a", "r"); ps(fgets(s, 8, r)); pd(fgetc(r)); fclose(r);
+            r = fopen("b", "r"); pd(fgetc(r)); pd(fflush(NULL)); pd(fgetc(r)); fclose(r); nl();
+            fclose(a); fclose(b);
+            return 0;
+        }
+        """, [], ["a", "b"], "1 0 one-1 116 0 119 \n")
+
+// `exit` flushes and closes every stream, from below `main` or by returning from it (C99 §7.20.4.3,
+// §5.1.2.2.3).
+@test
+files_exit_flushes_open_files()
+    val body = raw"""
+        static void deep(int n) { FILE *f; if (n) { deep(n - 1); return; } f = fopen("f", "w"); fputs("unflushed", f); printf("out"); exit(3); }
+        int main(void) { FILE *g = fopen("g", "a"); fputs("+more", g); deep(3); return 1; }
+        """
+
+    assert_eq(files_same(body, [Fixture("g", "kept")], ["f", "g"]).files, "f: unflushed\ng: kept+more\n")
+
+    val back = files_same("int main(void) { FILE *f = fopen(\"f\", \"w\"); fputs(\"returned\", f); printf(\"out\"); return 4; }\n",
+        [], ["f"])
+
+    assert_eq(back.status, 4)
+    assert_eq(back.files, "f: returned\n")
+end files_exit_flushes_open_files
+
+// `remove` deletes a name and `rename` moves one, replacing what the new name held; each answers
+// nonzero with ENOENT for a missing name.
+@test
+files_remove_and_rename()
+    files_same(raw"""
+        int main(void) {
+            pd(rename("a", "b")); errno = 0; pd(fopen("a", "r") == NULL); pd(errno == ENOENT);
+            show("b"); nl();
+            errno = 0; pd(rename("missing", "c") != 0); pd(errno == ENOENT);
+            pd(rename("d", "e")); show("e"); nl();
+            pd(remove("b")); errno = 0; pd(remove("b") != 0); pd(errno == ENOENT); nl();
+            return 0;
+        }
+        """, [Fixture("a", "A"), Fixture("d", "D"), Fixture("e", "E")], ["a", "b", "c", "d", "e"],
+        "0 1 1 A\n1 1 0 D\n0 1 1 \n")
+
+// `perror` writes its string, a colon and a space — not for a null or empty string — then
+// `strerror(errno)` and a newline, on stderr, in the host C library's words.
+@test
+files_perror_writes_on_stderr()
+    val r = files_same(raw"""
+        int main(void) {
+            printf("out\n");
+            errno = ENOENT; perror("open");
+            errno = EACCES; perror("");
+            errno = EBADF; perror(NULL);
+            errno = EMFILE; perror("x");
+            return 0;
+        }
+        """, [], [], "out\n")
+
+    assert_eq(r.errors, "open: No such file or directory\nPermission denied\nBad file descriptor\nx: Too many open files\n")
+
+// `strerror` of every number of `errno.h` is the host C library's message for the same name.
+@test
+files_strerror_of_every_errno_number()
+    var calls = ""
+
+    for e in abi_errno_table() do calls = calls + s"ps(strerror(${e.name})); nl(); "
+
+    val r = files_same("int main(void) { " + calls + "return 0; }\n", [], [])
+
+    assert(r.output.starts_with("Operation not permitted\nInvalid argument\n"))
+
+// A `+` stream read to its end may be written without a flush (C99 §7.19.5.3p6), and the write lands
+// at the end.
+@test
+files_update_stream_written_after_reading_to_the_end()
+    files_same(raw"""
+        int main(void) {
+            FILE *f = fopen("f", "r+");
+            while (fgetc(f) != EOF) ;
+            pd(fputs("de", f) >= 0); pd(fflush(f)); pd(fgetc(f)); pd(fclose(f)); nl();
+            return 0;
+        }
+        """, [Fixture("f", "abc")], ["f"], "1 0 -1 0 \n")

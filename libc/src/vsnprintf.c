@@ -8,7 +8,7 @@ int vsnprintf(char *s, size_t n, const char *format, __b8_va_list arg)
 
     k.at = s;
     k.room = n ? n - 1 : 0;
-    k.start = 0;
+    k.file = 0;
     k.count = 0;
     __format(&k, format, arg);
     if (n)

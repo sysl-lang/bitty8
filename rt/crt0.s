@@ -2,9 +2,10 @@
 ; nothing refers to, so a link names it first as an object.
 ;
 ; RESET lands on `_start`, which sets SP from the map's `__stack_top`, zeroes `.bss`, copies `.data`
-; from where it is stored to where it runs when the two differ, and calls `main`. Main's D becomes
-; the status of the `exit` system call. The TRAP and IRQ vectors name `__trap` and `__irq`; the
-; library's default for each is pulled only when the program does not define it.
+; from where it is stored to where it runs when the two differ, and calls `main`, then `exit` with
+; main's D (C99 §5.1.2.2.3): the C library's, which flushes the streams, or this archive's default.
+; The TRAP and IRQ vectors name `__trap` and `__irq`; the library's default for each is pulled only
+; when the program does not define it.
 
         .global _start
 
@@ -45,10 +46,8 @@ _start: LD   SP, #__stack_top
 .cdone: ADD  SP, #2
 
 .main:  CALL main
-        PUSH D                  ; exit(D): the status word pushed is the call's block
-        MOV  X, SP
-        TRAP
-        .byte 0
+        PUSH D                  ; exit(D), which does not return
+        CALL exit
 
         .section .vectors, rodata
         .word __trap, _start, __irq
