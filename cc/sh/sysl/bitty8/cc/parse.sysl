@@ -136,9 +136,10 @@ struct Parsed
     rendered(self) -> string = self.report.render_in(self.sources.set)
 end Parsed
 
-// The file `path`, read through `reader` with `dirs` to search, preprocessed and parsed.
-parse_file(reader: *FileReader, path: string, dirs: Buf[string]) -> Parsed
-    val pre = preprocess(reader, path, dirs)
+// The file `path`, read through `reader` with `dirs` to search, preprocessed after the command-line
+// lines `predefined` (`preprocess`) and parsed.
+parse_file(reader: *FileReader, path: string, dirs: Buf[string], predefined: string = "") -> Parsed
+    val pre = preprocess(reader, path, dirs, predefined)
     var report = pre.report
     val toks = convert(pre.tokens, &report)
     val p = parse_tokens(toks, report)

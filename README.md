@@ -30,7 +30,7 @@ A sysl workspace of several projects:
 | `emu/` | the emulator library; `bin/b8emu.sysl` is its command, `b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]`, which runs an image hosted, serving its system calls (files only beneath `--root`, `docs/abi.md` § System calls), and exits with its status, or 134 when it aborts |
 | `objdump/` | the object dumper library; `bin/b8objdump.sysl` is its command, `b8objdump file.b8o\|lib.b8a` |
 | `e2e/` | the whole toolchain in-process, from assembly source to a checked run, over `tests/asm/` |
-| `cc/` | the C compiler — lexer, preprocessor, parser to a syntax tree with spans and diagnostics, a printer back to C, the type checker and the code generator to Bitty8 assembly (`docs/cc.md`); `bin/b8cc.sysl` is its command, `b8cc in.c [-o out.s] [-I dir]…` |
+| `cc/` | the C compiler — lexer, preprocessor, parser to a syntax tree with spans and diagnostics, a printer back to C, the type checker and the code generator to Bitty8 assembly (`docs/cc.md`); `bin/b8cc.sysl` is its command, a driver like `cc` — `b8cc [-c\|-S\|-E] [-o out] file…` compiles `.c`, assembles `.s` and links them with `.b8o` and `.b8a` files against a sysroot that `b8cc --make-sysroot DIR` builds from the sources it carries |
 | `rt/` | the runtime in assembly: `crt0` and the compiler's helpers, built into `libb8rt.b8a` (`docs/runtime.md`) |
 | `rtcheck/` | builds `libb8rt.b8a` from `rt/` and `libb8host.b8a` from `sys/hosted/` in-process and runs every helper, `crt0` and `_sbrk` in the emulator against host arithmetic |
 | `sys/hosted/` | the emulator's system stubs in assembly — `_read`, `_write`, `_open`, `_close`, `_lseek`, `_isatty`, `_unlink`, `_rename`, `_exit`, `_abort`, `_sbrk` and `__b8_errno` — built into `libb8host.b8a` (`docs/abi.md` § Stubs) |
@@ -56,6 +56,18 @@ b8emu prog.bin
 image `prog.bin`, with `prog.map` and `prog.sym` beside it; `b8emu` runs it hosted, so the program
 prints `linked` and `b8emu` exits with the program's status, 6. `b8objdump lib.b8o` shows what the
 assembler made.
+
+A C program goes the same way through `b8cc`, which compiles, assembles and links in one command once
+a sysroot — `crt0.b8o`, `libc.b8a`, `libb8host.b8a`, `libb8rt.b8a` and the headers — is built:
+
+```
+b8cc --make-sysroot sysroot
+b8cc --sysroot sysroot main.c util.c -o prog.bin
+b8emu prog.bin
+```
+
+`B8_SYSROOT=sysroot` does for `--sysroot`; `-c`, `-S` and `-E` stop early, and `-nostdlib` with
+`-T map` links a bare program (`docs/cc.md` § The driver).
 
 ## Status
 

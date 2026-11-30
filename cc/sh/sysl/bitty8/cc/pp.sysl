@@ -26,6 +26,9 @@ import sh.sysl.parsing.{Report, Span, error, full_report}
 // diagnostic then names the cycle.
 val include_limit: usize = 64
 
+// The name the command line's `-D` and `-U` lines are read under.
+val command_line_file = "<command line>"
+
 // One macro.
 struct Macro
     name: string
@@ -78,9 +81,13 @@ struct Pp
 end Pp
 
 // The tokens of the file `path`, read through `reader`, preprocessed. `dirs` are the directories a
-// `<…>` include searches, and a `"…"` include after the including file's own directory.
-preprocess(reader: *FileReader, path: string, dirs: Buf[string]) -> Preprocessed
+// `<…>` include searches, and a `"…"` include after the including file's own directory. `predefined`
+// is read first as the file `<command line>` — the `#define` and `#undef` lines of `b8cc -D` and `-U`
+// — so its macros are defined before the first line of `path`, and a diagnostic in it names that file.
+preprocess(reader: *FileReader, path: string, dirs: Buf[string], predefined: string = "") -> Preprocessed
     var p = Pp(sources(), full_report(), reader, dirs, map(), buf(), buf(), buf(), buf())
+
+    if predefined != "" then p.run_file(p.sources.add(command_line_file, predefined))
 
     reader.read(path) match
         None -> p.fail(Span(0, 0), s"cannot read '${path}'")

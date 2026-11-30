@@ -1,0 +1,507 @@
+module sh.sysl.bitty8.cc
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{make_dir_all, read_bytes, read_text, remove_file, write_bytes}
+import sysl.text.str_builder
+import asm.sh.sysl.bitty8.asm.assemble
+import ld.sh.sysl.bitty8.ld.{ArchiveInput, Input, ObjectInput, default_map, hex4, image_bytes, link, map_text, parse_map, sym_text}
+import obj.sh.sysl.bitty8.obj.{Object, read, read_archive, write}
+import sh.sysl.parsing.source_of
+
+// The `b8cc` command line: the compiler driver (`docs/cc.md` § The driver). It is here rather than in
+// the program so the suite can run it.
+//
+//     b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-T map] [--base]
+//          [-nostdlib] [--sysroot dir] [-v] file…
+//     b8cc --make-sysroot dir [-O0|-O1] [-v]
+//
+// A `.c` file is compiled, a `.s` file assembled, and `.b8o` and `.b8a` files go to the linker as they
+// are. Every intermediate stays in memory: a file is written only when it is what was asked for (the
+// image and its map and symbol files, or one `.b8o` per input for `-c`, one `.s` for `-S`, the text of
+// `-E`), and only once every stage has succeeded, so an error leaves nothing behind.
+
+val USAGE = "usage: b8cc [-c|-S|-E] [-o <out>] [-I <dir>] [-D <name>[=<value>]] [-U <name>] [-O0|-O1] [-T <map>] [--base]\n" +
+    "            [-nostdlib] [--sysroot <dir>] [-v] <file.c|file.s|file.b8o|file.b8a>...\n" +
+    "       b8cc --make-sysroot <dir> [-O0|-O1] [-v]"
+
+// The image a link writes when `-o` names none.
+val DEFAULT_IMAGE = "a.out.bin"
+
+// The environment variable naming the sysroot when `--sysroot` does not.
+val SYSROOT_VAR = "B8_SYSROOT"
+
+// How far a run goes: preprocess (`-E`), compile to assembly (`-S`), to objects (`-c`), or link.
+enum Stage
+    Preprocess
+    Assembly
+    Objects
+    Link
+
+// What a `b8cc` command line asks for.
+struct Invocation
+    stage: Stage
+    inputs: Buf[string]
+    // The `-o` file, or `""`.
+    output: string
+    // The `-I` directories, in order.
+    dirs: Buf[string]
+    // The `-D` and `-U` options as `#define` and `#undef` lines, in order.
+    predefined: string
+    optimize: bool
+    // The `-T` file, or `""` for the default map.
+    map_file: string
+    base: bool
+    nostdlib: bool
+    // `--sysroot`, or `""`.
+    sysroot: string
+    verbose: bool
+    // `--make-sysroot`'s directory, or `""`.
+    make_sysroot: string
+    help: bool
+end Invocation
+
+// A file a run writes once everything has succeeded: its path and its bytes.
+struct OutputFile
+    path: string
+    bytes: Buf[u8]
+
+// The files `#include` reads, from the file system.
+struct DiskFiles
+end DiskFiles
+
+impl FileReader for DiskFiles
+    read(self, path: string) -> Option[string] = read_text(path) match
+        Ok(t) -> Some(t)
+        Err(_) -> None
+
+// The options taking a value, as a separate argument or, for `-I`, `-D` and `-U`, joined to the flag.
+private takes_value(a: string) -> bool =
+    a == "-o" || a == "-I" || a == "-D" || a == "-U" || a == "-T" || a == "--sysroot" || a == "--make-sysroot"
+
+// What `args` (program name first) ask for, or what is wrong with them. Of `-E`, `-S` and `-c` the
+// earliest stage wins, as with clang.
+parse_args(args: []const string) -> Result[Invocation, string]
+    var inv = Invocation(Stage.Link, buf(), "", buf(), "", true, "", false, false, "", false, "", false)
+    var e = false
+    var s = false
+    var c = false
+    var i = 1
+
+    while i < args.len
+        val a = args[i]
+
+        if takes_value(a) || (a.len > 2 && (a.starts_with("-I") || a.starts_with("-D") || a.starts_with("-U")))
+            var flag = a
+            var value = ""
+
+            if takes_value(a)
+                if i + 1 >= args.len then return Err(s"'${a}' needs a value")
+
+                i += 1
+                value = args[i]
+            else
+                flag = a[0..<2]
+                value = a[2..]
+
+            flag match
+                "-o" -> inv.output = value
+                "-I" -> inv.dirs.push(value)
+                "-D" -> inv.predefined = inv.predefined + define_line(value)?
+                "-U" -> inv.predefined = inv.predefined + undef_line(value)?
+                "-T" -> inv.map_file = value
+                "--sysroot" -> inv.sysroot = value
+                _ -> inv.make_sysroot = value
+        elif a == "-E"
+            e = true
+        elif a == "-S"
+            s = true
+        elif a == "-c"
+            c = true
+        elif a == "-O0" || a == "-O1"
+            inv.optimize = a == "-O1"
+        elif a == "--base"
+            inv.base = true
+        elif a == "-nostdlib"
+            inv.nostdlib = true
+        elif a == "-v"
+            inv.verbose = true
+        elif a == "-h" || a == "--help"
+            inv.help = true
+        elif a.starts_with("-")
+            return Err(s"unknown option '${a}'")
+        else
+            inv.inputs.push(a)
+
+        i += 1
+
+    inv.stage = if e then Stage.Preprocess elif s then Stage.Assembly elif c then Stage.Objects else Stage.Link
+    Ok(inv)
+end parse_args
+
+// `-D name` as `#define name 1`, `-D name=value` as `#define name value`.
+private define_line(d: string) -> Result[string, string]
+    if d.contains("\n") then return Err(s"-D '${d}': a definition is one line")
+
+    d.index_of("=") match
+        Some(k) -> Ok(s"#define ${d[0..<k]} ${d[k + 1..]}\n")
+        None -> Ok(s"#define ${d} 1\n")
+
+// `-U name` as `#undef name`.
+private undef_line(u: string) -> Result[string, string]
+    if u.contains("\n") then return Err(s"-U '${u}': a name is one line")
+
+    Ok(s"#undef ${u}\n")
+
+// The tokens `toks` as text: a line break before each token that began a line, a space between any
+// two others, and a line break at the end. The lexer reads the text back as exactly `toks`.
+preprocessed_text(toks: Buf[Token]) -> string
+    var b = str_builder()
+
+    for i in 0..<toks.len()
+        if toks[i].kind == Kind.End then break
+
+        if b.len > 0 then b.push(if toks[i].bol then "\n" else " ")
+
+        b.push(toks[i].text)
+
+    if b.len > 0 then b.push("\n")
+
+    b.finish()
+end preprocessed_text
+
+// `a.c` or `a.s` without its suffix; any other name as it is.
+private stem_of(name: string) -> string =
+    if name.ends_with(".c") || name.ends_with(".s") then name[0..<name.len - 2] else name
+
+// The suffix that says what the input `name` is, or `""` when it is none of the four.
+private kind_of(name: string) -> string =
+    if name.ends_with(".c") then ".c"
+    elif name.ends_with(".s") then ".s"
+    elif name.ends_with(".b8o") then ".b8o"
+    elif name.ends_with(".b8a") then ".b8a"
+    else ""
+
+// One run: where its diagnostics and steps go, whether it has failed, and what it will write.
+private struct Driver
+    err: *Writer
+    verbose: bool
+    failed: bool
+    outputs: Buf[OutputFile]
+
+    // An error, `message` naming its file; the run fails.
+    fail(*self, message: string)
+        self.err.write(s"b8cc: ${message}\n".bytes)
+        self.failed = true
+
+    // A step, printed under `-v`.
+    step(*self, message: string)
+        if self.verbose then self.err.write(s"b8cc: ${message}\n".bytes)
+
+    // A stage's rendered diagnostics, which name their own files.
+    report(*self, rendered: string)
+        if rendered != "" then self.err.write(rendered.bytes)
+
+    // `text` to be written to `path`.
+    produce(*self, path: string, text: string)
+        var bytes: Buf[u8] = buf()
+
+        bytes.extend(text.bytes)
+        self.outputs.push(OutputFile(path, bytes))
+
+    // Every output written, each directory made first; on the first failure the files already
+    // written are removed. Answers whether all were written.
+    write_all(*self) -> bool
+        var written: Buf[string] = buf()
+
+        for i in 0..<self.outputs.len()
+            val o = self.outputs[i]
+            val dir = dir_of(o.path)
+
+            self.step(s"write ${o.path}")
+
+            var problem = ""
+
+            if dir != "" && make_dir_all(dir).is_err() then problem = s"cannot make the directory '${dir}'"
+
+            if problem == "" then
+                write_bytes(o.path, o.bytes.view()) match
+                    Ok(_) -> written.push(o.path)
+                    Err(e) -> problem = s"cannot write '${o.path}': ${e}"
+
+            if problem != "" then
+                self.fail(problem)
+
+                for k in 0..<written.len() do _ = remove_file(written[k])
+
+                return false
+
+        true
+    end write_all
+
+    // The C file `name` compiled to assembly, or `None` after its diagnostics.
+    compile(*self, name: string, dirs: Buf[string], inv: Invocation) -> Option[string]
+        self.step(s"compile ${name}")
+
+        var files = DiskFiles()
+        val (g, c) = compile_file(&files, name, dirs, inv.optimize, inv.predefined)
+
+        if !g.report.is_empty() then self.report(g.report.render_in(c.parsed.sources.set))
+
+        if !g.ok() then
+            self.failed = true
+            return None
+
+        Some(g.text)
+    end compile
+
+    // The assembly `text`, read from the file `name`, assembled; `None` after its diagnostics.
+    assembled(*self, name: string, text: string) -> Option[Object]
+        self.step(s"assemble ${name}")
+
+        val src = source_of(name, text)
+        val r = assemble(src)
+
+        if !r.report.is_empty() then self.report(r.report.render(src))
+
+        if r.report.has_errors() then
+            self.failed = true
+            return None
+
+        // Through the bytes of its `.b8o`, so the linker reads exactly what `-c` writes.
+        read(write(r.object).view()) match
+            Ok(o) -> Some(o)
+            Err(e) ->
+                self.fail(s"${name}: the object does not read back: ${e}")
+                None
+    end assembled
+
+    // The object or archive in the file `path` as a link input, told apart by its suffix.
+    link_input(*self, path: string, archive: bool) -> Option[Input]
+        self.step(s"read ${path}")
+
+        val bytes = read_bytes(path) match
+            Ok(b) -> b
+            Err(e) ->
+                self.fail(s"cannot read '${path}': ${e}")
+                return None
+
+        if archive then
+            read_archive(bytes) match
+                Ok(a) -> Some(ArchiveInput(path, a))
+                Err(e) ->
+                    self.fail(s"${path}: ${e.message} (at byte ${e.at})")
+                    None
+        else
+            read(bytes) match
+                Ok(o) -> Some(ObjectInput(path, o))
+                Err(e) ->
+                    self.fail(s"${path}: ${e.message} (at byte ${e.at})")
+                    None
+    end link_input
+end Driver
+
+// The whole command line: `args` with the program name first. `out` takes `-E`'s text when no `-o`
+// names a file, `--base`'s line and `--help`; `err` takes every diagnostic and `-v`'s steps.
+// `env_sysroot` is the value of `B8_SYSROOT`, or `""`. Answers the exit status: 0, or 1 after any
+// error, in which case no file has been written.
+drive(args: []const string, out: *Writer, err: *Writer, env_sysroot: string = "") -> int
+    val inv = parse_args(args) match
+        Ok(inv) -> inv
+        Err(message) ->
+            err.write(s"b8cc: ${message}\n${USAGE}\n".bytes)
+            return 1
+
+    if inv.help then
+        out.write(s"${USAGE}\n".bytes)
+        return 0
+
+    var d = Driver(err, inv.verbose, false, buf())
+
+    if inv.make_sysroot != "" then return make_sysroot(&d, inv)
+
+    if inv.inputs.is_empty() then
+        err.write(s"b8cc: no input files\n${USAGE}\n".bytes)
+        return 1
+
+    if inv.output != "" && inv.inputs.len() > 1 && inv.stage != Stage.Link then
+        d.fail(s"'-o' names one file, and each of the ${inv.inputs.len()} inputs makes its own")
+        return 1
+
+    val sysroot = if inv.sysroot != "" then inv.sysroot else env_sysroot
+
+    if inv.stage == Stage.Link && !inv.nostdlib && sysroot == "" then
+        d.fail(s"no sysroot to link with: give --sysroot <dir> or set ${SYSROOT_VAR}, or link with -nostdlib")
+        return 1
+
+    var dirs: Buf[string] = buf()
+
+    for k in 0..<inv.dirs.len() do dirs.push(inv.dirs[k])
+
+    if sysroot != "" then dirs.push(s"${sysroot}/${INCLUDE}")
+
+    var inputs: Buf[Input] = buf()
+    var names: Buf[string] = buf()
+    var stdout_text = str_builder()
+
+    if inv.stage == Stage.Link && !inv.nostdlib then
+        names.push(s"${sysroot}/${CRT0}")
+
+        d.link_input(s"${sysroot}/${CRT0}", false) match
+            Some(i) -> inputs.push(i)
+            None -> ()
+
+    for k in 0..<inv.inputs.len()
+        val name = inv.inputs[k]
+        val kind = kind_of(name)
+
+        if kind == "" then
+            d.fail(s"'${name}' is not a .c, .s, .b8o or .b8a file")
+            continue
+
+        if (inv.stage == Stage.Preprocess || inv.stage == Stage.Assembly) && kind != ".c" then
+            val flag = if inv.stage == Stage.Preprocess then "-E" else "-S"
+
+            d.fail(s"${flag} takes C sources, and '${name}' is not one")
+            continue
+
+        if inv.stage == Stage.Objects && kind != ".c" && kind != ".s" then
+            d.fail(s"-c takes C and assembly sources, and '${name}' is a link input")
+            continue
+
+        if kind == ".b8o" || kind == ".b8a" then
+            names.push(name)
+
+            d.link_input(name, kind == ".b8a") match
+                Some(i) -> inputs.push(i)
+                None -> ()
+
+            continue
+
+        val text = read_text(name) match
+            Ok(t) -> t
+            Err(e) ->
+                d.fail(s"cannot read '${name}': ${e}")
+                continue
+
+        if inv.stage == Stage.Preprocess then
+            d.step(s"preprocess ${name}")
+
+            var files = DiskFiles()
+            val pre = preprocess(&files, name, dirs, inv.predefined)
+
+            if !pre.report.is_empty() then d.report(pre.report.render_in(pre.sources.set))
+
+            if pre.report.has_errors() then
+                d.failed = true
+            elif inv.output != "" then
+                d.produce(inv.output, preprocessed_text(pre.tokens))
+            else
+                stdout_text.push(preprocessed_text(pre.tokens))
+
+            continue
+
+        val asm = if kind == ".c" then d.compile(name, dirs, inv) else Some(text)
+
+        if inv.stage == Stage.Assembly then
+            asm match
+                Some(t) -> d.produce(if inv.output != "" then inv.output else s"${stem_of(name)}.s", t)
+                None -> ()
+
+            continue
+
+        val object = asm match
+            Some(t) -> d.assembled(if kind == ".c" then s"${stem_of(name)}.s" else name, t)
+            None -> None
+
+        object match
+            Some(o) ->
+                if inv.stage == Stage.Objects then
+                    d.outputs.push(OutputFile(if inv.output != "" then inv.output else s"${stem_of(name)}.b8o", write(o)))
+                else
+                    names.push(name)
+                    inputs.push(ObjectInput(name, o))
+            None -> ()
+
+    if inv.stage == Stage.Link && !inv.nostdlib then
+        val libs: []string = [LIBC, LIBHOST, LIBRT]
+
+        for lib in libs
+            names.push(s"${sysroot}/${lib}")
+
+            d.link_input(s"${sysroot}/${lib}", true) match
+                Some(i) -> inputs.push(i)
+                None -> ()
+
+    if d.failed then return 1
+
+    if inv.stage == Stage.Link then
+        if !link_image(&d, inv, inputs, names, out) then return 1
+    elif !d.write_all() then
+        return 1
+
+    if inv.stage == Stage.Preprocess && inv.output == "" then out.write(stdout_text.finish().bytes)
+
+    0
+end drive
+
+// The link of `inputs` (whose names are `names`) into the image, its map and its symbol file, each
+// written; `--base` prints the load address on `out` as `b8ld` does. Answers whether it succeeded.
+private link_image(d: *Driver, inv: Invocation, inputs: Buf[Input], names: Buf[string], out: *Writer) -> bool
+    val m = if inv.map_file == "" then
+        default_map()
+    else
+        val text = read_text(inv.map_file) match
+            Ok(t) -> t
+            Err(e) ->
+                d.fail(s"cannot read '${inv.map_file}': ${e}")
+                return false
+
+        parse_map(text) match
+            Ok(m) -> m
+            Err(e) ->
+                d.fail(s"${inv.map_file}:${e.line}: ${e.message}")
+                return false
+
+    val output = if inv.output != "" then inv.output else DEFAULT_IMAGE
+    var line = str_builder()
+
+    for k in 0..<names.len()
+        line.push(" ")
+        line.push(names[k])
+
+    d.step(s"link -o ${output}${line.finish()}")
+
+    val l = link(inputs, m) match
+        Ok(l) -> l
+        Err(errors) ->
+            for k in 0..<errors.len() do d.fail(errors[k])
+
+            return false
+
+    val stem = if output.ends_with(".bin") then output[0..<output.len - 4] else output
+
+    d.outputs.push(OutputFile(output, image_bytes(l, inv.base)))
+    d.produce(s"${stem}.map", map_text(l, m))
+    d.produce(s"${stem}.sym", sym_text(l))
+
+    if !d.write_all() then return false
+
+    if inv.base then out.write(s"base ${hex4(ulong(l.low))}\n".bytes)
+
+    true
+end link_image
+
+// `--make-sysroot`: every file of the sysroot (`sysroot_files`) written under its directory.
+private make_sysroot(d: *Driver, inv: Invocation) -> int
+    if !inv.inputs.is_empty() then
+        d.fail(s"--make-sysroot takes no input files, and '${inv.inputs[0]}' is one")
+        return 1
+
+    d.step(s"build the sysroot ${inv.make_sysroot} (-O${if inv.optimize then 1 else 0})")
+
+    val files = sysroot_files(inv.optimize)
+
+    for i in 0..<files.len() do d.outputs.push(OutputFile(s"${inv.make_sysroot}/${files[i].path}", files[i].bytes))
+
+    if d.write_all() then 0 else 1
+end make_sysroot

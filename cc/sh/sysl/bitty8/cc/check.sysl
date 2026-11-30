@@ -182,7 +182,8 @@ end check_parsed
 
 check_text(name: string, text: string) -> Checked = check_parsed(parse_text(name, text))
 
-check_file(reader: *FileReader, path: string, dirs: Buf[string]) -> Checked = check_parsed(parse_file(reader, path, dirs))
+check_file(reader: *FileReader, path: string, dirs: Buf[string], predefined: string = "") -> Checked =
+    check_parsed(parse_file(reader, path, dirs, predefined))
 
 impl Checker
     err(*self, at: Span, message: string)

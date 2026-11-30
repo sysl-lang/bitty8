@@ -4,9 +4,7 @@ module sh.sysl.bitty8.cc
 import sysl.buf.{Buf, buf}
 import sysl.fs.{remove_dir_all, temp_dir, write_text}
 import sysl.process.{Status, Stdio, capture}
-import sysl.text.from_utf8_lossy
 import e2e.sh.sysl.bitty8.e2e.{AsmFile, Piece, assembled, run_program}
-import rtcheck.sh.sysl.bitty8.rtcheck.{host_sources, library_sources}
 
 // The code generator's oracle: a C program compiled twice — by the host's clang, natively, and by
 // this compiler to assembly that is assembled, linked behind `crt0.b8o` with the C library's console
@@ -17,20 +15,6 @@ import rtcheck.sh.sysl.bitty8.rtcheck.{host_sources, library_sources}
 // The host command is `clang -std=c99 -funsigned-char -fno-builtin -w -Wno-parentheses -o <dir>/t <dir>/t.c`:
 // `-funsigned-char` gives the host Bitty8's unsigned `char`. A host exit status is a byte, so the
 // statuses are compared modulo 256.
-
-val stdint_h = from_utf8_lossy(embed("../../../../../libc/include/stdint.h"))
-val stdio_h = from_utf8_lossy(embed("../../../../../libc/include/stdio.h"))
-val stdlib_h = from_utf8_lossy(embed("../../../../../libc/include/stdlib.h"))
-val stddef_h = from_utf8_lossy(embed("../../../../../libc/include/stddef.h"))
-val stdbool_h = from_utf8_lossy(embed("../../../../../libc/include/stdbool.h"))
-val limits_h = from_utf8_lossy(embed("../../../../../libc/include/limits.h"))
-val string_h = from_utf8_lossy(embed("../../../../../libc/include/string.h"))
-val ctype_h = from_utf8_lossy(embed("../../../../../libc/include/ctype.h"))
-val stdarg_h = from_utf8_lossy(embed("../../../../../libc/include/stdarg.h"))
-val errno_h = from_utf8_lossy(embed("../../../../../libc/include/errno.h"))
-val b8stubs_h = from_utf8_lossy(embed("../../../../../libc/include/sys/b8stubs.h"))
-val setjmp_h = from_utf8_lossy(embed("../../../../../libc/include/setjmp.h"))
-val assert_h = from_utf8_lossy(embed("../../../../../libc/include/assert.h"))
 
 // What every test program may call: `pu` and `pd` print an unsigned or signed 16-bit value and a
 // space, `ps` a string, `nl` a newline.
@@ -71,20 +55,10 @@ b8_compile(text: string) -> Generated
 // The C library's headers, each under `include/`.
 libc_headers() -> TestFiles
     var h = test_files()
+    val all = libc_include()
 
-    h.add("include/stdint.h", stdint_h)
-    h.add("include/stdio.h", stdio_h)
-    h.add("include/stdlib.h", stdlib_h)
-    h.add("include/stddef.h", stddef_h)
-    h.add("include/stdbool.h", stdbool_h)
-    h.add("include/limits.h", limits_h)
-    h.add("include/string.h", string_h)
-    h.add("include/ctype.h", ctype_h)
-    h.add("include/stdarg.h", stdarg_h)
-    h.add("include/errno.h", errno_h)
-    h.add("include/sys/b8stubs.h", b8stubs_h)
-    h.add("include/setjmp.h", setjmp_h)
-    h.add("include/assert.h", assert_h)
+    for i in 0..<all.len() do h.add(s"include/${all[i].name}", all[i].text)
+
     h
 end libc_headers
 
@@ -124,28 +98,14 @@ pieces_of(asm: string) -> Buf[Piece] = pieces_with(asm, libc_console())
 // `crt0.b8o t.b8o libc.b8a libb8host.b8a libb8rt.b8a`: each archive is searched once, so the C
 // library comes before the stubs it calls, and both before the runtime helpers they call.
 pieces_with(asm: string, libc: Buf[AsmFile]) -> Buf[Piece]
-    var rt: Buf[AsmFile] = buf()
-    val sources = library_sources()
-    var crt0 = AsmFile("crt0.s", "")
-
-    for i in 0..<sources.len()
-        if sources[i].name == "crt0.s" then
-            crt0 = AsmFile("crt0.s", sources[i].text)
-        else
-            rt.push(AsmFile(sources[i].name, sources[i].text))
-
-    var host: Buf[AsmFile] = buf()
-    val hs = host_sources()
-
-    for i in 0..<hs.len() do host.push(AsmFile(hs[i].name, hs[i].text))
-
     var pieces: Buf[Piece] = buf()
+    val archives = hosted_archives(libc)
 
-    pieces.push(Piece.Obj(crt0))
+    pieces.push(Piece.Obj(crt0_source()))
     pieces.push(Piece.Obj(AsmFile("t.s", asm)))
-    pieces.push(Piece.Lib("libc.b8a", libc))
-    pieces.push(Piece.Lib("libb8host.b8a", host))
-    pieces.push(Piece.Lib("libb8rt.b8a", rt))
+
+    for i in 0..<archives.len() do pieces.push(archives[i])
+
     pieces
 end pieces_with
 

@@ -28,6 +28,10 @@ helper in the emulator against host arithmetic: every pair of an edge-dense oper
 of 8-bit operands (sign-extended too), and seeded random pairs (a million per 16-bit helper, 200 000
 per 32-bit one), checking after each call that Y, SP and the I flag came back unchanged.
 
+`b8cc --make-sysroot DIR` writes the same archive, byte for byte, as `DIR/libb8rt.b8a`, with its
+`crt0` member beside it as `DIR/crt0.b8o` and `libb8host.b8a` built the same way (`cc.md` § The
+sysroot); the compiler carries the sources, so no checkout is needed.
+
 ## Start-up
 
 `crt0` is linked first, as an object: nothing refers to `_start`, so a link would never pull it from

@@ -113,10 +113,11 @@ generate(c: Checked, optimize: bool = true) -> Generated
     Generated(g.finish(), g.text_bytes, all, g.peephole)
 end generate
 
-// The C program `text`, named `name`, compiled to assembly; `#include` reads through `reader` with
-// `dirs` to search.
-compile_file(reader: *FileReader, path: string, dirs: Buf[string], optimize: bool = true) -> (Generated, Checked)
-    val c = check_file(reader, path, dirs)
+// The C program `path` compiled to assembly; `#include` reads through `reader` with `dirs` to search,
+// and the command-line lines `predefined` are read before it (`preprocess`).
+compile_file(reader: *FileReader, path: string, dirs: Buf[string], optimize: bool = true,
+        predefined: string = "") -> (Generated, Checked)
+    val c = check_file(reader, path, dirs, predefined)
 
     (generate(c, optimize), c)
 

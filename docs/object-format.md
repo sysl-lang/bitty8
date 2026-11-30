@@ -12,6 +12,10 @@ foo.c --cc--> foo.s --asm--> foo.b8o --+
 libc.b8a, libb8rt.b8a -----------------+
 ```
 
+`b8cc` runs the whole pipeline in memory: `b8cc --sysroot DIR foo.c bar.s -o prog.bin` compiles,
+assembles and links `crt0.b8o foo bar libc.b8a libb8host.b8a libb8rt.b8a` from the sysroot, by the
+rules of § Linking, and writes the same three outputs (`cc.md` § The driver).
+
 ## Assembler conventions the format depends on
 
 | Feature | Syntax |

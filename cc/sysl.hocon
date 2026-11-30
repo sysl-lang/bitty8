@@ -1,7 +1,8 @@
 // The Bitty8 C compiler as a library. Module `sh.sysl.bitty8.cc`: the lexer, the preprocessor and the
 // parser, which turn C99 source into a syntax tree with a span on every node and a report of every
-// error, the printer that writes the tree back out as C, the type checker, and the code generator
-// that writes Bitty8 assembly (`docs/cc.md`). Its command is `bin/b8cc.sysl`: `b8cc in.c [-o out.s]`.
+// error, the printer that writes the tree back out as C, the type checker, the code generator that
+// writes Bitty8 assembly, the C library's sources, and the driver that compiles, assembles and links
+// (`docs/cc.md`). Its command is `bin/b8cc.sysl`: `b8cc [-c|-S|-E] [-o out] file…`.
 
 package {
   name    = "cc"
@@ -13,16 +14,20 @@ dependencies {
   // The scanner, the Pratt loop for expressions, spans, the scoped typedef kinds, the source set
   // behind multi-file diagnostics, and diagnostics.
   parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
-  // The tests run what the generator writes: `e2e` assembles, archives, links and runs it hosted,
-  // `rtcheck` has the runtime's and the system stubs' sources, `obj` reads the size of the code, and
-  // `isa` decodes the C library's code to show it holds no TRAP.
+  // The driver and the sysroot: `asm` assembles, `ld` links, `obj` writes and reads objects and
+  // archives, `e2e` turns sources into link inputs as the tests do, and `rtcheck` has the runtime's
+  // and the system stubs' sources. The tests run what the generator writes through `e2e` and `emu`,
+  // and `isa` decodes the C library's code to show it holds no TRAP.
+  asm     { workspace = true }
+  ld      { workspace = true }
+  obj     { workspace = true }
   e2e     { workspace = true }
   rtcheck { workspace = true }
-  obj     { workspace = true }
+  emu     { workspace = true }
   isa     { workspace = true }
 }
 
-// **`os`** for `b8cc` to read the source and write the assembly; **`heap`** for the token lists and
+// **`os`** for `b8cc` to read its inputs and write its outputs; **`heap`** for the token lists and
 // the tree.
 requires {
   os   = true

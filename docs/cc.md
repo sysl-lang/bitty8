@@ -2,25 +2,85 @@
 
 `cc/` is the C compiler, module `sh.sysl.bitty8.cc`: C99 source to a syntax tree with a span on
 every node, a type for every declaration and expression, a report of every error, and Bitty8
-assembly (`asm.md`) that follows the ABI (`abi.md`). Its command is `bin/b8cc.sysl`:
+assembly (`asm.md`) that follows the ABI (`abi.md`). Its command, `bin/b8cc.sysl`, is a driver like
+`cc`: it compiles, assembles and links (§ The driver).
 
 ```
-b8cc in.c [-o out.s] [-I dir]… [-O0|-O1]
+b8cc --make-sysroot sysroot
+b8cc --sysroot sysroot main.c util.c add.s -o prog.bin
+b8emu prog.bin
 ```
 
-Without `-o` the assembly goes beside the source with `.s` in place of `.c`. `-I` adds a search
-directory for `#include`. `-O1`, the default, runs the peephole pass (§ The peephole pass); `-O0`
-writes the generator's code as it is, which is also `generate(c, optimize = false)` and
-`compile_file(…, optimize = false)` in the library. Every diagnostic is printed; any error means exit status 1 and no
-assembly. A program is then assembled and linked behind `crt0.b8o` (`runtime.md` § Start-up), with
-the C library, the target's system stubs — `libb8host.b8a` for the emulator — and the runtime, in
-that order (`libc.md`):
+## The driver
 
 ```
-b8cc prog.c -I libc/include
-b8as prog.s
-b8ld -o prog.bin crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a
+b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-T map] [--base]
+     [-nostdlib] [--sysroot dir] [-v] file…
+b8cc --make-sysroot dir [-O0|-O1] [-v]
 ```
+
+A `.c` file is compiled, a `.s` file assembled, and `.b8o` objects and `.b8a` archives go to the
+linker as they are; any other name is an error. The inputs may be mixed and are linked in the order
+given. A hosted link — the default — is
+
+```
+<sysroot>/crt0.b8o <inputs> <sysroot>/libc.b8a <sysroot>/libb8host.b8a <sysroot>/libb8rt.b8a
+```
+
+the line `libc.md` gives, under the default memory map, and writes the image (`a.out.bin` without
+`-o`) with its map and symbol files beside it, as `b8ld` does (`object-format.md` § Outputs).
+
+| Option | What it does |
+| --- | --- |
+| `-c` | compile or assemble each input to a `.b8o` beside it (`a.c` → `a.b8o`); no link |
+| `-S` | compile each `.c` input to assembly beside it (`a.c` → `a.s`), exactly what `compile_file` writes |
+| `-E` | preprocess each `.c` input to stdout, or to the `-o` file: one source line per output line, tokens a space apart |
+| `-o out` | the one output; with `-c`, `-S` or `-E` and more than one input it is an error, as with clang |
+| `-I dir` | a search directory for `#include`, in order; the sysroot's `include/` is searched after them |
+| `-D name`, `-D name=value` | `#define name 1`, `#define name value`, before the first line of every file |
+| `-U name` | `#undef name`, in its place among the `-D`s |
+| `-O1`, `-O0` | the peephole pass on (the default) or off (§ The peephole pass), which is also `compile_file(…, optimize = false)` in the library; for `--make-sysroot`, the `-O` of `libc.b8a` |
+| `-T map`, `--base` | the linker's memory map and stored-range image, as `b8ld` takes them; `--base` prints `base 0xNNNN` |
+| `-nostdlib` | a bare link: no `crt0.b8o` and no archive, so the inputs bring their own start code (and a `-T` map) |
+| `--sysroot dir` | where `crt0.b8o`, the three archives and `include/` are (§ The sysroot) |
+| `-v` | each step on stderr: `preprocess`, `compile`, `assemble`, `read`, the whole `link` line, each `write` |
+
+Of `-E`, `-S` and `-c` the earliest stage wins. `-I`, `-D` and `-U` take their value joined
+(`-DNDEBUG`) or as the next argument. The `-D` and `-U` lines are read as a file of their own,
+`<command line>`, so a bad one is reported there; a second `-D` of a name with another body is the
+redefinition C99 §6.10.3p2 forbids, an error as in a source file, where clang only warns.
+
+`-c` and `-S` take only sources, and `-S` and `-E` only C; an input a stage cannot take is an error.
+Every intermediate stays in memory. Every diagnostic names its file — the compiler's and the
+assembler's are rendered against the file, the linker's name the input that uses an undefined
+symbol, and a read, map or write failure names the path. Any error means exit status 1 and no file
+written: the outputs are written only once every stage has succeeded, and if one of them cannot be
+written the ones already written are removed. Unknown options, missing values, missing files and no
+input at all are errors.
+
+The command is `drive(args, out, err, env_sysroot)` in the library, which the tests call; the
+program passes `B8_SYSROOT`'s value.
+
+## The sysroot
+
+```
+DIR/crt0.b8o
+DIR/libb8rt.b8a      every source of rt/, crt0 among them (runtime.md)
+DIR/libb8host.b8a    the emulator's system stubs, sys/hosted/ (abi.md § Stubs)
+DIR/libc.b8a         libc/src/ compiled by this compiler at the given -O (libc.md)
+DIR/include/         libc/include/: the C library's headers
+```
+
+`b8cc --make-sysroot DIR` builds it. Every source it is built from — `rt/`, `sys/hosted/`,
+`libc/src/` and `libc/include/` — is carried in the binary (`embed`), so the compiler alone makes a
+sysroot, with no checkout. The archives are built by the code the tests link with
+(`crt0_source`, `hosted_archives` and `libc_members` in the library), so a test's program and a
+`b8cc` program link the same bytes; the runtime and stub archives are byte for byte the ones
+`b8ar c` makes of their sources.
+
+A link finds the sysroot from `--sysroot`, then from the environment variable `B8_SYSROOT`; with
+neither, a hosted link is an error naming both. A compile needs none, but uses its `include/` when
+one is given. `-nostdlib` needs none.
 
 ## The front end
 
@@ -36,6 +96,9 @@ b8ld -o prog.bin crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a
 | `types.sysl` | C types at Bitty8's widths: promotions, conversions, compatibility, composite types, sizes |
 | `check*.sysl` | the type checker: declarations and scopes, expressions and constants, statements |
 | `gen.sysl`, `gen_expr.sysl`, `gen_long.sysl`, `gen_data.sysl` | the code generator: functions and statements, expressions, `long` and `unsigned long`, objects and initializers |
+| `libc_sources.sysl` | the C library's sources and headers, carried in the binary, and `libc_members`, `libc.b8a`'s members compiled |
+| `sysroot.sysl` | the hosted link's pieces (`crt0_source`, `hosted_archives`) and `sysroot_files` |
+| `driver.sysl` | the `b8cc` command line: `parse_args`, `drive` |
 
 `parse_file(reader, path, dirs)` runs the parse and answers the tree, the files read and the report;
 `parse_text(name, text)` does the same for one in-memory file. `show_unit` prints a tree as C.
@@ -64,6 +127,9 @@ text, and the tests hold clang to accepting it (`clang -fsyntax-only -std=c99 -p
   constant expressions in 64 bits, signed and unsigned as C99 says, with no complaint about an
   operand that is never evaluated.
 - `#error`; `#pragma` and `_Pragma("…")` are dropped; `__FILE__` and `__LINE__`.
+- `preprocess(reader, path, dirs, predefined)` reads `predefined` first, as the file
+  `<command line>`: the driver's `-D` and `-U` lines. `parse_file`, `check_file` and `compile_file`
+  pass it on.
 
 ## The accepted language
 

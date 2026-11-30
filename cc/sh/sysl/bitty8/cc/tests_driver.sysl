@@ -1,0 +1,868 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{exists, make_dir, make_dir_all, make_temp_dir, read_bytes, read_text, remove_dir_all, write_bytes, write_text}
+import sysl.io.{bytes_reader, bytes_writer}
+import sysl.process.{Status, capture}
+import sysl.text.from_utf8_lossy
+import e2e.sh.sysl.bitty8.e2e.{AsmFile, Piece, input_of}
+import emu.sh.sysl.bitty8.emu.{Options, run_image}
+import ld.sh.sysl.bitty8.ld.Input
+import obj.sh.sysl.bitty8.obj.{read, read_archive, write_archive}
+import rtcheck.sh.sysl.bitty8.rtcheck.{host_library, library}
+
+// The driver, `drive`, run as `b8cc` would be over files in a scratch directory: sysroots built into
+// it by `--make-sysroot`, programs built from several `.c` and `.s` files and run by the emulator,
+// every outcome held to the same program built by host clang, and every error held to leaving no file
+// behind.
+
+// A run of the driver: its exit status and what it wrote on stdout and stderr.
+struct Driven
+    status: int
+    out: string
+    err: string
+
+// `b8cc args…` with `B8_SYSROOT` set to `env` (`""` for unset).
+b8cc(args: []const string, env: string = "") -> Driven
+    var all: Buf[string] = buf()
+    var out = bytes_writer()
+    var err = bytes_writer()
+
+    all.push("b8cc")
+
+    for a in args do all.push(a)
+
+    val status = drive(all.view(), &out, &err, env)
+
+    Driven(status, from_utf8_lossy(out.view()), from_utf8_lossy(err.view()))
+end b8cc
+
+// The same, which must succeed.
+b8cc_ok(args: []const string, env: string = "") -> Driven
+    val d = b8cc(args, env)
+
+    if d.status != 0 then panic(s"b8cc failed (${d.status}):\n${d.err}")
+
+    d
+
+// A fresh scratch directory.
+scratch() -> string = make_temp_dir("b8cc-driver").unwrap()
+
+// `text` written to `dir/name`, its directory made first; answers the path.
+put(dir: string, name: string, text: string) -> string
+    val p = s"${dir}/${name}"
+    val parent = dir_of(p)
+
+    if parent != "" then make_dir_all(parent).unwrap()
+
+    write_text(p, text).unwrap()
+    p
+
+// A sysroot built by the driver under `dir`, its `libc.b8a` compiled at `-O1` or, unless `optimize`,
+// `-O0`; answers its directory.
+sysroot_in(dir: string, optimize: bool = true) -> string
+    val root = s"${dir}/sysroot"
+
+    val _ = b8cc_ok(["--make-sysroot", root, if optimize then "-O1" else "-O0"])
+    root
+
+// The image at `path` run hosted by the emulator, loaded at `base` when given.
+run_bin(path: string, base: Option[u16] = None) -> Outcome
+    val image = read_bytes(path).unwrap()
+    var out = bytes_writer()
+    var err = bytes_writer()
+    var input = bytes_reader([])
+    val status = run_image(image, Options(path, base, false, STEPS, None), &out, &err, &input)
+
+    if err.len() > 0 then panic(s"the emulator complained: ${from_utf8_lossy(err.view())}")
+
+    Outcome(from_utf8_lossy(out.view()), u16(status))
+end run_bin
+
+// The C files `sources` built by host clang as one program and run.
+host_outcome(dir: string, sources: []const string) -> Outcome
+    var args: Buf[string] = buf()
+    val flags = ["-std=c99", "-funsigned-char", "-fno-builtin", "-w", "-o", s"${dir}/host.exe"]
+
+    for f in flags do args.push(f)
+
+    for s in sources do args.push(s)
+
+    val built = capture("clang", args.view(), stderr = true).unwrap()
+
+    if built.status != Status.Exited(0) then panic(s"clang refused the program:\n${built.err.unwrap_or("")}")
+
+    val ran = capture(s"${dir}/host.exe").unwrap()
+    val status = ran.status match
+        Exited(n) -> u16(n & 0xFF)
+        _ -> panic(s"the host program did not exit: ${ran.status}")
+
+    Outcome(ran.text, status)
+end host_outcome
+
+// The program of several files every hosted test builds: `main.c` and `util.c` share `util.h`, `add`
+// is written in assembly in `add.s` (and in C in `add_host.c` for the host), and the program reaches
+// `printf`, `string.h` and `malloc` in the C library. It prints four lines and exits with 42.
+val util_h = raw"""
+    #ifndef UTIL_H
+    #define UTIL_H
+    int add(int a, int b);
+    int twice(int x);
+    const char *name_of(int i);
+    extern int counter;
+    #endif
+    """
+
+val util_c = raw"""
+    #include "util.h"
+    int counter = 5;
+    static const char *names[] = { "zero", "one", "two" };
+    int twice(int x) { counter++; return add(x, x); }
+    const char *name_of(int i) { return names[i % 3]; }
+    """
+
+val main_c = raw"""
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <string.h>
+    #include "util.h"
+    int main(void) {
+        int i;
+        char *buf = malloc(32);
+        for (i = 0; i < 4; i++) printf("%d %s %d\n", twice(i), name_of(i), add(i, 100));
+        strcpy(buf, name_of(2));
+        strcat(buf, "!");
+        printf("%s %u counter=%d\n", buf, (unsigned)strlen(buf), counter);
+        free(buf);
+        return counter + 33;
+    }
+    """
+
+// `int add(int a, int b)` by the ABI: the arguments at `[SP+2]` and `[SP+4]`, the result in D.
+val add_s = raw"""
+            .global add
+    add:    LD   D, [SP+2]
+            ADD  B, [SP+4]
+            ADC  A, [SP+5]
+            RET
+    """
+
+val add_host_c = "int add(int a, int b) { return a + b; }\n"
+
+// The program's sources written under `dir/src`; answers `main.c`, `util.c` and `add.s`, in that order.
+program_in(dir: string) -> Buf[string]
+    var files: Buf[string] = buf()
+
+    put(dir, "src/util.h", util_h)
+    files.push(put(dir, "src/main.c", main_c))
+    files.push(put(dir, "src/util.c", util_c))
+    files.push(put(dir, "src/add.s", add_s))
+    files
+end program_in
+
+// What host clang makes of the program.
+program_on_host(dir: string) -> Outcome
+    val host_add = put(dir, "host/add_host.c", add_host_c)
+
+    host_outcome(dir, [s"${dir}/src/main.c", s"${dir}/src/util.c", host_add])
+
+// A start file for a bare program: SP from the map, `main` called, its result the exit status.
+val start_s = raw"""
+            .global _start
+    _start: LD   SP, #__stack_top
+            CALL main
+            PUSH D
+            MOV  X, SP
+            TRAP
+            .byte 0
+    spurious:
+            RETI
+            .section .vectors, rodata
+            .word spurious, _start, spurious
+    """
+
+// The same start without vectors, for an image loaded with `--base`.
+val start_bare_s = raw"""
+            .global _start
+    _start: LD   SP, #__stack_top
+            CALL main
+            PUSH D
+            MOV  X, SP
+            TRAP
+            .byte 0
+    """
+
+// A bare program: no C library, no runtime helper; it exits with `N + N` and `add`'s answer.
+val bare_c = raw"""
+    int add(int a, int b);
+    static int total;
+    int main(void) { total = add(N, N); return total; }
+    """
+
+// Code from 0x0400, data from 0x4000, the vectors where the machine reads them.
+val rom_map = raw"""
+    region rom 0x0400 0x2000
+    region ram 0x4000 0x1000
+    place  .text    rom
+    place  .rodata  rom
+    place  .data    ram
+    place  .bss     ram
+    place  .vectors at 0xFFFA
+    symbol __stack_top = 0x5000
+    """
+
+// The archive `libc.b8a` of the members `libc`, as the tests link it.
+archive_bytes(libc: Buf[AsmFile]) -> Buf[u8] = input_of(Piece.Lib(LIBC, libc)).unwrap() match
+    ArchiveInput(_, a) -> write_archive(a)
+    _ -> panic("not an archive")
+
+// The bytes of the file at `path`.
+bytes_of(path: string) -> Buf[u8]
+    var b: Buf[u8] = buf()
+
+    b.extend(read_bytes(path).unwrap())
+    b
+
+// Whether `a` and `b` hold the same bytes.
+same_bytes(a: Buf[u8], b: Buf[u8]) -> bool
+    if a.len() != b.len() then return false
+
+    for i in 0..<a.len() do if a[i] != b[i] then return false
+
+    true
+
+// What `parse_args` says is wrong with `args`, or `""`.
+refusal(args: []const string) -> string = parse_args(args) match
+    Ok(_) -> ""
+    Err(m) -> m
+
+// The command-line options, read without running anything.
+
+@test
+driver_parse_args_reads_every_option()
+    val inv = parse_args(["b8cc", "-c", "-o", "x.b8o", "-I", "a", "-Ib", "-DX", "-D", "Y=2 3", "-UZ", "-U", "W", "-O0", "-T", "m.map",
+        "--base", "-nostdlib", "--sysroot", "sr", "-v", "f.c"]).unwrap()
+
+    assert(inv.stage == Stage.Objects)
+    assert_eq(inv.output, "x.b8o")
+    assert_eq(inv.dirs.len(), 2)
+    assert_eq(inv.dirs[0], "a")
+    assert_eq(inv.dirs[1], "b")
+    assert_eq(inv.predefined, "#define X 1\n#define Y 2 3\n#undef Z\n#undef W\n")
+    assert(!inv.optimize)
+    assert_eq(inv.map_file, "m.map")
+    assert(inv.base)
+    assert(inv.nostdlib)
+    assert_eq(inv.sysroot, "sr")
+    assert(inv.verbose)
+    assert_eq(inv.inputs.len(), 1)
+    assert_eq(inv.inputs[0], "f.c")
+end driver_parse_args_reads_every_option
+
+@test
+driver_parse_args_defaults_and_the_earliest_stage_wins()
+    val plain = parse_args(["b8cc", "f.c"]).unwrap()
+
+    assert(plain.stage == Stage.Link)
+    assert(plain.optimize)
+    assert_eq(plain.output, "")
+    assert_eq(plain.predefined, "")
+    assert(parse_args(["b8cc", "-c", "-S", "f.c"]).unwrap().stage == Stage.Assembly)
+    assert(parse_args(["b8cc", "-S", "-E", "-c", "f.c"]).unwrap().stage == Stage.Preprocess)
+    assert(!parse_args(["b8cc", "-O1", "-O0", "f.c"]).unwrap().optimize)
+    assert(parse_args(["b8cc", "-O0", "-O1", "f.c"]).unwrap().optimize)
+    // `-D` with an empty value defines the name as nothing; `=` after the first belongs to the value.
+    assert_eq(parse_args(["b8cc", "-DE=", "-DF=a=b"]).unwrap().predefined, "#define E \n#define F a=b\n")
+end driver_parse_args_defaults_and_the_earliest_stage_wins
+
+@test
+driver_parse_args_refuses_what_it_does_not_know()
+    assert_eq(refusal(["b8cc", "-O2", "f.c"]), "unknown option '-O2'")
+    assert_eq(refusal(["b8cc", "--frob"]), "unknown option '--frob'")
+    assert_eq(refusal(["b8cc", "f.c", "-o"]), "'-o' needs a value")
+    assert_eq(refusal(["b8cc", "-I"]), "'-I' needs a value")
+    assert_eq(refusal(["b8cc", "-D", "A=1\n2"]), "-D 'A=1\n2': a definition is one line")
+    assert_eq(refusal(["b8cc", "-U", "A\n"]), "-U 'A\n': a name is one line")
+    assert_eq(refusal(["b8cc", "-", "f.c"]), "unknown option '-'")
+    assert_eq(refusal(["b8cc", "f.c"]), "")
+end driver_parse_args_refuses_what_it_does_not_know
+
+// The design: the sysroot, a hosted build, the stages, a bare build.
+
+@test
+driver_make_sysroot_writes_crt0_the_archives_and_the_headers()
+    val dir = scratch()
+    val root = sysroot_in(dir)
+    val crt0 = read(bytes_of(s"${root}/${CRT0}").view()).unwrap()
+    var defines_start = false
+
+    for i in 0..<crt0.symbols.len() do if crt0.symbols[i].name == "_start" then defines_start = true
+
+    assert(defines_start)
+
+    // Every C source of the library is a member, then the assembly members.
+    val libc = read_archive(bytes_of(s"${root}/${LIBC}").view()).unwrap()
+    val sources = libc_c_sources()
+
+    assert_eq(libc.members.len(), sources.len() + 2)
+    assert_eq(libc.members[0].name, "putchar.b8o")
+    assert_eq(libc.members[libc.members.len() - 1].name, "longjmp.b8o")
+    assert(same_bytes(bytes_of(s"${root}/${LIBC}"), archive_bytes(libc_members())))
+
+    // The runtime archive is the one `b8ar c` builds from `rt/` (`rtcheck.library`), `crt0` its first
+    // member and the same object as `crt0.b8o`.
+    val rt = read_archive(bytes_of(s"${root}/${LIBRT}").view()).unwrap()
+
+    assert_eq(rt.members.len(), 12)
+    assert_eq(rt.members[0].name, CRT0)
+    assert(same_bytes(rt.members[0].bytes, bytes_of(s"${root}/${CRT0}")))
+    assert(same_bytes(bytes_of(s"${root}/${LIBRT}"), write_archive(library())))
+    assert_eq(read_archive(bytes_of(s"${root}/${LIBHOST}").view()).unwrap().members.len(), 12)
+    assert(same_bytes(bytes_of(s"${root}/${LIBHOST}"), write_archive(host_library())))
+
+    val h = libc_include()
+
+    for i in 0..<h.len() do assert_eq(read_text(s"${root}/include/${h[i].name}").unwrap(), h[i].text)
+
+    assert(exists(s"${root}/include/sys/b8stubs.h"))
+    remove_dir_all(dir).unwrap()
+end driver_make_sysroot_writes_crt0_the_archives_and_the_headers
+
+@test
+driver_builds_a_program_of_several_c_and_s_files_as_clang_does()
+    val dir = scratch()
+    val root = sysroot_in(dir)
+    val files = program_in(dir)
+    val bin = s"${dir}/prog.bin"
+    val d = b8cc_ok(["--sysroot", root, files[0], files[1], files[2], "-o", bin])
+
+    assert_eq(d.out, "")
+    assert_eq(d.err, "")
+
+    val host = program_on_host(dir)
+    val b8 = run_bin(bin)
+
+    assert_eq(host.output, "0 zero 100\n2 one 101\n4 two 102\n6 zero 103\ntwo! 4 counter=9\n")
+    assert_eq(host.status, 42)
+    assert_eq(b8, host)
+    // The map and the symbol file go beside the image, as `b8ld` writes them.
+    assert(read_text(s"${dir}/prog.sym").unwrap().contains(" main\n"))
+    assert(exists(s"${dir}/prog.map"))
+    remove_dir_all(dir).unwrap()
+end driver_builds_a_program_of_several_c_and_s_files_as_clang_does
+
+@test
+driver_compiling_with_dash_c_then_linking_gives_the_same_image()
+    val dir = scratch()
+    val root = sysroot_in(dir)
+    val files = program_in(dir)
+    val _ = b8cc_ok(["--sysroot", root, files[0], files[1], files[2], "-o", s"${dir}/one.bin"])
+    val _ = b8cc_ok(["-c", "--sysroot", root, files[0], files[1], files[2]])
+
+    // One object per input, beside its source.
+    assert(exists(s"${dir}/src/main.b8o"))
+    assert(exists(s"${dir}/src/util.b8o"))
+    assert(exists(s"${dir}/src/add.b8o"))
+
+    val _ = b8cc_ok(["--sysroot", root, s"${dir}/src/main.b8o", s"${dir}/src/util.b8o", s"${dir}/src/add.b8o", "-o", s"${dir}/two.bin"])
+
+    assert(same_bytes(bytes_of(s"${dir}/two.bin"), bytes_of(s"${dir}/one.bin")))
+    assert_eq(run_bin(s"${dir}/two.bin").status, 42)
+
+    // `-o` with `-c` and one input names that object.
+    val _ = b8cc_ok(["-c", "--sysroot", root, files[1], "-o", s"${dir}/u.b8o"])
+
+    assert(same_bytes(bytes_of(s"${dir}/u.b8o"), bytes_of(s"${dir}/src/util.b8o")))
+    remove_dir_all(dir).unwrap()
+end driver_compiling_with_dash_c_then_linking_gives_the_same_image
+
+@test
+driver_links_a_users_archive_among_its_inputs()
+    val dir = scratch()
+    val root = sysroot_in(dir)
+    val files = program_in(dir)
+    val _ = b8cc_ok(["-c", files[2]])
+    val add = read(bytes_of(s"${dir}/src/add.b8o").view()).unwrap()
+    var members: Buf[AsmFile] = buf()
+
+    members.push(AsmFile("add.s", add_s))
+
+    val lib = input_of(Piece.Lib("libadd.b8a", members)).unwrap() match
+        ArchiveInput(_, a) -> write_archive(a)
+        _ -> panic("not an archive")
+
+    assert(add.symbols.len() > 0)
+    write_bytes(s"${dir}/libadd.b8a", lib.view()).unwrap()
+
+    val _ = b8cc_ok(["--sysroot", root, files[0], files[1], s"${dir}/libadd.b8a", "-o", s"${dir}/prog.bin"])
+
+    assert_eq(run_bin(s"${dir}/prog.bin"), program_on_host(dir))
+    remove_dir_all(dir).unwrap()
+end driver_links_a_users_archive_among_its_inputs
+
+@test
+driver_dash_s_writes_exactly_what_compile_file_writes()
+    val dir = scratch()
+    val root = sysroot_in(dir)
+    val files = program_in(dir)
+    var disk = DiskFiles()
+    var dirs: Buf[string] = buf()
+
+    dirs.push(s"${root}/include")
+
+    val _ = b8cc_ok(["-S", "--sysroot", root, files[0]])
+    val (on, _) = compile_file(&disk, files[0], dirs)
+
+    assert_eq(read_text(s"${dir}/src/main.s").unwrap(), on.text)
+
+    val _ = b8cc_ok(["-S", "-O0", "--sysroot", root, files[0], "-o", s"${dir}/main0.s"])
+    val (off, _) = compile_file(&disk, files[0], dirs, false)
+
+    assert_eq(read_text(s"${dir}/main0.s").unwrap(), off.text)
+    assert(off.text != on.text)
+    // Nothing but the assembly is written.
+    assert(!exists(s"${dir}/src/main.b8o"))
+    assert(!exists("a.out.bin"))
+    remove_dir_all(dir).unwrap()
+end driver_dash_s_writes_exactly_what_compile_file_writes
+
+@test
+driver_dash_e_writes_what_the_preprocessor_and_clang_make()
+    var t = test_files()
+
+    t.add("t.c", raw"""
+        #include "inc/h.h"
+        #define SQ(x) ((x) * (x))
+        #define CAT(a, b) a ## b
+        int CAT(va, lue) = SQ(N + 1);
+        #if N > 2
+        int big;
+        #else
+        int small;
+        #endif
+        const char *s = STR(hello   world);
+        """)
+    t.add("inc/h.h", raw"""
+        #define N 3
+        #define STR(x) #x
+        int from_header;
+        """)
+
+    val dir = scratch()
+
+    put(dir, "t.c", t.texts[0])
+    put(dir, "inc/h.h", t.texts[1])
+
+    val d = b8cc_ok(["-E", s"${dir}/t.c"])
+    var disk = DiskFiles()
+    val pre = preprocess(&disk, s"${dir}/t.c", buf())
+
+    assert_eq(spell(lex_text(d.out)), spell(pre.tokens))
+    assert_eq(spell(lex_text(d.out)), spell(lex_text(clang_preprocess(t, "t.c"))))
+    // A line of the source is a line of the output.
+    assert(d.out.starts_with("int from_header ;\n"))
+
+    // `-o` writes it to a file instead.
+    val o = b8cc_ok(["-E", s"${dir}/t.c", "-o", s"${dir}/t.i"])
+
+    assert_eq(o.out, "")
+    assert_eq(read_text(s"${dir}/t.i").unwrap(), d.out)
+
+    // Several inputs follow one another on stdout.
+    put(dir, "u.c", "int u;\n")
+
+    assert_eq(b8cc_ok(["-E", s"${dir}/u.c", s"${dir}/u.c"]).out, "int u ;\nint u ;\n")
+    remove_dir_all(dir).unwrap()
+end driver_dash_e_writes_what_the_preprocessor_and_clang_make
+
+@test
+driver_d_and_u_define_and_undefine_in_order_as_clang_does()
+    val dir = scratch()
+    val src = put(dir, "t.c", "X Y Z E F(2) G H\n")
+    val flags = ["-DX=5", "-D", "Y", "-DZ=1", "-UZ", "-DE=", "-DF(a)=((a)+1)", "-UG", "-DG=7", "-DH=2", "-D", "H=2"]
+    var args: Buf[string] = buf()
+
+    args.push("-E")
+
+    for f in flags do args.push(f)
+
+    args.push(src)
+
+    val ours = b8cc_ok(args.view())
+    var clang_args: Buf[string] = buf()
+
+    for a in ["-E", "-P", "-std=c99", "-w"] do clang_args.push(a)
+
+    for f in flags do clang_args.push(f)
+
+    clang_args.push(src)
+
+    val clang = capture("clang", clang_args.view(), stderr = true).unwrap()
+
+    assert_eq(spell(lex_text(ours.out)), "5 1 Z ( ( 2 ) + 1 ) 7 2")
+    assert_eq(spell(lex_text(ours.out)), spell(lex_text(clang.text)))
+    // A definition the preprocessor refuses is reported against the command line.
+    val bad = b8cc(["-E", "-D", "3x", src])
+
+    assert_eq(bad.status, 1)
+    assert(bad.err.contains("<command line>"))
+    assert_eq(bad.out, "")
+
+    // A second `-D` of a name with another body is the redefinition C99 §6.10.3p2 forbids: an error, as
+    // it would be in a source file (clang only warns). An `-U` between them makes it a new definition.
+    val twice = b8cc(["-E", "-DH=1", "-DH=2", src])
+
+    assert_eq(twice.status, 1)
+    assert(twice.err.contains("<command line>:2:"))
+    assert(twice.err.contains("'H' redefined with a different body"))
+    assert_eq(spell(lex_text(b8cc_ok(["-E", "-DH=1", "-UH", "-DH=2", src]).out)), "X Y Z E F ( 2 ) G 2")
+
+    // A source `#undef` or `#ifdef` sees the command line's macros.
+    val src2 = put(dir, "u.c", "#ifdef X\nyes X\n#endif\n#undef X\nX\n")
+
+    assert_eq(spell(lex_text(b8cc_ok(["-E", "-DX=4", src2]).out)), "yes 4 X")
+    remove_dir_all(dir).unwrap()
+end driver_d_and_u_define_and_undefine_in_order_as_clang_does
+
+@test
+driver_nostdlib_links_a_bare_program_under_its_own_map()
+    val dir = scratch()
+    val start = put(dir, "start.s", start_s)
+    val prog = put(dir, "bare.c", bare_c)
+    val add = put(dir, "add.s", add_s)
+    val map = put(dir, "rom.map", rom_map)
+    val bin = s"${dir}/bare.bin"
+
+    // No sysroot is needed, and `-D` reaches the program.
+    val _ = b8cc_ok(["-nostdlib", "-T", map, "-DN=21", start, prog, add, "-o", bin])
+
+    assert_eq(run_bin(bin), Outcome("", 42))
+    assert(read_text(s"${dir}/bare.sym").unwrap().starts_with("0400 _start\n"))
+    assert(read_text(s"${dir}/bare.map").unwrap().contains("4000"))
+
+    // Without the map the code is placed from 0, and still runs.
+    val _ = b8cc_ok(["-nostdlib", "-DN=4", start, prog, add, "-o", bin])
+
+    assert_eq(run_bin(bin), Outcome("", 8))
+    assert(read_text(s"${dir}/bare.sym").unwrap().starts_with("0000 _start\n"))
+    remove_dir_all(dir).unwrap()
+end driver_nostdlib_links_a_bare_program_under_its_own_map
+
+@test
+driver_base_writes_the_stored_range_and_prints_where_it_loads()
+    val dir = scratch()
+    val start = put(dir, "start.s", start_bare_s)
+    val prog = put(dir, "bare.c", bare_c)
+    val add = put(dir, "add.s", add_s)
+    val map = put(dir, "rom.map", "region rom 0x0400 0x2000\nplace .text rom\nplace .rodata rom\nplace .data rom\nplace .bss rom\nsymbol __stack_top = 0xFF00\n")
+    val bin = s"${dir}/bare.bin"
+    val d = b8cc_ok(["-nostdlib", "--base", "-T", map, "-DN=3", start, prog, add, "-o", bin])
+
+    assert_eq(d.out, "base 0x0400\n")
+    assert(bytes_of(bin).len() < 0x100)
+    assert_eq(run_bin(bin, Some(0x0400)), Outcome("", 6))
+    remove_dir_all(dir).unwrap()
+end driver_base_writes_the_stored_range_and_prints_where_it_loads
+
+@test
+driver_o0_and_o1_sysroots_differ_in_libc_alone_and_run_alike()
+    val dir = scratch()
+    val on = sysroot_in(s"${dir}/o1")
+    val off = sysroot_in(s"${dir}/o0", false)
+
+    assert(same_bytes(bytes_of(s"${off}/${LIBC}"), archive_bytes(libc_members(false))))
+    assert(bytes_of(s"${off}/${LIBC}").len() > bytes_of(s"${on}/${LIBC}").len())
+    assert(same_bytes(bytes_of(s"${off}/${CRT0}"), bytes_of(s"${on}/${CRT0}")))
+    assert(same_bytes(bytes_of(s"${off}/${LIBRT}"), bytes_of(s"${on}/${LIBRT}")))
+    assert(same_bytes(bytes_of(s"${off}/${LIBHOST}"), bytes_of(s"${on}/${LIBHOST}")))
+
+    val files = program_in(dir)
+    val _ = b8cc_ok(["--sysroot", on, files[0], files[1], files[2], "-o", s"${dir}/on.bin"])
+    val _ = b8cc_ok(["-O0", "--sysroot", off, files[0], files[1], files[2], "-o", s"${dir}/off.bin"])
+
+    assert_eq(run_bin(s"${dir}/off.bin"), run_bin(s"${dir}/on.bin"))
+    assert_eq(run_bin(s"${dir}/on.bin"), program_on_host(dir))
+    remove_dir_all(dir).unwrap()
+end driver_o0_and_o1_sysroots_differ_in_libc_alone_and_run_alike
+
+@test
+driver_the_sysroot_headers_come_after_the_dash_i_directories()
+    val dir = scratch()
+    val root = sysroot_in(dir)
+    val prog = put(dir, "t.c", "#include <stdbool.h>\nint main(void) { return WHICH; }\n")
+
+    put(dir, "mine/stdbool.h", "#define WHICH 7\n")
+    put(dir, "sysroot/include/stdbool.h", read_text(s"${root}/include/stdbool.h").unwrap() + "#define WHICH 9\n")
+
+    val _ = b8cc_ok(["-I", s"${dir}/mine", "--sysroot", root, prog, "-o", s"${dir}/a.bin"])
+
+    assert_eq(run_bin(s"${dir}/a.bin").status, 7)
+
+    val _ = b8cc_ok(["--sysroot", root, prog, "-o", s"${dir}/b.bin"])
+
+    assert_eq(run_bin(s"${dir}/b.bin").status, 9)
+    remove_dir_all(dir).unwrap()
+end driver_the_sysroot_headers_come_after_the_dash_i_directories
+
+@test
+driver_b8_sysroot_names_the_sysroot_and_dash_dash_sysroot_overrides_it()
+    val dir = scratch()
+    val root = sysroot_in(dir)
+    val files = program_in(dir)
+    val _ = b8cc_ok([files[0], files[1], files[2], "-o", s"${dir}/env.bin"], root)
+
+    assert_eq(run_bin(s"${dir}/env.bin").status, 42)
+
+    val _ = b8cc_ok(["--sysroot", root, files[0], files[1], files[2], "-o", s"${dir}/flag.bin"], s"${dir}/nowhere")
+
+    assert_eq(run_bin(s"${dir}/flag.bin").status, 42)
+
+    val d = b8cc(["--sysroot", s"${dir}/nowhere", files[0], files[1], files[2], "-o", s"${dir}/none.bin"], root)
+
+    assert_eq(d.status, 1)
+    assert(d.err.contains(s"cannot read '${dir}/nowhere/crt0.b8o'"))
+    assert(!exists(s"${dir}/none.bin"))
+    remove_dir_all(dir).unwrap()
+end driver_b8_sysroot_names_the_sysroot_and_dash_dash_sysroot_overrides_it
+
+@test
+driver_dash_v_prints_each_step()
+    val dir = scratch()
+    val root = sysroot_in(dir)
+    val files = program_in(dir)
+    val d = b8cc_ok(["-v", "--sysroot", root, files[0], files[2], files[1], "-o", s"${dir}/p.bin"])
+
+    assert(d.err.contains(s"b8cc: compile ${files[0]}\n"))
+    assert(d.err.contains(s"b8cc: assemble ${dir}/src/main.s\n"))
+    assert(d.err.contains(s"b8cc: assemble ${files[2]}\n"))
+    assert(d.err.contains(s"b8cc: link -o ${dir}/p.bin ${root}/crt0.b8o ${files[0]} ${files[2]} ${files[1]} ${root}/libc.b8a ${root}/libb8host.b8a ${root}/libb8rt.b8a\n"))
+    assert(d.err.contains(s"b8cc: write ${dir}/p.bin\n"))
+    assert(d.err.contains(s"b8cc: write ${dir}/p.sym\n"))
+    // Without `-v` the same build is silent.
+    assert_eq(b8cc_ok(["--sysroot", root, files[0], files[2], files[1], "-o", s"${dir}/p.bin"]).err, "")
+    remove_dir_all(dir).unwrap()
+end driver_dash_v_prints_each_step
+
+// The errors: each one a status of 1, a message naming its file, and no file written.
+
+@test
+driver_a_link_with_no_sysroot_is_an_error_naming_both_ways_to_give_one()
+    val dir = scratch()
+    val prog = put(dir, "t.c", "int main(void) { return 0; }\n")
+    val d = b8cc([prog, "-o", s"${dir}/t.bin"])
+
+    assert_eq(d.status, 1)
+    assert_eq(d.err, "b8cc: no sysroot to link with: give --sysroot <dir> or set B8_SYSROOT, or link with -nostdlib\n")
+    assert(!exists(s"${dir}/t.bin"))
+    // Compiling alone needs none.
+    assert_eq(b8cc(["-c", prog]).status, 0)
+    remove_dir_all(dir).unwrap()
+end driver_a_link_with_no_sysroot_is_an_error_naming_both_ways_to_give_one
+
+@test
+driver_an_unknown_option_or_a_missing_value_is_an_error()
+    val d = b8cc(["-O2", "t.c"])
+
+    assert_eq(d.status, 1)
+    assert_eq(d.err, s"b8cc: unknown option '-O2'\n${USAGE}\n")
+
+    val e = b8cc(["t.c", "-T"])
+
+    assert_eq(e.status, 1)
+    assert(e.err.starts_with("b8cc: '-T' needs a value\n"))
+
+    val h = b8cc(["--help"])
+
+    assert_eq(h.status, 0)
+    assert_eq(h.out, s"${USAGE}\n")
+
+    val none = b8cc(["-c"])
+
+    assert_eq(none.status, 1)
+    assert(none.err.starts_with("b8cc: no input files\n"))
+end driver_an_unknown_option_or_a_missing_value_is_an_error
+
+@test
+driver_a_missing_or_unknown_input_is_an_error()
+    val dir = scratch()
+    val d = b8cc(["-c", s"${dir}/none.c"])
+
+    assert_eq(d.status, 1)
+    assert(d.err.starts_with(s"b8cc: cannot read '${dir}/none.c': "))
+
+    val o = b8cc(["-nostdlib", s"${dir}/none.b8o", "-o", s"${dir}/x.bin"])
+
+    assert_eq(o.status, 1)
+    assert(o.err.starts_with(s"b8cc: cannot read '${dir}/none.b8o': "))
+
+    val t = b8cc(["-nostdlib", put(dir, "notes.txt", "hello\n"), "-o", s"${dir}/x.bin"])
+
+    assert_eq(t.status, 1)
+    assert_eq(t.err, s"b8cc: '${dir}/notes.txt' is not a .c, .s, .b8o or .b8a file\n")
+
+    // Bytes that are not an object are named with the reason.
+    val junk = put(dir, "junk.b8o", "not an object")
+    val j = b8cc(["-nostdlib", junk, "-o", s"${dir}/x.bin"])
+
+    assert_eq(j.status, 1)
+    assert(j.err.starts_with(s"b8cc: ${junk}: "))
+    assert(!exists(s"${dir}/x.bin"))
+    remove_dir_all(dir).unwrap()
+end driver_a_missing_or_unknown_input_is_an_error
+
+@test
+driver_dash_o_with_several_outputs_is_an_error()
+    val dir = scratch()
+    val a = put(dir, "a.c", "int a;\n")
+    val b = put(dir, "b.c", "int b;\n")
+    val c = b8cc(["-c", a, b, "-o", s"${dir}/ab.b8o"])
+
+    assert_eq(c.status, 1)
+    assert_eq(c.err, "b8cc: '-o' names one file, and each of the 2 inputs makes its own\n")
+    assert(!exists(s"${dir}/ab.b8o"))
+    assert(!exists(s"${dir}/a.b8o"))
+    assert_eq(b8cc(["-S", a, b, "-o", s"${dir}/ab.s"]).status, 1)
+    assert_eq(b8cc(["-E", a, b, "-o", s"${dir}/ab.i"]).status, 1)
+    assert(!exists(s"${dir}/ab.s"))
+    assert(!exists(s"${dir}/ab.i"))
+    remove_dir_all(dir).unwrap()
+end driver_dash_o_with_several_outputs_is_an_error
+
+@test
+driver_a_compile_error_in_the_second_file_writes_nothing()
+    val dir = scratch()
+    val root = sysroot_in(dir)
+    val good = put(dir, "good.c", "int main(void) { return 0; }\n")
+    val bad = put(dir, "bad.c", "int f(void) { return 1 }\n")
+    val d = b8cc(["--sysroot", root, good, bad, "-o", s"${dir}/p.bin"])
+
+    assert_eq(d.status, 1)
+    assert(d.err.contains(s"${bad}:1:"))
+    assert(!d.err.contains(good))
+    assert(!exists(s"${dir}/p.bin"))
+    assert(!exists(s"${dir}/p.map"))
+    assert(!exists(s"${dir}/p.sym"))
+
+    // With `-c` the first file's object is not written either.
+    assert_eq(b8cc(["-c", good, bad]).status, 1)
+    assert(!exists(s"${dir}/good.b8o"))
+    assert(!exists(s"${dir}/bad.b8o"))
+    // Nor with `-S`.
+    assert_eq(b8cc(["-S", good, bad]).status, 1)
+    assert(!exists(s"${dir}/good.s"))
+    remove_dir_all(dir).unwrap()
+end driver_a_compile_error_in_the_second_file_writes_nothing
+
+@test
+driver_an_assembly_error_names_its_file()
+    val dir = scratch()
+    val bad = put(dir, "bad.s", "        LD   Q, #1\n")
+    val d = b8cc(["-c", bad])
+
+    assert_eq(d.status, 1)
+    assert(d.err.contains(s"${bad}:1:"))
+    assert(!exists(s"${dir}/bad.b8o"))
+    remove_dir_all(dir).unwrap()
+end driver_an_assembly_error_names_its_file
+
+@test
+driver_an_undefined_symbol_at_the_link_is_an_error_naming_its_user()
+    val dir = scratch()
+    val root = sysroot_in(dir)
+    val prog = put(dir, "t.c", "int missing(void);\nint main(void) { return missing(); }\n")
+    val d = b8cc(["--sysroot", root, prog, "-o", s"${dir}/t.bin"])
+
+    assert_eq(d.status, 1)
+    assert(d.err.contains(s"'missing' is undefined; it is used by ${prog}"))
+    assert(!exists(s"${dir}/t.bin"))
+
+    // A bare link of a program that calls the C library cannot find it.
+    val p = put(dir, "p.c", "int putchar(int c);\nint main(void) { return putchar('x'); }\n")
+    val n = b8cc(["-nostdlib", put(dir, "start.s", start_s), p, "-o", s"${dir}/p.bin"])
+
+    assert_eq(n.status, 1)
+    assert(n.err.contains("'putchar' is undefined"))
+    assert(!exists(s"${dir}/p.bin"))
+    remove_dir_all(dir).unwrap()
+end driver_an_undefined_symbol_at_the_link_is_an_error_naming_its_user
+
+@test
+driver_inputs_a_stage_cannot_take_are_errors()
+    val dir = scratch()
+    val s = put(dir, "x.s", add_s)
+    val c = put(dir, "y.c", "int y;\n")
+    val _ = b8cc_ok(["-c", c])
+    val o = s"${dir}/y.b8o"
+
+    val ds = b8cc(["-S", s])
+
+    assert_eq(ds.status, 1)
+    assert_eq(ds.err, s"b8cc: -S takes C sources, and '${s}' is not one\n")
+    assert_eq(b8cc(["-E", s]).err, s"b8cc: -E takes C sources, and '${s}' is not one\n")
+    assert_eq(b8cc(["-c", o]).err, s"b8cc: -c takes C and assembly sources, and '${o}' is a link input\n")
+    // `-c` with `-S` stops at the assembly.
+    val _ = b8cc_ok(["-c", "-S", c])
+
+    assert(exists(s"${dir}/y.s"))
+    remove_dir_all(dir).unwrap()
+end driver_inputs_a_stage_cannot_take_are_errors
+
+@test
+driver_a_bad_map_or_sysroot_is_an_error_naming_the_file()
+    val dir = scratch()
+    val prog = put(dir, "bare.c", bare_c)
+    val start = put(dir, "start.s", start_s)
+    val add = put(dir, "add.s", add_s)
+    val map = put(dir, "bad.map", "region rom 0x0400 0x2000\nplace .text nowhere\n")
+    val d = b8cc(["-nostdlib", "-T", map, "-DN=1", start, prog, add, "-o", s"${dir}/b.bin"])
+
+    assert_eq(d.status, 1)
+    assert(d.err.starts_with(s"b8cc: ${map}:2: "))
+    assert(!exists(s"${dir}/b.bin"))
+
+    val m = b8cc(["-nostdlib", "-T", s"${dir}/none.map", "-DN=1", start, prog, add, "-o", s"${dir}/b.bin"])
+
+    assert(m.err.starts_with(s"b8cc: cannot read '${dir}/none.map': "))
+
+    // A sysroot missing an archive.
+    make_dir(s"${dir}/half").unwrap()
+    write_bytes(s"${dir}/half/crt0.b8o", read_bytes(s"${sysroot_in(dir)}/crt0.b8o").unwrap()).unwrap()
+
+    val h = b8cc(["--sysroot", s"${dir}/half", prog, "-DN=1", "-o", s"${dir}/b.bin"])
+
+    assert_eq(h.status, 1)
+    assert(h.err.contains(s"cannot read '${dir}/half/libc.b8a'"))
+    assert(!exists(s"${dir}/b.bin"))
+    remove_dir_all(dir).unwrap()
+end driver_a_bad_map_or_sysroot_is_an_error_naming_the_file
+
+@test
+driver_a_failed_write_removes_what_was_written()
+    val dir = scratch()
+    val prog = put(dir, "bare.c", bare_c)
+    val start = put(dir, "start.s", start_s)
+    val add = put(dir, "add.s", add_s)
+
+    // The map file's path is a directory, so the image is written and then taken back.
+    make_dir(s"${dir}/p.map").unwrap()
+
+    val d = b8cc(["-nostdlib", "-DN=1", start, prog, add, "-o", s"${dir}/p.bin"])
+
+    assert_eq(d.status, 1)
+    assert(d.err.starts_with(s"b8cc: cannot write '${dir}/p.map': "))
+    assert(!exists(s"${dir}/p.bin"))
+    assert(!exists(s"${dir}/p.sym"))
+    remove_dir_all(dir).unwrap()
+end driver_a_failed_write_removes_what_was_written
+
+@test
+driver_make_sysroot_takes_no_inputs()
+    val dir = scratch()
+    val d = b8cc(["--make-sysroot", s"${dir}/sr", "t.c"])
+
+    assert_eq(d.status, 1)
+    assert_eq(d.err, "b8cc: --make-sysroot takes no input files, and 't.c' is one\n")
+    assert(!exists(s"${dir}/sr"))
+    remove_dir_all(dir).unwrap()
+end driver_make_sysroot_takes_no_inputs

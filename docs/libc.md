@@ -24,6 +24,11 @@ in that order, because each archive is searched once (`object-format.md` § Link
 calls the stubs, and both call the runtime's helpers, while `crt0`, an object, is loaded first and
 so its call of `exit` is already waiting when `libc.b8a` is searched.
 
+`b8cc --make-sysroot DIR [-O0|-O1]` writes `crt0.b8o`, the three archives and these headers under
+`include/` from the sources the compiler carries, `libc.b8a` compiled at the `-O` given, and
+`b8cc --sysroot DIR prog.c` links that line itself (`cc.md` § The sysroot). The tests and the
+sysroot build the archive from one list, `libc_members`.
+
 ## Startup (`crt0`, in `libb8rt`)
 
 1. `LD SP, #__stack_top`.

@@ -37,7 +37,9 @@
 //   preprocessor (`#include` through a file-reading interface, macros with hide sets, conditionals),
 //   the recursive-descent parser to a syntax tree with spans, the printer that writes the tree back
 //   as fully parenthesised C, the type checker, and the code generator to Bitty8 assembly
-//   (`docs/cc.md`). Its command is `bin/b8cc.sysl`: `b8cc in.c [-o out.s] [-I dir]…`. Its tests
+//   (`docs/cc.md`), and the driver over all of it. Its command is `bin/b8cc.sysl`:
+//   `b8cc [-c|-S|-E] [-o out] file…`, which compiles, assembles and links against a sysroot that
+//   `b8cc --make-sysroot DIR` builds from the sources it carries. Its tests
 //   check the preprocessor against `clang -E`, the printed programs against `clang -fsyntax-only`,
 //   and every generated program, run through `e2e` with the runtime from `rtcheck` and the C
 //   library under `libc/` (its C sources compiled by this compiler into `libc.b8a`), against the
