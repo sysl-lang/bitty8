@@ -22,13 +22,23 @@ typedef struct {
     long rem;
 } ldiv_t;
 
+typedef struct {
+    long long quot;
+    long long rem;
+} lldiv_t;
+
 int abs(int j);
 long labs(long j);
+long long llabs(long long j);
 ldiv_t ldiv(long numer, long denom);
+lldiv_t lldiv(long long numer, long long denom);
 int atoi(const char *s);
 long atol(const char *s);
+long long atoll(const char *s);
 long strtol(const char *s, char **end, int base);
 unsigned long strtoul(const char *s, char **end, int base);
+long long strtoll(const char *s, char **end, int base);
+unsigned long long strtoull(const char *s, char **end, int base);
 int rand(void);
 void srand(unsigned int seed);
 void *malloc(size_t size);

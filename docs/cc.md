@@ -133,7 +133,7 @@ one is given. `-nostdlib` needs none.
 | `target.sysl` | the target description: the widths, plain `char`'s sign and the rest of the ABI the compiler reads (§ The target) |
 | `types.sysl` | C types at the target's widths: promotions, conversions, compatibility, composite types, sizes |
 | `check*.sysl` | the type checker: declarations and scopes, expressions and constants, statements |
-| `gen.sysl`, `gen_expr.sysl`, `gen_long.sysl`, `gen_data.sysl` | the code generator: functions and statements, expressions, `long` and `unsigned long`, objects and initializers |
+| `gen.sysl`, `gen_expr.sysl`, `gen_long.sysl`, `gen_llong.sysl`, `gen_data.sysl` | the code generator: functions and statements, expressions, `long` and `unsigned long`, `long long` and `unsigned long long`, objects and initializers |
 | `libc_sources.sysl` | the C library's sources and header templates, carried in the binary, `libc_include` writing the headers in for a configuration, and `libc_members`, `libc.b8a`'s members compiled |
 | `sysroot_config.sysl` | a sysroot's configuration: `SysrootConfig` and `Tunables`, the `key = value` file (`parse_config`), one setting (`apply_setting`), `sysroot.conf` and `b8config.h` (`libc.md` § Configuration) |
 | `sysroot.sysl` | the hosted link's pieces (`crt0_source`, `hosted_archives`) and `sysroot_files` |
@@ -184,16 +184,16 @@ to it.
 | Field | Default | What reads it |
 | --- | --- | --- |
 | `char_signed` | false | `-fsigned-char`/`-funsigned-char`: plain `char`'s values, promotion and extension, a character constant's value, a plain `char` bit-field's sign, `#if`, `__CHAR_UNSIGNED__` |
-| `short_size`, `int_size`, `long_size` | 2, 2, 4 | `-mint32`/`-mint16` (`int_size` 4 or 2): every integer width and size, the integer promotions (to `int` when it holds every value), the usual arithmetic conversions (`unsigned int` meeting `long` is `long` when `long` is wider, `unsigned long` when not), an integer constant's type, an enumerator's range, the widest bit-field of a type, constant folding; the generator holds every 4-byte integer in X:D |
+| `short_size`, `int_size`, `long_size`, `long_long_size` | 2, 2, 4, 8 | `-mint32`/`-mint16` (`int_size` 4 or 2): every integer width and size, the integer promotions (to `int` when it holds every value), the usual arithmetic conversions (`unsigned int` meeting `long` is `long` when `long` is wider, `unsigned long` when not; an unsigned type meeting `long long` is `unsigned long long` only when as wide), an integer constant's type, an enumerator's range, the widest bit-field of a type, constant folding; the generator holds every 4-byte integer in X:D and every 8-byte one on the stack |
 | `ptr_size` | 2 | a pointer's size; the largest object, and the address space a too-large one is refused for |
-| `short_align`, `int_align`, `long_align`, `ptr_align` | 1, 1, 1, 1 | held for layout to come; anything but 1 is refused |
+| `short_align`, `int_align`, `long_align`, `long_long_align`, `ptr_align` | 1, 1, 1, 1, 1 | held for layout to come; anything but 1 is refused |
 | `size_type`, `ptrdiff_type` | `unsigned int`, `int` | the type of `sizeof` and `__builtin_offsetof`, and of a pointer difference; the comparison of two pointers. `-mint32` makes them `unsigned short` and `short` |
 | `arg_slot` | 2 | an argument's slot on the stack, named or variadic (its size rounded up to it), and `va_arg`'s step (the size of the type's promotion, rounded up) |
 
 `target_problem(t)` says why the compiler cannot generate for `t`, naming the first field it refuses,
 and `check_parsed` gives a unit with such a target that one diagnostic, `this target is refused: …`,
-and generates nothing. Today it refuses: `int` of any size but 2 or 4; `short` other than 2 and
-`long` other than 4; pointers other than 2 (`the address space is 16 bits`); any alignment but 1; a
+and generates nothing. Today it refuses: `int` of any size but 2 or 4; `short` other than 2,
+`long` other than 4 and `long long` other than 8; pointers other than 2 (`the address space is 16 bits`); any alignment but 1; a
 `size_t` that is not the unsigned type, or a `ptrdiff_t` that is not the signed type, as wide as a
 pointer (so a 4-byte `int` beside the default's `unsigned int` `size_t` is refused); an argument slot
 other than 2. The driver's options are plain `char`'s sign and `int`'s width, `with_int_size(t, n)`
@@ -231,8 +231,9 @@ and `-mint32` alike; a sysroot holds one library, so each target gets its own sy
 **The predefined macros** are gcc's and clang's names with the values clang gives `--target=msp430`,
 which has the default's widths (the tests hold each one to it, both ways): `__CHAR_UNSIGNED__` (only
 when plain `char` is unsigned), `__CHAR_BIT__`, `__SIZEOF_SHORT__`, `__SIZEOF_INT__`,
-`__SIZEOF_LONG__`, `__SIZEOF_POINTER__`, `__SIZEOF_SIZE_T__`, `__SIZEOF_PTRDIFF_T__`, `__SCHAR_MAX__`,
-`__SHRT_MAX__`, `__INT_MAX__`, `__LONG_MAX__`, `__SIZE_MAX__`, `__PTRDIFF_MAX__`, `__SIZE_TYPE__` and
+`__SIZEOF_LONG__`, `__SIZEOF_LONG_LONG__`, `__SIZEOF_POINTER__`, `__SIZEOF_SIZE_T__`,
+`__SIZEOF_PTRDIFF_T__`, `__SCHAR_MAX__`, `__SHRT_MAX__`, `__INT_MAX__`, `__LONG_MAX__`,
+`__LONG_LONG_MAX__`, `__SIZE_MAX__`, `__PTRDIFF_MAX__`, `__SIZE_TYPE__` and
 `__PTRDIFF_TYPE__`. Before the target there were none (`__FILE__` and `__LINE__` are the
 preprocessor's own). `limits.h` gives `CHAR_MIN` and `CHAR_MAX` by `__CHAR_UNSIGNED__`.
 
@@ -282,7 +283,8 @@ which `stddef.h`'s `offsetof` is (§ The type checker).
 Types are those of `docs/abi.md`, as the target description gives them (§ The target): `char` 8
 bits and unsigned unless `-fsigned-char`, `signed char` and `unsigned char`,
 `_Bool` a byte, `short` and `int` 16 bits, `long` and `unsigned long` 32 (in every spelling: `long
-int`, `signed long`, `long unsigned int`…), pointers 16, every alignment 1. The tests hold every type,
+int`, `signed long`, `long unsigned int`…), `long long` and `unsigned long long` 64 (`long long int`,
+`signed long long`, `long int long`…), pointers 16, every alignment 1. The tests hold every type,
 value and layout to clang with `--target=msp430 -funsigned-char` (which has these widths), layouts
 under `#pragma pack(1)` (which has this alignment), and plain `char` both ways to host clang with
 `-fsigned-char` and `-funsigned-char`. A plain `char` bit-field is signed exactly when plain `char`
@@ -295,20 +297,26 @@ is, as with clang.
   declaration and the reverse are errors; a block-scope `extern` meets the file-scope declaration.
   A typedef may not be repeated (C99, not C11).
 - **Conversions**: the integer promotions at 16-bit `int` — `unsigned char + unsigned char` is
-  `int`, but `unsigned short` promotes to `unsigned int`, and `long` and `unsigned long` stay as
-  they are. A bit-field promotes by its width, whatever its declared type, as clang has it: narrower
+  `int`, but `unsigned short` promotes to `unsigned int`, and `long`, `long long` and their unsigned
+  types stay as they are. A bit-field promotes by its width, whatever its declared type, as clang has it: narrower
   than 16 bits, or 16 and signed, to `int`, 16 and unsigned to `unsigned int`, and only a wider
   one — a `long` — as its type; an assignment to one, a prefix `++` or `--` of one and a comma ending
   in one promote the same way, a postfix `++` or `--` by its declared type. A bit-field of a signed
   type, plain `int` among them, holds a signed value; the usual arithmetic conversions (`int +
   unsigned` is `unsigned`; `unsigned + long` is `long`, which holds every `unsigned int`; only
-  `unsigned long` makes a `long` operation unsigned). An enum's compatible type is `unsigned int`
+  `unsigned long` makes a `long` operation unsigned; a `long long` holds every value of every
+  narrower type, `unsigned long` among them, so only `unsigned long long` makes a `long long`
+  operation unsigned, at either width of `int`). An enum's compatible type is `unsigned int`
   when no enumerator is negative and `int` otherwise, as clang chooses; the enumerators are `int`.
 - **Integer constants** take the first type of C99 §6.4.4.1p5's list that holds the value: unsuffixed,
-  a decimal one is `int` then `long` (`32768` is a `long`), and an octal or hexadecimal one `int`,
-  `unsigned int`, `long`, `unsigned long` (`0x8000` is `unsigned int`, `0x10000` `long`,
-  `0x80000000` `unsigned long`); `u` keeps the unsigned types of the list, `l` starts it at `long`,
-  `ul` is `unsigned long`.
+  a decimal one is `int`, `long`, `long long` (`32768` is a `long`, `2147483648` a `long long`), and
+  an octal or hexadecimal one `int`, `unsigned int`, `long`, `unsigned long`, `long long`, `unsigned
+  long long` (`0x8000` is `unsigned int`, `0x10000` `long`, `0x80000000` `unsigned long`,
+  `0x100000000` `long long`, `0x8000000000000000` `unsigned long long`); `u` keeps the unsigned types
+  of the list, `l` starts it at `long` and `ll` at `long long`, in either case and either order with
+  `u`. A decimal constant without `u` past `LLONG_MAX` has no type and is refused, and so is any
+  constant past 64 bits (§ What is refused). Constants fold in 64 bits, an unsigned `long long` as
+  unsigned (its division, remainder, right shift and orderings).
 - **Expressions**: lvalues and modifiable lvalues (no `const`, no array, no struct with a `const`
   member), array and function decay, pointer arithmetic and comparison, assignment compatibility as
   §6.5.16.1 says it (no implicit integer–pointer conversion, no dropped qualifiers, `char`, `signed
@@ -383,6 +391,23 @@ relaxed and it is written out with `isa.format`.
   operand from the right, since the loads between the bytes would spoil Z. A `long`'s truth ORs all
   four bytes. A `switch` on one keeps it in the frame and compares each case's low word, then its
   high one.
+- **`long long`** (`gen_llong.sysl`). A `long long` or `unsigned long long` is left **on the stack**:
+  the code that makes one pushes its eight bytes, the highest word first so they lie little-endian as
+  an argument's do, and the generator counts them like any temporary; four words do not fit the
+  registers. So an argument is already in place where it is made, and every use pops or drops it: a
+  store copies the top eight bytes to the object and keeps them (an assignment's value), a statement
+  drops them, a conversion to a narrower type pops the low word into D (and the next into X for a
+  32-bit type), and a narrower value converts to one by widening into X:D as for `long` and storing
+  X:D and two words of its sign (or of zeros) under a reservation of eight bytes. A binary operation
+  pushes the left operand, then the right; `+`, `-`, `&`, `|` and `^` walk the bytes (`LD B` / `ADC B`
+  / `ST` into the left operand) and drop the right; `*`, `/`, `%` and every shift call `__mul64`,
+  `__div64`, `__udiv64`, `__mod64`, `__umod64`, `__shl64`, `__shr64` or `__sar64` (`runtime.md`), which
+  leave the result over the left operand, a shift's count being pushed as one word. Unary `-`
+  subtracts from zero a byte at a time and `~` complements each word, in place. Equality ORs the XOR
+  of the bytes and an ordering subtracts byte by byte, as for `long`; a truth value ORs the eight
+  bytes and drops them. `++` and `--` add ±1 a byte at a time to a copy. A `switch` on one keeps it in
+  the frame and compares each case word by word from the low one. A `long long` index or pointer
+  offset uses its low word, which is all a 16-bit address takes.
 - **Bit-fields** (`gen_bits.sysl`). A bit-field's value is held as its promotion is: in D, extended
   from its width (sign-extended when its declared type is signed), or in X:D for a `long` one wider
   than 16 bits. A read within one or two bytes loads the byte or word and shifts and masks it in D;
@@ -420,10 +445,12 @@ relaxed and it is written out with `isa.format`.
   written. A branch whose target is beyond a relative branch's −128…127 becomes `JMP` (behind the
   inverse condition when it is conditional), repeated until every one reaches.
 - **Calls** follow `abi.md`: arguments right to left, converted to the parameter's type (or promoted
-  where there is no prototype or they are variadic), each a word, a `long`'s four bytes, or a struct
-  copied and rounded up to an even size; the caller removes them, by `ADD SP` rather than `POP X`
-  where the result is a `long`. A struct result goes to a frame temporary whose address is
-  the hidden first argument. A call through a pointer is `CALL X`.
+  where there is no prototype or they are variadic), each a word, a `long`'s four bytes, a `long
+  long`'s eight, or a struct copied and rounded up to an even size; the caller removes them, by `ADD
+  SP` rather than `POP X` where the result is a `long`. A struct result goes to a frame temporary
+  whose address is the hidden first argument. A `long long` result goes to eight bytes the caller
+  reserves on the stack before the arguments, whose address is the hidden first argument, so once the
+  arguments are removed the result is on the top. A call through a pointer is `CALL X`.
 - **`stdarg.h`.** The variadic arguments lie above the named ones, the first just past the last
   named parameter's slot, so `va_start` stores that frame address in `ap` and `va_copy` copies a
   pointer. `va_arg(ap, t)` moves `ap` on by `t`'s size rounded up to an even one and reads a `t` where
@@ -478,26 +505,26 @@ The rules, each with its soundness argument beside it in the source, and what th
 
 | Rule | What it rewrites | Fires | Bytes |
 | --- | --- | --- | --- |
-| `dead` | an instruction whose every write is dead | 160 | 244 |
-| `offset_fold` | `ADD B, #lo / ADC A, #hi / MOV X, D / LD r, [X+o]` → `MOV X, D / LD r, [X+k+o]` | 51 | 199 |
-| `pushed_copy` | `PUSH D … POP r` around a temporary: dropped, the word read where it was loaded from | 101 | 198 |
-| `jump_next` | a branch to the next line | 75 | 150 |
-| `add_via_x` | `LD D, m / ADD / ADC / ST m2, D` (or `PUSH D`) → `LD X, m / INC X / ST m2, X` | 71 | 140 |
-| `load_to_pointer` | `LD D, m / MOV X, D` → `LD X, m` | 138 | 138 |
-| `post_step` | `x++` whose old value is used: `MOV X, D / INC X / ST m, X` instead of a push and pop | 32 | 125 |
+| `dead` | an instruction whose every write is dead | 165 | 252 |
+| `pushed_copy` | `PUSH D … POP r` around a temporary: dropped, the word read where it was loaded from | 107 | 210 |
+| `offset_fold` | `ADD B, #lo / ADC A, #hi / MOV X, D / LD r, [X+o]` → `MOV X, D / LD r, [X+k+o]` | 54 | 208 |
+| `jump_next` | a branch to the next line | 85 | 170 |
+| `load_to_pointer` | `LD D, m / MOV X, D` → `LD X, m` | 155 | 155 |
+| `add_via_x` | `LD D, m / ADD / ADC / ST m2, D` (or `PUSH D`) → `LD X, m / INC X / ST m2, X` | 76 | 154 |
+| `post_step` | `x++` whose old value is used: `MOV X, D / INC X / ST m, X` instead of a push and pop | 36 | 139 |
 | `stack_adjust` | `ADD SP, #n` for n of −4 to −1 as pushes, 2 and 4 as `POP X` | 76 | 123 |
-| `clear` | `LD D, #0` → `CLR B / CLR A`, `LD r, #0` → `CLR r` | 110 | 110 |
-| `store_load` | `ST m, r / LD r, m` → `ST m, r` | 31 | 61 |
-| `zero_test` | a test of D whose flags a load into D already set | 50 | 61 |
-| `char_test` | `LD B, s / CLR A / OR B, A` → `CLR A / LD B, s` | 46 | 46 |
-| `branch_over_jump` | `Jcc L1 / JR L2 / L1:` → `J!cc L2` | 7 | 14 |
+| `clear` | `LD D, #0` → `CLR B / CLR A`, `LD r, #0` → `CLR r` | 121 | 121 |
+| `zero_test` | a test of D whose flags a load into D already set | 58 | 69 |
+| `store_load` | `ST m, r / LD r, m` → `ST m, r` | 32 | 63 |
+| `char_test` | `LD B, s / CLR A / OR B, A` → `CLR A / LD B, s` | 49 | 49 |
+| `branch_over_jump` | `Jcc L1 / JR L2 / L1:` → `J!cc L2` | 8 | 16 |
 | `jump_to_ret` | `JR L` where L is a `RET` | 12 | 12 |
 | `high_test` | `CLR B / op A, s / OR B, A` → `CLR B / op A, s` | 7 | 7 |
 | `unreachable` | lines after `JR` or `RET` no branch reaches | 3 | 0 |
 
-The library's C is 8253 bytes of `.text` with the pass, 9890 without (`libc.md` § Size budget), and runs
+The library's C is 10856 bytes of `.text` with the pass, 12611 without (`libc.md` § Size budget), and runs
 in fewer instructions: the allocator's fixed-seed stress test takes 10,271,227 steps against
-12,308,945, `printf` across its buffer at every offset 145,011 against 191,224. `clear` is the one
+12,308,945, `printf` across its buffer at every offset 145,251 against 191,504. `clear` is the one
 rule that trades a step for a byte.
 
 ## Debug information
@@ -575,10 +602,11 @@ Each of these is a diagnostic, never a misreading.
 | the GNU case range `case a ... b:` | `case ranges 'case a ... b:' are not supported` |
 | an empty struct, enum or initializer list (C99 has none) | `a struct needs at least one member`, `an enum needs at least one enumerator`, `an initializer list needs at least one item` |
 | no type specifier (C99 has no implicit `int`) | `expected a type, found 'x'` |
-| `long long`, either signedness | `'long long' types are not supported: 'long' (32 bits) is the widest integer type`, the same for `'unsigned long long'` |
 | `float`, `double`, `long double` | `'float' types are not supported` |
 | a floating constant, `1.5` | `floating constants are not supported` |
-| an integer constant C would make a `long long`: an `ll` suffix, a decimal past 2147483647 (C99 gives a decimal constant no `unsigned long` step, so `2147483648` is never read as one), any past 4294967295 | `the integer constant '1LL' is a 'long long', and 'long long' types are not supported`, `the integer constant '2147483648' does not fit 'long', and 'long long' types are not supported`, `the integer constant '0x100000000' does not fit 'unsigned long', and 'long long' types are not supported` |
+| an integer constant with no type: a decimal one without `u` past 9223372036854775807 (C99 gives a decimal constant no unsigned step, so `9223372036854775808` is never read as an `unsigned long long`) | `the integer constant '9223372036854775808' does not fit 'long long', and a decimal constant without 'u' has no unsigned type` |
+| an integer constant past 64 bits, any base and suffix | `the integer constant '0x10000000000000000' is too large for any integer type` |
+| a bit-field of `long long` or `unsigned long long` (C99 §6.7.2.1p4 leaves every type past `_Bool`, `int` and `unsigned int` to the implementation; this one takes every integer type up to `long`) | `bit-field 'b' has the type 'long long', and a bit-field's type is at most 32 bits wide` |
 | a variable-length array, `int a[n]` | `variable-length arrays are not supported: the size must be an integer constant expression` |
 | a subscript in `__builtin_offsetof` that is not a constant, `c[i]` (clang's extension; C99 §7.17 asks for an address constant) | `a subscript in '__builtin_offsetof' must be an integer constant expression` |
 

@@ -1,0 +1,374 @@
+module sh.sysl.bitty8.cc
+
+import isa.sh.sysl.bitty8.isa.{AluOp, Inst, Ptr, Reg, Src, UnaryOp, Word, WordMem}
+
+// `long long` and `unsigned long long`, every integer type eight bytes wide (`is_llong`). **A 64-bit
+// value is held on the top of the stack**: the code that makes one pushes its eight bytes, little-endian
+// as an argument lies (the highest word pushed first), and `depth` counts them like any temporary. Four
+// words do not fit the registers, so nothing about a 64-bit value is ever in D or X between two pieces of
+// code, and the pushed value is already an argument where a call needs one.
+//
+// **Every operation works in memory.** A binary operation pushes the left operand, then the right, so the
+// right one is at `[SP+0]` and the left at `[SP+8]`; `+`, `-`, `&`, `|` and `^` walk the bytes with
+// `LD B` / `op B` / `ST` into the left operand's bytes (the loads and stores leave the carry alone), and
+// the right is dropped. Multiplication, division, remainder and every shift call the 64-bit helpers of
+// `docs/runtime.md`, which take the two pushed operands (a shift's count as one word) and write the result
+// over the left one, so the caller drops the right one and finds the result on the top.
+//
+// A function returns one through a hidden pointer, as it returns a struct (`docs/abi.md` § Calls): the
+// caller reserves the eight bytes before it pushes the arguments, so once they are dropped the result is
+// where any 64-bit value is.
+
+impl Gen
+    // Whether `t` is an integer type of 64 bits: `long long` and `unsigned long long`.
+    is_llong(self, t: CType) -> bool = is_integer(t) && self.size(t) == 8
+
+    // Whether a function returning `t` takes a hidden pointer to its result: a struct, a union or a
+    // 64-bit integer.
+    by_hidden(self, t: CType) -> bool = is_record(t) || self.is_llong(t)
+
+    // -- the value on the stack -------------------------------------------------------------------
+
+    // The 64 bits of `v` pushed.
+    push_llong_const(*self, v: i64)
+        var held: i64 = -1
+
+        for i in 0..<4
+            val w = (v >> (16 * (3 - i))) & 0xFFFF
+
+            if w != held then self.ld_imm16(Word.D, w)
+
+            held = w
+            self.push_d()
+    end push_llong_const
+
+    // The eight bytes at `p` pushed.
+    load_place_llong(*self, p: Place)
+        for i in 0..<4
+            val m = self.place_mem(moved(p, 2 * (3 - i)))
+
+            self.ld16(WordMem.D, m)
+            self.push_d()
+    end load_place_llong
+
+    // The value on the top, kept, stored as the eight bytes at `p`.
+    store_place_llong(*self, p: Place)
+        for i in 0..<4
+            self.ld16(WordMem.D, MemRef.Stk(2 * i))
+
+            val m = self.place_mem(moved(p, 2 * i))
+
+            self.st16(m, WordMem.D)
+    end store_place_llong
+
+    // The eight bytes at the address in D pushed.
+    load_indirect_llong(*self)
+        self.ins(MovPtrD(Ptr.X))
+
+        for i in 0..<4
+            self.ld16(WordMem.D, MemRef.IdxX(2 * (3 - i)))
+            self.push_d()
+    end load_indirect_llong
+
+    // The value on the top, kept, stored as the eight bytes at the address in X.
+    store_llong_at_x(*self)
+        for i in 0..<4
+            self.ld16(WordMem.D, MemRef.Stk(2 * i))
+            self.st16(MemRef.IdxX(2 * i), WordMem.D)
+
+    // The value on the top, kept, stored as the eight bytes at the address in the word just under it,
+    // which is then given back: the value moves up over it.
+    store_llong_through(*self)
+        self.ld16(WordMem.X, MemRef.Stk(8))
+        self.store_llong_at_x()
+        self.slide_llong(2)
+
+    // The value on the top moved up over the `n` bytes under it, which are given back.
+    slide_llong(*self, n: i64)
+        for i in 0..<4
+            val o = 2 * (3 - i)
+
+            self.ld16(WordMem.D, MemRef.Stk(o))
+            self.st16(MemRef.Stk(o + n), WordMem.D)
+
+        self.drop(n)
+    end slide_llong
+
+    // A second copy of the value on the top pushed.
+    dup_llong(*self)
+        for _ in 0..<4
+            self.ld16(WordMem.D, MemRef.Stk(6))
+            self.push_d()
+
+    // -- conversions ------------------------------------------------------------------------------
+
+    // X:D, a value of 32 bits or fewer already widened to X:D (`widen`), pushed as 64 bits:
+    // sign-extended when `signed`, zero-extended when not.
+    push_widened(*self, signed: bool)
+        self.reserve(8)
+        self.st16(MemRef.Stk(0), WordMem.D)
+        self.st16(MemRef.Stk(2), WordMem.X)
+
+        if signed then
+            self.ins(MovDPtr(Ptr.X))
+            self.sign_into_x()
+        else
+            self.ld_imm16(Word.X, 0)
+
+        self.st16(MemRef.Stk(4), WordMem.X)
+        self.st16(MemRef.Stk(6), WordMem.X)
+    end push_widened
+
+    // B made nonzero when any byte of the value on the top is, and the value dropped; A is cleared.
+    fold_llong_into_b(*self)
+        self.ld8(Reg.B, MemRef.Stk(0))
+
+        for i in 1..<8 do self.alu8(Or, Reg.B, MemRef.Stk(i))
+
+        self.ins(Unary(Clr, Reg.A))
+        self.drop(8)
+    end fold_llong_into_b
+
+    // The value on the top converted to `to`, a scalar type narrower than 64 bits: its low word in D,
+    // the next in X for a 32-bit type, a `_Bool` 0 or 1 in D; narrower types as `convert` cuts a word.
+    narrow_llong(*self, to: CType)
+        if to.kind is TInt(Bool) then
+            self.fold_llong_into_b()
+            return self.bool_of_d()
+
+        self.pop_d()
+
+        if self.is_long(to) then
+            self.pop_x()
+            return self.drop_keep_x(4)
+
+        self.drop(6)
+    end narrow_llong
+
+    // The flags' Z set when the value on the top is zero; the value is dropped.
+    test_llong(*self)
+        self.ld8(Reg.B, MemRef.Stk(0))
+
+        for i in 1..<8 do self.alu8(Or, Reg.B, MemRef.Stk(i))
+
+        self.drop(8)
+    end test_llong
+
+    // -- arithmetic -------------------------------------------------------------------------------
+
+    // `l op r` computed in the 64-bit type `ct`: the left operand converted to it and pushed, then the
+    // right one (a shift's count converted to a word), and the operation applied.
+    llong_binary(*self, op: string, l: Expr, r: Expr, ct: CType)
+        val shift = op == "<<" || op == ">>"
+
+        self.gen(l)
+        self.convert(self.rtype(l), ct)
+        self.gen(r)
+
+        if shift then
+            self.convert(self.rtype(r), t_word())
+            self.push_d()
+        else
+            self.convert(self.rtype(r), ct)
+
+        self.llong_apply(op, self.signed(ct))
+    end llong_binary
+
+    // The left operand (eight bytes) `op` the right one on the top of it (eight bytes, or a shift
+    // count's two): the result replaces the left, and the right is dropped.
+    llong_apply(*self, op: string, signed: bool)
+        val (first, rest) = op match
+            "+" -> ("ADD", "ADC")
+            "-" -> ("SUB", "SBC")
+            "&" -> ("AND", "AND")
+            "|" -> ("OR", "OR")
+            "^" -> ("XOR", "XOR")
+            _ -> ("", "")
+
+        if first == "" then
+            self.call_sym(llong_helper(op, signed))
+            return self.drop(if op == "<<" || op == ">>" then 2 else 8)
+
+        for i in 0..<8
+            self.ld8(Reg.B, MemRef.Stk(8 + i))
+            self.op8(if i == 0 then first else rest, Reg.B, MemRef.Stk(i))
+            self.st8(MemRef.Stk(8 + i), Reg.B)
+
+        self.drop(8)
+    end llong_apply
+
+    // The value on the top plus the constant `k`.
+    add_llong_const(*self, k: i64)
+        for i in 0..<8
+            self.ld8(Reg.B, MemRef.Stk(i))
+            self.alu_imm(if i == 0 then Add else Adc, Reg.B, (k >> (8 * i)) & 0xFF)
+            self.st8(MemRef.Stk(i), Reg.B)
+    end add_llong_const
+
+    // The value on the top negated: zero minus it, a byte at a time.
+    negate_llong(*self)
+        for i in 0..<8
+            self.ins(Unary(Clr, Reg.B))
+            self.op8(if i == 0 then "SUB" else "SBC", Reg.B, MemRef.Stk(i))
+            self.st8(MemRef.Stk(i), Reg.B)
+    end negate_llong
+
+    // The value on the top complemented.
+    not_llong(*self)
+        for i in 0..<4
+            self.ld16(WordMem.D, MemRef.Stk(2 * i))
+            self.ins(Unary(Not, Reg.A))
+            self.ins(Unary(Not, Reg.B))
+            self.st16(MemRef.Stk(2 * i), WordMem.D)
+    end not_llong
+
+    // `++x`, `--x`, `x++` or `x--` on a 64-bit `x`: the value the expression has is left on the top.
+    incdec_llong(*self, x: Expr, op: string, prefix: bool)
+        val delta = if op == "++" then 1 else -1
+
+        self.place_of(x) match
+            Some(p) ->
+                self.load_place_llong(p)
+
+                if !prefix then self.dup_llong()
+
+                self.add_llong_const(delta)
+                self.store_place_llong(p)
+
+                if !prefix then self.drop(8)
+
+                return
+            None -> ()
+
+        self.addr(x)
+        self.push_d()
+        self.load_indirect_llong()
+
+        if !prefix then self.dup_llong()
+
+        self.add_llong_const(delta)
+        self.ld16(WordMem.X, MemRef.Stk(if prefix then 8 else 16))
+        self.store_llong_at_x()
+
+        if !prefix then self.drop(8)
+
+        self.slide_llong(2)
+    end incdec_llong
+
+    // `target op= value` computed in the 64-bit type `ct`; `tt` is the target's type, which may be
+    // narrower (`int i; i += 1LL;`). The value the expression has is left as `tt` holds it.
+    assign_llong(*self, bop: string, target: Expr, value: Expr, tt: CType, ct: CType)
+        self.place_of(target) match
+            Some(p) ->
+                self.load_place(p, tt)
+                self.convert(tt, ct)
+                self.llong_operand(bop, value, ct)
+                self.convert(ct, tt)
+                return self.store_place(p, tt)
+            None -> ()
+
+        self.addr(target)
+        self.push_d()
+        self.ins(MovPtrD(Ptr.X))
+
+        if self.is_llong(tt) then
+            for i in 0..<4
+                self.ld16(WordMem.D, MemRef.IdxX(2 * (3 - i)))
+                self.push_d()
+        elif self.is_long(tt) then
+            self.ld16(WordMem.D, MemRef.IdxX(0))
+            self.ld16(WordMem.X, MemRef.IdxX(2))
+        else
+            self.load_mem(MemRef.IdxX(0), tt)
+
+        self.convert(tt, ct)
+        self.llong_operand(bop, value, ct)
+        self.convert(ct, tt)
+
+        if self.is_llong(tt) then return self.store_llong_through()
+
+        if self.is_long(tt) then
+            self.store_long_through(0)
+            return self.drop_keep_x(2)
+
+        self.pop_x()
+        self.store_mem(MemRef.IdxX(0), tt)
+    end assign_llong
+
+    // The right operand `e` of a compound assignment pushed above the left one, converted to `ct` (a
+    // shift's count to a word), and the operation `bop` applied.
+    llong_operand(*self, bop: string, e: Expr, ct: CType)
+        self.gen(e)
+
+        if bop == "<<" || bop == ">>" then
+            self.convert(self.rtype(e), t_word())
+            self.push_d()
+        else
+            self.convert(self.rtype(e), ct)
+
+        self.llong_apply(bop, self.signed(ct))
+    end llong_operand
+
+    // -- comparisons ------------------------------------------------------------------------------
+
+    // Code that sets the flags for `l op r` in the 64-bit type `ct`, and the condition then true.
+    // Both are pushed, the left first (a right operand of 0 is not); equality ORs the XOR of each pair of bytes, and an ordering
+    // subtracts one from the other a byte at a time, `>` and `<=` the left from the right with the sense
+    // turned round, so no ordering needs Z, which the loads between the bytes would spoil.
+    compare_llong(*self, op: string, l: Expr, r: Expr, ct: CType) -> Test
+        val signed = self.signed(ct)
+
+        self.gen(l)
+        self.convert(self.rtype(l), ct)
+
+        // Against 0, equality ORs the bytes, a signed `<` or `>=` reads the sign byte, and an
+        // unsigned one is fixed; the left operand is still evaluated.
+        if self.value_of(r) == Some(0) then
+            if op == "==" || op == "!=" then
+                self.test_llong()
+                return Test.Cc(if op == "==" then "Z" else "NZ")
+
+            if op == "<" || op == ">=" then
+                if !signed then
+                    self.drop(8)
+                    return if op == "<" then Test.Never else Test.Always
+
+                self.ld8(Reg.A, MemRef.Stk(7))
+                self.drop(8)
+                return Test.Cc(if op == "<" then "N" else "NN")
+
+        self.gen(r)
+        self.convert(self.rtype(r), ct)
+
+        if op == "==" || op == "!=" then
+            self.ld8(Reg.B, MemRef.Stk(8))
+            self.alu8(Xor, Reg.B, MemRef.Stk(0))
+
+            for i in 1..<8
+                self.ld8(Reg.A, MemRef.Stk(8 + i))
+                self.alu8(Xor, Reg.A, MemRef.Stk(i))
+                self.ins(Alu(Or, Reg.B, Src.Other))
+
+            self.drop(16)
+            return Test.Cc(if op == "==" then "Z" else "NZ")
+
+        // `l < r` and `l >= r` subtract r from l; `l > r` is `r < l` and `l <= r` is `r >= l`.
+        val (from, take) = if op == "<" || op == ">=" then (8, 0) else (0, 8)
+        val lt = op == "<" || op == ">"
+
+        for i in 0..<8
+            self.ld8(Reg.B, MemRef.Stk(from + i))
+            self.op8(if i == 0 then "SUB" else "SBC", Reg.B, MemRef.Stk(take + i))
+
+        self.drop(16)
+        Test.Cc(if lt then (if signed then "LT" else "C") else (if signed then "GE" else "NC"))
+    end compare_llong
+end Gen
+
+// The 64-bit runtime helper for `op` (`docs/runtime.md`).
+llong_helper(op: string, signed: bool) -> string = op match
+    "*" -> "__mul64"
+    "/" -> if signed then "__div64" else "__udiv64"
+    "%" -> if signed then "__mod64" else "__umod64"
+    "<<" -> "__shl64"
+    _ -> if signed then "__sar64" else "__shr64"

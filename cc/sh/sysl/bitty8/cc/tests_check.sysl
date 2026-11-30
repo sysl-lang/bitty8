@@ -12,12 +12,9 @@ trf_long_is_accepted_in_every_spelling()
     assert_checks("long a; long int b; signed long c; signed long int d; unsigned long e; long unsigned int f; int long g;")
 
 @test
-trf_long_long()
-    assert_bitty8_refuses("long long x;", "t.c:1:1: 'long long' types are not supported: 'long' (32 bits) is the widest integer type")
-    assert_bitty8_refuses("unsigned long long x;",
-        "t.c:1:1: 'unsigned long long' types are not supported: 'long' (32 bits) is the widest integer type")
-    assert_bitty8_refuses("long int long x;", "t.c:1:1: 'long long' types are not supported: 'long' (32 bits) is the widest integer type")
-end trf_long_long
+trf_long_long_is_accepted_in_every_spelling()
+    assert_checks("long long a; long long int b; signed long long c; signed long long int d; unsigned long long e; " +
+        "long unsigned long int f; int long long g; long int long h; long signed long i;")
 
 @test
 trf_float_double_long_double()
@@ -27,46 +24,51 @@ trf_float_double_long_double()
 end trf_float_double_long_double
 
 @test
-trf_long_in_a_cast_sizeof_and_parameter()
-    assert_bitty8_refuses("int f(void) { return (long long)1; }",
-        "t.c:1:23: 'long long' types are not supported: 'long' (32 bits) is the widest integer type")
-    assert_bitty8_refuses("int n = sizeof(unsigned long long);",
-        "t.c:1:16: 'unsigned long long' types are not supported: 'long' (32 bits) is the widest integer type")
-    assert_bitty8_refuses("void f(long long x);", "t.c:1:8: 'long long' types are not supported: 'long' (32 bits) is the widest integer type")
+trf_floating_in_a_cast_sizeof_and_parameter()
+    assert_checks("int f(void) { return (long long)1; } int n = sizeof(unsigned long long); void g(long long x);")
     assert_bitty8_refuses("int n = sizeof(double);", "t.c:1:16: 'double' types are not supported")
     assert_bitty8_refuses("void f(float x);", "t.c:1:8: 'float' types are not supported")
-end trf_long_in_a_cast_sizeof_and_parameter
+end trf_floating_in_a_cast_sizeof_and_parameter
 
 @test
 trf_floating_constant()
     assert_bitty8_refuses("int f(void) { return 1.5 > 1; }", "t.c:1:22: floating constants are not supported")
 
 @test
-trf_long_long_suffix()
-    assert_bitty8_refuses("long x = 1LL;", "t.c:1:10: the integer constant '1LL' is a 'long long', and 'long long' types are not supported")
-    assert_bitty8_refuses("long x = 1ull;", "t.c:1:10: the integer constant '1ull' is a 'long long', and 'long long' types are not supported")
-    assert_bitty8_refuses("long x = 0x1LLu;", "t.c:1:10: the integer constant '0x1LLu' is a 'long long', and 'long long' types are not supported")
-end trf_long_long_suffix
+trf_long_long_suffixes_and_constants_past_long()
+    assert_checks("long long a = 1LL; unsigned long long b = 1ull; long long c = 0x1LLu; long long d = 2147483648; " +
+        "long long e = -2147483648L; unsigned long long f = 4294967296u; long long g = 0x100000000; long long h = 040000000000L; " +
+        "unsigned long long i = 18446744073709551615u; unsigned long long j = 0xFFFFFFFFFFFFFFFF; long long k = 9223372036854775807;")
 
-// C99 has no `unsigned long` step for a decimal constant: past `long` it is a `long long`, so
-// 2147483648 is refused, never read as an `unsigned long` (whose negation would be positive).
+// C99 has no unsigned step for a decimal constant without `u`: past `long long` it has no type at all,
+// so 9223372036854775808 is refused, never read as an `unsigned long long` (whose negation would be
+// positive).
 @test
-trf_decimal_constant_past_long()
-    assert_bitty8_refuses("long x = 2147483648;",
-        "t.c:1:10: the integer constant '2147483648' does not fit 'long', and 'long long' types are not supported")
-    assert_bitty8_refuses("long x = -2147483648L;",
-        "t.c:1:11: the integer constant '2147483648L' does not fit 'long', and 'long long' types are not supported")
-end trf_decimal_constant_past_long
+trf_decimal_constant_past_long_long()
+    assert_check_error("long long x = 9223372036854775808;",
+        "t.c:1:15: the integer constant '9223372036854775808' does not fit 'long long', and a decimal constant without 'u' has no unsigned type")
+    assert_check_error("long long x = -9223372036854775808LL;",
+        "t.c:1:16: the integer constant '9223372036854775808LL' does not fit 'long long', and a decimal constant without 'u' has no unsigned type")
 
+// A constant past 64 bits fits no type, suffix or not.
 @test
-trf_unsigned_constant_past_unsigned_long()
-    assert_bitty8_refuses("unsigned long x = 4294967296u;",
-        "t.c:1:19: the integer constant '4294967296u' does not fit 'unsigned long', and 'long long' types are not supported")
-    assert_bitty8_refuses("unsigned long x = 0x100000000;",
-        "t.c:1:19: the integer constant '0x100000000' does not fit 'unsigned long', and 'long long' types are not supported")
-    assert_bitty8_refuses("unsigned long x = 040000000000L;",
-        "t.c:1:19: the integer constant '040000000000L' does not fit 'unsigned long', and 'long long' types are not supported")
-end trf_unsigned_constant_past_unsigned_long
+trf_constant_past_sixty_four_bits()
+    assert_check_error("unsigned long long x = 18446744073709551616u;",
+        "t.c:1:24: the integer constant '18446744073709551616u' is too large for any integer type")
+    assert_check_error("unsigned long long x = 0x10000000000000000;",
+        "t.c:1:24: the integer constant '0x10000000000000000' is too large for any integer type")
+    assert_check_error("unsigned long long x = 02000000000000000000000ull;",
+        "t.c:1:24: the integer constant '02000000000000000000000ull' is too large for any integer type")
+end trf_constant_past_sixty_four_bits
+
+// C99 §6.7.2.1p4 leaves bit-field types past `int` to the implementation: this one stops at 32 bits.
+@test
+trf_long_long_bit_field()
+    assert_bitty8_refuses("struct s { long long b : 3; };",
+        "t.c:1:22: bit-field 'b' has the type 'long long', and a bit-field's type is at most 32 bits wide")
+    assert_bitty8_refuses("struct s { int a; unsigned long long : 3; };",
+        "t.c:1:19: an unnamed bit-field has the type 'unsigned long long', and a bit-field's type is at most 32 bits wide")
+end trf_long_long_bit_field
 
 @test
 trf_variable_length_array()

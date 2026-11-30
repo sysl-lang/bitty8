@@ -1,8 +1,8 @@
 /* __format: the formatting core of the printf family (C99 §7.19.6.1, docs/libc.md § printf subset).
    Conversions d i u x X o c s p %, the flags - 0 + space #, a field width (or *, where a negative one
    is the - flag), a precision (or *, where a negative one is none) for s and the integer conversions,
-   and the length modifiers h and hh, and l for every integer conversion but p. A conversion outside
-   the set, ll and an l before c, s or p among them, is written as it stands. */
+   and the length modifiers h and hh, and l, ll and j for every integer conversion but p. A conversion
+   outside the set, an l, ll or j before c, s or p among them, is written as it stands. */
 #include <stdarg.h>
 #include "__stdio.h"
 
@@ -98,8 +98,8 @@ static int field(const char **f)
 
 int __format(struct __sink *s, const char *f, va_list ap)
 {
-    /* Room for the 11 octal digits of the largest unsigned long. */
-    char digits[11];
+    /* Room for the 22 octal digits of the largest unsigned long long. */
+    char digits[22];
     char lead[2];
 
     sink = s;
@@ -113,7 +113,8 @@ int __format(struct __sink *s, const char *f, va_list ap)
 #if __SIZEOF_INT__ != __SIZEOF_SHORT__
         unsigned h = 0;
 #endif
-        unsigned long v;
+        unsigned long lv;
+        unsigned long long v;
         char c = *f;
 
         if (c != '%') {
@@ -131,9 +132,16 @@ int __format(struct __sink *s, const char *f, va_list ap)
             f++;
             prec = field(&f);
         }
-        /* h changes nothing where int is as wide as short. */
+        /* l is 1, ll and j (intmax_t is long long) 2; h changes nothing where int is as wide as
+           short. */
         if (*f == 'l') {
             l = 1;
+            if (*++f == 'l') {
+                l = 2;
+                f++;
+            }
+        } else if (*f == 'j') {
+            l = 2;
             f++;
         } else if (*f == 'h' && *++f == 'h') {
             hh = 1;
@@ -146,7 +154,7 @@ int __format(struct __sink *s, const char *f, va_list ap)
 #endif
         c = *f;
         i = find(int_chars, c);
-        /* l before anything but d i o x X u is outside the set; c = 1 sends it there. */
+        /* l, ll or j before anything but d i o x X u is outside the set; c = 1 sends it there. */
         if (l && i > 5 && c) {
             i = 7;
             c = 1;
@@ -156,22 +164,27 @@ int __format(struct __sink *s, const char *f, va_list ap)
             unsigned base = bases[i];
             char *d = digits + sizeof digits;
 
-            if (l)
-                v = va_arg(args, unsigned long);
+            if (l == 2)
+                v = va_arg(args, unsigned long long);
             else {
+                if (l)
+                    lv = va_arg(args, unsigned long);
+                else {
 #if __SIZEOF_INT__ != __SIZEOF_POINTER__
-                w = i == 6 ? (unsigned)ptr_arg() : arg();
+                    w = i == 6 ? (unsigned)ptr_arg() : arg();
 #else
-                w = arg();
+                    w = arg();
 #endif
 #if __SIZEOF_INT__ != __SIZEOF_SHORT__
-                if (h && i < 6)
-                    w = i < 2 ? (unsigned)(short)w : (unsigned short)w;
+                    if (h && i < 6)
+                        w = i < 2 ? (unsigned)(short)w : (unsigned short)w;
 #endif
-                if (hh && i < 6)
-                    w = i < 2 ? (unsigned)(signed char)w : (unsigned char)w;
-                /* A signed int is sign-extended, so one walk of the digits serves both widths. */
-                v = i < 2 ? (unsigned long)(int)w : w;
+                    if (hh && i < 6)
+                        w = i < 2 ? (unsigned)(signed char)w : (unsigned char)w;
+                    lv = i < 2 ? (unsigned long)(int)w : w;
+                }
+                /* A signed value is sign-extended, so one walk of the digits serves every width. */
+                v = i < 2 ? (unsigned long long)(long)lv : lv;
             }
             if (i == 6) {
                 prefix = "0x";
@@ -181,8 +194,8 @@ int __format(struct __sink *s, const char *f, va_list ap)
                 if (i < 2) {
                     /* No sign, then +, space, and + again for both. */
                     lead[0] = "\0+ +"[(flags >> 2) & 3];
-                    if ((long)v < 0) {
-                        v = 0ul - v;
+                    if ((long long)v < 0) {
+                        v = 0ull - v;
                         lead[0] = '-';
                     }
                     if (lead[0])

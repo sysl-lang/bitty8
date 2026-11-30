@@ -15,6 +15,10 @@ has no instruction for. Its sources are the assembly files under `rt/`, one arch
 | `udiv32.b8o` | `__udiv32`, `__umod32` (pulls `udiv16`) |
 | `div32.b8o` | `__div32`, `__mod32` (pulls `udiv32`) |
 | `shift32.b8o` | `__shl32`, `__shr32`, `__sar32` |
+| `mul64.b8o` | `__mul64` |
+| `udiv64.b8o` | `__udiv64`, `__umod64` (pulls `udiv32`) |
+| `div64.b8o` | `__div64`, `__mod64` (pulls `udiv64`) |
+| `shift64.b8o` | `__shl64`, `__shr64`, `__sar64` |
 
 Build it with the toolchain:
 
@@ -26,7 +30,9 @@ b8ar c libb8rt.b8a rt/crt0.b8o rt/trap.b8o rt/irq.b8o rt/mul16.b8o …
 The `rtcheck/` member of the workspace builds the archive the same way in-process and runs every
 helper in the emulator against host arithmetic: every pair of an edge-dense operand set, every pair
 of 8-bit operands (sign-extended too), and seeded random pairs (a million per 16-bit helper, 200 000
-per 32-bit one), checking after each call that Y, SP and the I flag came back unchanged.
+per 32-bit one, 100 000 per 64-bit one), checking after each call that Y, SP and the I flag came back
+unchanged. A 64-bit shift runs every edge value by every count from 0 to 130 and by 255, 256,
+0x7FFF, 0x8000 and 0xFFFF.
 
 `b8cc --make-sysroot DIR` writes the same archive, byte for byte, as `DIR/libb8rt.b8a`, with its
 `crt0` member beside it as `DIR/crt0.b8o` and `libb8host.b8a` built the same way (`cc.md` § The
@@ -68,9 +74,17 @@ TRAP vector is never used.
 - **32-bit helpers** use the normal C calling convention (`abi.md`): operands pushed right to
   left, result in D (low word) and X (high word), caller removes the arguments. They clobber A, B,
   X and F, preserve Y and SP, and may overwrite their argument slots, as any C function may.
+- **64-bit helpers** take their operands as the compiler holds a `long long`, on the stack: the
+  left operand pushed first (eight bytes, low word at the lower address), then the right one, so on
+  entry the right operand is at `[SP+2..9]` and the left at `[SP+10..17]`; a shift pushes its count
+  as one word, so the count is at `[SP+2..3]` and the value at `[SP+4..11]`. **The result replaces
+  the left operand**, and the caller removes the right one (8 bytes, or the count's 2), which leaves
+  the result on the top of its stack. They clobber A, B, X and F and the right operand's bytes, and
+  preserve Y and SP.
 - No helper changes the I flag.
-- A shift count is read as unsigned. A count of the width or more (16, or 32 for `long`) gives 0,
-  and for an arithmetic shift a copy of the sign in every bit; C leaves it undefined.
+- A shift count is read as unsigned. A count of the width or more (16, 32 for `long`, 64 for
+  `long long`) gives 0, and for an arithmetic shift a copy of the sign in every bit; C leaves it
+  undefined.
 - Division by zero gives a quotient of all ones (−1 for the signed helpers) and a remainder equal
   to the dividend, with no trap. The most negative value divided by −1 gives itself, remainder 0.
 - Signed division follows C: the quotient rounds toward zero and the remainder takes the
@@ -88,11 +102,17 @@ TRAP vector is never used.
 | `__udiv32`, `__umod32` | `unsigned long f(unsigned long a, unsigned long b)` |
 | `__div32`, `__mod32` | `long f(long a, long b)` |
 | `__shl32`, `__shr32`, `__sar32` | `long f(long a, int n)` |
+| `__mul64` | a ← a × b, the low 64 bits (serves signed and unsigned) |
+| `__udiv64`, `__umod64` | a ← a ÷ b, a ← a mod b (unsigned); `__udiv64` also b ← a mod b |
+| `__div64`, `__mod64` | a ← a ÷ b, a ← a mod b (signed); `__div64` also b ← a mod b |
+| `__shl64`, `__shr64`, `__sar64` | a ← a shifted by n (left, logical right, arithmetic right) |
 
 For `int`, constant shifts, multiplication by small constants and division by powers of two are
 inlined by the compiler and never reach these helpers. For `long`, only a constant shift of 0 or 16
 to 31 is inlined (a move of words and a 16-bit shift); every other `*`, `/`, `%` and shift calls the
-32-bit helper, its arguments being the two operands the compiler has already pushed.
+32-bit helper, its arguments being the two operands the compiler has already pushed. For `long long`,
+every `*`, `/`, `%` and shift, by a constant or not, calls the 64-bit helper over the two operands
+already pushed; `+`, `-`, the bitwise operators, negation and the comparisons are inline.
 
 ## 16-bit multiply
 
@@ -140,6 +160,20 @@ With a 32-bit `int` (`b8cc -mint32`, `abi.md` § The 32-bit int) the same helper
 `unsigned int`, which are held and passed as `long` is; nothing here changes, and `libb8rt.b8a` is
 the same file in either sysroot. A shift of a 32-bit value by a constant from 1 to 15 calls a shift
 helper too, as it does for a `long`.
+
+## 64-bit helpers
+
+| Helper | Algorithm |
+| --- | --- |
+| `__mul64` | Shift-and-add from b's low bit up, over a product P of eight bytes on the stack: b shifts right in its slot (`SHR`/`ROR` chains), a set bit adds a to P (`ADD`/`ADC` chains), and a doubles in its slot. The loop ends as soon as b is zero, so a multiplier of k bits takes k steps, about 60 instructions each. |
+| `__udiv64` | When a and b both fit 32 bits and b is not zero, `__udiv32` on copies of their low halves. Otherwise restoring division over 64 steps: the remainder R (on the stack) and the dividend N (in a's slot) shift left together as one 128-bit value, N's freed low bit taking each quotient bit; a trial `SUB`/`SBC` chain sets only the flags, and the subtraction is made in place when it fits. A remainder that overflows 64 bits always fits and is reduced without a trial. About 70 instructions per step. It leaves the quotient in a's slot and the remainder in b's. |
+| `__umod64` | Pushes a copy of its operands, calls `__udiv64`, and writes the copy's b slot over a. |
+| `__div64` | A zero divisor writes −1 over a and a over b at once. Otherwise the signs go into Y (saved), each negative operand is negated in place by a local eight-byte negation (`CLR`, `SUB`/`SBC`, `ST` per byte, through X), the magnitudes are divided by `__udiv64` on a copy, and the quotient is negated when the signs differ and the remainder when a was negative. `LLONG_MIN`'s magnitude is 2^63 unsigned, so `LLONG_MIN ÷ −1` comes out as `LLONG_MIN`, remainder 0. |
+| `__mod64` | Pushes a copy of its operands, calls `__div64`, and writes the copy's b slot over a. |
+| `__shl64`, `__shr64`, `__sar64` | A count with a nonzero high byte or of 64 or more fills a with 0 (or its sign). Otherwise the value moves a byte at a time while 8 or more bits remain (the top byte of an arithmetic shift taking the sign), then shifts one bit at a time through `LD`/`ROL`/`ST` (or `SHR`, `SAR` / `ROR`) chains over its four words, X counting. At most 7 byte moves and 7 bit steps. |
+
+`libb8rt.b8a` is the same file in either sysroot with these members too: they work on bytes and
+words whatever `int` is.
 
 ## Soft float
 

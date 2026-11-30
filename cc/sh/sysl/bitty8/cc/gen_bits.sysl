@@ -318,6 +318,10 @@ impl Gen
                 self.convert(f.op, ct)
                 self.push_long()
                 self.long_apply(bop, signed)
+            elif self.is_llong(ct) then
+                self.load_field(f)
+                self.convert(f.op, ct)
+                self.llong_operand(bop, value, ct)
             else
                 self.value_of(value) match
                     Some(k) ->
@@ -325,6 +329,7 @@ impl Gen
                         self.apply_const(bop, k, signed)
                     None ->
                         self.gen(value)
+                        self.to_word(value)
                         self.push_d()
                         self.load_field(f)
                         self.apply_stack(bop, signed)

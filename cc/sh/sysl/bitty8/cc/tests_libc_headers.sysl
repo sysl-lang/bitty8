@@ -193,7 +193,7 @@ lib_putchar_of_a_negative_c_answers_its_low_byte()
 
 // The bytes of `.text` each function of `libc.b8a` compiles to, the peephole pass on; `string.h` must
 // stay within its budget of 832 bytes, `printf` — the C of its own a program calling it links:
-// `printf`, `vfprintf` and `__format` — within its 1728, the stream core every program links — the
+// `printf`, `vfprintf` and `__format` — within its 2048, the stream core every program links — the
 // console members — within its 1024, and the allocator — `malloc`, `free`, `calloc` and `realloc` —
 // within its 768 (`docs/libc.md` § Size budget).
 @test
@@ -238,14 +238,15 @@ lib_function_sizes_and_the_budgets()
 
     print(s"libc size: string.h ${string_total} bytes, ctype.h ${ctype_total} bytes, stdlib.h ${stdlib_total} bytes, stdio.h ${stdio_total} bytes, printf ${printf_total} bytes, the stream core ${core_total} bytes, the allocator ${heap_total} bytes")
     assert(string_total < 832)
-    assert(printf_total < 1728)
+    assert(printf_total < 2048)
     assert(core_total < 1024)
     assert(heap_total < 768)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
-// library's C as a whole comes out at least a tenth smaller than the generator writes it (9890 bytes;
-// `docs/libc.md` § Size budget). Each rule's count and savings are printed for `docs/cc.md`'s table.
+// library's C as a whole comes out at least a tenth smaller than the generator writes it (12611 bytes;
+// `docs/libc.md` § Size budget). Each member's sizes with and without the pass, and each rule's count
+// and savings, are printed for the tables of `docs/libc.md` and `docs/cc.md`.
 @test
 lib_the_peephole_pass_shrinks_the_library()
     val sources = libc_c_sources()
@@ -259,6 +260,7 @@ lib_the_peephole_pass_shrinks_the_library()
         val n0 = text_size(g0.text, g0.text_bytes)
         val n1 = text_size(g1.text, g1.text_bytes)
 
+        print(s"libc peephole: ${sources[i].name} ${n1} (${n0})")
         assert(n1 <= n0)
         p.absorb(g1.peephole)
         off += n0
@@ -267,7 +269,7 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do print(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     print(s"libc peephole: ${on} bytes, ${off} without")
-    assert_eq(off, 9890)
+    assert_eq(off, 12611)
     assert(on * 10 <= off * 9)
 
     for r in 0..<RULES.len
@@ -275,15 +277,16 @@ lib_the_peephole_pass_shrinks_the_library()
 end lib_the_peephole_pass_shrinks_the_library
 
 private is_stdlib_source(name: string) -> bool
-    val stdlib = ["abs.c", "atoi.c", "labs.c", "ldiv.c", "atol.c", "__b8_strto.c", "strtol.c", "strtoul.c", "rand.c", "srand.c",
-        "qsort.c", "bsearch.c", "malloc.c", "free.c", "calloc.c", "realloc.c", "exit.c", "abort.c"]
+    val stdlib = ["abs.c", "atoi.c", "labs.c", "ldiv.c", "atol.c", "__b8_strto.c", "strtol.c", "strtoul.c", "llabs.c", "lldiv.c",
+        "atoll.c", "__b8_strtoll.c", "strtoll.c", "strtoull.c", "imaxabs.c", "imaxdiv.c", "strtoimax.c", "strtoumax.c", "rand.c",
+        "srand.c", "qsort.c", "bsearch.c", "malloc.c", "free.c", "calloc.c", "realloc.c", "exit.c", "abort.c"]
 
     for s in stdlib
         if s == name then return true
 
     false
 
-// Each function is its own member, named after it: the eighty-five C sources and the two assembly
+// Each function is its own member, named after it: the ninety-five C sources and the two assembly
 // members.
 @test
 lib_archive_has_one_member_per_function()
@@ -292,8 +295,8 @@ lib_archive_has_one_member_per_function()
 
     for i in 0..<m.len() do names = names + m[i].name + " "
 
-    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __b8_files.s __b8_flush.s __b8_put.s __b8_in.s __b8_get.s exit.s abort.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s strerror.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __b8_strto.s strtol.s strtoul.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s rewind.s fgetpos.s fsetpos.s __b8_assert.s setjmp.s longjmp.s ")
-    assert_eq(m.len(), 87)
+    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __b8_files.s __b8_flush.s __b8_put.s __b8_in.s __b8_get.s exit.s abort.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s strerror.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __b8_strto.s strtol.s strtoul.s llabs.s lldiv.s atoll.s __b8_strtoll.s strtoll.s strtoull.s imaxabs.s imaxdiv.s strtoimax.s strtoumax.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s rewind.s fgetpos.s fsetpos.s __b8_assert.s setjmp.s longjmp.s ")
+    assert_eq(m.len(), 97)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

@@ -137,11 +137,11 @@ impl Checker
                 bad()
     end name
 
-    // An integer constant's type (§6.4.4.1p5) at the target's `int` and `long`: the first of its
-    // list that holds the value. Unsuffixed, a decimal one is `int` or `long`, and an octal or
-    // hexadecimal one may also be `unsigned int` (after `int`) or `unsigned long` (after `long`); `u`
-    // keeps the unsigned types, `l` starts at `long`. Past the list C would make it a `long long`,
-    // which is refused, as is an `ll` suffix.
+    // An integer constant's type (§6.4.4.1p5) at the target's widths: the first of its list that holds
+    // the value. Unsuffixed, a decimal one is `int`, `long` or `long long`, and an octal or hexadecimal
+    // one may also be the unsigned type after each; `u` keeps the unsigned types, `l` starts at `long`
+    // and `ll` at `long long`. A value past 64 bits never gets here (`parse_int`), so the one constant
+    // with no type is a decimal one without `u` past `LLONG_MAX`, which C gives no unsigned step.
     private int_literal(*self, text: string, value: u64, at: Span) -> EInfo
         var unsigned = false
         var longs = 0
@@ -159,26 +159,19 @@ impl Checker
 
             n -= 1
 
-        if longs > 1 then
-            self.err(at, s"the integer constant '${text}' is a 'long long', and 'long long' types are not supported")
-            return bad()
-
         val decimal = text.len == 1 || text.bytes[0] != u8('0')
         val signed_ok = !unsigned
         val unsigned_ok = unsigned || !decimal
-
         val target = self.tables.target
+        val steps = [IInt, Long, LLong]
 
-        if longs == 0 then
-            if signed_ok && value <= u64(target.max(IInt)) then return int_value(t_int(), i64(value))
-            if unsigned_ok && value <= u64(target.max(UInt)) then return int_value(t_uint(), i64(value))
+        for i in usize(if longs > 2 then 2 else longs)..<steps.len
+            val k = steps[i]
 
-        if signed_ok && value <= u64(target.max(Long)) then return int_value(t_int_of(Long), i64(value))
-        if unsigned_ok && value <= u64(target.max(ULong)) then return int_value(t_int_of(ULong), i64(value))
+            if signed_ok && value <= target.umax(k) then return int_value(t_int_of(k), i64.wrap(value))
+            if unsigned_ok && value <= target.umax(unsigned_of(k)) then return int_value(t_int_of(unsigned_of(k)), i64.wrap(value))
 
-        val fits = if unsigned_ok then "'unsigned long'" else "'long'"
-
-        self.err(at, s"the integer constant '${text}' does not fit ${fits}, and 'long long' types are not supported")
+        self.err(at, s"the integer constant '${text}' does not fit 'long long', and a decimal constant without 'u' has no unsigned type")
         bad()
     end int_literal
 
@@ -245,7 +238,7 @@ impl Checker
         val k = self.tables.int_kind(t)
 
         v.value match
-            Some(n) -> int_value(t, self.tables.target.wrap(k, if op == "-" then -n elif op == "~" then ~n else n))
+            Some(n) -> int_value(t, self.tables.target.wrap(k, if op == "-" then 0 -% n elif op == "~" then ~n else n))
             None -> einfo(t)
     end unary
 
@@ -353,8 +346,9 @@ impl Checker
             if c < 0 || c >= i64(target.bits(k)) then return einfo(t)
 
             val x = target.wrap(k, a.value.unwrap())
+            val r = if op == "<<" then i64.wrap(u64.wrap(x) << u64(c)) elif target.signed(k) then x >> c else i64.wrap(u64.wrap(x) >> u64(c))
 
-            return int_value(t, target.wrap(k, if op == "<<" then i64.wrap(u64.wrap(x) << u64(c)) else x >> c))
+            return int_value(t, target.wrap(k, r))
 
         val t = self.common_of(a, b)
 
@@ -381,11 +375,15 @@ impl Checker
 
         val x = self.tables.target.wrap(k, a.value.unwrap())
         val y = self.tables.target.wrap(k, b.value.unwrap())
+        // An `unsigned long long` past `LLONG_MAX` is a negative pattern: ordered as unsigned, the top
+        // bit flipped on both sides orders it as signed.
+        val flip = if self.tables.target.signed(k) then 0 else i64_min
+        val (p, q) = (x ^ flip, y ^ flip)
         val r = op match
-            "<" -> x < y
-            ">" -> x > y
-            "<=" -> x <= y
-            ">=" -> x >= y
+            "<" -> p < q
+            ">" -> p > q
+            "<=" -> p <= q
+            ">=" -> p >= q
             "==" -> x == y
             _ -> x != y
 
@@ -1030,20 +1028,33 @@ private is_char_array(t: CType) -> bool = t.kind match
 
 private counted_args(n: usize) -> string = if n == 1 then "1 argument" else s"${n} arguments"
 
+// The most negative `i64`: `LLONG_MIN`, and the top bit alone.
+private val i64_min: i64 = -0x7FFF_FFFF_FFFF_FFFF - 1
+
 // `a op b` folded in the integer type `k` of `target`, both operands and the result wrapped to it;
-// `None` for a division by zero, which is not a constant.
+// `None` for a division by zero, which is not a constant, and for `LLONG_MIN / -1`, whose quotient
+// overflows. The arithmetic wraps at 64 bits, and an unsigned type divides as `u64`, which is what
+// sets an `unsigned long long` past `LLONG_MAX` apart (`Target.wrap`).
 private fold(target: Target, op: string, k: IntKind, a: i64, b: i64) -> Option[i64]
     val x = target.wrap(k, a)
     val y = target.wrap(k, b)
+    val divides = op == "/" || op == "%"
 
-    if (op == "/" || op == "%") && y == 0 then return None
+    if divides && y == 0 then return None
+
+    if divides && target.signed(k) && x == i64_min && y == -1 then return None
+
+    if divides && !target.signed(k) then
+        val (ux, uy) = (u64.wrap(x), u64.wrap(y))
+
+        return Some(target.wrap(k, i64.wrap(if op == "/" then ux / uy else ux % uy)))
 
     val r = op match
         "*" -> x *% y
         "/" -> x / y
         "%" -> x % y
-        "+" -> x + y
-        "-" -> x - y
+        "+" -> x +% y
+        "-" -> x -% y
         "&" -> x & y
         "|" -> x | y
         _ -> x ^ y

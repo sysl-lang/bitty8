@@ -1,0 +1,625 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// `long long` and `unsigned long long` (`docs/abi.md` § Data types, `docs/cc.md` § The target). Every
+// program is held to host clang, whose `long long` is 64 bits too, through `same` and `libc_same`: with
+// the peephole pass on and off, and compiled with `-mint32` as well, so each mixed-width conversion is
+// checked at both widths of `int`. What Bitty8 answers differently from the host — a 32-bit `long`
+// meeting a `long long`, 16-bit pointers, the layout without padding — is held to the text
+// (`ll_only`).
+
+// What every program here may call besides the prelude's helpers: `pll` prints a `long long` in
+// decimal, `pull` an `unsigned long long`, `pxl` one as 16 hex digits, each followed by a space.
+val ll_prelude = raw"""
+    #include <limits.h>
+    static void put_ull(unsigned long long v) { if (v >= 10) put_ull(v / 10); putchar('0' + (int)(v % 10)); }
+    static void pull(unsigned long long v) { put_ull(v); putchar(' '); }
+    static void pll(long long v) { if (v < 0) { putchar('-'); put_ull(0ull - (unsigned long long)v); } else put_ull((unsigned long long)v); putchar(' '); }
+    static void pxl(unsigned long long v) { int i; for (i = 60; i >= 0; i -= 4) putchar("0123456789abcdef"[(int)(v >> i) & 15]); putchar(' '); }
+    """ + "\n"
+
+// `body` after the preludes, held to host clang by `same`; the host must print `expected`.
+private ll_same(body: string, expected: string) = same(ll_prelude + body, expected)
+
+// `body` after the preludes, held to host clang over the whole C library by `libc_same`.
+private ll_libc_same(body: string, expected: string) = libc_same(ll_prelude + body, expected)
+
+// `body` after the preludes, compiled by this compiler alone for both widths of `int`, with the
+// peephole pass on and off, over the whole C library built the same way: each must print `expected`
+// and exit with 0.
+private ll_only(body: string, expected: string)
+    var t = test_files()
+
+    t.add("t.c", prelude + ll_prelude + body)
+
+    for target in [default_target(), int32_target()]
+        for optimize in [true, false]
+            val r = b8_run_with(t, libc_members(optimize, target), "", optimize, target)
+
+            if r.outcome.output != expected || r.outcome.status != 0 then
+                panic(s"int ${target.int_size * 8} bits, peephole pass ${optimize}: ${r.outcome}\nwanted: ${expected}")
+end ll_only
+
+// `text` holds `part`; the panic shows the whole of it when not.
+private assert_has(text: string, part: string)
+    if !text.contains(part) then panic(s"wanted:\n${part}\nin:\n${text}")
+
+// The assembly of `text` without the peephole pass.
+private ll_asm(text: string) -> string
+    val (g, c) = compile_text("t.c", text, false)
+
+    if !g.ok() then panic(g.report.render_in(c.parsed.sources.set))
+
+    g.text
+end ll_asm
+
+// -- the design ----------------------------------------------------------------------------------
+
+// The type: eight bytes, both signednesses in every spelling, the rank above `long` in the usual
+// conversions, and the predefined macros.
+@test
+ll_the_type_and_its_conversions()
+    ll_same(raw"""
+        int main(void) {
+            long long a = -5; unsigned long long b = 5; signed long long int c = 7; long int long d = -9; long unsigned long e = 11;
+            volatile int i = -3; volatile long l = -70000L; volatile unsigned u = 3; volatile unsigned char uc = 200;
+            pd(sizeof(long long)); pd(sizeof b); pd(sizeof(a + i)); pd(sizeof(i + b)); pd(sizeof(l * c)); pd(sizeof(uc + 1LL)); nl();
+            pll(a + i); pll(a * l); pll(c - d); pull(e + u); pll(uc + a); pll(l / c); pll(-l % c); nl();
+            pd(a < i); pd(a + b == 0); pd(b > i); pd(-1 < 1ull); pd(-1LL < (unsigned short)1); pd(d < u); nl();
+            pd(__SIZEOF_LONG_LONG__); pll(__LONG_LONG_MAX__); pd(LLONG_MAX == __LONG_LONG_MAX__); pd(LLONG_MIN < 0); pull(ULLONG_MAX); nl();
+            return 0;
+        }
+        """, "8 8 8 8 8 8 \n-8 350000 16 14 195 -10000 0 \n1 1 0 0 1 1 \n8 9223372036854775807 1 1 18446744073709551615 \n")
+
+// Constants: `ll`, `LL` and `ull` in every order and case, and the C99 §6.4.4.1 lists — a decimal one
+// goes `int`, `long`, `long long`, and a hexadecimal or octal one takes the unsigned step after each.
+// Each is read by its size and by whether subtracting one from zero of its type is negative.
+@test
+ll_constants_take_their_type_from_the_list()
+    ll_same(raw"""
+        #define T(c) pd(sizeof(c)); pd((c) - (c) - 1 < 0); ps("| ");
+        int main(void) {
+            T(1LL) T(1ll) T(1uLL) T(1ULL) T(1llu) T(1LLU) T(0x1Ull)
+            T(2147483648) T(4294967295) T(4294967296) T(9223372036854775807) nl();
+            T(0xFFFFFFFF) T(0x100000000) T(0x7FFFFFFFFFFFFFFF) T(0x8000000000000000) T(0xFFFFFFFFFFFFFFFF) nl();
+            T(017777777777) T(037777777777) T(040000000000) T(0777777777777777777777) T(01000000000000000000000) T(01777777777777777777777) nl();
+            T(4294967295u) T(4294967296u) T(18446744073709551615u) T(2147483648L) T(4294967296LL) T(0x8000000000000000LL) T(0xFFFFFFFFFFFFFFFFLL) nl();
+            pull(18446744073709551615u); pll(-9223372036854775807LL - 1); pull(0x8000000000000000 >> 63); pll(-0x7FFFFFFFFFFFFFFF); nl();
+            return 0;
+        }
+        """, "8 1 | 8 1 | 8 0 | 8 0 | 8 0 | 8 0 | 8 0 | 8 1 | 8 1 | 8 1 | 8 1 | \n" +
+        "4 0 | 8 1 | 8 1 | 8 0 | 8 0 | \n4 1 | 4 0 | 8 1 | 8 1 | 8 0 | 8 0 | \n" +
+        "4 0 | 8 0 | 8 0 | 8 1 | 8 1 | 8 0 | 8 0 | \n18446744073709551615 -9223372036854775808 1 -9223372036854775807 \n")
+
+// `#if` arithmetic is `intmax_t`'s, 64 bits, signed and unsigned (C99 §6.10.1p4).
+@test
+ll_if_arithmetic_is_sixty_four_bits()
+    ll_same(raw"""
+        int main(void) {
+        #if 0x100000000 > 0xFFFFFFFF && (1LL << 40) == 1099511627776 && 9223372036854775807 / 3 == 3074457345618258602
+            ps("wide ");
+        #endif
+        #if -1 < 0 && 18446744073709551615u == -1 && -1 > 0u && 0x8000000000000000 > 0 && (0x8000000000000000 >> 63) == 1
+            ps("signs ");
+        #endif
+        #if (-9223372036854775807 - 1) / 2 == -4611686018427387904 && 4294967296u * 4294967295 == 18446744069414584320u
+            ps("ops ");
+        #endif
+        #if __LONG_LONG_MAX__ == 9223372036854775807 && __SIZEOF_LONG_LONG__ == 8 && LLONG_MAX == 0x7FFFFFFFFFFFFFFF
+            ps("macros ");
+        #endif
+        #if 4294967295 + 1 == 0
+            ps("wrapped ");
+        #endif
+            nl();
+            return 0;
+        }
+        """, "wide signs ops macros \n")
+
+// A value is held on the stack, so it crosses calls as an argument (eight bytes of the argument area)
+// and comes back through a hidden pointer, from a direct call, a call through a pointer and recursion;
+// a struct with `long long` members is copied, passed and returned as any struct is.
+@test
+ll_calls_pass_and_return_sixty_four_bits()
+    ll_same(raw"""
+        static long long add3(long long a, int b, long long c) { return a + b + c; }
+        static unsigned long long twice(unsigned long long x) { return x + x; }
+        static long long fact(int n) { return n <= 1 ? 1 : n * fact(n - 1); }
+        static long long (*fp)(long long, int, long long) = add3;
+        struct P { long long a; int b; long long c; };
+        static struct P mk(long long a, int b) { struct P p; p.a = a; p.b = b; p.c = -a; return p; }
+        static long long first(struct P p) { return p.a + p.c + p.b; }
+        static long long nest(long long a) { return add3(twice(a), (int)a, fact(5)); }
+        int main(void) {
+            struct P p = mk(0x123456789LL, 7), q;
+            long long r[3];
+            pll(add3(0x100000000LL, -1, 2)); pull(twice(0x8000000000000001ull)); pll(fact(20)); pll(fp(1, 2, 3)); nl();
+            pll(p.a); pd(p.b); pll(p.c); pll(first(p)); q = p; q.a += 1; pll(q.a - p.a); pll(nest(10)); nl();
+            r[0] = fact(15); r[1] = add3(r[0], 1, fp(r[0], 0, 0)); r[2] = twice(r[1]);
+            pll(r[0]); pll(r[1]); pll(r[2]); pll(add3(add3(1, 2, 3), 4, add3(5, 6, 7))); nl();
+            return 0;
+        }
+        """, "4294967297 2 2432902008176640000 6 \n4886718345 7 -4886718345 7 1 150 \n" +
+        "1307674368000 2615348736001 5230697472002 28 \n")
+
+// The operators that are inline (`+ - & | ^ ~`, unary minus, the comparisons) and the ones that call
+// the helpers (`* / % << >>`), on values whose carries cross every 16-bit boundary.
+@test
+ll_operators_inline_and_through_the_helpers()
+    ll_same(raw"""
+        int main(void) {
+            volatile long long a = 0x0000FFFFFFFFFFFFLL, b = 1, c = -0x123456789ALL, d = 1000007;
+            volatile unsigned long long u = 0xFFFF0000FFFF0000ull; volatile int n = 33;
+            pxl(a + b); pxl(a - c); pxl(c - a); pxl(a & c); pxl(a | c); pxl(a ^ c); pxl(~a); pxl(-c); nl();
+            pll(c * d); pll(a / d); pll(c / d); pll(a % d); pll(c % d); pull(u / 3); pull(u % 1000); nl();
+            pxl(a << n); pxl(c >> n); pxl(u >> n); pxl(u << 4); pxl(c >> 4); pxl(a << 32); pxl(u >> 63); nl();
+            pd(a > c); pd(a < c); pd(a >= a); pd(c <= a); pd(a == b); pd(a != c); pd(u > (unsigned long long)c); pd(!a); pd(!(a - a)); nl();
+            return 0;
+        }
+        """, "0001000000000000 0001001234567899 fffeffedcba98767 0000ffedcba98766 ffffffffffffffff ffff001234567899 " +
+        "ffff000000000000 000000123456789a \n-78188040842454710 281473006 -78186 399613 -946228 6148820867675914240 720 \n" +
+        "fffffffe00000000 fffffffffffffff6 000000007fff8000 fff0000ffff00000 fffffffedcba9876 ffffffff00000000 0000000000000001 \n" +
+        "1 0 1 1 0 1 0 0 1 \n")
+
+// Conversions to and from every width: a narrower type is pushed sign- or zero-extended, a `long long`
+// narrows to its low bytes, `_Bool` tests all eight, and a pointer is an index or an offset.
+@test
+ll_conversions_to_and_from_every_width()
+    ll_same(raw"""
+        int main(void) {
+            volatile long long big = 0x123456789ABCDEF0LL, neg = -0x123456789ABCDEFLL, hi = 0x100000000LL;
+            volatile int16_t s = -5; volatile uint16_t us = 65535; volatile int8_t sc = -1; volatile uint8_t uc = 255;
+            volatile int32_t l = -1; volatile uint32_t ul = 0xFFFFFFFFu; volatile _Bool t = 1; volatile char ch = 'z';
+            static const char text[] = "abcdefghij"; const char *p = text;
+            pd((int16_t)big); pu((uint16_t)big); pd((int8_t)big); pu((uint8_t)big); pxl((uint32_t)big); pxl((uint32_t)(int32_t)neg); nl();
+            pd((_Bool)big); pd((_Bool)hi); pd((_Bool)(hi - hi)); pd((_Bool)0x8000000000000000ull); pd(!hi); pd(!!neg); nl();
+            pll(s); pll(us); pll(sc); pll(uc); pll(l); pll(ul); pll(t); pll(ch); pxl(s); pxl(l); pxl((unsigned long long)ul); nl();
+            { int16_t a = big; uint8_t b = neg; int32_t c = big; long long d = s; unsigned long long e = sc; long long f = ul;
+              pd(a); pu(b); pxl((uint32_t)c); pll(d); pxl(e); pll(f); nl(); }
+            pd(p[3LL]); pd(*(p + hi / 0x20000000LL)); pd(*(p - -2LL)); p += 5LL; pd(*p); p -= big - big + 1; pd(*p); pd(text[(long long)(neg & 3)]); nl();
+            pll((long long)(p - text)); pll((p - text) * hi); nl();
+            return 0;
+        }
+        """, "-8464 57072 -16 240 000000009abcdef0 0000000076543211 \n1 1 0 1 0 1 \n" +
+        "-5 65535 -1 255 -1 4294967295 1 122 fffffffffffffffb ffffffffffffffff 00000000ffffffff \n" +
+        "-8464 17 000000009abcdef0 -5 ffffffffffffffff 4294967295 \n100 105 99 102 101 98 \n4 17179869184 \n")
+
+// `switch` on a 64-bit value compares every word of each case.
+@test
+ll_switch_compares_all_four_words()
+    ll_same(raw"""
+        static int sw(long long x) {
+            switch (x) {
+            case 0: return 1;
+            case -1: return 2;
+            case 0x100000000LL: return 3;
+            case 0x7FFFFFFFFFFFFFFFLL: return 4;
+            case -0x7FFFFFFFFFFFFFFFLL - 1: return 5;
+            case 0xFFFF: return 6;
+            case 0x10000FFFFLL: return 7;
+            case 0x0001000000000000LL: return 8;
+            default: return 9;
+            }
+        }
+        static int usw(unsigned long long x) {
+            switch (x) { case 0xFFFFFFFFFFFFFFFFull: return 1; case 0xFFFFFFFF: return 2; case 1: return 3; }
+            return 0;
+        }
+        int main(void) {
+            static const long long v[] = { 0, -1, 0x100000000LL, LLONG_MAX, LLONG_MIN, 0xFFFF, 0x10000FFFFLL, 0x0001000000000000LL,
+                1, 0x1FFFF, 0xFFFFFFFFLL, -0x100000000LL, 0x0002000000000000LL, LLONG_MAX - 1 };
+            int i;
+            for (i = 0; i < (int)(sizeof v / sizeof v[0]); i++) pd(sw(v[i]));
+            nl();
+            pd(usw(-1)); pd(usw(0xFFFFFFFFu)); pd(usw(1)); pd(usw(0x1FFFFFFFFull)); pd(usw(0)); nl();
+            return 0;
+        }
+        """, "1 2 3 4 5 6 7 8 9 9 9 9 9 9 \n1 2 3 0 0 \n")
+
+// Variadic arguments: a `long long` takes eight bytes of the argument area, beside `int`s, `long`s and
+// pointers, and `va_arg` steps over each by its own size.
+@test
+ll_varargs_mix_long_long_with_every_width()
+    ll_same(raw"""
+        #include <stdarg.h>
+        static const char base[] = "0123456789";
+        static long long mix(const char *kinds, ...) {
+            va_list ap; long long sum = 0; const char *k;
+            va_start(ap, kinds);
+            for (k = kinds; *k; k++) {
+                if (*k == 'i') { int v = va_arg(ap, int); pd(v); sum += v; }
+                else if (*k == 'l') { long v = va_arg(ap, long); pll(v); sum += v; }
+                else if (*k == 'L') { long long v = va_arg(ap, long long); pll(v); sum += v; }
+                else if (*k == 'U') { unsigned long long v = va_arg(ap, unsigned long long); pull(v); sum += (long long)v; }
+                else { const char *v = va_arg(ap, const char *); pd(*v); sum += v - base; }
+            }
+            va_end(ap);
+            return sum;
+        }
+        int main(void) {
+            pll(mix("LiL", 0x100000000LL, -7, -0x100000000LL)); nl();
+            pll(mix("iLLlp", 3, LLONG_MIN, LLONG_MAX, -100000L, base + 4)); nl();
+            pll(mix("pUiLl", base + 9, 0xFFFFFFFFFFFFFFFFull, 2, (long long)-3, 2147483647L)); nl();
+            pll(mix("LLLLL", 1LL, 2LL, 3LL, 4LL, 5LL)); nl();
+            return 0;
+        }
+        """, "4294967296 -7 -4294967296 -7 \n3 -9223372036854775808 9223372036854775807 -100000 52 -99994 \n" +
+        "57 18446744073709551615 2 -3 2147483647 2147483654 \n1 2 3 4 5 15 \n")
+
+// Objects with static storage are written as their eight bytes; locals are initialized from the stack,
+// and `?:`, `,`, `&&` and `||` take 64-bit operands.
+@test
+ll_initializers_and_the_other_operators()
+    ll_same(raw"""
+        static long long g = -2;
+        static unsigned long long ug = 0xFEDCBA9876543210ull;
+        static long long arr[3] = { 1, -1, 0x7FFFFFFF00000000LL };
+        static struct { char c; long long x; int16_t h; } st = { 'q', -0x0102030405060708LL, -9 };
+        static long long from_int = -1, from_char = 'a', from_uint = 0xFFFFu;
+        int main(void) {
+            long long a = g * 3, b = arr[2] >> 32, c = (a, b), d = a ? b : c + 1, e = 0 ? a : (long long)ug;
+            unsigned long long f = ug;
+            pll(g); pxl(ug); pll(arr[0]); pll(arr[1]); pxl(arr[2]); pd(st.c); pll(st.x); pd(st.h); pll(from_int); pll(from_char); pll(from_uint); nl();
+            pll(a); pll(b); pll(c); pll(d); pxl(e); pxl(f); nl();
+            pd(a && b); pd(a && 0LL); pd(0LL || b); pd((a - a) || (b - b)); pll(a > b ? a : b); pll(a < b ? a : b); pll(a ? 1LL : 2LL); nl();
+            return 0;
+        }
+        """, "-2 fedcba9876543210 1 -1 7fffffff00000000 113 -72623859790382856 -9 -1 97 65535 \n" +
+        "-6 2147483647 2147483647 2147483647 fedcba9876543210 fedcba9876543210 \n1 0 1 0 2147483647 -6 1 \n")
+
+// Compound assignment and `++`/`--` on every kind of target: a local, a global, an element, a member
+// and through a pointer, with carries across each word; a narrower target with a `long long` operand
+// computes in `long long` and keeps its low bytes; a bit-field likewise.
+@test
+ll_compound_assignment_and_increments()
+    ll_same(raw"""
+        static long long g = 0xFFFFFFFFLL;
+        int main(void) {
+            long long x = 0xFFFF, arr[2] = { -1, 0 }, *p = &arr[1];
+            unsigned long long u = 0;
+            int16_t i = 1000; uint8_t c = 250;
+            struct { long long m; unsigned f : 5; } s = { 1, 3 };
+            x++; pxl(x); ++g; pxl(g); arr[0]++; pll(arr[0]); (*p)--; pll(*p); pll(s.m++); pll(--s.m); u--; pxl(u); pxl(u++); pxl(++u); nl();
+            x += 0xFFFF0000LL; pxl(x); x -= 1; pxl(x); x *= -3; pll(x); x /= 7; pll(x); x %= 1000; pll(x); x <<= 33; pxl(x); x >>= 2; pxl(x); nl();
+            x &= 0xF0F0F0F0F0F0F0F0LL; pxl(x); x |= 0x0F; pxl(x); x ^= -1; pxl(x); g -= 0x100000000LL; pll(g); *p += 5; pll(arr[1]); s.m *= 1000000; pll(s.m); nl();
+            i += 70000LL; pd(i); i -= 0x100000000LL; pd(i); c += 10LL; pu(c); c *= 0x101LL; pu(c); s.f += 100LL; pu(s.f); s.f -= 0x100000003LL; pu(s.f); i >>= 2LL; pd(i); i <<= (long long)1; pd(i); nl();
+            pll(x = 5); pll(g = x = -6); pll(x += x); pll(arr[0] = arr[1] = 0x1122334455667788LL); nl();
+            return 0;
+        }
+        """, "0000000000010000 0000000100000000 0 -1 1 1 ffffffffffffffff ffffffffffffffff 0000000000000001 \n" +
+        "0000000100000000 00000000ffffffff -12884901885 -1840700269 -269 fffffde600000000 ffffff7980000000 \n" +
+        "f0f0f07080000000 f0f0f0708000000f 0f0f0f8f7ffffff0 0 4 1000000 \n5464 5464 4 4 7 4 1366 2732 \n" +
+        "5 -6 -12 1234605616436508552 \n")
+
+// What the host's 64-bit `long` and pointers answer differently: a 32-bit `unsigned long` meeting a
+// `long long` converts to it (C99 §6.3.1.8: `long long` holds every value), a struct has no padding,
+// a pointer converts to and from 16 bits, and `0x80000000L` is an `unsigned long`.
+@test
+ll_what_is_bitty8s_own()
+    ll_only(raw"""
+        #include <stddef.h>
+        struct s { char c; long long x; short h; };
+        int main(void) {
+            volatile unsigned long ul = 1; volatile long long m = -1;
+            pd(m < ul); pd(sizeof(m + ul)); pd(m + ul == 0); pd(-1LL < 0xFFFFFFFFUL); pd(sizeof(0xFFFFFFFFUL + 1LL)); nl();
+            pd(sizeof(struct s)); pd(offsetof(struct s, x)); pd(offsetof(struct s, h)); pd(sizeof(0x80000000L)); pd(0x80000000L - 0x80000000L - 1 < 0); nl();
+            pxl((unsigned long long)(char *)0x1234); pxl((long long)(int *)0xFFFF); pu((uint16_t)(char *)0x123456789ALL); nl();
+            return 0;
+        }
+        """, "1 8 1 1 8 \n11 1 9 4 0 \n0000000000001234 000000000000ffff 30874 \n")
+
+// The ABI as written: a caller reserves the result's eight bytes, pushes the arguments (eight bytes
+// each) and the hidden pointer, and finds the result where the reservation was; a callee returns
+// through the pointer and answers it in D; the helpers take the pushed operands.
+@test
+ll_the_abi_in_the_assembly()
+    val caller = ll_asm("long long f(long long a, int b);\nlong long g(void) { return f(3, 4); }\n")
+
+    assert_has(caller, "        ADD SP, #0xFFF8\n")
+    assert_has(caller, "        MOV X, SP\n        ADD X, #0x000A\n        MOV D, X\n        PUSH D\n        CALL (f)\n")
+
+    val callee = ll_asm("long long h(long long a) { return a; }\n")
+
+    assert_has(callee, "h:\n        LD D, [SP+10]\n        PUSH D\n        LD D, [SP+10]\n        PUSH D\n        LD D, [SP+10]\n        PUSH D\n" +
+        "        LD D, [SP+10]\n        PUSH D\n        LD X, [SP+10]\n        LD D, [SP+0]\n        ST [X+0], D\n")
+    assert_has(callee, "        ST [X+6], D\n        ADD SP, #0x0008\n        LD D, [SP+2]\n")
+
+    val ops = ll_asm("unsigned long long a, b; long long c; int n;\n" +
+        "void k(void) { a = a * b; a = a / b; a = a % b; c = c / c; c = c % c; a = a << n; a = a >> n; c = c >> n; }\n")
+
+    for h in ["__mul64", "__udiv64", "__umod64", "__div64", "__mod64", "__shl64", "__shr64", "__sar64"]
+        assert_has(ops, s"CALL ${h}\n")
+end ll_the_abi_in_the_assembly
+
+// -- the edges -----------------------------------------------------------------------------------
+
+// The values every operator meets below: 0, ±1, each 16-bit boundary and either side of it, the
+// patterns that carry through every byte, `LLONG_MIN` and `LLONG_MAX`.
+val ll_edges = raw"""
+    static const long long v[] = { 0, 1, -1, 2, 0x7FFF, 0x8000, 0xFFFF, -0x10000, 0x7FFFFFFF, 0x80000000LL, 0xFFFFFFFFLL,
+        0x100000000LL, 0x0000FFFFFFFFFFFFLL, -0x123456789ABCDEFLL, LLONG_MAX, LLONG_MIN };
+    #define N (int)(sizeof v / sizeof v[0])
+    """ + "\n"
+
+// Every operator over every pair of the edge values, each row's results folded into one hash per
+// operator (`h * 33 + r`, unsigned); signed `/` and `%` skip a zero divisor and `LLONG_MIN / -1`.
+// The table is held to host clang alone: 160 hashes are not worth writing out here.
+@test
+ll_every_operator_on_every_pair_of_edges()
+    ll_same(ll_edges + raw"""
+        int main(void) {
+            int i, j;
+            for (i = 0; i < N; i++) {
+                unsigned long long h[10] = { 0 };
+                for (j = 0; j < N; j++) {
+                    long long a = v[i], b = v[j];
+                    unsigned long long ua = a, ub = b;
+                    h[0] = h[0] * 33 + (ua + ub); h[1] = h[1] * 33 + (ua - ub); h[2] = h[2] * 33 + ua * ub;
+                    h[3] = h[3] * 33 + (a & b); h[4] = h[4] * 33 + (a | b); h[5] = h[5] * 33 + (a ^ b);
+                    if (b != 0 && !(a == LLONG_MIN && b == -1)) { h[6] = h[6] * 33 + (unsigned long long)(a / b); h[7] = h[7] * 33 + (unsigned long long)(a % b); }
+                    if (ub != 0) { h[8] = h[8] * 33 + ua / ub; h[9] = h[9] * 33 + ua % ub; }
+                }
+                for (j = 0; j < 10; j++) pxl(h[j]);
+                nl();
+            }
+            return 0;
+        }
+        """, "")
+
+// Every shift count the helpers treat apart — 0, 1, 15, 16, 31, 32, 33 and 63 — as a constant and in
+// a variable, left, logically right and arithmetically right, of every edge value; held to host clang
+// alone, the 768 results being too many to write out here.
+@test
+ll_shifts_by_every_named_count()
+    ll_same(ll_edges + raw"""
+        #define S(k) pxl(u << k); pxl(u >> k); pxl((unsigned long long)(s >> k));
+        int main(void) {
+            static const int n[] = { 0, 1, 15, 16, 31, 32, 33, 63 };
+            int i, k;
+            for (i = 0; i < N; i++) {
+                long long s = v[i]; unsigned long long u = s;
+                S(0) S(1) S(15) S(16) nl();
+                S(31) S(32) S(33) S(63) nl();
+                for (k = 0; k < 8; k++) { volatile int c = n[k]; pxl(u << c); pxl(u >> c); pxl((unsigned long long)(s >> c)); }
+                nl();
+            }
+            return 0;
+        }
+        """, "")
+
+// Division and remainder with every sign combination, by 1 and by -1, of large and small values, and
+// the quotient's rounding toward zero.
+@test
+ll_division_with_every_sign()
+    ll_same(raw"""
+        int main(void) {
+            static const long long n[] = { 7, -7, 100000000000LL, -100000000000LL, LLONG_MAX, LLONG_MIN, 1, 0 };
+            static const long long d[] = { 2, -2, 1, -1, 3, -3, 4294967296LL, -4294967296LL, LLONG_MAX, LLONG_MIN };
+            int i, j;
+            for (i = 0; i < 8; i++) {
+                for (j = 0; j < 10; j++) {
+                    if (n[i] == LLONG_MIN && d[j] == -1) continue;
+                    pll(n[i] / d[j]); pll(n[i] % d[j]);
+                }
+                nl();
+            }
+            pull(0xFFFFFFFFFFFFFFFFull / 1); pull(0xFFFFFFFFFFFFFFFFull % 10); pull(0x8000000000000000ull / 0xFFFFFFFFull); pull(10ull / 0xFFFFFFFFFFFFFFFFull); nl();
+            return 0;
+        }
+        """, "3 1 -3 1 7 0 -7 0 2 1 -2 1 0 7 0 7 0 7 0 7 \n-3 -1 3 -1 -7 0 7 0 -2 -1 2 -1 0 -7 0 -7 0 -7 0 -7 \n" +
+        "50000000000 0 -50000000000 0 100000000000 0 -100000000000 0 33333333333 1 -33333333333 1 23 1215752192 -23 1215752192 " +
+        "0 100000000000 0 100000000000 \n-50000000000 0 50000000000 0 -100000000000 0 100000000000 0 -33333333333 -1 " +
+        "33333333333 -1 -23 -1215752192 23 -1215752192 0 -100000000000 0 -100000000000 \n4611686018427387903 1 " +
+        "-4611686018427387903 1 9223372036854775807 0 -9223372036854775807 0 3074457345618258602 1 -3074457345618258602 1 " +
+        "2147483647 4294967295 -2147483647 4294967295 1 0 0 9223372036854775807 \n-4611686018427387904 0 4611686018427387904 0 " +
+        "-9223372036854775808 0 -3074457345618258602 -2 3074457345618258602 -2 -2147483648 0 2147483648 0 -1 -1 1 0 \n" +
+        "0 1 0 1 1 0 -1 0 0 1 0 1 0 1 0 1 0 1 0 1 \n0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \n" +
+        "18446744073709551615 5 2147483648 0 \n")
+
+// Every comparison of every pair of edge values, signed and unsigned: each pair is a letter whose
+// bits are `<`, `<=`, `>`, `>=`, `==` and `!=`.
+@test
+ll_comparisons_of_every_pair_of_edges()
+    ll_same(ll_edges + raw"""
+        int main(void) {
+            int i, j;
+            for (i = 0; i < N; i++) {
+                for (j = 0; j < N; j++) {
+                    long long a = v[i], b = v[j]; unsigned long long ua = a, ub = b;
+                    putchar('@' + (a < b) + 2 * (a <= b) + 4 * (a > b) + 8 * (a >= b) + 16 * (a == b) + 32 * (a != b));
+                    putchar('@' + (ua < ub) + 2 * (ua <= ub) + 4 * (ua > ub) + 8 * (ua >= ub) + 16 * (ua == ub) + 32 * (ua != ub));
+                }
+                nl();
+            }
+            return 0;
+        }
+        """, "ZZcclccccccccclccccccccccclccclc\nllZZlccccccccclccccccccccclccclc\nclclZZclclclclllclclclclclllclll\n" +
+        "lllllcZZcccccclccccccccccclccclc\nlllllcllZZcccclccccccccccclccclc\nlllllcllllZZcclccccccccccclccclc\n" +
+        "lllllcllllllZZlccccccccccclccclc\nclclccclclclclZZclclclclclllclll\nlllllclllllllllcZZcccccccclccclc\n" +
+        "lllllclllllllllcllZZcccccclccclc\nlllllclllllllllcllllZZcccclccclc\nlllllclllllllllcllllllZZcclccclc\n" +
+        "lllllclllllllllcllllllllZZlccclc\nclclccclclclclccclclclclclZZclll\nlllllclllllllllclllllllllllcZZlc\n" +
+        "clclccclclclclccclclclclclccclZZ\n")
+
+// A comparison with 0 reads the sign byte or ORs the bytes, and an unsigned `< 0` or `>= 0` is fixed:
+// each against every edge value, as a value and as a branch, with an operand whose call still happens.
+@test
+ll_comparisons_with_zero()
+    ll_same(ll_edges + raw"""
+        static int calls;
+        static unsigned long long u(unsigned long long x) { calls++; return x; }
+        int main(void) {
+            int i;
+            for (i = 0; i < N; i++) {
+                long long a = v[i]; unsigned long long ua = a;
+                pd((a < 0) + 2 * (a >= 0) + 4 * (a == 0) + 8 * (a != 0) + 16 * (a > 0) + 32 * (a <= 0));
+                pd((ua < 0) + 2 * (ua >= 0) + 4 * (ua == 0) + 8 * (ua != 0) + 16 * (0 < a) + 32 * (0 == ua));
+                if (a < 0) ps("n"); if (a >= 0) ps("p"); if (u(ua) < 0) ps("x"); if (u(ua) >= 0) ps("y"); if (!(a == 0)) ps("z");
+                nl();
+            }
+            pd(calls); nl();
+            return 0;
+        }
+        """, "38 38 py\n26 26 pyz\n41 10 nyz\n26 26 pyz\n26 26 pyz\n26 26 pyz\n26 26 pyz\n41 10 nyz\n26 26 pyz\n" +
+        "26 26 pyz\n26 26 pyz\n26 26 pyz\n26 26 pyz\n41 10 nyz\n26 26 pyz\n41 10 nyz\n32 \n")
+
+// Carries and borrows through each word: increments and decrements, sums and differences and
+// negations at 0xFFFF, 0xFFFFFFFF and 0xFFFFFFFFFFFF.
+@test
+ll_carries_through_every_word()
+    ll_same(raw"""
+        int main(void) {
+            static const unsigned long long b[] = { 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0x10000, 0x100000000, 0x1000000000000, 0 };
+            int i;
+            for (i = 0; i < 8; i++) {
+                unsigned long long x = b[i], y = b[i]; long long s = (long long)b[i];
+                x++; y--; pxl(x); pxl(y); pxl(b[i] + 1); pxl(b[i] - 1); pxl(b[i] + b[i]); pxl(0 - b[i]); pxl(-s); pxl(~b[i]); pxl(b[i] + 0x0001000100010001ull); nl();
+            }
+            return 0;
+        }
+        """, "0000000000010000 000000000000fffe 0000000000010000 000000000000fffe 000000000001fffe ffffffffffff0001 " +
+        "ffffffffffff0001 ffffffffffff0000 0001000100020000 \n0000000100000000 00000000fffffffe 0000000100000000 " +
+        "00000000fffffffe 00000001fffffffe ffffffff00000001 ffffffff00000001 ffffffff00000000 0001000200010000 \n" +
+        "0001000000000000 0000fffffffffffe 0001000000000000 0000fffffffffffe 0001fffffffffffe ffff000000000001 " +
+        "ffff000000000001 ffff000000000000 0002000100010000 \n0000000000000000 fffffffffffffffe 0000000000000000 " +
+        "fffffffffffffffe fffffffffffffffe 0000000000000001 0000000000000001 0000000000000000 0001000100010000 \n" +
+        "0000000000010001 000000000000ffff 0000000000010001 000000000000ffff 0000000000020000 ffffffffffff0000 " +
+        "ffffffffffff0000 fffffffffffeffff 0001000100020001 \n0000000100000001 00000000ffffffff 0000000100000001 " +
+        "00000000ffffffff 0000000200000000 ffffffff00000000 ffffffff00000000 fffffffeffffffff 0001000200010001 \n" +
+        "0001000000000001 0000ffffffffffff 0001000000000001 0000ffffffffffff 0002000000000000 ffff000000000000 " +
+        "ffff000000000000 fffeffffffffffff 0002000100010001 \n0000000000000001 ffffffffffffffff 0000000000000001 " +
+        "ffffffffffffffff 0000000000000000 0000000000000000 0000000000000000 ffffffffffffffff 0001000100010001 \n")
+
+// Every narrower type against both 64-bit types in arithmetic, comparisons and assignments; `same`
+// also runs each with a 32-bit `int`, where the promotions differ.
+@test
+ll_mixed_widths_with_every_narrower_type()
+    ll_same(raw"""
+        int main(void) {
+            volatile int16_t s = -300; volatile uint16_t us = 65000; volatile int8_t sc = -128; volatile uint8_t uc = 255;
+            volatile int32_t l = -100000; volatile uint32_t ul = 4000000000u; volatile _Bool t = 1; volatile int i = -2; volatile unsigned u = 2;
+            volatile long long a = -0x100000001LL; volatile unsigned long long b = 0x8000000000000001ull;
+            pll(a + s); pll(a * us); pll(a - sc); pll(a / uc); pll(a % l); pll(a + ul); pll(a + t); pll(a * i); pll(a >> u); nl();
+            pxl(b + s); pxl(b * us); pxl(b - sc); pxl(b / uc); pxl(b % l); pxl(b + ul); pxl(b - t); pxl(b * i); pxl(b >> u); nl();
+            pd(a < s); pd(a < us); pd(b < s); pd(b > us); pd(a < ul); pd(b > ul); pd(s < b); pd(l > a); pd(i < b); pd(u < a); nl();
+            pd(s + 1LL == -299); pd(us * 2LL == 130000); pd(sc - 1ULL == 0xFFFFFFFFFFFFFF7Full); pd(ul + 1LL == 4000000001LL); nl();
+            { long long x = s; x += us; x -= ul; x *= sc; pll(x); x = uc; x <<= 40; pll(x); x = l; x /= i; pll(x); x = ul; x %= 7; pll(x); nl(); }
+            return 0;
+        }
+        """, "-4294967597 -279172874305000 -4294967169 -16843009 -67297 -294967297 -4294967296 8589934594 -1073741825 \n" +
+        "7ffffffffffffed5 000000000000fde8 8000000000000081 0080808080808080 8000000000000001 80000000ee6b2801 " +
+        "8000000000000000 fffffffffffffffe 2000000000000000 \n1 1 1 1 1 1 0 1 0 0 \n1 1 1 1 \n511991718400 280375465082880 50000 3 \n")
+
+// Calls whose arguments are 64-bit calls, so reservations nest; a result discarded, cast to `void`,
+// tested, switched on, used as an index; a 64-bit value passed through a struct return.
+@test
+ll_nested_calls_and_results_in_every_position()
+    ll_same(raw"""
+        static int calls;
+        static long long f(long long x) { calls++; return x * 3; }
+        static unsigned long long g(int n) { calls++; return 0xFFFFFFFFFFFFFFFFull >> n; }
+        static long long h(long long a, long long b, long long c) { return a - b + c; }
+        struct R { int16_t tag; long long v; };
+        static struct R r(long long v) { struct R x; x.tag = 7; x.v = v; return x; }
+        int main(void) {
+            static const char letters[] = "abcdefgh";
+            pll(h(f(1), f(f(2)), (long long)g(60))); pll(f(h(1, 2, 3))); f(4); (void)g(1); pd(calls); nl();
+            if (f(0)) ps("no "); else ps("zero ");
+            if (g(63)) ps("one "); while (f(calls) > 100) calls = 0;
+            pd(calls); pd(letters[f(2) - 4]); pll(r(f(5)).v); pd(r(-1).tag); nl();
+            switch (g(62)) { case 3: ps("three "); break; default: ps("other "); }
+            pll(f(1) + f(2) * f(3) - (long long)g(32)); nl();
+            return 0;
+        }
+        """, "0 6 7 \nzero one 10 99 15 7 \nthree -4294967238 \n")
+
+// Locals past the reach of `[SP+o]` (127 bytes), where every load, store and step goes through X.
+@test
+ll_locals_past_the_reach_of_an_offset()
+    ll_same(raw"""
+        static long long id(long long x) { return x; }
+        int main(void) {
+            volatile char pad[200];
+            long long a = 0x1122334455667788LL, b = -3;
+            unsigned long long c = 0;
+            pad[0] = 1; pad[199] = 2;
+            a += b; b = a * 2; c--; c >>= 4; a++; --b;
+            pxl(a); pll(b); pxl(c); pll(id(a) - id(b)); pd(a > b); pd(pad[0] + pad[199]); nl();
+            { long long *p = &a; *p -= 0x10; pxl(a); p[0] >>= 4; pxl(*p); (*p)++; pxl(a); }
+            nl();
+            return 0;
+        }
+        """, "1122334455667786 2469211232873017097 0fffffffffffffff -1234605616436508547 0 3 \n" +
+        "1122334455667776 0112233445566777 0112233445566778 \n")
+
+// 64-bit conditions in every loop and in `?:` with arms of different widths, a pointer to `long long`
+// stepped through an array, and a `long long` index.
+@test
+ll_loops_pointers_and_conditional_arms()
+    ll_same(raw"""
+        int main(void) {
+            long long arr[5] = { 1, -2, 0x100000000LL, LLONG_MAX, 0 }, *p, sum = 0, k;
+            unsigned long long bits = 0x8000000000000000ull; int n = 0; volatile int16_t w = -1;
+            for (p = arr; *p; p++) sum += *p >> 1;
+            pll(sum); pd((int16_t)(p - arr));
+            while (bits) { bits >>= 7; n++; }
+            pd(n);
+            k = 0x300000000LL; do { k -= 0x100000000LL; n++; } while (k);
+            pd(n);
+            for (k = 4; k >= 0; k--) pll(arr[k] ? arr[k] : w);
+            nl();
+            pll(n > 5 ? 1LL : w); pll(n < 5 ? 1LL : w); pxl(n ? bits : 0x5ull); pll(arr[(long long)n - 10]); pll(*(arr + 3LL) - *(arr + (long long)2)); nl();
+            return 0;
+        }
+        """, "4611686020574871550 4 10 13 -1 9223372036854775807 4294967296 -2 1 \n" +
+        "1 -1 0000000000000000 9223372036854775807 9223372032559808511 \n")
+
+// -- the library ---------------------------------------------------------------------------------
+
+// `printf`'s `ll` and `j` before every integer conversion, with flags, widths and precisions, beside
+// arguments of every other width.
+@test
+ll_printf_lld_llu_llx_llo_and_jd()
+    ll_libc_same(raw"""
+        #include <inttypes.h>
+        int main(void) {
+            long long mn = LLONG_MIN, mx = LLONG_MAX; unsigned long long um = ULLONG_MAX; intmax_t j = -1234567890123LL; uintmax_t uj = 0xABCDEF0123ull;
+            printf("%lld %lld %llu %llx %llX %llo %lli\n", mn, mx, um, um, 0xDEADBEEFCAFEull, um, -1LL);
+            printf("%jd %ju %jx %llu %lld %llx\n", j, uj, uj, 0ull, 0LL, 0x8000000000000000ull);
+            printf("[%25lld] [%-25lld] [%+lld] [% lld] [%025lld] [%.22lld] [%#llx] [%#llo] [%.0lld]\n", mn, mx, 5LL, 5LL, -42LL, mx, um, 8ull, 0LL);
+            printf("%lld %d %ld %llu %hd %s %llx %c\n", 1LL, 2, -3L, 4ull, (short)-5, "six", 0x77ull, '8');
+            printf("%" PRId64 " %" PRIu64 " %" PRIx64 " %" PRIX64 " %" PRIo64 " %" PRIdMAX " %" PRIi64 "\n", mn, um, um, 0xABCull, 8ull, j, mx);
+            printf("[%*lld] [%-*.*llx]\n", 12, -77LL, 10, 6, 0xABCull);
+            return 0;
+        }
+        """, "-9223372036854775808 9223372036854775807 18446744073709551615 ffffffffffffffff DEADBEEFCAFE " +
+        "1777777777777777777777 -1\n-1234567890123 737894400291 abcdef0123 0 0 8000000000000000\n" +
+        "[     -9223372036854775808] [9223372036854775807      ] [+5] [ 5] [-000000000000000000000042] " +
+        "[0009223372036854775807] [0xffffffffffffffff] [010] []\n1 2 -3 4 -5 six 77 8\n" +
+        "-9223372036854775808 18446744073709551615 ffffffffffffffff ABC 10 -1234567890123 9223372036854775807\n" +
+        "[         -77] [000abc    ]\n")
+
+// `strtoll`, `strtoull`, `strtoimax` and `strtoumax` at their limits, with `errno` and the end pointer;
+// `atoll`, `llabs`, `lldiv`, `imaxabs` and `imaxdiv`.
+@test
+ll_strtoll_and_the_stdlib_functions()
+    ll_libc_same(raw"""
+        #include <errno.h>
+        #include <inttypes.h>
+        static void sl(const char *s, int base) { char *end; long long v; errno = 0; v = strtoll(s, &end, base); pll(v); pd(errno == ERANGE); pd((int16_t)(end - s)); ps("| "); }
+        static void su(const char *s, int base) { char *end; unsigned long long v; errno = 0; v = strtoull(s, &end, base); pull(v); pd(errno == ERANGE); pd((int16_t)(end - s)); ps("| "); }
+        int main(void) {
+            sl("9223372036854775807", 10); sl("9223372036854775808", 10); sl("-9223372036854775808", 10); sl("-9223372036854775809", 0); nl();
+            sl("  +12abc", 10); sl("zz", 10); sl("0x7fffffffffffffff", 0); sl("0777777777777777777777", 0); sl("1y2p0ij32e8e7", 36); sl("-0x8000000000000001", 16); nl();
+            su("18446744073709551615", 10); su("18446744073709551616", 10); su("-1", 10); su("0xFFFFFFFFFFFFFFFF", 16); su("99999999999999999999999", 0); su("-", 10); nl();
+            pll(atoll(" -9223372036854775807")); pll(atoll("123456789012")); pll(llabs(-0x7FFFFFFFFFFFFFFFLL)); pll(llabs(42)); pll(imaxabs(-5)); nl();
+            { lldiv_t d = lldiv(-100000000007LL, 10); imaxdiv_t e = imaxdiv(100000000007LL, -10); lldiv_t f = lldiv(LLONG_MIN, 3);
+              pll(d.quot); pll(d.rem); pll(e.quot); pll(e.rem); pll(f.quot); pll(f.rem); nl(); }
+            { char *end; errno = 0; pll(strtoimax("-77x", &end, 10)); pd((int16_t)(*end)); pull(strtoumax("777", 0, 8)); pd(errno); nl(); }
+            return 0;
+        }
+        """, "9223372036854775807 0 19 | 9223372036854775807 1 19 | -9223372036854775808 0 20 | -9223372036854775808 1 20 | \n" +
+        "12 0 5 | 0 0 0 | 9223372036854775807 0 18 | 9223372036854775807 0 22 | 9223372036854775807 0 13 | " +
+        "-9223372036854775808 1 19 | \n18446744073709551615 0 20 | 18446744073709551615 1 20 | 18446744073709551615 0 2 | " +
+        "18446744073709551615 0 18 | 18446744073709551615 1 23 | 0 0 0 | \n" +
+        "-9223372036854775807 123456789012 9223372036854775807 42 5 \n-10000000000 -7 -10000000000 7 -3074457345618258602 -2 \n" +
+        "-77 120 511 0 \n")

@@ -13,8 +13,8 @@ import sh.sysl.parsing.Span
 // struct may be inside the struct itself, so the type holds only which record it is and the record
 // holds the members. Two record types are the same type exactly when they are the same index.
 //
-// There is no `long long`, no `float` and no `double`: the checker refuses each where it is written, so
-// no type here needs them.
+// There is no `float` and no `double`: the checker refuses each where it is written, so no type here
+// needs them.
 
 // The integer types, in rank order (C99 §6.3.1.1).
 enum IntKind
@@ -28,6 +28,8 @@ enum IntKind
     UInt
     Long
     ULong
+    LLong
+    ULLong
 
 // The C spelling of an integer type.
 int_name(k: IntKind) -> string = k match
@@ -41,6 +43,8 @@ int_name(k: IntKind) -> string = k match
     UInt -> "unsigned int"
     Long -> "long"
     ULong -> "unsigned long"
+    LLong -> "long long"
+    ULLong -> "unsigned long long"
 
 // Its width, size and signedness are the target's (`Target.bits`, `size`, `signed`, `wrap`).
 

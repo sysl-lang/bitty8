@@ -1,9 +1,9 @@
-/* The integer limits at Bitty8's widths (docs/abi.md): char 8 bits, short 16, int @INT_BITS@, long 32.
-   b8cc --make-sysroot writes the values in for the int its sysroot is built for (docs/libc.md
-   § Configuration); b8config.h refuses a unit compiled for the other. Plain char is unsigned unless
-   the program is compiled with -fsigned-char, which the library works with either way; the compiler
-   predefines __CHAR_UNSIGNED__ when it is unsigned, as gcc and clang do. A limit of a type that
-   promotes to int is an int constant (C99 §5.2.4.2.1). */
+/* The integer limits at Bitty8's widths (docs/abi.md): char 8 bits, short 16, int @INT_BITS@, long 32,
+   long long 64. b8cc --make-sysroot writes the values in for the int its sysroot is built for
+   (docs/libc.md § Configuration); b8config.h refuses a unit compiled for the other. Plain char is
+   unsigned unless the program is compiled with -fsigned-char, which the library works with either
+   way; the compiler predefines __CHAR_UNSIGNED__ when it is unsigned, as gcc and clang do. A limit of
+   a type that promotes to int is an int constant (C99 §5.2.4.2.1). */
 #ifndef _LIMITS_H
 #define _LIMITS_H
 
@@ -33,5 +33,9 @@
 #define LONG_MIN (-2147483647L - 1)
 #define LONG_MAX 2147483647L
 #define ULONG_MAX 0xFFFFFFFFuL
+
+#define LLONG_MIN (-9223372036854775807LL - 1)
+#define LLONG_MAX 9223372036854775807LL
+#define ULLONG_MAX 0xFFFFFFFFFFFFFFFFuLL
 
 #endif

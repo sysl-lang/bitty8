@@ -252,7 +252,7 @@ target_predefined_macros_are_clangs()
 
             n += 1
 
-        assert_eq(n, if signed then 15 else 16)
+        assert_eq(n, if signed then 17 else 18)
         assert_eq(ours.contains("__CHAR_UNSIGNED__"), !signed)
         assert_eq(clangs.contains("#define __CHAR_UNSIGNED__ "), !signed)
 end target_predefined_macros_are_clangs
@@ -582,13 +582,15 @@ private fingerprint(b: Buf[u8]) -> u64
 
     h
 
-// The default target's library is byte for byte what it was before there was a target description
-// (checked then against the previous compiler's sysroots, `docs/cc.md` § The target): a change to the
-// default's code is a change to these two numbers, made on purpose.
+// The default target's library, pinned: a change to the default's code is a change to these two
+// numbers, made on purpose. Each was last moved by `long long`: its ten members joined, and
+// `__format`'s digits are walked in 64 bits; every other member was checked byte for byte against
+// the previous compiler's, in all eight sysroots of `-O0`/`-O1`, `-mint16`/`-mint32` and either
+// `char`.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 17012817039123017596)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 12958178315118161442)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 7320085313999522875)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 1985529016430761866)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain
@@ -607,7 +609,7 @@ target_the_library_differs_only_where_it_loads_plain_char()
         if libc_compiled(sources[i]).text != libc_compiled(sources[i], true, false, with_char(true)).text then differ.push(sources[i].name)
 
     assert_eq(differ.join(" "), "__b8_put.c __b8_get.c strlen.c strcpy.c strncpy.c strcat.c strchr.c strrchr.c strstr.c atoi.c atol.c " +
-        "__b8_strto.c __format.c vsprintf.c vsnprintf.c fgets.c fopen.c perror.c __b8_assert.c")
+        "__b8_strto.c atoll.c __b8_strtoll.c __format.c vsprintf.c vsnprintf.c fgets.c fopen.c perror.c __b8_assert.c")
 end target_the_library_differs_only_where_it_loads_plain_char
 
 // The members that differ, each with bytes from 0x80 up where it reads a plain `char`: copying,

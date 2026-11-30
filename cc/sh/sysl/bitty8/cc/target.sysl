@@ -8,23 +8,25 @@ import sysl.text.str_builder
 // by it, and the generator takes it from the checked unit. No module-level value holds one.
 //
 // **`default_target()` is the ABI as it stands**: `char` 8 bits and unsigned, `short` and `int` 16,
-// `long` 32, pointers 16, every alignment 1, `size_t` `unsigned int`, `ptrdiff_t` `int`, a variadic
+// `long` 32, `long long` 64, pointers 16, every alignment 1, `size_t` `unsigned int`, `ptrdiff_t` `int`, a variadic
 // argument in a slot of whole words. `-fsigned-char` makes plain `char` signed and `-mint32` makes
 // `int` 32 bits (`with_int_size`); every other field is there for the options to come, and
 // `target_problem` refuses a value the compiler does not handle yet.
 struct Target derives Eq
     // Whether plain `char` is signed (`-fsigned-char`) or unsigned (`-funsigned-char`, the default).
     char_signed: bool
-    // The size in bytes of `short`, `int`, `long` and a pointer; `char` is always one byte.
+    // The size in bytes of `short`, `int`, `long`, `long long` and a pointer; `char` is always one byte.
     short_size: u64
     int_size: u64
     long_size: u64
+    long_long_size: u64
     ptr_size: u64
-    // The alignment in bytes of `short`, `int`, `long` and a pointer, which a record's members and an
-    // object's address would be rounded up to.
+    // The alignment in bytes of `short`, `int`, `long`, `long long` and a pointer, which a record's
+    // members and an object's address would be rounded up to.
     short_align: u64
     int_align: u64
     long_align: u64
+    long_long_align: u64
     ptr_align: u64
     // The types `size_t` and `ptrdiff_t` are: what `sizeof` and `__builtin_offsetof` give and what the
     // difference of two pointers is.
@@ -41,7 +43,7 @@ end Target
 val INT32_MARK = "__b8_abi_int32"
 
 // The ABI of `docs/abi.md`.
-default_target() -> Target = Target(false, 2, 2, 4, 2, 1, 1, 1, 1, UInt, IInt, 2)
+default_target() -> Target = Target(false, 2, 2, 4, 8, 2, 1, 1, 1, 1, 1, UInt, IInt, 2)
 
 // `t` with `int` and `unsigned int` 32 bits wide (`-mint32`) or 16 (`-mint16`). Pointers stay 16 bits,
 // so `size_t` and `ptrdiff_t` stay the 16-bit types: `unsigned short` and `short` beside a 32-bit
@@ -61,9 +63,11 @@ target_problem(t: Target) -> Option[string]
     if t.int_size != 2 && t.int_size != 4 then return Some(s"${t.int_size * 8}-bit int is not supported")
     if t.short_size != 2 then return Some(s"${t.short_size * 8}-bit short is not supported")
     if t.long_size != 4 then return Some(s"${t.long_size * 8}-bit long is not supported")
+    if t.long_long_size != 8 then return Some(s"${t.long_long_size * 8}-bit long long is not supported")
     if t.ptr_size != 2 then return Some(s"${t.ptr_size * 8}-bit pointers are not supported: the address space is 16 bits")
 
-    val aligns = [("short", t.short_align), ("int", t.int_align), ("long", t.long_align), ("a pointer", t.ptr_align)]
+    val aligns = [("short", t.short_align), ("int", t.int_align), ("long", t.long_align), ("long long", t.long_long_align),
+        ("a pointer", t.ptr_align)]
 
     for i in 0..<aligns.len
         val (name, a) = aligns[i]
@@ -87,6 +91,7 @@ unsigned_of(k: IntKind) -> IntKind = k match
     Short -> UShort
     IInt -> UInt
     Long -> ULong
+    LLong -> ULLong
     _ -> k
 
 impl Target
@@ -107,39 +112,64 @@ impl Target
         UInt -> self.int_size
         Long -> self.long_size
         ULong -> self.long_size
+        LLong -> self.long_long_size
+        ULLong -> self.long_long_size
         _ -> 1
 
     // Whether `k` is signed: plain `char` as the target has it.
-    signed(self, k: IntKind) -> bool = k == SChar || k == Short || k == IInt || k == Long || (k == Char && self.char_signed)
+    signed(self, k: IntKind) -> bool =
+        k == SChar || k == Short || k == IInt || k == Long || k == LLong || (k == Char && self.char_signed)
 
     // `v` converted to `k`: kept modulo 2^bits and read back signed or unsigned, so `int` arithmetic
-    // wraps at its width; a conversion to `_Bool` is a test against zero.
+    // wraps at its width; a conversion to `_Bool` is a test against zero. **A 64-bit value is its own
+    // bit pattern in an `i64`**: an `unsigned long long` past `LLONG_MAX` reads as negative here, and
+    // what tells the two apart (`/`, `%`, `>>`, an ordering) asks `signed` (`check_expr.sysl`'s `fold`).
     wrap(self, k: IntKind, v: i64) -> i64
         if k == Bool then return if v != 0 then 1 else 0
 
         val bits = self.bits(k)
+
+        if bits >= 64 then return v
+
         val m = i64((u64(1) << bits) - 1)
         val low = v & m
 
         if self.signed(k) && low >= i64(u64(1) << (bits - 1)) then low - i64(u64(1) << bits) else low
     end wrap
 
-    // The largest and the smallest value of `k`.
-    max(self, k: IntKind) -> i64 = if self.signed(k) then i64(u64(1) << (self.bits(k) - 1)) - 1 else i64((u64(1) << self.bits(k)) - 1)
+    // The largest and the smallest value of `k`; the largest of `unsigned long long` is the pattern of
+    // all ones, -1 (`umax` reads it as unsigned).
+    max(self, k: IntKind) -> i64 = i64.wrap(self.umax(k))
 
-    min(self, k: IntKind) -> i64 = if self.signed(k) then -i64(u64(1) << (self.bits(k) - 1)) else 0
+    min(self, k: IntKind) -> i64 = if self.signed(k) then -i64.wrap(self.umax(k)) - 1 else 0
+
+    // The largest value of `k`, unsigned.
+    umax(self, k: IntKind) -> u64
+        val bits = self.bits(k)
+        val all = if bits >= 64 then 0xFFFF_FFFF_FFFF_FFFF else (u64(1) << bits) - 1
+
+        if self.signed(k) then all >> 1 else all
+    end umax
 
     // The integer promotion of `k` (§6.3.1.1p2): a type of lower rank than `int` becomes `int` when
     // `int` holds all its values and `unsigned int` when not; the rest stay as they are.
     promote(self, k: IntKind) -> IntKind
-        if k == IInt || k == UInt || k == Long || k == ULong then return k
+        if k == IInt || k == UInt || k == Long || k == ULong || k == LLong || k == ULLong then return k
 
         if self.signed(k) || self.bits(k) < self.bits(IInt) then IInt else UInt
 
-    // The type two promoted operands are converted to (§6.3.1.8): an `unsigned long` on either side
-    // wins; then a `long`, unless the other is an `unsigned int` that `long` cannot hold all of; then
+    // The type two promoted operands are converted to (§6.3.1.8): an `unsigned long long` on either
+    // side wins; then a `long long`, unless the other is an unsigned type as wide; then an `unsigned
+    // long`; then a `long`, unless the other is an `unsigned int` that `long` cannot hold all of; then
     // an `unsigned int`.
     common(self, a: IntKind, b: IntKind) -> IntKind
+        if a == ULLong || b == ULLong then return ULLong
+
+        if a == LLong || b == LLong then
+            val other = if a == LLong then b else a
+
+            return if !self.signed(other) && self.bits(other) >= self.bits(LLong) then ULLong else LLong
+
         if a == ULong || b == ULong then return ULong
 
         if a == Long || b == Long then
@@ -162,6 +192,7 @@ impl Target
         b.push(s"#define __SIZEOF_SHORT__ ${self.short_size}\n")
         b.push(s"#define __SIZEOF_INT__ ${self.int_size}\n")
         b.push(s"#define __SIZEOF_LONG__ ${self.long_size}\n")
+        b.push(s"#define __SIZEOF_LONG_LONG__ ${self.long_long_size}\n")
         b.push(s"#define __SIZEOF_POINTER__ ${self.ptr_size}\n")
         b.push(s"#define __SIZEOF_SIZE_T__ ${self.size(self.size_type)}\n")
         b.push(s"#define __SIZEOF_PTRDIFF_T__ ${self.size(self.ptrdiff_type)}\n")
@@ -169,6 +200,7 @@ impl Target
         b.push(s"#define __SHRT_MAX__ ${self.max(Short)}\n")
         b.push(s"#define __INT_MAX__ ${self.max(IInt)}\n")
         b.push(s"#define __LONG_MAX__ ${self.max(Long)}L\n")
+        b.push(s"#define __LONG_LONG_MAX__ ${self.max(LLong)}LL\n")
         b.push(s"#define __SIZE_MAX__ ${self.max(self.size_type)}${self.suffix(self.size_type)}\n")
         b.push(s"#define __PTRDIFF_MAX__ ${self.max(self.ptrdiff_type)}${self.suffix(self.ptrdiff_type)}\n")
         b.push(s"#define __SIZE_TYPE__ ${int_name(self.size_type)}\n")
@@ -181,5 +213,7 @@ impl Target
         UInt -> "U"
         Long -> "L"
         ULong -> "UL"
+        LLong -> "LL"
+        ULLong -> "ULL"
         _ -> ""
 end Target

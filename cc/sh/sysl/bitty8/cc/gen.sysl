@@ -10,7 +10,7 @@ import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, RegMem, Src, Stack
 // that follows `docs/abi.md`.
 //
 // **There is no intermediate form.** Every expression leaves its value in D (`gen_expr.sysl`), a
-// `long` in X:D (`gen_long.sysl`); a value of a one-byte type is held extended to all of D,
+// `long` in X:D (`gen_long.sysl`), a `long long` pushed (`gen_llong.sysl`); a value of a one-byte type is held extended to all of D,
 // zero-extended unless its type is signed — `signed char`, or plain `char` where the target makes it
 // signed (`-fsigned-char`) — so only a store or a conversion to a narrower type ever looks at the
 // width. The target description comes with the checked unit (`Gen.target`). An expression of
@@ -347,24 +347,32 @@ impl Gen
 
         if self.is_long(t) then return self.load_place_long(p)
 
+        if self.is_llong(t) then return self.load_place_llong(p)
+
         val m = self.place_mem(p)
 
         self.load_mem(m, t)
     end load_place
 
+    // D (X:D for a `long`), kept, stored as the `t` at `p`; a `long long` is stored from the top of the
+    // stack and kept there.
     store_place(*self, p: Place, t: CType)
         if self.is_long(t) then return self.store_place_long(p)
+
+        if self.is_llong(t) then return self.store_place_llong(p)
 
         val m = self.place_mem(p)
 
         self.store_mem(m, t)
     end store_place
 
-    // D (X:D for a `long`) from the `t` at the address in D.
+    // D (X:D for a `long`, pushed for a `long long`) from the `t` at the address in D.
     load_indirect(*self, t: CType)
         if self.by_address(t) then return
 
         if self.is_long(t) then return self.load_indirect_long()
+
+        if self.is_llong(t) then return self.load_indirect_llong()
 
         self.ins(MovPtrD(Ptr.X))
         self.load_mem(MemRef.IndX, t)
@@ -384,10 +392,25 @@ impl Gen
         self.label(done)
     end sext_b
 
-    // D (X:D for a `long`), a value of `from`, converted to `to` (§6.3). A `long` narrows to its low
-    // word, which is D.
+    // D (X:D for a `long`, the top of the stack for a `long long`), a value of `from`, converted to
+    // `to` (§6.3). A `long` narrows to its low word, which is D; a `long long` widens from X:D and
+    // narrows to X:D or D, and a `long long` converted to `void` is dropped.
     convert(*self, from: CType, to: CType)
+        if is_void(to) && self.is_llong(from) then return self.drop(8)
+
         if is_void(to) || !is_scalar(to) || !is_scalar(from) then return
+
+        if self.is_llong(from) && self.is_llong(to) then return
+
+        if self.is_llong(to) then
+            if !self.is_long(from) then self.widen(self.signed(from))
+
+            return self.push_widened(self.signed(from))
+
+        if self.is_llong(from) then
+            self.narrow_llong(to)
+
+            if to.kind is TInt(Bool) || self.is_long(to) then return
 
         val from_long = self.is_long(from)
 
@@ -709,7 +732,7 @@ impl Gen
         // The return address, then the hidden result pointer, then the parameters.
         var at = frame + 2
 
-        if is_record(ret) then
+        if self.by_hidden(ret) then
             self.hidden = at
             at += 2
         else
@@ -891,6 +914,13 @@ impl Gen
 
         self.gen(e)
         self.convert(self.rtype(e), self.ret)
+
+        // A `long long` goes where the hidden pointer says, and the pointer is returned in D.
+        if self.is_llong(self.ret) then
+            self.ld16(WordMem.X, self.stack_mem(self.depth + self.hidden))
+            self.store_llong_at_x()
+            self.drop(8)
+            self.ld16(WordMem.D, self.stack_mem(self.depth + self.hidden))
     end return_value
 
     // The cases of a `switch` body in the order they are written, not counting a nested `switch`'s.
@@ -951,31 +981,35 @@ impl Gen
         self.gen(value)
         self.convert(self.rtype(value), t)
 
-        // A `long` is kept in the frame, and each case compares its low word, then its high one.
-        val long = self.is_long(t)
-        val held = if long then self.alloc(4) else 0
+        // A value wider than a word is kept in the frame, and each case compares its words from the
+        // low one up.
+        val n = self.size(t)
+        val words = if n > 2 then n / 2 else 1
+        val held = if n > 2 then self.alloc(n) else 0
 
-        if long then self.store_place_long(Place.Frame(held))
+        if self.is_long(t) then self.store_place_long(Place.Frame(held))
+
+        if self.is_llong(t) then
+            self.store_place_llong(Place.Frame(held))
+            self.drop(8)
 
         for i in 0..<values.len()
             val l = self.new_label()
-            val v = self.target().wrap(k, self.value_of(values[i]).unwrap_or(0)) & 0xFFFF_FFFF
+            val v = self.target().wrap(k, self.value_of(values[i]).unwrap_or(0))
             val next = self.new_label()
 
             sw.cases.push(l)
 
-            if long then self.load_place(Place.Frame(held), t_word())
+            for w in 0..<words
+                val x = (v >> (16 * w)) & 0xFFFF
 
-            self.alu_imm(Cmp, Reg.B, v & 0xFF)
-            self.br("NZ", next)
-            self.alu_imm(Cmp, Reg.A, (v >> 8) & 0xFF)
+                if n > 2 then self.load_place(Place.Frame(held + 2 * w), t_word())
 
-            if long then
+                self.alu_imm(Cmp, Reg.B, x & 0xFF)
                 self.br("NZ", next)
-                self.load_place(Place.Frame(held + 2), t_word())
-                self.alu_imm(Cmp, Reg.B, (v >> 16) & 0xFF)
-                self.br("NZ", next)
-                self.alu_imm(Cmp, Reg.A, (v >> 24) & 0xFF)
+                self.alu_imm(Cmp, Reg.A, (x >> 8) & 0xFF)
+
+                if w + 1 < words then self.br("NZ", next)
 
             self.br("Z", l)
             self.label(next)

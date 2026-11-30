@@ -280,7 +280,7 @@ config_headers_are_written_in()
     for cfg in [default_config(), c]
         val h = libc_include(cfg)
 
-        assert_eq(h.len(), 14)
+        assert_eq(h.len(), 15)
 
         for i in 0..<h.len()
             assert(!h[i].text.contains("@"))
@@ -320,12 +320,12 @@ config_the_default_headers_pinned()
         #endif
         """)
     assert_eq(header(c, "limits.h"), raw"""
-        /* The integer limits at Bitty8's widths (docs/abi.md): char 8 bits, short 16, int 16, long 32.
-           b8cc --make-sysroot writes the values in for the int its sysroot is built for (docs/libc.md
-           § Configuration); b8config.h refuses a unit compiled for the other. Plain char is unsigned unless
-           the program is compiled with -fsigned-char, which the library works with either way; the compiler
-           predefines __CHAR_UNSIGNED__ when it is unsigned, as gcc and clang do. A limit of a type that
-           promotes to int is an int constant (C99 §5.2.4.2.1). */
+        /* The integer limits at Bitty8's widths (docs/abi.md): char 8 bits, short 16, int 16, long 32,
+           long long 64. b8cc --make-sysroot writes the values in for the int its sysroot is built for
+           (docs/libc.md § Configuration); b8config.h refuses a unit compiled for the other. Plain char is
+           unsigned unless the program is compiled with -fsigned-char, which the library works with either
+           way; the compiler predefines __CHAR_UNSIGNED__ when it is unsigned, as gcc and clang do. A limit of
+           a type that promotes to int is an int constant (C99 §5.2.4.2.1). */
         #ifndef _LIMITS_H
         #define _LIMITS_H
 
@@ -356,6 +356,10 @@ config_the_default_headers_pinned()
         #define LONG_MAX 2147483647L
         #define ULONG_MAX 0xFFFFFFFFuL
 
+        #define LLONG_MIN (-9223372036854775807LL - 1)
+        #define LLONG_MAX 9223372036854775807LL
+        #define ULLONG_MAX 0xFFFFFFFFFFFFFFFFuLL
+
         #endif
         """)
     assert_eq(header(c, "stddef.h"), raw"""
@@ -385,7 +389,7 @@ config_the_default_headers_pinned()
 
     for line in ["typedef int int16_t;\n", "typedef unsigned int uint16_t;\n", "typedef int intptr_t;\n",
         "typedef unsigned int uintptr_t;\n", "#define UINT16_MAX 0xFFFFu\n", "#define UINTPTR_MAX 0xFFFFu\n",
-        "#define SIZE_MAX 0xFFFFu\n"]
+        "#define SIZE_MAX 0xFFFFu\n", "#define UINT16_C(c) c ## U\n"]
         assert(stdint.contains(line))
 
     val stdio = header(c, "stdio.h")
@@ -432,14 +436,15 @@ config_the_headers_of_another_configuration_pinned()
 
     val limits = header(c, "limits.h")
 
-    for line in ["char 8 bits, short 16, int 32, long 32.\n", "#define USHRT_MAX 65535\n", "#define INT_MIN (-2147483647 - 1)\n",
+    for line in ["char 8 bits, short 16, int 32, long 32,\n", "#define USHRT_MAX 65535\n", "#define INT_MIN (-2147483647 - 1)\n",
         "#define INT_MAX 2147483647\n", "#define UINT_MAX 0xFFFFFFFFu\n", "#ifdef __CHAR_UNSIGNED__\n"]
         assert(limits.contains(line))
 
     val stdint = header(c, "stdint.h")
 
     for line in ["typedef short int16_t;\n", "typedef unsigned short uint16_t;\n", "typedef short intptr_t;\n",
-        "typedef unsigned short uintptr_t;\n", "#define UINT16_MAX 65535\n", "#define UINTPTR_MAX 65535\n", "#define SIZE_MAX 65535\n"]
+        "typedef unsigned short uintptr_t;\n", "#define UINT16_MAX 65535\n", "#define UINTPTR_MAX 65535\n", "#define SIZE_MAX 65535\n",
+        "#define UINT16_C(c) c\n"]
         assert(stdint.contains(line))
 
     val stdio = header(c, "stdio.h")
@@ -915,7 +920,7 @@ config_the_default_sysroot_is_the_old_one()
 
     for i in 0..<files.len() do names.push(files[i].path)
 
-    assert_eq(names.join(" "), "crt0.b8o libc.b8a libb8host.b8a libb8rt.b8a include/stdint.h include/stdio.h include/stdlib.h " +
+    assert_eq(names.join(" "), "crt0.b8o libc.b8a libb8host.b8a libb8rt.b8a include/stdint.h include/inttypes.h include/stdio.h include/stdlib.h " +
         "include/stddef.h include/stdbool.h include/limits.h include/string.h include/ctype.h include/stdarg.h include/errno.h " +
         "include/sys/b8stubs.h include/setjmp.h include/assert.h include/b8config.h sysroot.conf")
     assert(same_bytes(files[1].bytes, archive_bytes(libc_members())))

@@ -390,6 +390,8 @@ impl Gen
                 self.gen(en.e)
                 self.convert(self.rtype(en.e), unqual(en.ty))
                 self.store_place(Place.Frame(at), en.ty)
+
+                if self.is_llong(en.ty) then self.drop(8)
     end init_frame
 
     // The bytes of the string literal `e`, then zeros, filling the `n` bytes at the frame offset `at`.

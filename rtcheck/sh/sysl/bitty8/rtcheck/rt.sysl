@@ -27,6 +27,10 @@ val mul32_s = from_utf8_lossy(embed("../../../../../rt/mul32.s"))
 val udiv32_s = from_utf8_lossy(embed("../../../../../rt/udiv32.s"))
 val div32_s = from_utf8_lossy(embed("../../../../../rt/div32.s"))
 val shift32_s = from_utf8_lossy(embed("../../../../../rt/shift32.s"))
+val mul64_s = from_utf8_lossy(embed("../../../../../rt/mul64.s"))
+val udiv64_s = from_utf8_lossy(embed("../../../../../rt/udiv64.s"))
+val div64_s = from_utf8_lossy(embed("../../../../../rt/div64.s"))
+val shift64_s = from_utf8_lossy(embed("../../../../../rt/shift64.s"))
 
 // One assembly source: its file name and its text.
 struct Source
@@ -49,6 +53,10 @@ library_sources() -> Buf[Source]
     b.push(Source("udiv32.s", udiv32_s))
     b.push(Source("div32.s", div32_s))
     b.push(Source("shift32.s", shift32_s))
+    b.push(Source("mul64.s", mul64_s))
+    b.push(Source("udiv64.s", udiv64_s))
+    b.push(Source("div64.s", div64_s))
+    b.push(Source("shift64.s", shift64_s))
     b
 end library_sources
 

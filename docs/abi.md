@@ -11,7 +11,7 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
 | `signed char` | 1 | |
 | `short`, `int` | 2 | |
 | `long` | 4 | little-endian like every word: the low word at the lower address |
-| `long long` | — | not supported; refused with a diagnostic |
+| `long long` | 8 | little-endian, low word first; `unsigned long long` alike |
 | `float` | 4 | IEEE single precision, after `long`; software runtime (`runtime.md`) |
 | `double` | — | not supported; refused with a diagnostic |
 | pointers | 2 | data and function pointers alike |
@@ -56,8 +56,9 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
 - Arguments are pushed **right to left**, so the first argument is at the lowest address. On
   entry, `[SP+0..1]` is the return address and the first argument starts at `[SP+2]`.
 - Each argument occupies at least 2 bytes, because pushes are 16-bit. A `char` travels as an
-  `int` (its value in the low byte, which sits at the lower address). A `long` takes 4 bytes,
-  low word first. A struct passed by value is copied onto the stack, rounded up to an even size.
+  `int` (its value in the low byte, which sits at the lower address). A `long` takes 4 bytes and a
+  `long long` 8, low word first. A struct passed by value is copied onto the stack, rounded up to an
+  even size.
 - The **caller** removes the arguments (`ADD SP, #n`).
 - **Variadic arguments always go on the stack**, even if a later register convention passes
   named arguments in registers (the rule Apple uses on ARM64). `va_list` is a pointer into the
@@ -70,6 +71,32 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
   - `long`: low word in D, high word in X.
   - struct: the caller passes a hidden pointer to the result space as an extra first argument
     (pushed last); the callee fills it and returns the pointer in D.
+  - `long long`: as a struct of 8 bytes — a hidden pointer to the result space as the extra first
+    argument, the callee writing the eight bytes there and returning the pointer in D. Four words do
+    not fit the registers that are free across a call (Y is the callee's to keep). The compiler
+    reserves the space on the stack just before it pushes the arguments, so once it removes them
+    the result is on the top of the stack, where it holds every 64-bit value (`cc.md` § Code
+    generation).
+
+Example — `long long g(long long a, int b)` called as `g(3, 4)`:
+
+```
+        ADD  SP, #-8    ; the result's space
+        LD   D, #4
+        PUSH D          ; b
+        LD   D, #0
+        PUSH D
+        PUSH D
+        PUSH D
+        LD   D, #3
+        PUSH D          ; a, high word first
+        MOV  X, SP
+        ADD  X, #10     ; the result's space, past a and b
+        MOV  D, X
+        PUSH D          ; the hidden pointer
+        CALL g          ; D = the pointer
+        ADD  SP, #12    ; the result is on the top
+```
 
 Example — `long f(int a, char b)` called as `f(1, 2)`:
 
@@ -95,8 +122,10 @@ C is inverted (C = 1 means D ≥ k unsigned, for k ≠ 0).
 ## Runtime helpers
 
 Operations the ISA lacks (multiply, divide, variable shifts) are calls to `__`-prefixed helpers
-with a **register** convention, not the stack convention above. See `runtime.md`. Helpers
-preserve Y like any function.
+with a **register** convention for 16 bits, the stack convention above for 32, and for 64 bits a
+stack convention of their own: the left operand pushed, then the right one (a shift's count as one
+word), the result written over the left operand and the right one removed by the caller. See
+`runtime.md`. Helpers preserve Y like any function.
 
 ## Symbols
 
@@ -296,7 +325,7 @@ from the archive.
 | C type | Size (bytes) | Notes |
 | --- | --- | --- |
 | `int`, `unsigned int`, an enumeration | 4 | as `long` is: little-endian, low word first |
-| `short`, `long`, pointers | 2, 4, 2 | unchanged |
+| `short`, `long`, `long long`, pointers | 2, 4, 8, 2 | unchanged |
 | `size_t` / `ptrdiff_t` | 2 | `unsigned short` / `short`, still a pointer wide (as GCC's H8/300 port has them with `-mint32` and 16-bit pointers) |
 
 - **Conversions.** Every type narrower than `int`, `unsigned short` and `size_t` among them, promotes

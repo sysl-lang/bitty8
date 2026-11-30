@@ -248,9 +248,8 @@ impl Checker
         "unsigned int" -> t_uint()
         "long" -> t_int_of(Long)
         "unsigned long" -> t_int_of(ULong)
-        "long long" | "unsigned long long" ->
-            self.err(at, s"'${words}' types are not supported: 'long' (32 bits) is the widest integer type")
-            t_error()
+        "long long" -> t_int_of(LLong)
+        "unsigned long long" -> t_int_of(ULLong)
         _ ->
             self.err(at, s"'${words}' types are not supported")
             t_error()
@@ -415,6 +414,12 @@ impl Checker
         if !is_integer(dd.ty) then
             if !is_error(dd.ty) then self.err(dd.span, s"${what} has the type '${self.show(dd.ty)}', which is not an integer type")
 
+            return None
+
+        // C99 §6.7.2.1p4 leaves every bit-field type past `_Bool`, `int` and `unsigned int` to the
+        // implementation; this one takes every integer type up to `long`.
+        if self.tables.target.bits(self.tables.int_kind(dd.ty)) > 32 then
+            self.err(dd.span, s"${what} has the type '${self.show(dd.ty)}', and a bit-field's type is at most 32 bits wide")
             return None
 
         val v = self.constant(w, s"the width of ${what}")

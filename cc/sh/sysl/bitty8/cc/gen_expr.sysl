@@ -4,7 +4,8 @@ import sysl.buf.{Buf, buf}
 import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, Src, StackReg, UnaryOp, Word, WordMem}
 
 // Expressions: each leaves its value in D, extended as `gen.sysl` says, a `long` in X:D
-// (`gen_long.sysl`), or its address when it has a struct, union, array or function type.
+// (`gen_long.sysl`), a `long long` pushed (`gen_llong.sysl`), or its address when it has a struct,
+// union, array or function type.
 //
 // **X is never live across the code of a subexpression**: an address that must survive one is pushed
 // and read back. Y is used only inside a copy, saved around it.
@@ -47,8 +48,11 @@ swapped(op: string) -> string = op match
 is_comparison(op: string) -> bool = op == "<" || op == ">" || op == "<=" || op == ">=" || op == "==" || op == "!="
 
 impl Gen
-    // `e` evaluated for its effects.
-    discard(*self, e: Expr) = self.gen(e)
+    // `e` evaluated for its effects; a `long long` it pushed is dropped.
+    discard(*self, e: Expr)
+        self.gen(e)
+
+        if self.is_llong(self.type_of(e)) then self.drop(8)
 
     // The function being generated marked as reaching a `volatile` object when `e`'s type says so.
     note_volatile(*self, e: Expr)
@@ -168,9 +172,10 @@ impl Gen
         self.value_of(n) match
             Some(k) ->
                 self.gen(p)
-                self.add_const(k * size)
+                self.add_const(k *% size)
             None ->
                 self.gen(n)
+                self.to_word(n)
                 self.scale(size)
                 self.push_d()
                 self.gen(p)
@@ -209,7 +214,10 @@ impl Gen
 
         if is_integer(t) then
             self.value_of(e) match
-                Some(v) -> return if self.is_long(t) then self.load_long_const(v) else self.load_const(v)
+                Some(v) ->
+                    if self.is_llong(t) then return self.push_llong_const(v)
+
+                    return if self.is_long(t) then self.load_long_const(v) else self.load_const(v)
                 None -> ()
 
         e.kind match
@@ -234,10 +242,15 @@ impl Gen
                 val end = self.new_label()
 
                 self.branch(test, other, false)
+
+                // Each arm pushes a `long long` the other does not see: both start from one depth.
+                val depth = self.depth
+
                 self.gen(yes)
                 self.convert(self.rtype(yes), unqual(t))
                 self.br("", end)
                 self.label(other)
+                self.depth = depth
                 self.gen(no)
                 self.convert(self.rtype(no), unqual(t))
                 self.label(end)
@@ -282,6 +295,8 @@ impl Gen
 
         if op == "*" then
             self.load_indirect(self.type_of(e))
+        elif self.is_llong(self.type_of(e)) then
+            if op == "-" then self.negate_llong() elif op == "~" then self.not_llong()
         elif op == "-" then
             if long then self.negate_long() else self.negate()
         elif op == "~" then
@@ -323,6 +338,8 @@ impl Gen
         val t = self.rtype(x)
 
         if self.is_long(t) then return self.incdec_long(x, op, prefix)
+
+        if self.is_llong(t) then return self.incdec_llong(x, op, prefix)
 
         val step = if is_ptr(t) then self.size(pointee(t)) else 1
         val delta = if op == "++" then step else -step
@@ -377,6 +394,8 @@ impl Gen
 
         if self.is_long(ct) then return self.long_binary(op, l, r, ct)
 
+        if self.is_llong(ct) then return self.llong_binary(op, l, r, ct)
+
         self.value_of(r) match
             Some(k) ->
                 self.gen(l)
@@ -393,20 +412,27 @@ impl Gen
                 None -> ()
 
         self.gen(r)
+        self.to_word(r)
         self.push_d()
         self.gen(l)
         self.apply_stack(op, signed)
     end binary
+
+    // D made a word when `e`, just generated, is a `long long` (a shift count, or an index or offset
+    // of a pointer, which wraps at 16 bits): its low word popped. Any other type is already one.
+    to_word(*self, e: Expr)
+        if self.is_llong(self.rtype(e)) then self.convert(self.rtype(e), t_word())
 
     // `p + n` or `p - n` for a pointer `p` to objects of `size` bytes.
     pointer_offset(*self, op: string, p: Expr, n: Expr, size: i64)
         self.value_of(n) match
             Some(k) ->
                 self.gen(p)
-                return self.add_const(if op == "+" then k * size else -(k * size))
+                return self.add_const(if op == "+" then k *% size else 0 -% (k *% size))
             None -> ()
 
         self.gen(n)
+        self.to_word(n)
         self.scale(size)
         self.push_d()
         self.gen(p)
@@ -565,6 +591,8 @@ impl Gen
 
         if ints && self.is_long(ct) then return self.compare_long(op, l, r, ct)
 
+        if ints && self.is_llong(ct) then return self.compare_llong(op, l, r, ct)
+
         self.value_of(r) match
             Some(v) ->
                 self.gen(l)
@@ -693,7 +721,12 @@ impl Gen
 
         self.gen(e)
 
-        if self.is_long(self.rtype(e)) then self.test_long() else self.ins(Alu(Or, Reg.B, Src.Other))
+        if self.is_long(self.rtype(e)) then
+            self.test_long()
+        elif self.is_llong(self.rtype(e)) then
+            self.test_llong()
+        else
+            self.ins(Alu(Or, Reg.B, Src.Other))
 
         self.br(if when then "NZ" else "Z", target)
     end branch
@@ -731,6 +764,8 @@ impl Gen
                 self.store_long_through(0)
                 return self.drop_keep_x(2)
 
+            if self.is_llong(tt) then return self.store_llong_through()
+
             self.pop_x()
             return self.store_mem(MemRef.IdxX(0), tt)
 
@@ -741,17 +776,20 @@ impl Gen
 
         if !pointer && self.is_long(ct) then return self.assign_long(bop, target, value, tt, ct)
 
+        if !pointer && self.is_llong(ct) then return self.assign_llong(bop, target, value, tt, ct)
+
         self.place_of(target) match
             Some(p) ->
                 self.value_of(value) match
                     Some(k) ->
                         self.load_place(p, tt)
-                        self.apply_const(bop, if pointer then k * self.size(pointee(tt)) else k, signed)
+                        self.apply_const(bop, if pointer then k *% self.size(pointee(tt)) else k, signed)
                         self.convert(ct, tt)
                         return self.store_place(p, tt)
                     None -> ()
 
                 self.gen(value)
+                self.to_word(value)
 
                 if pointer then self.scale(self.size(pointee(tt)))
 
@@ -765,6 +803,7 @@ impl Gen
         self.addr(target)
         self.push_d()
         self.gen(value)
+        self.to_word(value)
 
         if pointer then self.scale(self.size(pointee(tt)))
 
@@ -801,6 +840,10 @@ impl Gen
         var pushed: i64 = 0
         var i = args.len()
 
+        // A `long long` result's eight bytes, under the arguments: once they are dropped, it is on the
+        // top as any 64-bit value is.
+        if self.is_llong(ret) then self.reserve(8)
+
         while i > 0
             i -= 1
 
@@ -826,6 +869,10 @@ impl Gen
                 self.convert(at, pt)
                 self.push_long()
                 pushed += 4
+            elif self.is_llong(pt) then
+                self.gen(a)
+                self.convert(at, pt)
+                pushed += 8
             else
                 self.gen(a)
                 self.convert(at, pt)
@@ -834,6 +881,13 @@ impl Gen
 
         if result >= 0 then
             self.place_addr(Place.Frame(result))
+            self.push_d()
+            pushed += 2
+
+        if self.is_llong(ret) then
+            self.ins(MovXSp)
+            self.add_imm16(AddReg.X, pushed)
+            self.ins(MovDPtr(Ptr.X))
             self.push_d()
             pushed += 2
 
