@@ -3,7 +3,8 @@ module sh.sysl.bitty8.cc
 import sysl.buf.{Buf, buf}
 import sh.sysl.parsing.Span
 
-// Expressions (C99 §6.5) and integer constant expressions (§6.6), at 16-bit `int`.
+// Expressions (C99 §6.5) and integer constant expressions (§6.6), at the target's widths (16-bit `int`
+// by default).
 //
 // **Every expression is checked once, inside out, and answers its type with what the checks
 // around it need**: whether it is an lvalue, its value when it is an integer constant expression,
@@ -81,7 +82,7 @@ impl Checker
         None -> self.tables.promote(v.ty)
 
     private common_of(self, a: EInfo, b: EInfo) -> CType =
-        t_int_of(common_kind(self.tables.int_kind(self.promoted(a)), self.tables.int_kind(self.promoted(b))))
+        t_int_of(self.tables.target.common(self.tables.int_kind(self.promoted(a)), self.tables.int_kind(self.promoted(b))))
 
     private expr_kind(*self, e: Expr) -> EInfo = e.kind match
         Name(name) -> self.name(name, e.span)
@@ -89,7 +90,9 @@ impl Checker
         FloatLit(_) ->
             self.err(e.span, "floating constants are not supported")
             bad()
-        CharLit(_, value) -> int_value(t_int(), i64(value & 0xFF))
+        // An `int` holding the `char` the byte is (§6.4.4.4p10): `'\xff'` is 255, or -1 where plain
+        // `char` is signed.
+        CharLit(_, value) -> int_value(t_int(), self.tables.target.wrap(Char, i64(value & 0xFF)))
         StrLit(bytes) ->
             val t = ctype(TArray(t_char(), Some(u64(bytes.len() + 1))))
 
@@ -134,7 +137,7 @@ impl Checker
                 bad()
     end name
 
-    // An integer constant's type (§6.4.4.1p5) at 16-bit `int` and 32-bit `long`: the first of its
+    // An integer constant's type (§6.4.4.1p5) at the target's `int` and `long`: the first of its
     // list that holds the value. Unsuffixed, a decimal one is `int` or `long`, and an octal or
     // hexadecimal one may also be `unsigned int` (after `int`) or `unsigned long` (after `long`); `u`
     // keeps the unsigned types, `l` starts at `long`. Past the list C would make it a `long long`,
@@ -164,12 +167,14 @@ impl Checker
         val signed_ok = !unsigned
         val unsigned_ok = unsigned || !decimal
 
-        if longs == 0 then
-            if signed_ok && value <= 0x7FFF then return int_value(t_int(), i64(value))
-            if unsigned_ok && value <= 0xFFFF then return int_value(t_uint(), i64(value))
+        val target = self.tables.target
 
-        if signed_ok && value <= 0x7FFF_FFFF then return int_value(t_int_of(Long), i64(value))
-        if unsigned_ok && value <= 0xFFFF_FFFF then return int_value(t_int_of(ULong), i64(value))
+        if longs == 0 then
+            if signed_ok && value <= u64(target.max(IInt)) then return int_value(t_int(), i64(value))
+            if unsigned_ok && value <= u64(target.max(UInt)) then return int_value(t_uint(), i64(value))
+
+        if signed_ok && value <= u64(target.max(Long)) then return int_value(t_int_of(Long), i64(value))
+        if unsigned_ok && value <= u64(target.max(ULong)) then return int_value(t_int_of(ULong), i64(value))
 
         val fits = if unsigned_ok then "'unsigned long'" else "'long'"
 
@@ -240,7 +245,7 @@ impl Checker
         val k = self.tables.int_kind(t)
 
         v.value match
-            Some(n) -> int_value(t, wrap(k, if op == "-" then -n elif op == "~" then ~n else n))
+            Some(n) -> int_value(t, self.tables.target.wrap(k, if op == "-" then -n elif op == "~" then ~n else n))
             None -> einfo(t)
     end unary
 
@@ -321,7 +326,7 @@ impl Checker
                     self.err(at, s"'-' between pointers to the incomplete type '${self.show(pa)}'")
                     return bad()
 
-                return einfo(t_int())
+                return einfo(t_int_of(self.tables.target.ptrdiff_type))
 
         if op == "<" || op == ">" || op == "<=" || op == ">=" || op == "==" || op == "!=" then
             if both_int then
@@ -343,17 +348,19 @@ impl Checker
 
             val c = b.value.unwrap()
 
-            if c < 0 || c >= i64(int_bits(k)) then return einfo(t)
+            val target = self.tables.target
 
-            val x = wrap(k, a.value.unwrap())
+            if c < 0 || c >= i64(target.bits(k)) then return einfo(t)
 
-            return int_value(t, wrap(k, if op == "<<" then i64.wrap(u64.wrap(x) << u64(c)) else x >> c))
+            val x = target.wrap(k, a.value.unwrap())
+
+            return int_value(t, target.wrap(k, if op == "<<" then i64.wrap(u64.wrap(x) << u64(c)) else x >> c))
 
         val t = self.common_of(a, b)
 
         if a.value.is_none() || b.value.is_none() then return einfo(t)
 
-        fold(op, self.tables.int_kind(t), a.value.unwrap(), b.value.unwrap()) match
+        fold(self.tables.target, op, self.tables.int_kind(t), a.value.unwrap(), b.value.unwrap()) match
             Some(n) -> int_value(t, n)
             None -> einfo(t)
     end binary
@@ -372,8 +379,8 @@ impl Checker
     private fold_compare(self, op: string, k: IntKind, a: EInfo, b: EInfo) -> EInfo
         if a.value.is_none() || b.value.is_none() then return einfo(t_int())
 
-        val x = wrap(k, a.value.unwrap())
-        val y = wrap(k, b.value.unwrap())
+        val x = self.tables.target.wrap(k, a.value.unwrap())
+        val y = self.tables.target.wrap(k, b.value.unwrap())
         val r = op match
             "<" -> x < y
             ">" -> x > y
@@ -485,7 +492,7 @@ impl Checker
             val k = self.tables.int_kind(t)
 
             if c.value.is_some() && y.value.is_some() && n.value.is_some() then
-                return int_value(t, wrap(k, if c.value.unwrap() != 0 then y.value.unwrap() else n.value.unwrap()))
+                return int_value(t, self.tables.target.wrap(k, if c.value.unwrap() != 0 then y.value.unwrap() else n.value.unwrap()))
 
             return einfo(t)
 
@@ -529,7 +536,7 @@ impl Checker
         val t = unqual(to)
 
         if is_integer(t) then
-            if is_integer(v.ty) && v.value.is_some() then return int_value(t, wrap(self.tables.int_kind(t), v.value.unwrap()))
+            if is_integer(v.ty) && v.value.is_some() then return int_value(t, self.tables.target.wrap(self.tables.int_kind(t), v.value.unwrap()))
 
             return einfo(t)
 
@@ -550,7 +557,7 @@ impl Checker
             return bad()
 
         self.tables.size_of(v.ty) match
-            Some(n) -> int_value(t_uint(), i64(n))
+            Some(n) -> int_value(t_int_of(self.tables.target.size_type), i64(n))
             None ->
                 self.err(at, s"'sizeof' of the incomplete type '${self.show(v.ty)}'")
                 bad()
@@ -611,7 +618,9 @@ impl Checker
                     offset += n * i64(self.tables.size_of(of).unwrap_or(0))
                     ty = of
 
-        int_value(t_uint(), offset & 0xFFFF)
+        val size_type = self.tables.target.size_type
+
+        int_value(t_int_of(size_type), self.tables.target.wrap(size_type, offset))
     end offset_of
 
     // -- `stdarg.h` (C99 §7.15) ---------------------------------------------------------------------
@@ -1021,11 +1030,11 @@ private is_char_array(t: CType) -> bool = t.kind match
 
 private counted_args(n: usize) -> string = if n == 1 then "1 argument" else s"${n} arguments"
 
-// `a op b` folded in the integer type `k`, both operands and the result wrapped to it; `None` for a
-// division by zero, which is not a constant.
-private fold(op: string, k: IntKind, a: i64, b: i64) -> Option[i64]
-    val x = wrap(k, a)
-    val y = wrap(k, b)
+// `a op b` folded in the integer type `k` of `target`, both operands and the result wrapped to it;
+// `None` for a division by zero, which is not a constant.
+private fold(target: Target, op: string, k: IntKind, a: i64, b: i64) -> Option[i64]
+    val x = target.wrap(k, a)
+    val y = target.wrap(k, b)
 
     if (op == "/" || op == "%") && y == 0 then return None
 
@@ -1039,5 +1048,5 @@ private fold(op: string, k: IntKind, a: i64, b: i64) -> Option[i64]
         "|" -> x | y
         _ -> x ^ y
 
-    Some(wrap(k, r))
+    Some(target.wrap(k, r))
 end fold

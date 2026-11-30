@@ -14,8 +14,8 @@ b8emu prog.bin
 ## The driver
 
 ```
-b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g] [-T map] [--base]
-     [-nostdlib] [--sysroot dir] [-v] file…
+b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g]
+     [-fsigned-char|-funsigned-char] [-T map] [--base] [-nostdlib] [--sysroot dir] [-v] file…
 b8cc --make-sysroot dir [-O0|-O1] [-v]
 ```
 
@@ -42,6 +42,7 @@ information, as `b8ld` does (`object-format.md` § Outputs).
 | `-U name` | `#undef name`, in its place among the `-D`s |
 | `-O1`, `-O0` | the peephole pass on (the default) or off (§ The peephole pass), which is also `compile_file(…, optimize = false)` in the library; for `--make-sysroot`, the `-O` of `libc.b8a` |
 | `-g` | line entries and function ranges for every `.c` input (§ Debug information), which `-S` shows as directives, `-c` keeps in the object's debug section and a link gathers into `prog.dbg`; the instructions are the same as without it. `.s` inputs keep whatever `.loc` directives they hold. `--make-sysroot` builds `libc.b8a` without it |
+| `-fsigned-char`, `-funsigned-char` | plain `char` signed, or unsigned (the default), for every `.c` input: the target description's one option (§ The target); the last of them wins. `--make-sysroot` builds `libc.b8a` unsigned |
 | `-T map`, `--base` | the linker's memory map and stored-range image, as `b8ld` takes them; `--base` prints `base 0xNNNN` |
 | `-nostdlib` | a bare link: no `crt0.b8o` and no archive, so the inputs bring their own start code (and a `-T` map) |
 | `--sysroot dir` | where `crt0.b8o`, the three archives and `include/` are (§ The sysroot) |
@@ -96,7 +97,8 @@ one is given. `-nostdlib` needs none.
 | `ast.sysl` | the syntax tree |
 | `parse*.sysl` | the parser: declarations, expressions (Pratt), statements |
 | `print.sysl` | the tree back to C |
-| `types.sysl` | C types at Bitty8's widths: promotions, conversions, compatibility, composite types, sizes |
+| `target.sysl` | the target description: the widths, plain `char`'s sign and the rest of the ABI the compiler reads (§ The target) |
+| `types.sysl` | C types at the target's widths: promotions, conversions, compatibility, composite types, sizes |
 | `check*.sysl` | the type checker: declarations and scopes, expressions and constants, statements |
 | `gen.sysl`, `gen_expr.sysl`, `gen_long.sysl`, `gen_data.sysl` | the code generator: functions and statements, expressions, `long` and `unsigned long`, objects and initializers |
 | `libc_sources.sysl` | the C library's sources and headers, carried in the binary, and `libc_members`, `libc.b8a`'s members compiled |
@@ -130,9 +132,62 @@ text, and the tests hold clang to accepting it (`clang -fsyntax-only -std=c99 -p
   constant expressions in 64 bits, signed and unsigned as C99 says, with no complaint about an
   operand that is never evaluated.
 - `#error`; `#pragma` and `_Pragma("…")` are dropped; `__FILE__` and `__LINE__`.
-- `preprocess(reader, path, dirs, predefined)` reads `predefined` first, as the file
-  `<command line>`: the driver's `-D` and `-U` lines. `parse_file`, `check_file` and `compile_file`
-  pass it on.
+- `preprocess(reader, path, dirs, predefined, target)` reads the target's predefined macros first,
+  as the file `<built-in>` (§ The target), then `predefined`, as the file `<command line>`: the
+  driver's `-D` and `-U` lines, which may undefine or redefine a predefined macro. `parse_file`,
+  `check_file` and `compile_file` pass both on. A character constant in `#if` has the value it has in
+  the program: `'\xff'` is -1 where plain `char` is signed, as with clang.
+
+## The target
+
+Every fact of the ABI the compiler reads rather than assumes is a field of one value, `Target`
+(`target.sysl`), made by the driver from its options and passed down as the `-D` lines are:
+`preprocess` predefines its macros and keeps it with the tokens, the parse carries it, `check_parsed`
+checks by it, and the generator reads it from the checked unit. Nothing at module level holds one.
+`default_target()` is `abi.md`'s ABI; the library functions take a `target` argument that defaults
+to it.
+
+| Field | Default | What reads it |
+| --- | --- | --- |
+| `char_signed` | false | `-fsigned-char`/`-funsigned-char`: plain `char`'s values, promotion and extension, a character constant's value, a plain `char` bit-field's sign, `#if`, `__CHAR_UNSIGNED__` |
+| `short_size`, `int_size`, `long_size` | 2, 2, 4 | every integer width and size, the integer promotions (to `int` when it holds every value), the usual arithmetic conversions (`unsigned int` meeting `long` is `long` when `long` is wider), an integer constant's type, an enumerator's range, the widest bit-field of a type, constant folding |
+| `ptr_size` | 2 | a pointer's size; the largest object, and the address space a too-large one is refused for |
+| `short_align`, `int_align`, `long_align`, `ptr_align` | 1, 1, 1, 1 | held for layout to come; anything but 1 is refused |
+| `size_type`, `ptrdiff_type` | `unsigned int`, `int` | the type of `sizeof` and `__builtin_offsetof`, and of a pointer difference; the comparison of two pointers |
+| `arg_slot` | 2 | an argument's slot on the stack, named or variadic (its size rounded up to it), and `va_arg`'s step |
+
+`target_problem(t)` says why the compiler cannot generate for `t`, naming the first field it refuses,
+and `check_parsed` gives a unit with such a target that one diagnostic, `this target is refused: …`,
+and generates nothing. Today it refuses: `int` of 4 bytes (`32-bit int is not supported yet`) or any
+other size but 2; `short` other than 2 and `long` other than 4; pointers other than 2 (`the address
+space is 16 bits`); any alignment but 1; a `size_t` that is not the unsigned type, or a `ptrdiff_t`
+that is not the signed type, as wide as a pointer; an argument slot other than 2. The driver's only
+option is plain `char`'s sign, which every value of allows.
+
+**The predefined macros** are gcc's and clang's names with the values clang gives `--target=msp430`,
+which has the default's widths (the tests hold each one to it, both ways): `__CHAR_UNSIGNED__` (only
+when plain `char` is unsigned), `__CHAR_BIT__`, `__SIZEOF_SHORT__`, `__SIZEOF_INT__`,
+`__SIZEOF_LONG__`, `__SIZEOF_POINTER__`, `__SIZEOF_SIZE_T__`, `__SIZEOF_PTRDIFF_T__`, `__SCHAR_MAX__`,
+`__SHRT_MAX__`, `__INT_MAX__`, `__LONG_MAX__`, `__SIZE_MAX__`, `__PTRDIFF_MAX__`, `__SIZE_TYPE__` and
+`__PTRDIFF_TYPE__`. Before the target there were none (`__FILE__` and `__LINE__` are the
+preprocessor's own). `limits.h` gives `CHAR_MIN` and `CHAR_MAX` by `__CHAR_UNSIGNED__`.
+
+**The C library is built for the default target and is right under either `char`.** The members
+whose code differs when compiled signed are those that load a plain `char`; each only tests it
+against zero, compares it for equality with another `char` or an ASCII constant, hands it to a ctype
+function (where a negative value is in no class, as a byte from 0x80 up is), copies it or converts
+it to `unsigned char`. `strcmp`, `strncmp` and `memcmp` compare as `unsigned char` (C99 §7.21.4), so
+they compile alike. The tests compile the whole library both ways and run programs over it against
+host clang with the same option.
+
+**With the default target the output is what it was before there was one**: both sysroots, and
+`-S` and `-c` of every `tests/c` program, byte for byte against the previous compiler, apart from
+`limits.h`'s text. The suite pins the library's bytes at `-O0` and `-O1`.
+
+The peephole pass and the emitter work on instructions and read no field: a signed `char` is
+sign-extended by the generator (`CLR A / CMP B, #0 / JNN / DEC A`), which `char_test` (the fold of
+a zero-extended byte's test) does not match, so it fires for `unsigned char` and, by default, for
+plain `char`.
 
 ## The accepted language
 
@@ -149,11 +204,14 @@ which `stddef.h`'s `offsetof` is (§ The type checker).
 
 ## The type checker
 
-Types are those of `docs/abi.md`: `char` 8 bits and unsigned, `signed char` and `unsigned char`,
+Types are those of `docs/abi.md`, as the target description gives them (§ The target): `char` 8
+bits and unsigned unless `-fsigned-char`, `signed char` and `unsigned char`,
 `_Bool` a byte, `short` and `int` 16 bits, `long` and `unsigned long` 32 (in every spelling: `long
 int`, `signed long`, `long unsigned int`…), pointers 16, every alignment 1. The tests hold every type,
 value and layout to clang with `--target=msp430 -funsigned-char` (which has these widths), layouts
-under `#pragma pack(1)` (which has this alignment).
+under `#pragma pack(1)` (which has this alignment), and plain `char` both ways to host clang with
+`-fsigned-char` and `-funsigned-char`. A plain `char` bit-field is signed exactly when plain `char`
+is, as with clang.
 
 - **Scopes**: file, block, function body (with its parameters) and prototype scopes, for ordinary
   identifiers and for tags apart; members per record, labels per function. A redeclaration in one

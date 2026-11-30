@@ -25,6 +25,9 @@ struct IfCursor
     bad: bool
     bad_at: Span
     bad_message: string
+    // Whether plain `char` is signed, which makes a character constant from a byte of 0x80 up negative,
+    // as it is in the program.
+    char_signed: bool
 
     fail(*self, at: Span, message: string)
         if self.bad then return
@@ -64,9 +67,10 @@ impl TokenStream for IfCursor
     end take
 
 // Whether the expression `toks` is true; `at` is the directive, where an empty one is reported. An
-// error goes to `report`, and the condition is then false.
-eval_condition(toks: Buf[Token], at: Span, report: *Report) -> bool
-    var c = IfCursor(toks, 0, 0, false, at, "")
+// error goes to `report`, and the condition is then false. A character constant's value follows
+// `char_signed`, the target's plain `char`.
+eval_condition(toks: Buf[Token], at: Span, report: *Report, char_signed: bool) -> bool
+    var c = IfCursor(toks, 0, 0, false, at, "", char_signed)
 
     if toks.is_empty() then
         report.add(error(at, "the condition has no expression once its macros are expanded"))
@@ -137,6 +141,8 @@ private if_operand(t: Token, c: *IfCursor) -> PpValue
                     if b.len() != 1 then
                         c.fail(t.span, "a character constant holds exactly one character")
                         PpValue(0, false)
+                    elif c.char_signed && b[0] >= 0x80 then
+                        PpValue(bits(i64(b[0]) - 256), false)
                     else
                         PpValue(u64(b[0]), false)
                 Err((m, _)) ->

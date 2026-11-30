@@ -124,11 +124,12 @@ impl TokenStream for Parser
     end take
 
 // What parsing a translation unit made: the tree, every file read, and every diagnostic from the
-// preprocessor on.
+// preprocessor on, with the target it was preprocessed for.
 struct Parsed
     unit: Unit
     sources: Sources
     report: Report
+    target: Target
 
     ok(self) -> bool = !self.report.has_errors()
 
@@ -137,22 +138,23 @@ struct Parsed
 end Parsed
 
 // The file `path`, read through `reader` with `dirs` to search, preprocessed after the command-line
-// lines `predefined` (`preprocess`) and parsed.
-parse_file(reader: *FileReader, path: string, dirs: Buf[string], predefined: string = "") -> Parsed
-    val pre = preprocess(reader, path, dirs, predefined)
+// lines `predefined` and the macros `target` predefines (`preprocess`) and parsed.
+parse_file(reader: *FileReader, path: string, dirs: Buf[string], predefined: string = "",
+        target: Target = default_target()) -> Parsed
+    val pre = preprocess(reader, path, dirs, predefined, target)
     var report = pre.report
     val toks = convert(pre.tokens, &report)
     val p = parse_tokens(toks, report)
 
-    Parsed(p.0, pre.sources, p.1)
+    Parsed(p.0, pre.sources, p.1, pre.target)
 end parse_file
 
 // The same for `text` as the file `name`, which includes nothing.
-parse_text(name: string, text: string) -> Parsed
+parse_text(name: string, text: string, target: Target = default_target()) -> Parsed
     var files = memory_files()
 
     files.add(name, text)
-    parse_file(&files, name, buf())
+    parse_file(&files, name, buf(), "", target)
 end parse_text
 
 // The translation unit `toks` make, and `report` with the parser's diagnostics added.

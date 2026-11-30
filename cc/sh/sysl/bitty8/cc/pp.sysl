@@ -29,6 +29,9 @@ val include_limit: usize = 64
 // The name the command line's `-D` and `-U` lines are read under.
 val command_line_file = "<command line>"
 
+// The name the target's predefined macros are read under.
+val built_in_file = "<built-in>"
+
 // One macro.
 struct Macro
     name: string
@@ -53,11 +56,13 @@ struct Cond
     seen_else: bool
 end Cond
 
-// What preprocessing a translation unit made: the tokens, every file read, and every diagnostic.
+// What preprocessing a translation unit made: the tokens, every file read, and every diagnostic, with
+// the target it was preprocessed for, which the rest of the compiler reads.
 struct Preprocessed
     tokens: Buf[Token]
     sources: Sources
     report: Report
+    target: Target
 end Preprocessed
 
 // The preprocessor's state over one translation unit.
@@ -73,6 +78,7 @@ struct Pp
     stack: Buf[usize]
     // The paths of the files that said `#pragma once`.
     once: Buf[string]
+    target: Target
 
     active(self) -> bool = self.conds.is_empty() || self.conds[self.conds.len() - 1].active
 
@@ -84,24 +90,41 @@ end Pp
 // `<…>` include searches, and a `"…"` include after the including file's own directory. `predefined`
 // is read first as the file `<command line>` — the `#define` and `#undef` lines of `b8cc -D` and `-U`
 // — so its macros are defined before the first line of `path`, and a diagnostic in it names that file.
-preprocess(reader: *FileReader, path: string, dirs: Buf[string], predefined: string = "") -> Preprocessed
-    var p = Pp(sources(), full_report(), reader, dirs, map(), buf(), buf(), buf(), buf())
+// Before both come the macros `target` predefines (`Target.predefined`), read as the file `<built-in>`,
+// which `-U` may undefine. The unit is preprocessed for `target`, which goes on with the tokens.
+//
+// The files join the source set in the order they did before there were predefined macros — the
+// command line, then `path` — and `<built-in>` after them, only when `path` was read, so every span
+// is where it was.
+preprocess(reader: *FileReader, path: string, dirs: Buf[string], predefined: string = "",
+        target: Target = default_target()) -> Preprocessed
+    var p = Pp(sources(), full_report(), reader, dirs, map(), buf(), buf(), buf(), buf(), target)
+    val command_line = if predefined != "" then Some(p.sources.add(command_line_file, predefined)) else None
+    val main = reader.read(path) match
+        Some(text) -> Some(p.sources.add(path, text))
+        None -> None
 
-    if predefined != "" then p.run_file(p.sources.add(command_line_file, predefined))
+    // With no file to read there is nothing for them to define, and the `cannot read` stays where
+    // it was: in the command line, or in no file.
+    if main.is_some() then p.run_file(p.sources.add(built_in_file, target.predefined()))
 
-    reader.read(path) match
+    command_line match
+        Some(fi) -> p.run_file(fi)
+        None -> ()
+
+    main match
+        Some(fi) -> p.run_file(fi)
         None -> p.fail(Span(0, 0), s"cannot read '${path}'")
-        Some(text) -> p.run_file(p.sources.add(path, text))
 
-    Preprocessed(p.out, p.sources, p.report)
+    Preprocessed(p.out, p.sources, p.report, target)
 end preprocess
 
 // The same over `text`, which is the file `name` and includes nothing a reader would have to find.
-preprocess_text(name: string, text: string) -> Preprocessed
+preprocess_text(name: string, text: string, target: Target = default_target()) -> Preprocessed
     var files = memory_files()
 
     files.add(name, text)
-    preprocess(&files, name, buf())
+    preprocess(&files, name, buf(), "", target)
 end preprocess_text
 
 impl Pp
@@ -710,7 +733,7 @@ impl Pp
 
         val toks = self.expand(pre)
 
-        eval_condition(toks, name.span, &self.report)
+        eval_condition(toks, name.span, &self.report, self.target.char_signed)
     end eval_if
 end Pp
 

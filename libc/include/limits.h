@@ -1,5 +1,6 @@
-/* The integer limits at Bitty8's widths (docs/abi.md): char 8 bits and unsigned, short and int 16,
-   long 32. */
+/* The integer limits at Bitty8's widths (docs/abi.md): char 8 bits, short and int 16, long 32. Plain
+   char is unsigned unless the program is compiled with -fsigned-char; the compiler predefines
+   __CHAR_UNSIGNED__ when it is unsigned, as gcc and clang do. */
 #ifndef _LIMITS_H
 #define _LIMITS_H
 
@@ -9,8 +10,13 @@
 #define SCHAR_MIN (-128)
 #define SCHAR_MAX 127
 #define UCHAR_MAX 255
+#ifdef __CHAR_UNSIGNED__
 #define CHAR_MIN 0
 #define CHAR_MAX 255
+#else
+#define CHAR_MIN (-128)
+#define CHAR_MAX 127
+#endif
 
 #define SHRT_MIN (-32767 - 1)
 #define SHRT_MAX 32767

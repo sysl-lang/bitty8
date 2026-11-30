@@ -72,6 +72,13 @@ the terminating NUL included. `ctype.h` is the "C" locale, which is ASCII: an ar
 `unsigned char` value, every byte from 128 up is in no class, and `toupper` and `tolower` leave
 anything but a letter, `EOF` included, unchanged.
 
+**Plain `char` may be signed** (`b8cc -fsigned-char`, `cc.md` § The target). `limits.h`'s `CHAR_MIN`
+and `CHAR_MAX` follow it by `__CHAR_UNSIGNED__`; nothing else in the headers depends on it. The
+library is built with plain `char` unsigned and every function answers the same for a program
+compiled either way: the comparisons are of `unsigned char`, `strchr` and `strrchr` compare `char`
+with `char`, and a negative value given to a ctype function (a plain `char` from 0x80 up, passed
+without the `unsigned char` cast C asks for) is in no class, as the byte is.
+
 `stdlib.h` has `NULL`, `size_t`, `ldiv_t`, `EXIT_SUCCESS` (0), `EXIT_FAILURE` (1), `RAND_MAX`
 (32767) and `abs`, `labs`, `ldiv`, `atoi`, `atol`, `strtol`, `strtoul`, `rand`, `srand`, `malloc`,
 `free`, `calloc`, `realloc` (§ Memory allocation), `qsort`, `bsearch`, `exit` and `abort`. `atoi` and

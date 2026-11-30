@@ -7,7 +7,7 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
 
 | C type | Size (bytes) | Notes |
 | --- | --- | --- |
-| `char` | 1 | **unsigned** |
+| `char` | 1 | **unsigned** by default; signed under `b8cc -fsigned-char` |
 | `signed char` | 1 | |
 | `short`, `int` | 2 | |
 | `long` | 4 | little-endian like every word: the low word at the lower address |
@@ -22,6 +22,14 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
 - Every type has alignment 1. Struct members are laid out in order with no padding, and
   `sizeof` a struct is the sum of its members.
 - `int` arithmetic wraps at 16 bits; signed overflow is still undefined behaviour to the compiler.
+- Whether plain `char` is signed is a choice, as it is for gcc and clang: unsigned unless a unit is
+  compiled with `-fsigned-char`. Plain `char` stays a type of its own (C99 §6.2.5p15) with the values
+  of `unsigned char` or of `signed char`; the choice changes what a `char` promotes to, a character
+  constant's value (`'\xff'` is 255 or -1), a plain `char` bit-field's sign, and `limits.h`'s
+  `CHAR_MIN` and `CHAR_MAX` (which follow `__CHAR_UNSIGNED__`, predefined when it is unsigned). The
+  layout and the calling convention are the same either way, so units compiled each way link
+  together; the C library is built unsigned and answers the same under either (`cc.md` § The
+  target). These sizes and choices are the compiler's target description (`cc.md` § The target).
 
 ## Registers
 

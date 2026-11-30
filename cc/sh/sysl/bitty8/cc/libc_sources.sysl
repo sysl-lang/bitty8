@@ -252,9 +252,11 @@ libc_asm_members() -> Buf[AsmFile]
 
 // What the compiler makes of the library source `s`, with the library's headers as `<…>` and the
 // internal `__stdio.h` and `__heap.h` beside it, as they are under `libc/src/`; the peephole pass runs
-// when `optimize`, and line entries are written with `debug` (the sysroot is built without). The library is this compiler's own source, so any diagnostic is a fault of the
-// toolchain and panics with the rendered report.
-libc_compiled(s: CSource, optimize: bool = true, debug: bool = false) -> Generated
+// when `optimize`, and line entries are written with `debug` (the sysroot is built without). It is
+// compiled for `target`: the sysroot's is the default, and the suite also compiles it with plain
+// `char` signed to show that nothing in it depends on which. The library is this compiler's own
+// source, so any diagnostic is a fault of the toolchain and panics with the rendered report.
+libc_compiled(s: CSource, optimize: bool = true, debug: bool = false, target: Target = default_target()) -> Generated
     var files = memory_files()
     val h = libc_include()
 
@@ -268,7 +270,7 @@ libc_compiled(s: CSource, optimize: bool = true, debug: bool = false) -> Generat
 
     dirs.push("include")
 
-    val (g, c) = compile_file(&files, s.name, dirs, optimize, "", debug)
+    val (g, c) = compile_file(&files, s.name, dirs, optimize, "", debug, target)
 
     if !g.report.is_empty() then panic(s"b8cc refused ${s.name}:\n${g.report.render_in(c.parsed.sources.set)}")
 
@@ -279,8 +281,8 @@ end libc_compiled
 asm_name_of(c_name: string) -> string = s"${c_name[0..<c_name.len - 2]}.s"
 
 // The members of `libc.b8a`: every C source compiled, then the assembly members.
-libc_members(optimize: bool = true) -> Buf[AsmFile]
-    var m = compiled_members(libc_c_sources(), optimize)
+libc_members(optimize: bool = true, target: Target = default_target()) -> Buf[AsmFile]
+    var m = compiled_members(libc_c_sources(), optimize, target)
     val a = libc_asm_members()
 
     for i in 0..<a.len() do m.push(a[i])
@@ -288,13 +290,14 @@ libc_members(optimize: bool = true) -> Buf[AsmFile]
     m
 
 // The console members alone, which is what a program that calls nothing else links of `libc.b8a`.
-libc_console(optimize: bool = true) -> Buf[AsmFile] = compiled_members(libc_console_sources(), optimize)
+libc_console(optimize: bool = true, target: Target = default_target()) -> Buf[AsmFile] =
+    compiled_members(libc_console_sources(), optimize, target)
 
-// Each of `sources` compiled, as the member it becomes.
-private compiled_members(sources: Buf[CSource], optimize: bool) -> Buf[AsmFile]
+// Each of `sources` compiled for `target`, as the member it becomes.
+private compiled_members(sources: Buf[CSource], optimize: bool, target: Target) -> Buf[AsmFile]
     var m: Buf[AsmFile] = buf()
 
     for i in 0..<sources.len()
-        m.push(AsmFile(asm_name_of(sources[i].name), libc_compiled(sources[i], optimize).text))
+        m.push(AsmFile(asm_name_of(sources[i].name), libc_compiled(sources[i], optimize, false, target).text))
 
     m

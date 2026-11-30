@@ -4,8 +4,9 @@ import sysl.buf.{Buf, buf}
 import sysl.text.str_builder
 import sh.sysl.parsing.Span
 
-// The C types the checker gives declarations and expressions, at Bitty8's widths (`docs/abi.md`):
-// `char` 8 bits and unsigned, `short` and `int` 16, `long` 32, pointers 16, every alignment 1.
+// The C types the checker gives declarations and expressions, at the widths and signedness of the
+// target description its tables hold (`target.sysl`; by default `docs/abi.md`'s: `char` 8 bits and
+// unsigned, `short` and `int` 16, `long` 32, pointers 16, every alignment 1).
 //
 // **A type is a value; a struct, union or enum is an index into the checker's tables.** A tag's type
 // is completed after it is first named (`struct s *p; struct s { … };`), and a pointer to a
@@ -41,51 +42,10 @@ int_name(k: IntKind) -> string = k match
     Long -> "long"
     ULong -> "unsigned long"
 
-// Its width in bits; `_Bool` stores in a byte and holds one bit of value.
-int_bits(k: IntKind) -> u64 = k match
-    Bool -> 1
-    Char -> 8
-    SChar -> 8
-    UChar -> 8
-    Long -> 32
-    ULong -> 32
-    _ -> 16
+// Its width, size and signedness are the target's (`Target.bits`, `size`, `signed`, `wrap`).
 
-// Its size in bytes.
-int_size(k: IntKind) -> u64 = k match
-    Short -> 2
-    UShort -> 2
-    IInt -> 2
-    UInt -> 2
-    Long -> 4
-    ULong -> 4
-    _ -> 1
-
-// Whether it is signed. Plain `char` is unsigned on Bitty8.
-int_signed(k: IntKind) -> bool = k == SChar || k == Short || k == IInt || k == Long
-
-// Whether it is `long` or `unsigned long`, the 32-bit types.
+// Whether it is `long` or `unsigned long`, which the generator holds in X:D.
 int_long(k: IntKind) -> bool = k == Long || k == ULong
-
-// `v` converted to the integer type `k`: kept modulo 2^bits and read back signed or unsigned, so
-// `int` arithmetic wraps at 16 bits; a conversion to `_Bool` is a test against zero.
-wrap(k: IntKind, v: i64) -> i64
-    if k == Bool then return if v != 0 then 1 else 0
-
-    val bits = int_bits(k)
-    val m = i64((u64(1) << bits) - 1)
-    val low = v & m
-
-    if int_signed(k) && low >= i64(u64(1) << (bits - 1)) then low - i64(u64(1) << bits) else low
-end wrap
-
-// The type two promoted operands are converted to (§6.3.1.8): with `int` 16 bits and `long` 32, a
-// `long` holds every `unsigned int`, so `unsigned int` meeting `long` is `long`.
-common_kind(a: IntKind, b: IntKind) -> IntKind
-    if a == ULong || b == ULong then return ULong
-    if a == Long || b == Long then return Long
-    if a == UInt || b == UInt then UInt else IInt
-end common_kind
 
 struct CType
     kind: &TypeKind
@@ -194,10 +154,12 @@ struct EnumInfo
     span: Span
 end EnumInfo
 
-// The tables a type's indices refer to, with the questions only they can answer.
+// The tables a type's indices refer to, with the questions only they can answer, and the target
+// description every size, width and signedness is read from.
 struct TypeTables
     records: Buf[&Record]
     enums: Buf[&EnumInfo]
+    target: Target
 
     // The integer kind an integer or enum type computes in.
     int_kind(self, t: CType) -> IntKind = t.kind match
@@ -205,37 +167,34 @@ struct TypeTables
         TEnum(id) -> if self.enums[id].signed then IInt else UInt
         _ -> IInt
 
-    // The integer promotions (§6.3.1.1p2) at 16-bit `int`: every type of lower rank becomes `int`
-    // except `unsigned short`, which `int` cannot hold and so becomes `unsigned int`; `long` and
-    // `unsigned long` stay as they are.
-    promote(self, t: CType) -> CType
-        val k = self.int_kind(t)
-
-        if int_long(k) then t_int_of(k) elif k == UShort || k == UInt then t_uint() else t_int()
-    end promote
+    // The integer promotions (§6.3.1.1p2): every type of lower rank becomes `int` when `int` holds
+    // all its values — at 16-bit `int`, all but `unsigned short`, which becomes `unsigned int`;
+    // `long` and `unsigned long` stay as they are (`Target.promote`).
+    promote(self, t: CType) -> CType = t_int_of(self.target.promote(self.int_kind(t)))
 
     // The promotion of a bit-field of type `t` and `width` bits, as clang gives it (§6.3.1.1p2): one
     // narrower than `int`, or as wide and signed, is an `int`, one as wide and unsigned an `unsigned
     // int`, whatever its declared type; a wider one, which only a `long` may be, promotes as its type.
     bit_field_promote(self, t: CType, width: u64) -> CType
-        if width < 16 || (width == 16 && int_signed(self.int_kind(t))) then
+        val int_bits = self.target.bits(IInt)
+
+        if width < int_bits || (width == int_bits && self.target.signed(self.int_kind(t))) then
             t_int()
-        elif width == 16 then
+        elif width == int_bits then
             t_uint()
         else
             self.promote(t)
     end bit_field_promote
 
-    // The usual arithmetic conversions (§6.3.1.8) of the promoted operands: an `unsigned long` on
-    // either side wins; then a `long`, which holds every `unsigned int`; then an `unsigned int`.
-    common(self, a: CType, b: CType) -> CType = t_int_of(common_kind(self.int_kind(self.promote(a)), self.int_kind(self.promote(b))))
+    // The usual arithmetic conversions (§6.3.1.8) of the promoted operands (`Target.common`).
+    common(self, a: CType, b: CType) -> CType = t_int_of(self.target.common(self.int_kind(self.promote(a)), self.int_kind(self.promote(b))))
 
     // The size in bytes of a complete object type; `None` for `void`, a function and an incomplete
     // type.
     size_of(self, t: CType) -> Option[u64] = t.kind match
         TVoid -> None
-        TInt(k) -> Some(int_size(k))
-        TPtr(_) -> Some(2)
+        TInt(k) -> Some(self.target.size(k))
+        TPtr(_) -> Some(self.target.ptr_size)
         TArray(of, len) -> len match
             Some(n) -> self.size_of(of) match
                 Some(s) -> Some(n * s)
@@ -243,7 +202,7 @@ struct TypeTables
             None -> None
         TFunc(_, _, _, _) -> None
         TRecord(id) -> if self.records[id].complete then Some(self.records[id].size) else None
-        TEnum(id) -> if self.enums[id].complete then Some(2) else None
+        TEnum(id) -> if self.enums[id].complete then Some(self.target.int_size) else None
         TError -> Some(1)
 
     is_complete(self, t: CType) -> bool = self.size_of(t).is_some()

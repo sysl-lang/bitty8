@@ -1,0 +1,679 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{read_text, remove_dir_all}
+import sysl.process.{Status, capture}
+
+// The target description (`target.sysl`): the default is `docs/abi.md`'s ABI, a value the compiler
+// does not handle is refused by name, the predefined macros are clang's for the same ABI, and plain
+// `char` signed (`-fsigned-char`) or unsigned (the default, `-funsigned-char`) is held to host clang
+// with the same option — each program compiled here, linked with the whole C library compiled for the
+// same target, run with the peephole pass and without.
+
+// The default target with plain `char` signed when `signed`.
+private with_char(signed: bool) -> Target
+    var t = default_target()
+
+    t.char_signed = signed
+    t
+
+// `body` after the prelude, run as `char_same` says with plain `char` unsigned and then signed; the
+// host must print `unsigned_out` and `signed_out`.
+private both(body: string, unsigned_out: string, signed_out: string, input: string = "")
+    char_same(body, false, unsigned_out, input)
+    char_same(body, true, signed_out, input)
+
+// `body` after the prelude, compiled by host clang with `-fsigned-char` when `signed` and
+// `-funsigned-char` when not, and here for the matching target over `libc.b8a`'s members compiled
+// for it too; the outcomes must match, with the peephole pass on (program and library) and off, and
+// the host's output must be `expected`.
+private char_same(body: string, signed: bool, expected: string, input: string = "")
+    val target = with_char(signed)
+    var t = test_files()
+
+    t.add("t.c", prelude + body)
+
+    val host = host_run_files(t, input, signed)
+
+    assert_eq(host.output, expected)
+
+    val on = b8_run_with(t, libc_members(true, target), input, true, target)
+
+    if host != on.outcome then panic(s"signed ${signed}\nhost: ${host}\nb8:   ${on.outcome}")
+
+    val off = b8_run_with(t, libc_members(false, target), input, false, target)
+
+    if off.outcome != on.outcome then panic(s"signed ${signed}\nwith the peephole pass: ${on.outcome}\nwithout it:            ${off.outcome}")
+end char_same
+
+// -- the description ------------------------------------------------------------------------------
+
+@test
+target_the_default_is_the_abi()
+    val t = default_target()
+
+    assert(!t.char_signed)
+    assert_eq(t.size(Char), 1)
+    assert_eq(t.size(SChar), 1)
+    assert_eq(t.size(Short), 2)
+    assert_eq(t.size(UInt), 2)
+    assert_eq(t.size(Long), 4)
+    assert_eq(t.ptr_size, 2)
+    assert_eq(t.bits(Bool), 1)
+    assert_eq(t.bits(UChar), 8)
+    assert_eq(t.bits(IInt), 16)
+    assert_eq(t.bits(ULong), 32)
+    assert_eq(t.short_align + t.int_align + t.long_align + t.ptr_align, 4)
+    assert(t.size_type == UInt)
+    assert(t.ptrdiff_type == IInt)
+    assert_eq(t.arg_slot, 2)
+    assert(target_problem(t).is_none())
+    assert(target_problem(with_char(true)).is_none())
+end target_the_default_is_the_abi
+
+// Plain `char` is a third type whose values are `signed char`'s or `unsigned char`'s.
+@test
+target_plain_char_follows_the_option()
+    val u = default_target()
+    val s = with_char(true)
+
+    assert(!u.signed(Char))
+    assert(s.signed(Char))
+    assert(s.signed(SChar) && !s.signed(UChar) && u.signed(SChar) && !u.signed(UChar))
+    assert_eq(u.wrap(Char, 255), 255)
+    assert_eq(s.wrap(Char, 255), -1)
+    assert_eq(s.wrap(Char, 128), -128)
+    assert_eq(s.wrap(Char, 127), 127)
+    assert_eq(s.wrap(Char, -129), 127)
+    assert_eq(u.wrap(Char, -1), 255)
+    assert_eq(u.min(Char), 0)
+    assert_eq(u.max(Char), 255)
+    assert_eq(s.min(Char), -128)
+    assert_eq(s.max(Char), 127)
+    assert_eq(s.wrap(UChar, -1), 255)
+    assert_eq(u.wrap(SChar, 255), -1)
+end target_plain_char_follows_the_option
+
+// Promotion and the usual conversions at the default widths, either way round.
+@test
+target_promotions_and_conversions()
+    val kinds = [Bool, Char, SChar, UChar, Short, UShort, IInt, UInt, Long, ULong]
+    val promoted = [IInt, IInt, IInt, IInt, IInt, UInt, IInt, UInt, Long, ULong]
+
+    for signed in [false, true]
+        val t = with_char(signed)
+
+        for i in 0..<kinds.len do assert(t.promote(kinds[i]) == promoted[i])
+
+        assert(t.common(IInt, IInt) == IInt)
+        assert(t.common(IInt, UInt) == UInt)
+        assert(t.common(UInt, Long) == Long)
+        assert(t.common(Long, UInt) == Long)
+        assert(t.common(Long, ULong) == ULong)
+        assert(t.common(IInt, Long) == Long)
+
+    assert_eq(default_target().max(IInt), 32767)
+    assert_eq(default_target().min(IInt), -32768)
+    assert_eq(default_target().max(ULong), 0xFFFF_FFFF)
+    assert_eq(default_target().slot_bytes(1), 2)
+    assert_eq(default_target().slot_bytes(4), 4)
+    assert_eq(default_target().slot_bytes(5), 6)
+    assert_eq(default_target().slot_bytes(0), 0)
+end target_promotions_and_conversions
+
+// Every value the compiler does not handle is refused, the first one met named.
+@test
+target_refuses_what_is_not_supported_yet()
+    var t = default_target()
+
+    t.int_size = 4
+    assert_eq(target_problem(t).unwrap(), "32-bit int is not supported yet")
+    t.int_size = 1
+    assert_eq(target_problem(t).unwrap(), "8-bit int is not supported")
+
+    t = default_target()
+    t.short_size = 4
+    assert_eq(target_problem(t).unwrap(), "32-bit short is not supported")
+
+    t = default_target()
+    t.long_size = 8
+    assert_eq(target_problem(t).unwrap(), "64-bit long is not supported")
+
+    t = default_target()
+    t.ptr_size = 4
+    assert_eq(target_problem(t).unwrap(), "32-bit pointers are not supported: the address space is 16 bits")
+
+    t = default_target()
+    t.int_align = 2
+    assert_eq(target_problem(t).unwrap(), "int aligned to 2 bytes is not supported yet: every alignment is 1")
+    t = default_target()
+    t.ptr_align = 2
+    assert_eq(target_problem(t).unwrap(), "a pointer aligned to 2 bytes is not supported yet: every alignment is 1")
+    t = default_target()
+    t.short_align = 2
+    t.long_align = 4
+    assert_eq(target_problem(t).unwrap(), "short aligned to 2 bytes is not supported yet: every alignment is 1")
+
+    t = default_target()
+    t.size_type = IInt
+    assert_eq(target_problem(t).unwrap(), "size_t cannot be 'int': it must be the unsigned integer type as wide as a pointer")
+    t.size_type = ULong
+    assert_eq(target_problem(t).unwrap(), "size_t cannot be 'unsigned long': it must be the unsigned integer type as wide as a pointer")
+    t.size_type = UShort
+    assert(target_problem(t).is_none())
+
+    t = default_target()
+    t.ptrdiff_type = UInt
+    assert_eq(target_problem(t).unwrap(), "ptrdiff_t cannot be 'unsigned int': it must be the signed integer type as wide as a pointer")
+    t.ptrdiff_type = Long
+    assert_eq(target_problem(t).unwrap(), "ptrdiff_t cannot be 'long': it must be the signed integer type as wide as a pointer")
+    // Plain `char` is not a ptrdiff_t even where it is signed, nor is it one pointer wide.
+    t = with_char(true)
+    t.ptrdiff_type = Char
+    assert_eq(target_problem(t).unwrap(), "ptrdiff_t cannot be 'char': it must be the signed integer type as wide as a pointer")
+
+    t = default_target()
+    t.arg_slot = 4
+    assert_eq(target_problem(t).unwrap(), "an argument slot of 4 bytes is not supported: arguments are pushed in words")
+
+    // The first refused field is the one named.
+    t = default_target()
+    t.int_size = 4
+    t.ptr_size = 4
+    assert_eq(target_problem(t).unwrap(), "32-bit int is not supported yet")
+end target_refuses_what_is_not_supported_yet
+
+// A unit compiled for a refused target gets that one diagnostic and no code, however good its C.
+@test
+target_a_refused_target_compiles_nothing()
+    var t = default_target()
+
+    t.int_size = 4
+
+    val (g, c) = compile_text("t.c", "int main(void) { return 0; }\n", true, false, t)
+
+    assert(!g.ok())
+    assert_eq(g.text, "")
+    assert_eq(g.report.render_in(c.parsed.sources.set),
+        "error: this target is refused: 32-bit int is not supported yet\n --> t.c:1:1\n  |\n1 | int main(void) { return 0; }\n  | ^\n")
+
+    // The same C for the default target compiles.
+    assert(compile_text("t.c", "int main(void) { return 0; }\n").0.ok())
+end target_a_refused_target_compiles_nothing
+
+// -- the predefined macros ------------------------------------------------------------------------
+
+// What clang predefines for MSP430, which has the default's widths, with `-fsigned-char` or
+// `-funsigned-char`.
+private clang_msp430_macros(signed: bool) -> string
+    val out = capture("clang", ["--target=msp430", if signed then "-fsigned-char" else "-funsigned-char", "-dM", "-E", "-x", "c",
+        "/dev/null"], stderr = true).unwrap()
+
+    if out.status != Status.Exited(0) then panic(s"clang -dM refused:\n${out.err.unwrap_or("")}")
+
+    "\n" + out.text
+end clang_msp430_macros
+
+// Every macro the target predefines is one clang predefines, with the same value, either way plain
+// `char` goes; `__CHAR_UNSIGNED__` exactly when it is unsigned.
+@test
+target_predefined_macros_are_clangs()
+    for signed in [false, true]
+        val ours = with_char(signed).predefined()
+        val clangs = clang_msp430_macros(signed)
+        val lines = ours.split("\n")
+        var n = 0
+
+        for i in 0..<lines.len
+            if lines[i] == "" then continue
+
+            if !clangs.contains("\n" + lines[i] + "\n") then panic(s"clang does not predefine '${lines[i]}' (signed ${signed})")
+
+            n += 1
+
+        assert_eq(n, if signed then 15 else 16)
+        assert_eq(ours.contains("__CHAR_UNSIGNED__"), !signed)
+        assert_eq(clangs.contains("#define __CHAR_UNSIGNED__ "), !signed)
+end target_predefined_macros_are_clangs
+
+// The preprocessor reads them before the command line, which may undefine or redefine one, and
+// before the file; a character constant in `#if` has the value the program gives it.
+@test
+target_the_preprocessor_predefines_and_ifs_by_the_target()
+    val text = raw"""
+        #ifdef __CHAR_UNSIGNED__
+        u
+        #else
+        s
+        #endif
+        #if '\xff' < 0
+        neg
+        #endif
+        #if '\x7f' > 0 && '\x80' != 128
+        signed80
+        #endif
+        __SIZEOF_INT__ __SIZEOF_POINTER__ __INT_MAX__ __SIZE_TYPE__ __CHAR_BIT__
+        """ + "\n"
+
+    assert_eq(spell(preprocess_text("t.c", text).tokens), "u 2 2 32767 unsigned int 8")
+    assert_eq(spell(preprocess_text("t.c", text, with_char(true)).tokens), "s neg signed80 2 2 32767 unsigned int 8")
+
+    var files = memory_files()
+
+    files.add("t.c", text)
+
+    val undone = preprocess(&files, "t.c", buf(), "#undef __CHAR_UNSIGNED__\n#undef __INT_MAX__\n")
+
+    assert_eq(spell(undone.tokens), "s 2 2 __INT_MAX__ unsigned int 8")
+    assert(undone.report.is_empty())
+
+    // A program may define one of them itself after an `#undef`, as with clang.
+    assert(preprocess_text("t.c", "#undef __INT_MAX__\n#define __INT_MAX__ 7\n__INT_MAX__\n").report.is_empty())
+end target_the_preprocessor_predefines_and_ifs_by_the_target
+
+// The predefined macros are a file of their own: a diagnostic in the program still names the
+// program's line, and one in the command line its own file.
+@test
+target_diagnostics_are_where_they_were()
+    val (g, c) = compile_text("t.c", "int x;\nint y = z;\n")
+
+    assert_eq(g.report.render_in(c.parsed.sources.set), "error: 'z' is not declared\n --> t.c:2:9\n  |\n2 | int y = z;\n  |         ^\n")
+
+    var files = memory_files()
+
+    files.add("t.c", "int x = A;\n")
+
+    val p = preprocess(&files, "t.c", buf(), "#define A (\n#if\n")
+
+    assert(p.report.render_in(p.sources.set).starts_with("error: '#if' has no expression\n --> <command line>:2:2\n"))
+
+    val missing = preprocess(&files, "none.c", buf())
+
+    assert(missing.report.render_in(missing.sources.set).contains("cannot read 'none.c'"))
+end target_diagnostics_are_where_they_were
+
+// The checker sizes, types and folds by the target.
+@test
+target_the_checker_reads_the_target()
+    // Each `ok` array has one element when its condition holds and is refused when not.
+    val text = raw"""
+        #define OK(n, e) int ok##n[(e) ? 1 : -1];
+        OK(1, sizeof(int) == __SIZEOF_INT__ && sizeof(void *) == __SIZEOF_POINTER__ && sizeof(long) == __SIZEOF_LONG__)
+        OK(2, sizeof(sizeof(int)) == 2 && sizeof(int) - 3 > 0)
+        OK(3, sizeof((char *)0 - (char *)0) == 2)
+        OK(4, __builtin_offsetof(struct { char a; int b; }, b) == 1 && __builtin_offsetof(struct { char a; int b; }, b) - 2 > 0)
+        OK(5, sizeof('a') == sizeof(int) && sizeof(32767) == 2 && sizeof(32768) == 4 && 32767 == __INT_MAX__)
+        #ifdef __CHAR_UNSIGNED__
+        OK(6, '\xff' == 255 && (char)-1 > 0 && (char)200 == 200 && sizeof((char)1 + 0) == sizeof(int))
+        #else
+        OK(6, '\xff' == -1 && (char)-1 < 0 && (char)200 == -56 && (char)128 == -128 && (char)-129 == 127)
+        #endif
+        OK(7, (signed char)200 == -56 && (unsigned char)-1 == 255)
+        enum { E = '\x80' };
+        int s[(char)-1 < 0 ? 1 : 2];
+        int u[(char)-1 > 0 ? 1 : 2];
+        int e[E < 0 ? 1 : 2];
+        """ + "\n"
+
+    for signed in [false, true]
+        val c = check_text("t.c", text, with_char(signed))
+
+        if !c.report().is_empty() then panic(c.report().render_in(c.parsed.sources.set))
+
+        assert_eq(c.show(c.lookup("s").unwrap().ty), if signed then "int [1]" else "int [2]")
+        assert_eq(c.show(c.lookup("u").unwrap().ty), if signed then "int [2]" else "int [1]")
+        assert_eq(c.show(c.lookup("e").unwrap().ty), if signed then "int [1]" else "int [2]")
+        assert_eq(c.lookup("E").unwrap().value, if signed then -128 else 128)
+end target_the_checker_reads_the_target
+
+// -- plain char against host clang ----------------------------------------------------------------
+
+// Arithmetic, comparisons and every promotion of a `char` with its high bit set.
+@test
+target_char_arithmetic_and_promotion()
+    both(raw"""
+        int main(void) {
+            char c = (char)0xF0, d = 0x10, e = '\x80';
+            unsigned char u = c;
+            signed char s = c;
+            pd(c); pd(c + d); pd(c - d); pd(c < d); pd(c > 0); pd(c == (char)0xF0); pd(c == 0xF0);
+            pd(c >> 1); pd(c / 3); pd(c % 7); pd(c * 2); pd(-c); pd(~c); pd(c == u); pd(c == s); pd(u == s); nl();
+            {
+                int i = e;
+                long l = e;
+                unsigned w = e;
+                unsigned long ul = e;
+                pd(i); pu(w); pd((int16_t)(l >> 16)); pu((uint16_t)l); pu((uint16_t)(ul >> 16)); nl();
+            }
+            pd(sizeof(c + 0) == sizeof(int)); pd(c ? 1 : 0); pd(!e); pd(e < 0); pd(e >= 0); pd(e < u); pd((e & 0xFF) == 0x80);
+            {
+                char m = 127, n = (char)200;
+                m++;
+                pd(m); pd(n > 100); pd((int)n); pd(n + m);
+            }
+            nl();
+            return (unsigned char)c;
+        }
+        """ + "\n",
+        "240 256 224 0 1 1 1 120 80 2 480 -240 -241 1 0 0 \n128 128 0 128 0 \n1 1 0 0 1 1 1 128 1 200 328 \n",
+        "-16 0 -32 1 0 1 0 -8 -5 -2 -32 16 15 0 1 0 \n-128 65408 -1 65408 65535 \n1 1 0 1 0 1 1 -128 0 -56 -184 \n")
+end target_char_arithmetic_and_promotion
+
+// A `switch` on a `char`, character constants, `#if`, string bytes compared with `<`, and
+// `limits.h`'s `CHAR_MIN` and `CHAR_MAX`.
+@test
+target_char_switch_constants_strings_and_limits()
+    both(raw"""
+        #include <limits.h>
+        static int cls(char c) {
+            switch (c) {
+            case 'a': return 1;
+            case '\xff': return 2;
+            case (char)0x80: return 3;
+            case 200: return 4;
+            default: return 0;
+            }
+        }
+        int main(void) {
+            const char *s = "\x80" "a\xff";
+            pd(cls('a')); pd(cls((char)0xff)); pd(cls((char)0x80)); pd(cls((char)200)); pd(cls(0)); nl();
+            pd('\xff'); pd('\x80'); pd('\x7f'); pd('\xff' < 0); pd('\xff' == -1); pd('\xff' == 255); pd((char)'\xff' == '\xff'); nl();
+        #if '\xff' < 0
+            ps("neg ");
+        #else
+            ps("pos ");
+        #endif
+        #ifdef __CHAR_UNSIGNED__
+            ps("unsigned ");
+        #endif
+        #if CHAR_MIN < 0
+            ps("min<0 ");
+        #endif
+            pd(CHAR_MIN); pd(CHAR_MAX); pd(CHAR_MIN == SCHAR_MIN); pd(CHAR_MAX == UCHAR_MAX); pd(CHAR_MAX == (char)-1 + 0); nl();
+            pd(s[0] < 'a'); pd(s[0] < 0); pd(s[2] < s[1]); pd(s[0] < s[2]); pd(s[2] == '\xff'); pd(s[2] == 0xff); nl();
+            return 0;
+        }
+        """ + "\n",
+        "1 2 3 4 0 \n255 128 127 0 0 1 1 \npos unsigned 0 255 0 1 1 \n0 0 0 1 1 1 \n",
+        "1 2 3 0 0 \n-1 -128 127 1 1 0 1 \nneg min<0 -128 127 1 0 0 \n1 1 1 1 1 0 \n")
+end target_char_switch_constants_strings_and_limits
+
+// `strcmp`, `strncmp` and `memcmp` compare as `unsigned char` whatever plain `char` is (C99
+// §7.21.4); `strchr` and `strrchr` find `(char)c`; the printf family's `%c`, `%d` and `%hhd` of a
+// negative `char`.
+@test
+target_char_in_the_string_functions_and_printf()
+    both(raw"""
+        #include <string.h>
+        int main(void) {
+            char hi[] = "ab\xe9z\x80";
+            char c = (char)0xE9;
+            pd(strcmp("\x80", "a") > 0); pd(strcmp("a", "\x80") < 0); pd(strcmp("\xff", "\x80") > 0); pd(strcmp("\x80", "\x80") == 0);
+            pd(strncmp("x\x90", "x\x10", 2) > 0); pd(memcmp("\xff", "\x01", 1) > 0); pd(memcmp("\x7f", "\x80", 1) < 0); nl();
+            pd(strchr(hi, 0xe9) - hi); pd(strchr(hi, c) - hi); pd(strchr(hi, -23) - hi); pd(strrchr(hi, 0x80) - hi);
+            pd(strchr(hi, 0x1e9) - hi); pd(strchr(hi, 0) - hi); pd(strstr(hi, "\xe9z") - hi); pd(strlen(hi)); nl();
+            {
+                char out[16];
+                pd(sprintf(out, "%c%c", c, '\xff')); pd(out[0] == c); pd((unsigned char)out[0]); pd((unsigned char)out[1]); pd(out[2]);
+            }
+            printf("%d %u|%hhd %hhu %x|", c, (unsigned char)c, c, c, (unsigned char)c);
+            printf("%d %d|\n", (char)-1, '\xff');
+            return 0;
+        }
+        """ + "\n",
+        "1 1 1 1 1 1 1 \n2 2 2 4 2 5 2 5 \n2 1 233 255 0 233 233|-23 233 e9|255 255|\n",
+        "1 1 1 1 1 1 1 \n2 2 2 4 2 5 2 5 \n2 1 233 255 0 -23 233|-23 233 e9|-1 -1|\n")
+end target_char_in_the_string_functions_and_printf
+
+// The ctype functions on `EOF` and on bytes from 0x80 up, which are in no class; `getchar` answers a
+// byte as an `unsigned char`, and a `char` holding it goes back through `ungetc` to the same byte.
+@test
+target_char_in_ctype_and_getchar()
+    val classes = "0 0 0 0 0 0 0 0 -1 -1 \n0 0 0 0 0 0 0 0 128 128 \n0 0 0 0 0 0 0 0 233 233 \n0 0 0 0 0 0 0 0 255 255 \n" +
+        "1 0 0 0 1 1 1 0 65 97 \n1 0 0 1 0 1 0 0 90 122 \n0 1 0 0 0 1 1 0 53 53 \n0 0 1 0 0 0 0 0 32 32 \n" +
+        "0 0 0 0 0 0 0 1 126 126 \n0 128 \n"
+
+    both(raw"""
+        #include <ctype.h>
+        int main(void) {
+            int v[] = { EOF, 0x80, 0xe9, 0xff, 'a', 'Z', '5', ' ', '~' };
+            char s[] = "\xe9\x80";
+            int c, n = 0;
+            for (int i = 0; i < 9; i++) {
+                c = v[i];
+                pd(!!isalpha(c)); pd(!!isdigit(c)); pd(!!isspace(c)); pd(!!isupper(c)); pd(!!islower(c)); pd(!!isalnum(c));
+                pd(!!isxdigit(c)); pd(!!ispunct(c)); pd(toupper(c)); pd(tolower(c)); nl();
+            }
+            pd(!!isalpha((unsigned char)s[0])); pd(toupper((unsigned char)s[1])); nl();
+            while ((c = getchar()) != EOF) {
+                char ch = (char)c;
+                pd(c); pd(ch); pd(ch == c); pd((unsigned char)ch == c); pd(ungetc(ch, stdin)); pd(getchar() == c); nl();
+                n++;
+            }
+            pd(n); pd(getchar() == EOF); nl();
+            return 0;
+        }
+        """ + "\n",
+        classes + "65 65 1 1 65 1 \n195 195 1 1 195 1 \n169 169 1 1 169 1 \n33 33 1 1 33 1 \n4 1 \n",
+        classes + "65 65 1 1 65 1 \n195 -61 0 1 195 1 \n169 -87 0 1 169 1 \n33 33 1 1 33 1 \n4 1 \n",
+        "Aé!")
+end target_char_in_ctype_and_getchar
+
+// A plain `char` bit-field is signed exactly when plain `char` is, as with clang; tests of a `char`
+// against zero, which the peephole pass rewrites.
+@test
+target_char_bit_fields_and_tests()
+    both(raw"""
+        struct B { char a : 3; char b : 5; unsigned char u : 4; signed char s : 4; char w : 8; };
+        static int count(const char *s) {
+            int n = 0;
+            while (*s) {
+                if (*s < 0) n += 100;
+                if (*s) n++;
+                s++;
+            }
+            return n;
+        }
+        int main(void) {
+            struct B x;
+            char c = (char)0x80;
+            x.a = 7; x.b = 16; x.u = 15; x.s = 15; x.w = (char)0x90;
+            pd(x.a); pd(x.b); pd(x.u); pd(x.s); pd(x.w); pd(x.a < 0); pd(x.w < 0); pd(x.a + x.b);
+            x.a = -1;
+            pd(x.a); pd(x.a == 7); nl();
+            pd(count("a\x80\xff"));
+            if (c) pd(1);
+            if (!c) pd(2);
+            if (c > 0) pd(3);
+            if (c < 0) pd(4);
+            if (c == 0) pd(5);
+            nl();
+            return 0;
+        }
+        """ + "\n",
+        "7 16 15 -1 144 0 0 23 7 1 \n3 1 3 \n",
+        "-1 -16 15 -1 -112 1 1 -17 -1 0 \n203 1 4 \n")
+end target_char_bit_fields_and_tests
+
+// The edges: compound assignments and `++`/`--` across the sign, a `char` returned and passed, static
+// initializers folded from `char` values, an `unsigned long` from a negative `char`, and the operators
+// over two of them.
+@test
+target_char_edges()
+    both(raw"""
+        static char ret(int v) { return v; }
+        static int take(char c) { return c; }
+        static int y = (char)200;
+        static int z = '\x90';
+        static char str[] = "\x80\x7f";
+        static char cs[] = { 200, -1, '\xfe' };
+        int main(void) {
+            char c = (char)0xF0;
+            c >>= 1; pd(c); c += 200; pd(c); c -= 1; pd(c);
+            { char m = 127; pd(++m); pd(m--); pd(m); }
+            pd(ret(0x1ff)); pd(ret(-1) == -1); pd(take(0xff)); pd(take((char)0x80) < 0);
+            pd(y); pd(z); pd(str[0]); pd(str[0] < str[1]); pd(sizeof str); pd(cs[0]); pd(cs[1]); pd(cs[2] < cs[0]);
+            { unsigned long ul = (char)0x80; pu((uint16_t)ul); pu((uint16_t)(ul >> 16)); }
+            { char a = (char)0xC0, b = (char)0x40; pd(a * b); pd(a / b); pd(a > b); pd((a ^ b) < 0); pd(a & 0xFF); pd(a ? a : b); }
+            nl();
+            return 0;
+        }
+        """ + "\n",
+        "120 64 63 128 128 127 255 0 255 0 200 144 128 0 3 200 255 0 128 0 12288 3 1 0 192 192 \n",
+        "-8 -64 -65 -128 -128 127 -1 1 -1 1 -56 -112 -128 1 3 -56 -1 0 65408 65535 -4096 -1 0 1 192 -64 \n")
+end target_char_edges
+
+// -- the peephole pass ----------------------------------------------------------------------------
+
+// `char_test` folds the test of a zero-extended byte, which a plain `char` is only where it is
+// unsigned; a signed one is sign-extended and the rule leaves it, while an `unsigned char` is folded
+// either way. No rule reads the target: what differs is the code the generator writes.
+@test
+target_the_peephole_rules_under_either_char()
+    val plain = "int f(const char *p) { int n = 0; while (*p++) n++; return n; }\n"
+    val unsigned = "int f(const unsigned char *p) { int n = 0; while (*p++) n++; return n; }\n"
+    val u = default_target()
+    val s = with_char(true)
+
+    assert(compile_text("t.c", plain, true, false, u).0.peephole.count("char_test") > 0)
+    assert_eq(compile_text("t.c", plain, true, false, s).0.peephole.count("char_test"), 0)
+    assert(compile_text("t.c", unsigned, true, false, u).0.peephole.count("char_test") > 0)
+    assert_eq(compile_text("t.c", unsigned, true, false, s).0.peephole.count("char_test"),
+        compile_text("t.c", unsigned, true, false, u).0.peephole.count("char_test"))
+    // `unsigned char` and `signed char` compile alike whatever plain `char` is.
+    assert_eq(compile_text("t.c", unsigned, true, false, s).0.text, compile_text("t.c", unsigned, true, false, u).0.text)
+
+    val signed = "int f(const signed char *p) { int n = 0; while (*p++) n++; return n; }\n"
+
+    assert_eq(compile_text("t.c", signed, true, false, s).0.text, compile_text("t.c", signed, true, false, u).0.text)
+    // A plain `char` compiles as the type it is like.
+    assert_eq(compile_text("t.c", plain, true, false, u).0.text, compile_text("t.c", unsigned, true, false, u).0.text)
+    assert_eq(compile_text("t.c", plain, true, false, s).0.text, compile_text("t.c", signed, true, false, s).0.text)
+end target_the_peephole_rules_under_either_char
+
+// -- the library ----------------------------------------------------------------------------------
+
+// FNV-1a over `b`.
+private fingerprint(b: Buf[u8]) -> u64
+    var h: u64 = 0xCBF2_9CE4_8422_2325
+
+    for i in 0..<b.len() do h = (h ^ u64(b[i])) *% 0x100_0000_01B3
+
+    h
+
+// The default target's library is byte for byte what it was before there was a target description
+// (checked then against the previous compiler's sysroots, `docs/cc.md` § The target): a change to the
+// default's code is a change to these two numbers, made on purpose.
+@test
+target_the_default_library_is_unchanged()
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 17012817039123017596)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 12958178315118161442)
+end target_the_default_library_is_unchanged
+
+// The members of the library whose code differs with plain `char` signed: those that load a plain
+// `char`, which is then sign-extended rather than zero-extended. In each, a loaded `char` is only
+// tested against zero, compared for equality with another `char` or an ASCII constant, handed to a
+// ctype function (where a negative value is in no class, as a byte from 0x80 up is), copied, or
+// converted to `unsigned char` — never ordered or used as a number — so each answers the same either
+// way. The comparisons C defines through `unsigned char` (`strcmp`, `strncmp`, `memcmp`) convert
+// first and compile alike. The programs above and below run the signed library against host clang.
+@test
+target_the_library_differs_only_where_it_loads_plain_char()
+    val sources = libc_c_sources()
+    var differ: Buf[string] = buf()
+
+    for i in 0..<sources.len()
+        if libc_compiled(sources[i]).text != libc_compiled(sources[i], true, false, with_char(true)).text then differ.push(sources[i].name)
+
+    assert_eq(differ.join(" "), "__b8_put.c __b8_get.c strlen.c strcpy.c strncpy.c strcat.c strchr.c strrchr.c strstr.c atoi.c atol.c " +
+        "__b8_strto.c __format.c vsprintf.c vsnprintf.c fgets.c fopen.c perror.c __b8_assert.c")
+end target_the_library_differs_only_where_it_loads_plain_char
+
+// The members that differ, each with bytes from 0x80 up where it reads a plain `char`: copying,
+// concatenating and searching, `atoi`, `atol` and `strtol` stopping at one, the printf family's
+// format text, `%s` and `%c`, `fgets`, and a mode `fopen` refuses. (`perror` and `__b8_assert` write
+// to stderr, which the comparison does not see; they test their strings against zero and copy them.)
+@test
+target_char_in_the_library_members_that_differ()
+    val rest = "254 0 0 5 254 1 3 1 \n-12 0 4464 127 1 0 1 \n5 233 255 128 45 51 3 129 120 0 \n"
+
+    both(raw"""
+        #include <string.h>
+        int main(void) {
+            char a[16], b[16], line[16];
+            char *end;
+            strcpy(a, "\xe9\x80x"); pd(strlen(a)); pd((unsigned char)a[0]); pd(a[1] < 0);
+            strncpy(b, "\xff\xfe", 4); pd((unsigned char)b[1]); pd(b[2]); pd(b[3]);
+            strcat(a, b); pd(strlen(a)); pd((unsigned char)a[4]); pd(strcmp(a, "\xe9\x80x\xff\xfe") == 0);
+            pd(strstr(a, "\xff") - a); pd(strstr(a, "\x80\xe9") == 0); nl();
+            pd(atoi(" -12\xe9")); pd(atoi("\xe9" "12")); pd((int16_t)(atol("70000\x80") - 65536));
+            pd((int16_t)strtol("7f\xe9", &end, 16)); pd(end[0] == '\xe9'); pd((int16_t)strtol("\xe9" "1", &end, 10)); pd(*end == '\xe9'); nl();
+            pd(sprintf(a, "\xe9%s\x80%d", "\xff", -3)); pd((unsigned char)a[0]); pd((unsigned char)a[1]); pd((unsigned char)a[2]); pd(a[3]); pd(a[4]);
+            pd(snprintf(b, 3, "%c%c%c", '\x81', 'x', 'y')); pd((unsigned char)b[0]); pd(b[1]); pd(b[2]); nl();
+            while (fgets(line, sizeof line, stdin)) { pd(strlen(line)); pd((unsigned char)line[0]); pd(line[0] < 0); }
+            pd(fopen("t", "\xe9") == 0); nl();
+            return 0;
+        }
+        """ + "\n",
+        "3 233 0 " + rest + "3 195 0 1 33 0 1 \n",
+        "3 233 1 " + rest + "3 195 1 1 33 0 1 \n",
+        "é\n!")
+end target_char_in_the_library_members_that_differ
+
+// -- the driver -----------------------------------------------------------------------------------
+
+@test
+target_the_driver_options()
+    assert(parse_args(["b8cc", "f.c"]).unwrap().target == default_target())
+    assert(parse_args(["b8cc", "-fsigned-char", "f.c"]).unwrap().target == with_char(true))
+    assert(parse_args(["b8cc", "-funsigned-char", "f.c"]).unwrap().target == default_target())
+    assert(parse_args(["b8cc", "-fsigned-char", "-funsigned-char", "f.c"]).unwrap().target == default_target())
+    assert(parse_args(["b8cc", "-funsigned-char", "-fsigned-char", "f.c"]).unwrap().target == with_char(true))
+    assert_eq(refusal(["b8cc", "-fsigned", "f.c"]), "unknown option '-fsigned'")
+    assert_eq(refusal(["b8cc", "-fchar-signed", "f.c"]), "unknown option '-fchar-signed'")
+end target_the_driver_options
+
+// `-E` and `-S` through the driver: `-funsigned-char` is the default byte for byte, and
+// `-fsigned-char` is what `compile_file` writes for the signed target.
+@test
+target_the_driver_compiles_for_the_option()
+    val dir = scratch()
+    val inc = libc_include()
+
+    for i in 0..<inc.len() do put(dir, s"inc/${inc[i].name}", inc[i].text)
+
+    val c = put(dir, "t.c", raw"""
+        #include <limits.h>
+        int lim[2] = { CHAR_MIN, CHAR_MAX };
+        int widen(char c) { return c + 1; }
+        int high(void) { return '\x80'; }
+        """ + "\n")
+    val e = put(dir, "e.c", "#ifdef __CHAR_UNSIGNED__\nu\n#else\ns\n#endif\n__SIZEOF_INT__ __INT_MAX__\n")
+
+    assert_eq(b8cc_ok(["-E", e]).out, "u\n2 32767\n")
+    assert_eq(b8cc_ok(["-E", "-funsigned-char", e]).out, "u\n2 32767\n")
+    assert_eq(b8cc_ok(["-E", "-fsigned-char", e]).out, "s\n2 32767\n")
+    assert_eq(b8cc_ok(["-E", "-fsigned-char", "-I", s"${dir}/inc", c]).out.contains("int lim [ 2 ] = { ( - 128 ) , 127 } ;"), true)
+    assert_eq(b8cc_ok(["-E", "-I", s"${dir}/inc", c]).out.contains("int lim [ 2 ] = { 0 , 255 } ;"), true)
+
+    val plain = b8cc_ok(["-S", "-I", s"${dir}/inc", c, "-o", s"${dir}/plain.s"])
+    val unsigned = b8cc_ok(["-S", "-funsigned-char", "-I", s"${dir}/inc", c, "-o", s"${dir}/unsigned.s"])
+    val signed = b8cc_ok(["-S", "-fsigned-char", "-I", s"${dir}/inc", c, "-o", s"${dir}/signed.s"])
+
+    assert_eq(plain.err + unsigned.err + signed.err, "")
+
+    var disk = DiskFiles()
+    var dirs: Buf[string] = buf()
+
+    dirs.push(s"${dir}/inc")
+
+    val (gu, _) = compile_file(&disk, c, dirs)
+    val (gs, _) = compile_file(&disk, c, dirs, true, "", false, with_char(true))
+
+    assert_eq(read_text(s"${dir}/plain.s").unwrap(), gu.text)
+    assert_eq(read_text(s"${dir}/unsigned.s").unwrap(), gu.text)
+    assert_eq(read_text(s"${dir}/signed.s").unwrap(), gs.text)
+    assert(gu.text != gs.text)
+    remove_dir_all(dir).unwrap()
+end target_the_driver_compiles_for_the_option

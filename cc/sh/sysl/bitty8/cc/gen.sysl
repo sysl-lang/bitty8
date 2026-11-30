@@ -11,8 +11,9 @@ import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, RegMem, Src, Stack
 //
 // **There is no intermediate form.** Every expression leaves its value in D (`gen_expr.sysl`), a
 // `long` in X:D (`gen_long.sysl`); a value of a one-byte type is held extended to all of D,
-// zero-extended unless its type is `signed char`, so only a store or a conversion to a narrower type
-// ever looks at the width. An expression of
+// zero-extended unless its type is signed — `signed char`, or plain `char` where the target makes it
+// signed (`-fsigned-char`) — so only a store or a conversion to a narrower type ever looks at the
+// width. The target description comes with the checked unit (`Gen.target`). An expression of
 // struct, union or array type leaves its address. A temporary is pushed, and `depth` counts the bytes
 // pushed since the frame was set up, so a local is `[SP+depth+offset]`.
 //
@@ -129,15 +130,17 @@ generate(c: Checked, optimize: bool = true, debug: bool = false) -> Generated
 end generate
 
 // The C program `path` compiled to assembly; `#include` reads through `reader` with `dirs` to search,
-// and the command-line lines `predefined` are read before it (`preprocess`).
+// and the command-line lines `predefined` are read before it (`preprocess`); it is compiled for
+// `target`, which the checked unit carries to the generator.
 compile_file(reader: *FileReader, path: string, dirs: Buf[string], optimize: bool = true,
-        predefined: string = "", debug: bool = false) -> (Generated, Checked)
-    val c = check_file(reader, path, dirs, predefined)
+        predefined: string = "", debug: bool = false, target: Target = default_target()) -> (Generated, Checked)
+    val c = check_file(reader, path, dirs, predefined, target)
 
     (generate(c, optimize, debug), c)
 
-compile_text(name: string, text: string, optimize: bool = true, debug: bool = false) -> (Generated, Checked)
-    val c = check_text(name, text)
+compile_text(name: string, text: string, optimize: bool = true, debug: bool = false,
+        target: Target = default_target()) -> (Generated, Checked)
+    val c = check_text(name, text, target)
 
     (generate(c, optimize, debug), c)
 
@@ -204,10 +207,13 @@ func_declarator(d: Decl) -> Option[(string, Buf[Param], bool)] = d.kind match
 impl Gen
     // -- types ------------------------------------------------------------------------------------
 
+    // The target description the unit was checked for.
+    target(self) -> Target = self.c.checker.tables.target
+
     size(self, t: CType) -> i64 = i64(self.c.checker.tables.size_of(t).unwrap_or(0))
 
     signed(self, t: CType) -> bool = t.kind match
-        TInt(k) -> int_signed(k)
+        TInt(k) -> self.target().signed(k)
         TEnum(id) -> self.c.checker.tables.enums[id].signed
         _ -> false
 
@@ -949,7 +955,7 @@ impl Gen
 
         for i in 0..<values.len()
             val l = self.new_label()
-            val v = wrap(k, self.value_of(values[i]).unwrap_or(0)) & 0xFFFF_FFFF
+            val v = self.target().wrap(k, self.value_of(values[i]).unwrap_or(0)) & 0xFFFF_FFFF
             val next = self.new_label()
 
             sw.cases.push(l)

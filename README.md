@@ -67,7 +67,8 @@ b8emu prog.bin
 ```
 
 `B8_SYSROOT=sysroot` does for `--sysroot`; `-c`, `-S` and `-E` stop early, and `-nostdlib` with
-`-T map` links a bare program (`docs/cc.md` § The driver).
+`-T map` links a bare program (`docs/cc.md` § The driver). Plain `char` is unsigned, or signed with
+`-fsigned-char`, the one option of the compiler's target description (`docs/cc.md` § The target).
 
 ## Debugging a program
 

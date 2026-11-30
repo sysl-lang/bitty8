@@ -561,13 +561,13 @@ impl Gen
         self.value_of(r) match
             Some(v) ->
                 self.gen(l)
-                return self.compare_const(op, word(wrap(k, v)), signed)
+                return self.compare_const(op, word(self.target().wrap(k, v)), signed)
             None -> ()
 
         self.value_of(l) match
             Some(v) ->
                 self.gen(r)
-                return self.compare_const(swapped(op), word(wrap(k, v)), signed)
+                return self.compare_const(swapped(op), word(self.target().wrap(k, v)), signed)
             None -> ()
 
         self.gen(r)
@@ -803,7 +803,7 @@ impl Gen
 
             if is_record(at) then
                 val n = self.size(at)
-                val even = (n + 1) & ~1
+                val even = self.target().slot_bytes(n)
 
                 self.gen(a)
                 self.reserve(even)
@@ -873,7 +873,7 @@ impl Gen
     // `va_arg(ap, t)`: `ap` moved past the next argument, and the argument read where `ap` was. A
     // struct is left where it lies, which is its address; a one-byte type is the low byte of its word.
     va_arg(*self, ap: Expr, t: CType)
-        val slot = (self.size(t) + 1) & ~1
+        val slot = self.target().slot_bytes(self.size(t))
 
         self.place_of(ap) match
             Some(p) ->

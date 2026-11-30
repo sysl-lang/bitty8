@@ -3,8 +3,8 @@
 // unless `-nostdlib`; `-c`, `-S` and `-E` stop early (`docs/cc.md` § The driver). Exits 1 after any
 // error, having written nothing.
 //
-//     b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-T map] [--base]
-//          [-nostdlib] [--sysroot dir] [-v] file…
+//     b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g]
+//          [-fsigned-char|-funsigned-char] [-T map] [--base] [-nostdlib] [--sysroot dir] [-v] file…
 //     b8cc --make-sysroot dir [-O0|-O1] [-v]
 
 import sysl.env.get

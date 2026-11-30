@@ -12,17 +12,19 @@ import sh.sysl.parsing.source_of
 // The `b8cc` command line: the compiler driver (`docs/cc.md` § The driver). It is here rather than in
 // the program so the suite can run it.
 //
-//     b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g] [-T map] [--base]
-//          [-nostdlib] [--sysroot dir] [-v] file…
+//     b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g]
+//          [-fsigned-char|-funsigned-char] [-T map] [--base] [-nostdlib] [--sysroot dir] [-v] file…
 //     b8cc --make-sysroot dir [-O0|-O1] [-v]
 //
 // A `.c` file is compiled, a `.s` file assembled, and `.b8o` and `.b8a` files go to the linker as they
-// are. Every intermediate stays in memory: a file is written only when it is what was asked for (the
+// are. C sources are compiled for one target description (`target.sysl`), the default with plain
+// `char` as the `-f` options say; the sysroot is always built for the default. Every intermediate stays in memory: a file is written only when it is what was asked for (the
 // image and its map and symbol files, or one `.b8o` per input for `-c`, one `.s` for `-S`, the text of
 // `-E`), and only once every stage has succeeded, so an error leaves nothing behind.
 
-val USAGE = "usage: b8cc [-c|-S|-E] [-o <out>] [-I <dir>] [-D <name>[=<value>]] [-U <name>] [-O0|-O1] [-g] [-T <map>] [--base]\n" +
-    "            [-nostdlib] [--sysroot <dir>] [-v] <file.c|file.s|file.b8o|file.b8a>...\n" +
+val USAGE = "usage: b8cc [-c|-S|-E] [-o <out>] [-I <dir>] [-D <name>[=<value>]] [-U <name>] [-O0|-O1] [-g]\n" +
+    "            [-fsigned-char|-funsigned-char] [-T <map>] [--base] [-nostdlib] [--sysroot <dir>] [-v]\n" +
+    "            <file.c|file.s|file.b8o|file.b8a>...\n" +
     "       b8cc --make-sysroot <dir> [-O0|-O1] [-v]"
 
 // The image a link writes when `-o` names none.
@@ -62,6 +64,9 @@ struct Invocation
     // `-g`: C sources compiled with line entries and function ranges, which the link gathers into
     // the `.dbg` file.
     debug: bool
+    // The target C sources are preprocessed and compiled for: the default, with plain `char` signed
+    // after `-fsigned-char` and unsigned after `-funsigned-char`, the last of them winning.
+    target: Target
 end Invocation
 
 // A file a run writes once everything has succeeded: its path and its bytes.
@@ -85,7 +90,7 @@ private takes_value(a: string) -> bool =
 // What `args` (program name first) ask for, or what is wrong with them. Of `-E`, `-S` and `-c` the
 // earliest stage wins, as with clang.
 parse_args(args: []const string) -> Result[Invocation, string]
-    var inv = Invocation(Stage.Link, buf(), "", buf(), "", true, "", false, false, "", false, "", false, false)
+    var inv = Invocation(Stage.Link, buf(), "", buf(), "", true, "", false, false, "", false, "", false, false, default_target())
     var e = false
     var s = false
     var c = false
@@ -129,6 +134,8 @@ parse_args(args: []const string) -> Result[Invocation, string]
             inv.nostdlib = true
         elif a == "-g"
             inv.debug = true
+        elif a == "-fsigned-char" || a == "-funsigned-char"
+            inv.target.char_signed = a == "-fsigned-char"
         elif a == "-v"
             inv.verbose = true
         elif a == "-h" || a == "--help"
@@ -249,7 +256,7 @@ private struct Driver
         self.step(s"compile ${name}")
 
         var files = DiskFiles()
-        val (g, c) = compile_file(&files, name, dirs, inv.optimize, inv.predefined, inv.debug)
+        val (g, c) = compile_file(&files, name, dirs, inv.optimize, inv.predefined, inv.debug, inv.target)
 
         if !g.report.is_empty() then self.report(g.report.render_in(c.parsed.sources.set))
 
@@ -393,7 +400,7 @@ drive(args: []const string, out: *Writer, err: *Writer, env_sysroot: string = ""
             d.step(s"preprocess ${name}")
 
             var files = DiskFiles()
-            val pre = preprocess(&files, name, dirs, inv.predefined)
+            val pre = preprocess(&files, name, dirs, inv.predefined, inv.target)
 
             if !pre.report.is_empty() then d.report(pre.report.render_in(pre.sources.set))
 

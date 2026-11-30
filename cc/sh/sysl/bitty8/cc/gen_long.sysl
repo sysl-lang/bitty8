@@ -19,12 +19,13 @@ impl Gen
     // Whether `t` is `long` or `unsigned long`.
     is_long(self, t: CType) -> bool = is_integer(t) && int_long(self.c.checker.tables.int_kind(t))
 
-    // The bytes an argument or a parameter of `t` takes: a word, a `long`'s four, or a struct rounded
-    // up to an even size.
+    // The bytes an argument or a parameter of `t` takes: its size rounded up to the target's slot (a
+    // word, a `long`'s four, a struct rounded up to an even size), and one slot at least.
     slot(self, t: CType) -> i64
-        val n = (self.size(t) + 1) & ~1
+        val n = self.target().slot_bytes(self.size(t))
+        val least = i64(self.target().arg_slot)
 
-        if n < 2 then 2 else n
+        if n < least then least else n
 
     push_long(*self)
         self.push_x()

@@ -94,7 +94,7 @@ impl Checker
 
                     self.constant(value, "a case label") match
                         Some(n) ->
-                            val v = if is_error(sw.ty) then n else wrap(self.tables.int_kind(sw.ty), n)
+                            val v = if is_error(sw.ty) then n else self.tables.target.wrap(self.tables.int_kind(sw.ty), n)
 
                             if contains(sw.values.view(), v) then self.err(value.span, s"the case value ${v} is already in this 'switch'")
 
