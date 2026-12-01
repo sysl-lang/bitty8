@@ -1,38 +1,13 @@
-module sh.sysl.bitty8.cc
+module sh.sysl.bitty8.libccheck
 @tests
 
-// The emulator's system stubs, `libb8host.b8a` (`docs/abi.md` § Stubs), called from C: each stub's
-// answer, `__b8_errno` after each failure, and what the program did to the files beneath its root.
-// A program is linked as `crt0.b8o t.b8o libc.b8a libb8host.b8a libb8rt.b8a` (`pieces_with`) and run
-// in a scratch root of its own.
+// The emulator's system stubs, `libb8host.b8a` (`docs/abi.md` § Stubs), called from C through the
+// library's `sys/b8stubs.h`: each stub's answer, `__b8_errno` after each failure, and what the program
+// did to the files beneath its root. A program is linked as `crt0.b8o t.b8o libc.b8a libb8host.b8a
+// libb8rt.b8a` (`pieces_with`) and run in a scratch root of its own (`hosted_run`).
 
 import sysl.fs.{make_temp_dir, read_text, remove_dir_all, write_text}
-import sysl.buf.Buf
-import e2e.sh.sysl.bitty8.e2e.{AsmFile, Run, run_program}
-
-// The stubs' prototypes and `O_*` flags, and `__b8_errno`, as the library's headers declare them.
-val stubs_prelude = raw"""
-    #include <errno.h>
-    #include <sys/b8stubs.h>
-    """ + "\n"
-
-// `body` after both preludes, compiled and run hosted with `root` (when given) and `ttys`, over
-// `libc`'s members (the console ones unless it says); with `merged`, fd 2's bytes join fd 1's in the
-// order they were written. The program is compiled for `target` over the headers of a sysroot with
-// `tunables`, and `libc` must be built for both; the stubs are `host`'s.
-hosted_run(body: string, root: Option[string], ttys: u8 = 0, input: string = "",
-    libc: Buf[AsmFile] = libc_console(), merged: bool = false, target: Target = default_target(),
-    tunables: Tunables = default_tunables(), host: string = "emu") -> Run
-    var t = test_files()
-
-    t.add("t.c", prelude + stubs_prelude + body)
-
-    val g = b8_compile_named(t, "t.c", true, target, tunables)
-
-    run_program(pieces_with(g.text, libc, target, host, tunables).view(), STEPS, input.bytes, root, ttys, merged) match
-        Ok(r) -> r
-        Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}\n${g.text}")
-end hosted_run
+import cc.sh.sysl.bitty8.cc.*
 
 @test
 hosted_write_and_read_over_the_console()

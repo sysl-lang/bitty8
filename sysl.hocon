@@ -40,11 +40,16 @@
 //   as fully parenthesised C, the type checker, and the code generator to Bitty8 assembly
 //   (`docs/cc.md`), and the driver over all of it. Its command is `bin/b8cc.sysl`:
 //   `b8cc [-c|-S|-E] [-o out] file…`, which compiles, assembles and links against a sysroot that
-//   `b8cc --make-sysroot DIR` builds from the sources it carries. Its tests
-//   check the preprocessor against `clang -E`, the printed programs against `clang -fsyntax-only`,
-//   and every generated program, run through `e2e` with the runtime from `rtcheck` and the C
-//   library under `libc/` (its C sources compiled by this compiler into `libc.b8a`), against the
-//   same program built by host clang over the host's C library.
+//   `b8cc --make-sysroot DIR` builds from the sources it carries. Its harness (`harness.sysl`)
+//   compiles a C program, links it with the runtime from `rtcheck` and the C library under `libc/`
+//   (its C sources compiled by this compiler into `libc.b8a`), runs it through `e2e`, and holds it to
+//   the output and exit status a test writes down (`expect_run`). Its tests check the preprocessor
+//   against `clang -E`, the printed programs against `clang -fsyntax-only`, and many generated
+//   programs against the same program built by host clang.
+// - **`libccheck/`**, the library `libccheck` (module `sh.sysl.bitty8.libccheck`): the C library's
+//   tests — every header's functions run hosted over `libc.b8a` through `cc`'s harness, each program
+//   held to literals: a value plainly right, the text's where `docs/libc.md` gives Bitty8's own answer,
+//   or host clang's captured once by a throwaway program and written into the test.
 //
 // A tool is a library with its command in `bin/`, so the library stays something other members can
 // depend on (the linker's tests need the assembler). `sysl build .` builds every command.
@@ -54,4 +59,4 @@
 // The specification is `docs/bitty8.md`; the C ABI, the object format, the runtime helpers and the C
 // library are the other pages in `docs/`.
 
-workspace = ["isa", "obj", "asm", "emu", "ld", "ar", "objdump", "e2e", "rtcheck", "cc"]
+workspace = ["isa", "obj", "asm", "emu", "ld", "ar", "objdump", "e2e", "rtcheck", "cc", "libccheck"]

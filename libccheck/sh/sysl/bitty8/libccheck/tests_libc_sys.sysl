@@ -1,56 +1,26 @@
-module sh.sysl.bitty8.cc
+module sh.sysl.bitty8.libccheck
 @tests
 
 // The C library over the system stubs (`docs/libc.md` § Streams, `docs/abi.md` § Stubs): `libc.b8a` is
 // portable C that reaches the system only through `libb8host.b8a`'s stubs, so none of its members
 // holds a TRAP; `putchar`, `getchar`, `puts`, `exit` and `abort` answer and end as C99 says, and
 // `errno.h`'s `errno` is the word the stubs store an error number in, with the numbers of the ABI's
-// table. Where the behaviour is portable the oracle is host clang over the host's C library; where it
-// is Bitty8's own (closed descriptors, the whole exit word, the errno numbers) it is the documents.
+// table. Where the behaviour is Bitty8's own (closed descriptors, the whole exit word, the errno
+// numbers) the oracle is the documents.
 
 import sysl.buf.{Buf, buf}
 import sysl.text.{fields, from_utf8_lossy, lines}
-import isa.sh.sysl.bitty8.isa.{Inst, decode}
-import obj.sh.sysl.bitty8.obj.{Archive, read}
-import rtcheck.sh.sysl.bitty8.rtcheck.{Source, archive_named, host_library}
+import cc.sh.sysl.bitty8.cc.*
+import obj.sh.sysl.bitty8.obj.Archive
+import rtcheck.sh.sysl.bitty8.rtcheck.{Source, archive_named, host_library, traps_in}
 
 val abi_md = from_utf8_lossy(embed("../../../../../docs/abi.md"))
+val errno_h = from_utf8_lossy(embed("../../../../../libc/include/errno.h"))
 
-// Where a TRAP sits in the members of `a`: `<member>+<offset>` for each, decoding every `.text`
-// section from its first byte and stepping over each TRAP's service byte.
-traps_in(a: Archive) -> Buf[string]
-    var found: Buf[string] = buf()
-
-    for i in 0..<a.members.len()
-        val m = a.members[i]
-        val o = read(m.bytes.view()) match
-            Ok(o) -> o
-            Err(e) -> panic(s"${m.name} does not read: ${e}")
-
-        for j in 0..<o.sections.len()
-            val s = o.sections[j]
-            val text = s.kind match
-                Text -> true
-                _ -> false
-
-            if !text then continue
-
-            var at: usize = 0
-
-            while at < s.bytes.len()
-                val d = decode(s.bytes.view(), at) match
-                    Ok(d) -> d
-                    Err(e) -> panic(s"${m.name}: ${e}")
-
-                at += d.len
-
-                // A TRAP's service byte follows it (`docs/abi.md` § System calls) and is not code.
-                if d.inst == Inst.Trap then
-                    found.push(s"${m.name}+${at - 1}")
-                    at += 1
-
-    found
-end traps_in
+// `body` after the prelude, linked with the console members alone and run by `expect_run`: it must
+// print `out` and exit with `exit`, reading `input`.
+private console_expect(body: string, out: string, exit: u16 = 0, input: string = "")
+    val _ = expect_run(prelude + body, out, exit, input = input, library = Library.Console)
 
 // `libc.b8a` as the toolchain builds it, from every member the compiler writes.
 libc_archive() -> Archive
@@ -88,7 +58,7 @@ libc_trap_scan_finds_the_stubs_traps()
 // high byte (C99 §7.19.7.3).
 @test
 libc_putchar_answers_the_byte_it_wrote()
-    same(raw"""
+    console_expect(raw"""
         int main(void) {
             int a = putchar('A');
             int b = putchar(0x142);
@@ -151,14 +121,14 @@ end libc_a_buffered_putchar_fails_at_the_flush
 // A byte from 0x80 up is an `unsigned char` value, never sign-extended into EOF (C99 §7.19.7.6).
 @test
 libc_getchar_reads_bytes_from_0x80_up_unsigned()
-    same(raw"""
+    console_expect(raw"""
         int main(void) {
             int c;
             while ((c = getchar()) != EOF) pd(c);
             nl();
             return 0;
         }
-        """, "195 169 195 191 97 \n", "\u{E9}\u{FF}a")
+        """, "195 169 195 191 97 \n", input = "\u{E9}\u{FF}a")
 end libc_getchar_reads_bytes_from_0x80_up_unsigned
 
 // At the end of the input `getchar` answers EOF, and again on every call after.
@@ -172,8 +142,8 @@ libc_getchar_at_end_of_input()
         }
         """
 
-    same(body, "-1 -1 -1 \n")
-    same(body, "122 -1 -1 \n", "z")
+    console_expect(body, "-1 -1 -1 \n")
+    console_expect(body, "122 -1 -1 \n", input = "z")
 end libc_getchar_at_end_of_input
 
 // With fd 0 closed, `getchar` answers EOF though input is waiting, with EBADF in `errno` and the
@@ -206,22 +176,20 @@ libc_getchar_answers_eof_when_fd_0_is_closed()
 
     assert_eq(s.text(), "97 98 99 0 -1 9 \n")
 
-// `exit`'s status is the program's, as the host's low byte of it: 0, 1, 255, a negative value and one
-// past a byte, from below `main`; what was written before it stays written.
+// `exit`'s status is the program's, its low byte as a host's shell sees it: 0, 1, 255, a negative
+// value and one past a byte, from below `main`; what was written before it stays written.
 @test
-libc_exit_status_matches_the_host()
-    val statuses = ["0", "1", "255", "-1", "256", "EXIT_FAILURE"]
-
-    for s in statuses
-        same(s"static void deep(int n) { if (n == 0) exit(${s}); deep(n - 1); }\n" + raw"""
+libc_exit_status_is_its_low_byte()
+    for (s, status) in [("0", 0u16), ("1", 1), ("255", 255), ("-1", 255), ("256", 0), ("EXIT_FAILURE", 1)]
+        console_expect(s"static void deep(int n) { if (n == 0) exit(${s}); deep(n - 1); }\n" + raw"""
             int main(void) {
                 ps("before ");
                 deep(3);
                 ps("after");
                 return 7;
             }
-            """, "before ")
-end libc_exit_status_matches_the_host
+            """, "before ", status)
+end libc_exit_status_is_its_low_byte
 
 // The emulator gets `exit`'s whole word (`docs/abi.md` § System calls), and the end is an exit, not
 // an abort.

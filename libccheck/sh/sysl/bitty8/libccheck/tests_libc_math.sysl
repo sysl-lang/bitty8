@@ -1,10 +1,13 @@
-module sh.sysl.bitty8.cc
+module sh.sysl.bitty8.libccheck
 @tests
 
+import cc.sh.sysl.bitty8.cc.*
+
 // `math.h`'s exact functions and its macros (`docs/libc.md` § math.h). Each result is printed as its bits
-// (a NaN as `nan`, its payload being the library's own, and with its sign where C99 fixes it) and held
-// to host clang over the host's C library, whose functions here are exact or correctly rounded, with
-// the peephole pass on and off and with `-mint32` (`libc_same`). errno, which the host's library never
+// (a NaN as `nan`, its payload being the library's own, and with its sign where C99 fixes it) and held,
+// with the peephole pass on and off and with `-mint32` (`mth_expect`), to what host clang's C library
+// printed for the same program, captured once into `tests_libc_math_vectors.sysl`: its functions here
+// are exact or correctly rounded, so there is one right answer. errno, which the host's library never
 // sets (its math_errhandling is MATH_ERREXCEPT), and the answers C99 leaves to the implementation are
 // held to the text (`mth_only`).
 
@@ -49,23 +52,14 @@ private val mth_prelude = raw"""
     #define FEDGES ((int)(sizeof fedge_bits / sizeof fedge_bits[0]))
     """ + "\n"
 
-// `body` after the preludes, compiled by this compiler alone for both widths of `int`, with the
-// peephole pass on and off, over the whole C library built the same way: each must print `expected`.
+// `body` after the preludes, compiled by this compiler for both widths of `int`, with the peephole
+// pass on and off, over the whole C library built the same way: each must print `expected`.
 private mth_only(body: string, expected: string)
-    var t = test_files()
+    val _ = expect_run(prelude + mth_prelude + body, expected, library = Library.Whole)
 
-    t.add("t.c", prelude + mth_prelude + body)
-
-    for target in [default_target(), int32_target()]
-        for optimize in [true, false]
-            val r = b8_run_with(t, libc_members(optimize, target), "", optimize, target)
-
-            if r.outcome.output != expected then
-                panic(s"int ${target.int_size * 8} bits, peephole pass ${optimize}:\n${r.outcome.output}\nwanted:\n${expected}")
-end mth_only
-
-private mth_same(body: string)
-    val _ = libc_same(mth_prelude + body)
+// `body` after the preludes, run by `libc_expect`: it must print `want`'s lines.
+private mth_expect(want: []const string, body: string)
+    val _ = libc_expect(mth_prelude + body, lines_text(want))
 
 // -- rounding to integers ------------------------------------------------------------------------
 
@@ -74,7 +68,7 @@ private mth_same(body: string)
 // result of zero from a negative fraction; and the integer conversions of those in range.
 @test
 mth_rounding_to_integers()
-    mth_same(raw"""
+    mth_expect(mth_rounding_to_integers_out, raw"""
         int main(void) {
             int i;
             for (i = 0; i < EDGES; i++) {
@@ -91,7 +85,7 @@ mth_rounding_to_integers()
 
 @test
 mth_rounding_floats_to_integers()
-    mth_same(raw"""
+    mth_expect(mth_rounding_floats_to_integers_out, raw"""
         int main(void) {
             int i;
             for (i = 0; i < FEDGES; i++) {
@@ -114,7 +108,8 @@ mth_rounding_floats_to_integers()
 @test
 mth_remainders_of_every_pair()
     for (from, to) in [(0, 4), (4, 8), (8, 12), (12, 16)]
-        mth_same(s"#define FROM ${from}\n#define TO ${to}\n" + raw"""
+        // Each program prints a line for each of its rows.
+        mth_expect(mth_remainders_of_every_pair_out[from..<to], s"#define FROM ${from}\n#define TO ${to}\n" + raw"""
         static const uint64_t ops[] = { 0, 0x8000000000000000ull, 1, 3, 0x000FFFFFFFFFFFFFull, 0x0010000000000000ull, 0x7FEFFFFFFFFFFFFFull,
             0x3FF0000000000000ull, 0xC008000000000000ull, 0x4004000000000000ull, 0x3FF8000000000000ull, 0x3FB999999999999Aull,
             0x7FF0000000000000ull, 0x7FF8000000000000ull, 0x4016000000000000ull, 0x7E37E43C8800759Cull };
@@ -134,7 +129,7 @@ mth_remainders_of_every_pair()
 
 @test
 mth_remainders_of_floats_and_random_doubles()
-    mth_same(raw"""
+    mth_expect(mth_remainders_of_floats_and_random_doubles_out, raw"""
         int main(void) {
             int i, j, q;
             for (i = 0; i < FEDGES; i += 2) {
@@ -160,7 +155,7 @@ mth_remainders_of_floats_and_random_doubles()
 // exponent, the subnormals among them; sqrtf through the double, which a double's width makes exact.
 @test
 mth_square_roots()
-    mth_same(raw"""
+    mth_expect(mth_square_roots_out, raw"""
         int main(void) {
             int i;
             for (i = 0; i < EDGES; i++) { if (!signbit(db(edge_bits[i])) || db(edge_bits[i]) == 0) pdb(sqrt(db(edge_bits[i]))); }
@@ -182,7 +177,7 @@ mth_square_roots()
 // through a double would round twice.
 @test
 mth_fused_multiply_add()
-    mth_same(raw"""
+    mth_expect(mth_fused_multiply_add_out, raw"""
         int main(void) {
             int i;
             double a = 0.1, b = 10.0, h = 1.0 + 0x1p-52, t = 0x1p-1022;
@@ -217,7 +212,7 @@ mth_fused_multiply_add()
 // ilogb of zero, an infinity or a NaN is the implementation's (`mth_errno_and_the_implementations_answers`).
 @test
 mth_exponents()
-    mth_same(raw"""
+    mth_expect(mth_exponents_out, raw"""
         static const int ns[] = { -2100, -1100, -1075, -1074, -60, -1, 0, 1, 52, 1000, 1023, 2100 };
         int main(void) {
             int i, j, e;
@@ -235,7 +230,7 @@ mth_exponents()
 
 @test
 mth_float_exponents()
-    mth_same(raw"""
+    mth_expect(mth_float_exponents_out, raw"""
         static const int ns[] = { -400, -160, -150, -149, -1, 0, 1, 23, 127, 300 };
         int main(void) {
             int i, j, e;
@@ -258,7 +253,7 @@ mth_float_exponents()
 // answer y when the two are equal; fdim, fmax and fmin treat a NaN as missing data.
 @test
 mth_signs_neighbours_and_limits()
-    mth_same(raw"""
+    mth_expect(mth_signs_neighbours_and_limits_out, raw"""
         int main(void) {
             int i, j;
             for (i = 0; i < EDGES; i++) {
@@ -291,7 +286,7 @@ mth_signs_neighbours_and_limits()
 // names are printed, since the FP_ values are the implementation's.
 @test
 mth_classification_and_comparison_macros()
-    mth_same(raw"""
+    mth_expect(mth_classification_and_comparison_macros_out, raw"""
         static int n;
         static double dn(double x) { n++; return x; }
         static void cls(int c) { ps(c == FP_NAN ? "N" : c == FP_INFINITE ? "I" : c == FP_ZERO ? "Z" : c == FP_SUBNORMAL ? "S" : c == FP_NORMAL ? "R" : "?"); }
@@ -372,7 +367,7 @@ mth_errno_and_the_implementations_answers()
 // a static initializer.
 @test
 mth_the_constants_are_constant_expressions()
-    mth_same(raw"""
+    mth_expect(["7ff0000000000000 7f800000 7ff0000000000000 7f800000 1 4 4 8 "], raw"""
         static const double h = HUGE_VAL, n2 = NAN;
         static const float hf = HUGE_VALF, i = INFINITY;
         static const long double hl = HUGE_VALL;

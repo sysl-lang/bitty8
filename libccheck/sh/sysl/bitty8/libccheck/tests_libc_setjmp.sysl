@@ -1,31 +1,19 @@
-module sh.sysl.bitty8.cc
+module sh.sysl.bitty8.libccheck
 @tests
 
-// `setjmp.h` (`docs/libc.md` § Non-local jumps, C99 §7.13): each program is held to host clang over
-// the host's C library, with the peephole pass on and off (`libc_same`); what is Bitty8's own — the
-// size of a `jmp_buf`, Y given back, a call through a pointer — to that section.
+// `setjmp.h` (`docs/libc.md` § Non-local jumps, C99 §7.13): each program is held to what C99 says it
+// prints, in every variant (`libc_expect`); what is Bitty8's own — the size of a `jmp_buf`, Y given
+// back, a call through a pointer — to that section.
 
+import cc.sh.sysl.bitty8.cc.*
 import e2e.sh.sysl.bitty8.e2e.run_program
 import isa.sh.sysl.bitty8.isa.Inst
-
-// `body` after the preludes, compiled by this compiler over `libc.b8a` and run with the peephole pass
-// on and off, which must agree; answers what it printed, its status having to be 0.
-private libc_b8_only(body: string) -> string
-    var t = test_files()
-
-    t.add("t.c", prelude + libc_prelude + body)
-
-    val r = b8_run_with(t, libc_members())
-
-    unoptimized_same(t, libc_members(false), r)
-    assert_eq(r.outcome.status, 0)
-    r.outcome.output
 
 // The direct return answers 0, and `longjmp` makes `setjmp` answer its value: positive, negative,
 // the largest `int`, the smallest, and 256, whose low byte is 0.
 @test
 jmp_setjmp_answers_0_then_the_value_longjmp_passes()
-    libc_same(raw"""
+    libc_expect(raw"""
         #include <setjmp.h>
         static jmp_buf b;
         static int i;
@@ -50,7 +38,7 @@ jmp_setjmp_answers_0_then_the_value_longjmp_passes()
 // `longjmp(env, 0)` makes `setjmp` answer 1 (C99 §7.13.2.1p4).
 @test
 jmp_longjmp_of_0_answers_1()
-    libc_same(raw"""
+    libc_expect(raw"""
         #include <setjmp.h>
         static jmp_buf b;
         static int jumped;
@@ -70,7 +58,7 @@ jmp_longjmp_of_0_answers_1()
 // work, and a hundred more jumps from fifty calls down leave SP where it was too.
 @test
 jmp_longjmp_from_deep_recursion_restores_the_stack()
-    libc_same(raw"""
+    libc_expect(raw"""
         #include <setjmp.h>
         static jmp_buf b;
         static int rounds;
@@ -97,7 +85,7 @@ jmp_longjmp_from_deep_recursion_restores_the_stack()
 // and three buffers of an array armed in turn, each jumped to.
 @test
 jmp_several_jmp_bufs()
-    libc_same(raw"""
+    libc_expect(raw"""
         #include <setjmp.h>
         static jmp_buf outer, inner;
         static jmp_buf bs[3];
@@ -132,7 +120,7 @@ jmp_several_jmp_bufs()
 // `setjmp` call, re-armed by every jump back to it.
 @test
 jmp_setjmp_rearmed_in_a_loop()
-    libc_same(raw"""
+    libc_expect(raw"""
         #include <setjmp.h>
         static jmp_buf b;
         static int n;
@@ -156,7 +144,7 @@ jmp_setjmp_rearmed_in_a_loop()
 // `int` written twice, a `long`, a `char`, an array element and a value changed in a loop.
 @test
 jmp_a_volatile_local_keeps_its_latest_value()
-    libc_same(raw"""
+    libc_expect(raw"""
         #include <setjmp.h>
         static jmp_buf b;
         static void jump(void) { longjmp(b, 1); }
@@ -185,7 +173,7 @@ jmp_a_volatile_local_keeps_its_latest_value()
 // not — and `x = setjmp(…)`, an assignment many programs write; each comes back once.
 @test
 jmp_setjmp_in_each_allowed_context()
-    libc_same(raw"""
+    libc_expect(raw"""
         #include <setjmp.h>
         static jmp_buf b;
         static int n;
@@ -216,11 +204,12 @@ jmp_setjmp_in_each_allowed_context()
         }
         """, "if if-back sw sw-back not not-back ne ne-back \n2 2 0 1 \n")
 
-// A `jmp_buf` is three words, SP, Y and the return address, and `setjmp` is a function rather than a
-// macro, so it may be called through a pointer and the jump still lands after that call.
+// A `jmp_buf` is three `int`s, SP, Y and the return address — six bytes, twelve with a 32-bit `int`
+// (`docs/libc.md` § Non-local jumps) — and `setjmp` is a function rather than a macro, so it may be
+// called through a pointer and the jump still lands after that call.
 @test
 jmp_a_jmp_buf_is_three_words_and_setjmp_a_function()
-    val r = libc_b8_only(raw"""
+    val _ = libc_expect(raw"""
         #include <setjmp.h>
         static jmp_buf b;
         int main(void) {
@@ -236,9 +225,7 @@ jmp_a_jmp_buf_is_three_words_and_setjmp_a_function()
             nl();
             return 0;
         }
-        """)
-
-    assert_eq(r, "6 0 3 \n")
+        """, "6 0 3 \n", out32 = Some("12 0 3 \n"))
 
 // `longjmp` gives back Y as it was when `setjmp` was called, whatever happened to it since, and
 // answers its value in D: `main`, in assembly, sets Y to 0x1234, arms the buffer, sets Y to 0x5678

@@ -1,11 +1,13 @@
-module sh.sysl.bitty8.cc
+module sh.sysl.bitty8.libccheck
 @tests
 
 // File positioning (`docs/libc.md` § Positioning): `_lseek` from C, then `fseek`, `ftell`, `rewind`,
-// `fgetpos` and `fsetpos` over files, each program run by host clang and in the emulator as
-// `tests_libc_files` runs them, the outputs and the files left behind held equal. What the host
-// cannot show — the console, a closed fd, Bitty8's own errno where C99 leaves it to the library — is
-// held to its expected output alone.
+// `fgetpos` and `fsetpos` over files, each program run in the emulator as `tests_libc_files` runs
+// them, its output and the files left behind held to literals — captured once from host clang where
+// C99 fixes the answer, the section's where it is Bitty8's own: the console, a closed fd, the errno
+// C99 leaves to the library.
+
+import cc.sh.sysl.bitty8.cc.*
 
 // `pl` prints a `long` and a space, at the host's 64 bits as at Bitty8's 32.
 val seek_prelude = raw"""
@@ -42,11 +44,9 @@ seek_lseek_stub_from_c()
             return 0;
         }
         """
-    val expected = "66560 65540 e 65551 66559 \n-1 1 66559 -1 1 2147483647 -1 1 \n-1 1 -1 1 -1 1 -1 1 \n"
-
-    assert_eq(b8_files_run(body, [], []).output, expected)
-    // The stubs take words whatever `int` is: the same calls from a unit compiled with `-mint32`.
-    assert_eq(b8_files_run(body, [], [], target = int32_target()).output, expected)
+    // The stubs take words whatever `int` is: `files_expect` makes the same calls from a unit compiled
+    // with `-mint32` too.
+    val _ = files_expect(body, [], [], "66560 65540 e 65551 66559 \n-1 1 66559 -1 1 2147483647 -1 1 \n-1 1 -1 1 -1 1 -1 1 \n")
 end seek_lseek_stub_from_c
 
 // `ftell` across buffered reads: at the start, mid-buffer, right at the end of the first buffer and
@@ -54,7 +54,7 @@ end seek_lseek_stub_from_c
 // seeking clears the end-of-file indicator.
 @test
 seek_ftell_and_fseek_across_buffered_reads()
-    files_same(seek_prelude + raw"""
+    files_expect(seek_prelude + raw"""
         int main(void) {
             FILE *f = fopen("f", "r");
             int i;
@@ -82,7 +82,10 @@ end seek_ftell_and_fseek_across_buffered_reads
 // mid-file, across the buffer boundary and back by `SEEK_CUR`.
 @test
 seek_ftell_and_fseek_across_buffered_writes()
-    files_same(seek_prelude + raw"""
+    // The digits the program writes, byte i being '0' + i % 10.
+    val digits = repeated("0123456789", 20)
+
+    files_expect(seek_prelude + raw"""
         int main(void) {
             FILE *f = fopen("g", "w+");
             int i, c;
@@ -102,7 +105,8 @@ seek_ftell_and_fseek_across_buffered_writes()
             fclose(f);
             return 0;
         }
-        """, [], ["g"], "100 128 200 0 53 0 53 \n0 130 0 200 \n50 65 51 66 52 68 126 87 127 88 128 89 129 90 \n")
+        """, [], ["g"], "100 128 200 0 53 0 53 \n0 130 0 200 \n50 65 51 66 52 68 126 87 127 88 128 89 129 90 \n",
+        s"g: ${digits[0..<50]}ABD${digits[53..<126]}WXYZ${digits[130..<200]}\n")
 end seek_ftell_and_fseek_across_buffered_writes
 
 // After `ungetc` `ftell` is one less (C99 §7.19.7.11p5), mid-buffer and at the buffer's end, until
@@ -110,7 +114,7 @@ end seek_ftell_and_fseek_across_buffered_writes
 // is no position to answer.
 @test
 seek_ftell_after_ungetc()
-    files_same(seek_prelude + raw"""
+    files_expect(seek_prelude + raw"""
         int main(void) {
             FILE *f = fopen("f", "r");
             int i;
@@ -134,7 +138,7 @@ end seek_ftell_after_ungetc
 // zeros behind it.
 @test
 seek_past_the_end_then_writing_leaves_zeros()
-    files_same(seek_prelude + raw"""
+    files_expect(seek_prelude + raw"""
         int main(void) {
             FILE *f = fopen("h", "w+");
             int c;
@@ -148,7 +152,7 @@ seek_past_the_end_then_writing_leaves_zeros()
             fclose(f);
             return 0;
         }
-        """, [], ["h"], "0 5 6 0 6 \n97 98 0 0 0 99 \n0 306 -1 1 306 \n")
+        """, [], ["h"], "0 5 6 0 6 \n97 98 0 0 0 99 \n0 306 -1 1 306 \n", "h: ab\x00\x00\x00c\n")
 end seek_past_the_end_then_writing_leaves_zeros
 
 // `SEEK_END` with negative offsets reaches the last byte and the first; one byte further, a negative
@@ -156,7 +160,7 @@ end seek_past_the_end_then_writing_leaves_zeros
 // stream where it was, read-ahead and all.
 @test
 seek_end_with_negative_offsets_and_einval()
-    files_same(seek_prelude + raw"""
+    files_expect(seek_prelude + raw"""
         int main(void) {
             FILE *f = fopen("f", "r");
             pd(fseek(f, -1L, SEEK_END)); pd(fgetc(f)); pl(ftell(f));
@@ -176,7 +180,7 @@ end seek_end_with_negative_offsets_and_einval
 // wherever it is positioned.
 @test
 seek_append_modes_write_at_the_end()
-    files_same(seek_prelude + raw"""
+    files_expect(seek_prelude + raw"""
         int main(void) {
             FILE *f = fopen("f", "a");
             int i;
@@ -194,7 +198,7 @@ seek_append_modes_write_at_the_end()
             return 0;
         }
         """, [Fixture("f", "abc"), Fixture("g", "yy")], ["f", "g"],
-        "5 0 0 6 0 6 \n0 98 2 0 0 8 0 99 3 0 103 104 -1 8 \n132 0 0 \n")
+        "5 0 0 6 0 6 \n0 98 2 0 0 8 0 99 3 0 103 104 -1 8 \n132 0 0 \n", "f: abcdefgh\ng: yy" + repeated("x", 130) + "\n")
 end seek_append_modes_write_at_the_end
 
 // Positioned away from the end and then written, an `a` or `a+` stream's waiting output still lands
@@ -203,7 +207,7 @@ end seek_append_modes_write_at_the_end
 // held to its expected output alone.
 @test
 seek_append_ftell_counts_waiting_output_from_the_end()
-    val r = b8_files_run(seek_prelude + raw"""
+    val _ = files_expect(seek_prelude + raw"""
         int main(void) {
             FILE *f = fopen("f", "a");
             pd(fseek(f, 0L, SEEK_SET)); fputs("de", f); pl(ftell(f)); pl(ftell(f)); fclose(f);
@@ -212,17 +216,14 @@ seek_append_ftell_counts_waiting_output_from_the_end()
             pd(fseek(f, 0L, SEEK_CUR)); pl(ftell(f)); fclose(f); nl();
             return 0;
         }
-        """, [Fixture("f", "abc")], ["f"])
-
-    assert_eq(r.output, "0 5 5 0 98 0 6 0 6 \n")
-    assert_eq(r.files, "f: abcdef\n")
+        """, [Fixture("f", "abc")], ["f"], "0 5 5 0 98 0 6 0 6 \n", "f: abcdef\n")
 end seek_append_ftell_counts_waiting_output_from_the_end
 
 // An `r+` stream turned around by positioning, as C99 §7.19.5.3p6 asks: read, `fseek`, write, `fseek`,
 // read, mid-buffer and past the first buffer, the bytes written read back where they were put.
 @test
 seek_r_plus_read_seek_write_seek_read()
-    files_same(seek_prelude + raw"""
+    files_expect(seek_prelude + raw"""
         int main(void) {
             FILE *f = fopen("f", "r+");
             int i;
@@ -239,14 +240,15 @@ seek_r_plus_read_seek_write_seek_read()
             fclose(f);
             return 0;
         }
-        """, [Fixture("f", alphabet())], ["f"], "97 98 99 0 5 0 102 6 \n130 0 0 81 98 132 \n97 98 99 88 89 102 \n")
+        """, [Fixture("f", alphabet())], ["f"], "97 98 99 0 5 0 102 6 \n130 0 0 81 98 132 \n97 98 99 88 89 102 \n",
+        "f: abcXY" + alphabet()[5..<130] + "Q" + alphabet()[131..<312] + "\n")
 end seek_r_plus_read_seek_write_seek_read
 
 // An unbuffered stream positions the same way: its one-byte buffer, ungetc's byte, and a write after
 // `fseek`.
 @test
 seek_an_unbuffered_stream()
-    files_same(seek_prelude + raw"""
+    files_expect(seek_prelude + raw"""
         int main(void) {
             FILE *f = fopen("f", "r+");
             setvbuf(f, NULL, _IONBF, 0);
@@ -256,13 +258,13 @@ seek_an_unbuffered_stream()
             fclose(f);
             return 0;
         }
-        """, [Fixture("f", "abcdef")], ["f"], "97 98 2 81 1 0 99 0 4 \n")
+        """, [Fixture("f", "abcdef")], ["f"], "97 98 2 81 1 0 99 0 4 \n", "f: abcZef\n")
 end seek_an_unbuffered_stream
 
 // `fseek` clears the end-of-file indicator but not the error indicator; `rewind` clears both.
 @test
 seek_rewind_clears_error_and_eof()
-    files_same(seek_prelude + raw"""
+    files_expect(seek_prelude + raw"""
         int main(void) {
             FILE *f = fopen("f", "r");
             pd(fgetc(f)); pd(fgetc(f)); pd(fgetc(f)); pd(feof(f) != 0);
@@ -280,7 +282,7 @@ end seek_rewind_clears_error_and_eof
 // waiting (which is dropped), to a write, and from the end of the file, clearing its indicator.
 @test
 seek_fgetpos_and_fsetpos_round_trips()
-    files_same(seek_prelude + raw"""
+    files_expect(seek_prelude + raw"""
         int main(void) {
             FILE *f = fopen("f", "r+");
             fpos_t p, q;
@@ -299,7 +301,8 @@ seek_fgetpos_and_fsetpos_round_trips()
             fclose(f);
             return 0;
         }
-        """, [Fixture("f", alphabet())], ["f"], "0 102 103 0 102 0 81 0 121 0 0 0 90 \n1 0 0 103 \n")
+        """, [Fixture("f", alphabet())], ["f"], "0 102 103 0 102 0 81 0 121 0 0 0 90 \n1 0 0 103 \n",
+        "f: abcdeZ" + alphabet()[6..<312] + "\n")
 end seek_fgetpos_and_fsetpos_round_trips
 
 // Every failure sets errno: the console cannot seek (ESPIPE from `fseek`, `ftell`, `fgetpos`,
@@ -308,7 +311,7 @@ end seek_fgetpos_and_fsetpos_round_trips
 // at position 0 is EINVAL.
 @test
 seek_errno_for_every_failure()
-    val r = b8_files_run(seek_prelude + raw"""
+    val _ = files_expect(seek_prelude + raw"""
         int main(void) {
             FILE *f;
             fpos_t p;
@@ -327,7 +330,5 @@ seek_errno_for_every_failure()
             errno = 0; pl(ftell(f)); pd(errno == EINVAL); pd(fgetpos(f, &p) != 0); nl();
             return 0;
         }
-        """, [Fixture("f", "ab")], [])
-
-    assert_eq(r.output, "-1 1 -1 1 1 1 -1 1 1 \n-1 1 -1 1 98 \n-1 1 1 \n-1 1 1 \n")
+        """, [Fixture("f", "ab")], [], "-1 1 -1 1 1 1 -1 1 1 \n-1 1 -1 1 98 \n-1 1 1 \n-1 1 1 \n")
 end seek_errno_for_every_failure

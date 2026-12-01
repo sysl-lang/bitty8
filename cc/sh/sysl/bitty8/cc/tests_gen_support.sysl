@@ -1,165 +1,26 @@
 module sh.sysl.bitty8.cc
 @tests
 
-import sysl.buf.{Buf, buf}
-import sysl.fs.{remove_dir_all, temp_dir, write_text}
+import sysl.buf.Buf
+import sysl.fs.{make_temp_dir, remove_dir_all, temp_dir, write_text}
 import sysl.process.{Status, Stdio, capture}
-import e2e.sh.sysl.bitty8.e2e.{AsmFile, Piece, assembled, run_program}
+import e2e.sh.sysl.bitty8.e2e.AsmFile
 
-// The code generator's oracle: a C program compiled twice — by the host's clang, natively, and by
+// The code generator's live oracle: a C program compiled twice — by the host's clang, natively, and by
 // this compiler to assembly that is assembled, linked behind `crt0.b8o` with the C library's console
-// members, `libb8host.b8a` and `libb8rt.b8a`, and run hosted in the emulator — must print the same and exit with the same
-// status. The programs use `stdint.h`'s fixed-width types, so a host `int` of 32 bits computes what a
-// Bitty8 one of 16 does wherever the result is cast back to a 16-bit type. `same` also runs each one
-// compiled with `-mint32` (`int32_same`), where the host's `int` is Bitty8's.
+// members, `libb8host.b8a` and `libb8rt.b8a`, and run hosted in the emulator (`harness.sysl`) — must
+// print the same and exit with the same status. The programs use `stdint.h`'s fixed-width types, so a
+// host `int` of 32 bits computes what a Bitty8 one of 16 does wherever the result is cast back to a
+// 16-bit type. `same` also runs each one compiled with `-mint32` (`int32_same`), where the host's `int`
+// is Bitty8's. A test written now holds its program to literals with `expect_run` instead.
 //
 // The host command is `clang -std=c99 -funsigned-char -fno-builtin -w -Wno-parentheses -o <dir>/t <dir>/t.c`:
 // `-funsigned-char` gives the host Bitty8's unsigned `char`, and `-fsigned-char` replaces it where the
 // program is compiled here with plain `char` signed (`tests_target.sysl`). A host exit status is a byte, so the
 // statuses are compared modulo 256.
 
-// What every test program may call: `pu` and `pd` print an unsigned or signed 16-bit value and a
-// space, `ps` a string, `nl` a newline.
-val prelude = raw"""
-    #include <stdint.h>
-    #include <stdio.h>
-    #include <stdlib.h>
-    static void put_u(uint16_t v) { if (v >= 10) put_u(v / 10); putchar('0' + v % 10); }
-    static void pu(uint16_t v) { put_u(v); putchar(' '); }
-    static void pd(int16_t v) { if (v < 0) { putchar('-'); put_u((uint16_t)(0u - (uint16_t)v)); } else put_u((uint16_t)v); putchar(' '); }
-    static void ps(const char *s) { while (*s) putchar(*s++); }
-    static void nl(void) { putchar('\n'); }
-    """ + "\n"
-
-// The instruction budget of one run.
-val STEPS: u64 = 20_000_000
-
-// How a program ended: what it printed and its exit status.
-struct Outcome derives Eq, Display
-    output: string
-    status: u16
-
-// A Bitty8 run: its outcome, the bytes of `.text` the program's own object holds, and how many
-// instructions ran.
-struct B8Run
-    outcome: Outcome
-    text_bytes: i64
-    steps: u64
-
-// The assembly the compiler writes for `text`, with the C library's headers as `<…>`; any diagnostic
-// fails the test.
-b8_compile(text: string) -> Generated
-    var t = test_files()
-
-    t.add("t.c", text)
-    b8_compile_files(t)
-
-// The C library's headers as a sysroot for `target` and `tunables` has them, each under `include/`.
-libc_headers(target: Target = default_target(), tunables: Tunables = default_tunables()) -> TestFiles
-    var h = test_files()
-    val all = libc_include(SysrootConfig(true, target, "emu", tunables))
-
-    for i in 0..<all.len() do h.add(s"include/${all[i].name}", all[i].text)
-
-    h
-end libc_headers
-
-// The same for `t.c` among `t`.
-b8_compile_files(t: TestFiles) -> Generated = b8_compile_named(t, "t.c")
-
-// The assembly the compiler writes for `name` among `t`, with the C library's headers as `<…>`, the
-// peephole pass run when `optimize`, for `target`, over the headers of a sysroot with `tunables`; any
-// diagnostic fails the test, but a warning when the program is `warned` (its warnings are what the
-// test is about and are held to their text elsewhere).
-b8_compile_named(t: TestFiles, name: string, optimize: bool = true, target: Target = default_target(),
-        tunables: Tunables = default_tunables(), warned: bool = false) -> Generated
-    var files = t.reader()
-    val h = libc_headers(target, tunables)
-
-    for i in 0..<h.names.len() do files.add(h.names[i], h.texts[i])
-
-    var dirs: Buf[string] = buf()
-
-    dirs.push("include")
-
-    val (g, c) = compile_file(&files, name, dirs, optimize, "", false, target)
-
-    if (if warned then g.report.has_errors() else !g.report.is_empty()) then
-        panic(s"b8cc refused ${name}:\n${g.report.render_in(c.parsed.sources.set)}")
-
-    g
-end b8_compile_named
-
-// The diagnostics the compiler gives `text`, rendered.
-b8_refusal(text: string) -> string
-    val (g, c) = compile_text("t.c", text)
-
-    g.report.render_in(c.parsed.sources.set)
-
-// The pieces a compiled program links from: `crt0.b8o`, the program, the C library's console
-// members, the emulator's system stubs and the runtime archive.
-pieces_of(asm: string) -> Buf[Piece] = pieces_with(asm, libc_console())
-
-// The same with `libc` as the members of `libc.b8a`. Every hosted program is linked here, as
-// `crt0.b8o t.b8o libc.b8a libb8host.b8a libb8rt.b8a`: each archive is searched once, so the C
-// library comes before the stubs it calls, and both before the runtime helpers they call. The stubs
-// are `host`'s, beside a library built for `target`, with the `_sbrk` values of `tunables`.
-pieces_with(asm: string, libc: Buf[AsmFile], target: Target = default_target(), host: string = "emu",
-        tunables: Tunables = default_tunables()) -> Buf[Piece]
-    var pieces: Buf[Piece] = buf()
-    val archives = hosted_archives(libc, target, host, tunables)
-
-    pieces.push(Piece.Obj(crt0_source()))
-    pieces.push(Piece.Obj(AsmFile("t.s", asm)))
-
-    for i in 0..<archives.len() do pieces.push(archives[i])
-
-    pieces
-end pieces_with
-
-// The bytes of `.text` the assembly `asm` assembles to; it must be what the generator counted.
-text_size(asm: string, counted: i64) -> i64
-    val o = assembled(AsmFile("t.s", asm)) match
-        Ok(o) -> o
-        Err(f) -> panic(s"the generated assembly does not assemble:\n${f.message}\n${asm}")
-    var n: i64 = 0
-
-    for i in 0..<o.sections.len()
-        if o.sections[i].name == ".text" then n += i64(o.sections[i].size)
-
-    if n != counted then panic(s"the generator counted ${counted} bytes of code, and they assemble to ${n}:\n${asm}")
-
-    n
-end text_size
-
-// `text` compiled by this compiler and run hosted, reading `input`.
-b8_run(text: string, input: string = "") -> B8Run
-    var t = test_files()
-
-    t.add("t.c", text)
-    b8_run_files(t, input)
-
-// The same for `t.c` among `t`.
-b8_run_files(t: TestFiles, input: string = "") -> B8Run = b8_run_with(t, libc_console(), input)
-
-// The same with `libc` as the members of `libc.b8a`, the program compiled with the peephole pass when
-// `optimize`, for `target`, its warnings let pass when `warned`, run for at most `steps` instructions.
-b8_run_with(t: TestFiles, libc: Buf[AsmFile], input: string = "", optimize: bool = true,
-        target: Target = default_target(), warned: bool = false, steps: u64 = STEPS) -> B8Run
-    val g = b8_compile_named(t, "t.c", optimize, target, default_tunables(), warned)
-    val size = text_size(g.text, g.text_bytes)
-
-    run_program(pieces_with(g.text, libc, target).view(), steps, input.bytes) match
-        Ok(r) -> B8Run(Outcome(r.text(), r.status & 0xFF), size, r.steps)
-        Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}\n${g.text}")
-end b8_run_with
-
 // `text` compiled by the host's clang and run, reading `input`.
-host_run(text: string, input: string = "") -> Outcome
-    var t = test_files()
-
-    t.add("t.c", text)
-    host_run_files(t, input)
+host_run(text: string, input: string = "") -> Outcome = host_run_files(test_file(text), input)
 
 // The same for `t.c` among `t`, plain `char` signed when `signed_char` (`-fsigned-char`).
 host_run_files(t: TestFiles, input: string = "", signed_char: bool = false) -> Outcome
@@ -190,6 +51,32 @@ host_run_files(t: TestFiles, input: string = "", signed_char: bool = false) -> O
     Outcome(ran.text, status)
 end host_run_files
 
+// `body` after the preludes (`files_prelude`), built by host clang over the host's C library and run in
+// a scratch directory holding `fixtures`, reading `input`: how it ended, `names` being the files it
+// reports. The counterpart of `b8_files_run`.
+host_files_run(body: string, fixtures: []const Fixture, names: []const string, input: string = "") -> FilesOutcome
+    val build = make_temp_dir("b8host").unwrap()
+    val dir = root_with(fixtures)
+
+    write_text(build + "/t.c", prelude + files_prelude + body).unwrap()
+    write_text(build + "/in.txt", input).unwrap()
+
+    val built = capture("clang", ["-std=c99", "-funsigned-char", "-fno-builtin", "-w", "-o", build + "/t", build + "/t.c"],
+        stderr = true).unwrap()
+
+    if built.status != Status.Exited(0) then panic(s"clang refused the program:\n${built.err.unwrap_or("")}")
+
+    val ran = capture(build + "/t", dir = dir, stderr = true, stdin = Stdio.FromPath(build + "/in.txt")).unwrap()
+
+    remove_dir_all(build).unwrap()
+
+    val status = ran.status match
+        Exited(n) -> u16(n & 0xFF)
+        _ -> panic(s"the host program did not exit: ${ran.status}")
+
+    FilesOutcome(ran.text, ran.err.unwrap_or(""), status, files_in(dir, names))
+end host_files_run
+
 // `body` after the prelude, run both ways; the outcomes must match and the host's must be `expected`
 // when it is given. Answers the Bitty8 run.
 same(body: string, expected: string = "", input: string = "") -> B8Run
@@ -201,16 +88,12 @@ same(body: string, expected: string = "", input: string = "") -> B8Run
 
     if host != b8.outcome then panic(s"host: ${host}\nb8:   ${b8.outcome}\n${b8_compile(text).text}")
 
-    var t = test_files()
+    val t = test_file(text)
 
-    t.add("t.c", text)
     unoptimized_same(t, libc_console(false), b8, input)
     int32_same(t, host, input, true)
     b8
 end same
-
-// The default target with `int` 32 bits (`-mint32`).
-int32_target() -> Target = with_int_size(default_target(), 4)
 
 // The program among `t` compiled for a 32-bit `int`, with the peephole pass and without, each linked
 // with the C library built the same way — its console members when `console`, else all of

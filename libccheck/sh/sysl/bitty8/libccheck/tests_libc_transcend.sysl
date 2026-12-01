@@ -1,8 +1,9 @@
-module sh.sysl.bitty8.cc
+module sh.sysl.bitty8.libccheck
 @tests
 
 import sysl.buf.{Buf, buf}
-import e2e.sh.sysl.bitty8.e2e.{AsmFile}
+import cc.sh.sysl.bitty8.cc.*
+import e2e.sh.sysl.bitty8.e2e.AsmFile
 
 // `math.h`'s transcendental functions (`docs/libc.md` § Transcendental functions), held to fixed
 // vectors (`tests_libc_transcend_vectors.sysl`): each function's edges, its hard cases and a few

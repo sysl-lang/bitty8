@@ -7,7 +7,8 @@ module sh.sysl.bitty8.rtcheck
 
 import sysl.buf.{Buf, buf}
 import sysl.text.from_utf8_lossy
-import obj.sh.sysl.bitty8.obj.Archive
+import obj.sh.sysl.bitty8.obj.{Archive, read}
+import isa.sh.sysl.bitty8.isa.{Inst, decode}
 
 val errno_s = from_utf8_lossy(embed("../../../../../sys/hosted/__b8_errno.s"))
 val read_s = from_utf8_lossy(embed("../../../../../sys/hosted/_read.s"))
@@ -52,6 +53,43 @@ end host_sources_for
 
 // `libb8host.b8a` as `b8ar c` builds it, read back from its bytes.
 host_library() -> Archive = archive_named("libb8host.b8a", host_sources())
+
+// Where a TRAP sits in the members of `a`: `<member>+<offset>` for each, decoding every `.text`
+// section from its first byte and stepping over each TRAP's service byte. A stub archive's TRAPs are
+// its system calls; the C library, portable C over the stubs, must hold none.
+traps_in(a: Archive) -> Buf[string]
+    var found: Buf[string] = buf()
+
+    for i in 0..<a.members.len()
+        val m = a.members[i]
+        val o = read(m.bytes.view()) match
+            Ok(o) -> o
+            Err(e) -> panic(s"${m.name} does not read: ${e}")
+
+        for j in 0..<o.sections.len()
+            val s = o.sections[j]
+            val text = s.kind match
+                Text -> true
+                _ -> false
+
+            if !text then continue
+
+            var at: usize = 0
+
+            while at < s.bytes.len()
+                val d = decode(s.bytes.view(), at) match
+                    Ok(d) -> d
+                    Err(e) -> panic(s"${m.name}: ${e}")
+
+                at += d.len
+
+                // A TRAP's service byte follows it (`docs/abi.md` § System calls) and is not code.
+                if d.inst == Inst.Trap then
+                    found.push(s"${m.name}+${at - 1}")
+                    at += 1
+
+    found
+end traps_in
 
 // The stubs of a target with no system at all (`b8cc --make-sysroot --host none`, `docs/abi.md` § The
 // none host): `sys/none/`, where every stub but two fails with ENOSYS, `_exit` and `_abort` halt, and

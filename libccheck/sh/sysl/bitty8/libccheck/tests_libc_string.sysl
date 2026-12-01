@@ -1,12 +1,12 @@
-module sh.sysl.bitty8.cc
+module sh.sysl.bitty8.libccheck
 @tests
 
-// `string.h`'s functions from `libc.b8a`, each over the inputs at its edges, against the host's C
-// library: what each returns, and every byte it writes and every byte beside them it must leave.
+// `string.h`'s functions from `libc.b8a`, each over the inputs at its edges: what each returns, and
+// every byte it writes and every byte beside them it must leave, as C99 §7.21 has them.
 
 @test
 lib_memcpy_copies_every_byte_and_answers_dst()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             unsigned char src[6] = { 1, 0, 0x80, 0xFF, 7, 9 }, dst[8];
             memset(dst, 0xAA, 8);
@@ -18,7 +18,7 @@ lib_memcpy_copies_every_byte_and_answers_dst()
 
 @test
 lib_memcpy_of_zero_bytes_writes_nothing()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             unsigned char dst[3] = { 5, 6, 7 };
             pp(memcpy(dst, "xyz", 0), dst);
@@ -29,7 +29,7 @@ lib_memcpy_of_zero_bytes_writes_nothing()
 
 @test
 lib_memmove_overlapping_downward_copies_forward()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             unsigned char b[10] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
             pp(memmove(b, b + 3, 6), b);
@@ -40,7 +40,7 @@ lib_memmove_overlapping_downward_copies_forward()
 
 @test
 lib_memmove_overlapping_upward_copies_backward()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             unsigned char b[10] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };
             pp(memmove(b + 3, b, 6), b);
@@ -51,7 +51,7 @@ lib_memmove_overlapping_upward_copies_backward()
 
 @test
 lib_memmove_by_one_byte_both_ways()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             char s[8] = "abcdef";
             memmove(s + 1, s, 5); ps(s); nl();
@@ -62,7 +62,7 @@ lib_memmove_by_one_byte_both_ways()
 
 @test
 lib_memmove_onto_itself_and_of_zero_bytes()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             unsigned char b[4] = { 1, 2, 3, 4 };
             pp(memmove(b, b, 4), b);
@@ -75,7 +75,7 @@ lib_memmove_onto_itself_and_of_zero_bytes()
 
 @test
 lib_memmove_between_separate_buffers()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             unsigned char a[4] = { 1, 2, 3, 4 }, b[4] = { 0, 0, 0, 0 };
             memmove(b, a, 4); pm(b, 4);
@@ -86,7 +86,7 @@ lib_memmove_between_separate_buffers()
 
 @test
 lib_memset_stores_c_as_an_unsigned_char()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             unsigned char b[6] = { 9, 9, 9, 9, 9, 9 };
             pp(memset(b + 1, 256 + 65, 2), b); pm(b, 6);
@@ -98,7 +98,7 @@ lib_memset_stores_c_as_an_unsigned_char()
 
 @test
 lib_memset_of_zero_bytes_writes_nothing()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             unsigned char b[2] = { 3, 4 };
             pp(memset(b, 0, 0), b); pm(b, 2);
@@ -108,7 +108,7 @@ lib_memset_of_zero_bytes_writes_nothing()
 
 @test
 lib_memcmp_orders_bytes_as_unsigned_char()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             sg(memcmp("\x80", "\x01", 1)); sg(memcmp("\x01", "\x80", 1));
             sg(memcmp("\xFF", "\xFE", 1)); sg(memcmp("a", "\xE9", 1));
@@ -119,7 +119,7 @@ lib_memcmp_orders_bytes_as_unsigned_char()
 
 @test
 lib_memcmp_reads_past_a_nul_and_stops_at_n()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             sg(memcmp("ab\0x", "ab\0y", 4)); sg(memcmp("ab\0x", "ab\0y", 3));
             sg(memcmp("abc", "abd", 3)); sg(memcmp("abd", "abc", 3)); sg(memcmp("abc", "abc", 3));
@@ -131,7 +131,7 @@ lib_memcmp_reads_past_a_nul_and_stops_at_n()
 
 @test
 lib_memcmp_compares_the_bytes_after_a_leading_nul()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             pd(memcmp("abc", "abd", 3) < 0 ? -1 : 1);
             pd(memcmp("\x00\x10", "\x00\x05", 2) > 0);
@@ -142,7 +142,7 @@ lib_memcmp_compares_the_bytes_after_a_leading_nul()
 
 @test
 lib_strlen_counts_bytes_before_the_nul()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             static char big[301];
             memset(big, 'z', 300);
@@ -155,7 +155,7 @@ lib_strlen_counts_bytes_before_the_nul()
 
 @test
 lib_strcpy_copies_the_nul_and_answers_dst()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             char b[8];
             memset(b, 'x', 8);
@@ -168,7 +168,7 @@ lib_strcpy_copies_the_nul_and_answers_dst()
 
 @test
 lib_strncpy_pads_a_short_source_with_nuls()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             char b[8];
             memset(b, 'x', 8);
@@ -181,7 +181,7 @@ lib_strncpy_pads_a_short_source_with_nuls()
 
 @test
 lib_strncpy_of_a_long_source_leaves_dst_unterminated()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             char b[6];
             memset(b, 'x', 6);
@@ -193,7 +193,7 @@ lib_strncpy_of_a_long_source_leaves_dst_unterminated()
 
 @test
 lib_strncpy_of_zero_bytes_writes_nothing()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             char b[3] = { 'p', 'q', 'r' };
             pp(strncpy(b, "abc", 0), b); pm(b, 3);
@@ -203,7 +203,7 @@ lib_strncpy_of_zero_bytes_writes_nothing()
 
 @test
 lib_strcat_appends_over_the_nul()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             char b[10];
             memset(b, 'x', 10);
@@ -218,7 +218,7 @@ lib_strcat_appends_over_the_nul()
 
 @test
 lib_strcmp_orders_strings_as_unsigned_char()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             sg(strcmp("", "")); sg(strcmp("", "a")); sg(strcmp("a", ""));
             sg(strcmp("abc", "abc")); sg(strcmp("abc", "abd")); sg(strcmp("abd", "abc"));
@@ -231,7 +231,7 @@ lib_strcmp_orders_strings_as_unsigned_char()
 
 @test
 lib_strncmp_stops_at_n_and_at_a_nul()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             sg(strncmp("abc", "abd", 0)); sg(strncmp("abc", "abd", 2)); sg(strncmp("abc", "abd", 3));
             sg(strncmp("ab\0x", "ab\0y", 4)); sg(strncmp("ab", "abc", 2)); sg(strncmp("ab", "abc", 3));
@@ -243,7 +243,7 @@ lib_strncmp_stops_at_n_and_at_a_nul()
 
 @test
 lib_strncmp_orders_bytes_as_unsigned_char()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             sg(strncmp("x\x80", "x\x7F", 2)); sg(strncmp("\x01", "\xFF", 1)); sg(strncmp("\xE9", "e", 1));
             nl();
@@ -253,7 +253,7 @@ lib_strncmp_orders_bytes_as_unsigned_char()
 
 @test
 lib_strchr_finds_the_first_and_the_nul()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             const char *s = "hello", *e = "";
             pp(strchr(s, 'l'), s); pp(strchr(s, 'h'), s); pp(strchr(s, 'o'), s);
@@ -265,7 +265,7 @@ lib_strchr_finds_the_first_and_the_nul()
 
 @test
 lib_strchr_converts_c_to_char()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             const char *s = "ab\xE9";
             pp(strchr(s, 256 + 'b'), s); pp(strchr(s, 0xE9), s); pp(strchr(s, -23), s); pp(strchr(s, 256), s);
@@ -276,7 +276,7 @@ lib_strchr_converts_c_to_char()
 
 @test
 lib_strrchr_finds_the_last_and_the_nul()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             const char *s = "hello", *e = "";
             pp(strrchr(s, 'l'), s); pp(strrchr(s, 'h'), s); pp(strrchr(s, 'o'), s);
@@ -288,7 +288,7 @@ lib_strrchr_finds_the_last_and_the_nul()
 
 @test
 lib_strrchr_converts_c_to_char()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             const char *s = "\xE9" "a\xE9" "a";
             pp(strrchr(s, 256 + 'a'), s); pp(strrchr(s, -23), s); pp(strrchr(s, 0x1E9), s);
@@ -299,7 +299,7 @@ lib_strrchr_converts_c_to_char()
 
 @test
 lib_strstr_finds_an_empty_needle_at_the_start()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             const char *s = "abc", *e = "";
             pp(strstr(s, ""), s); pp(strstr(e, ""), e); pp(strstr(s + 3, ""), s);
@@ -310,7 +310,7 @@ lib_strstr_finds_an_empty_needle_at_the_start()
 
 @test
 lib_strstr_finds_the_first_occurrence()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             const char *s = "abcabcab";
             pp(strstr(s, "abc"), s); pp(strstr(s, "cab"), s); pp(strstr(s, "b"), s);
@@ -322,7 +322,7 @@ lib_strstr_finds_the_first_occurrence()
 
 @test
 lib_strstr_backs_up_after_a_partial_match()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             const char *s = "aaab", *t = "abababc";
             pp(strstr(s, "aab"), s); pp(strstr(t, "ababc"), t); pp(strstr(s, "aaaab"), s);
@@ -333,7 +333,7 @@ lib_strstr_backs_up_after_a_partial_match()
 
 @test
 lib_strstr_answers_null_when_absent()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             const char *s = "abc", *e = "", *h = "a\xE9z";
             pp(strstr(s, "abcd"), s); pp(strstr(s, "x"), s); pp(strstr(e, "a"), e); pp(strstr(s, "cb"), s);

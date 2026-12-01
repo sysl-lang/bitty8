@@ -1,0 +1,110 @@
+module sh.sysl.bitty8.libccheck
+@tests
+
+// `ctype.h`'s functions from `libc.b8a` over every argument they take — EOF and each value of an
+// unsigned char — in the "C" locale, each answer what C99 §7.4 gives: a class is a set of ASCII
+// characters, written out below, and nothing from 128 up belongs to one.
+
+val upper = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+val lower = b"abcdefghijklmnopqrstuvwxyz"
+
+// A classifier `name` answers 0 or not for each of EOF, 0, 1, … 255, printed as one line of `0`s and
+// `1`s: a `1` exactly for the bytes of `members`, which must number `count`.
+class_sweep(name: string, members: []const u8, count: usize)
+    var want = ""
+
+    for c in -1..255
+        want = want + (if c >= 0 && members.contains(u8(c)) then "1" else "0")
+
+    assert_eq(members.len, count)
+
+    val _ = libc_expect("static int f(int c) { return " + name + "(c); }\n" + raw"""
+        int main(void) {
+            int c;
+            for (c = EOF; c <= 255; c++) putchar(f(c) ? '1' : '0');
+            nl();
+            return 0;
+        }
+        """, want + "\n")
+end class_sweep
+
+// A conversion `name` over EOF, 0, 1, … 255, each result printed: `from`'s bytes become `to`'s at the
+// same place, and every other argument comes back as it was.
+conversion_sweep(name: string, from: []const u8, to: []const u8)
+    var want = ""
+
+    for c in -1..255
+        val v = if c < 0 then c else from.index_of(u8(c)) match
+            Some(i) -> int(to[i])
+            None -> c
+
+        want = want + s"${v} "
+
+        if (c & 15) == 15 then want = want + "\n"
+
+    val _ = libc_expect("static int f(int c) { return " + name + "(c); }\n" + raw"""
+        int main(void) {
+            int c;
+            for (c = EOF; c <= 255; c++) { pd(f(c)); if ((c & 15) == 15) nl(); }
+            nl();
+            return 0;
+        }
+        """, want + "\n")
+end conversion_sweep
+
+@test
+lib_isalpha_over_every_argument()
+    class_sweep("isalpha", b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", 52)
+
+@test
+lib_isdigit_over_every_argument()
+    class_sweep("isdigit", b"0123456789", 10)
+
+@test
+lib_isalnum_over_every_argument()
+    class_sweep("isalnum", b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", 62)
+
+@test
+lib_isspace_over_every_argument()
+    class_sweep("isspace", b" \t\n\x0B\x0C\r", 6)
+
+@test
+lib_isupper_over_every_argument()
+    class_sweep("isupper", upper, 26)
+
+@test
+lib_islower_over_every_argument()
+    class_sweep("islower", lower, 26)
+
+@test
+lib_isxdigit_over_every_argument()
+    class_sweep("isxdigit", b"0123456789ABCDEFabcdef", 22)
+
+@test
+lib_ispunct_over_every_argument()
+    class_sweep("ispunct", b"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", 32)
+
+@test
+lib_toupper_over_every_argument()
+    conversion_sweep("toupper", lower, upper)
+
+@test
+lib_tolower_over_every_argument()
+    conversion_sweep("tolower", upper, lower)
+
+// The edges by name, so a sweep that went wrong in step with its expected line would still be caught.
+@test
+lib_ctype_edges_by_name()
+    val _ = libc_expect(raw"""
+        int main(void) {
+            pd(!!isalpha('@')); pd(!!isalpha('[')); pd(!!isalpha('`')); pd(!!isalpha('{')); pd(!!isalpha(0xC1));
+            pd(!!isdigit('/')); pd(!!isdigit(':')); pd(!!isxdigit('G')); pd(!!isxdigit('g')); pd(!!isxdigit('f'));
+            pd(!!isspace('\v')); pd(!!isspace('\f')); pd(!!isspace(8)); pd(!!isspace(14)); pd(!!isspace(0xA0));
+            pd(!!ispunct(' ')); pd(!!ispunct('~')); pd(!!ispunct(127)); pd(!!ispunct('!'));
+            nl();
+            pd(toupper(EOF)); pd(tolower(EOF)); pd(toupper('a')); pd(toupper('z')); pd(toupper('{')); pd(toupper(0xE9));
+            pd(tolower('A')); pd(tolower('Z')); pd(tolower('@')); pd(tolower(0xC9));
+            nl();
+            return 0;
+        }
+        """, "0 0 0 0 0 0 0 0 0 1 1 1 0 0 0 0 1 0 1 \n-1 -1 65 90 123 233 97 122 64 201 \n")

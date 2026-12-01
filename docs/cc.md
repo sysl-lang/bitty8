@@ -262,8 +262,9 @@ now `__SIZE_TYPE__`, in `stdio.h`, `stdlib.h` and `string.h`). The suite pins th
 `-O0` and `-O1`.
 
 **Every program the suite holds to host clang also runs with `-mint32`**, with the peephole pass on
-and off over a library built the same way (`int32_same`, called by `same`, `libc_same`,
-`char_same`, `files_same` and the corpus). The host's `int` is 32 bits as well, so it is the oracle
+and off over a library built the same way (`int32_same`, called by `same`, `char_same` and the
+corpus; `expect_run` and `expect_files`, which hold a program to literals, run every width
+themselves). The host's `int` is 32 bits as well, so it is the oracle
 there too; its `long` is 64, so where the two `long`s would answer differently — `unsigned int`
 meeting `long`, a `long` printed after a 32-bit overflow — and where only Bitty8's widths decide —
 16-bit pointers, `size_t` and addresses — `tests_int32.sysl` holds the program to the text instead.
@@ -528,7 +529,8 @@ relaxed and it is written out with `isa.format`.
 - **`main`** reaching its `}` returns 0 (C99 §5.1.2.2.3).
 
 The tests compile every program twice — with host clang, natively, and with this compiler, run in
-the emulator — and hold the two to the same output and exit status; they also hold the bytes of
+the emulator — and hold the two to the same output and exit status, or hold this compiler's run to
+the output and status the test writes down (§ Testing); they also hold the bytes of
 `.text` the generator counts to what the assembler makes. The corpus programs under `tests/c/` run
 the same way behind drivers of their own (`tests_gen_corpus.sysl`), except `format.c`, whose own
 `va_` macros walk the Bitty8 argument area and so run in the emulator alone, held to the text; their
@@ -745,3 +747,30 @@ Each of these is a diagnostic, never a misreading.
 A variable-length array with a size expression, `int a[n]`, is syntactically an array and is read as
 one; the type checker refuses it. The rest of what the checker reports is C99's own rules, which
 clang refuses too.
+
+## Testing
+
+`cc/`'s tests are the compiler's; the C library's are their own member, `libccheck/` (`libc.md`
+§ Testing). Both run C programs through the harness in `harness.sysl`, which is library code so that
+`libccheck` can call it: a program is compiled by this compiler over the library's headers, linked
+behind `crt0.b8o` with `libc.b8a`'s members, `libb8host.b8a` and `libb8rt.b8a`, and run hosted in the
+emulator.
+
+- **`expect_run(text, out, exit = 0, out32 = None, exit32 = None, input = "", library = Core,
+  signed_char = false, warned = false, steps)`** runs `text` as `t.c` with `int` 16 bits and 32
+  (`-mint32`), each with the peephole pass on and off over a library built the same way — `library`
+  is `Console` (the console members alone), `Core` (every member but the transcendental functions)
+  or `Whole` — and with plain `char` signed when `signed_char`. Every run must print `out` and exit
+  with `exit`; at a 32-bit `int`, `out32` and `exit32` where the test gives them. A test whose output
+  depends on plain `char` calls it once for each, with each literal. `expect_run_files` takes a
+  `TestFiles` instead.
+- **`expect_files(body, fixtures, names, want)`** runs a program beneath a scratch root holding
+  `fixtures`, at both widths of `int`, and holds it to `want`, a `FilesOutcome` of its stdout, its
+  stderr, its status and the files `names` as it leaves them (the last three default to empty, 0 and
+  none).
+
+An expected value is plainly right, or the text's where this document or `libc.md` gives Bitty8's own
+answer, or captured once: a throwaway program built by host clang and run, its output pasted into the
+test. **No helper of the harness runs a host compiler.** Many of the compiler's own tests still hold a
+program to host clang live (`same`, `char_same`, `int32_same`, the corpus, `host_files_run`, and the
+preprocessor's and the printer's oracles in `tests_support.sysl`).

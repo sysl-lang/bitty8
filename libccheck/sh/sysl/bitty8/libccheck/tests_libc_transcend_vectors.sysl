@@ -1,4 +1,4 @@
-module sh.sysl.bitty8.cc
+module sh.sysl.bitty8.libccheck
 @tests
 
 // The vectors of `tests_libc_transcend.sysl`, one value per function and form, each C text: X holds the

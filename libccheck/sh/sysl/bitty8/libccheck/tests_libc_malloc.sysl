@@ -1,14 +1,16 @@
-module sh.sysl.bitty8.cc
+module sh.sysl.bitty8.libccheck
 @tests
 
 import sysl.buf.{Buf, buf}
+import cc.sh.sysl.bitty8.cc.*
 
 // `malloc`, `free`, `calloc` and `realloc` from `libc.b8a` (`docs/libc.md` § Memory allocation).
 // What C99 makes portable — contents kept, results distinct, `calloc` zeroing, the stress program's
-// checksums — is held to host clang over the host's C library. What is Bitty8's own — where each
-// block lands, how far the break moves, exhaustion and ENOMEM, `calloc`'s 16-bit overflow — is held
-// to the document's layout: a block is a 2-byte header and its payload rounded up to even, so
-// `malloc(10)` takes 12 bytes and the next block's payload is 12 bytes on.
+// checksums — is held to what C99 says, the checksums as host clang's library computed them when the
+// test was written. What is Bitty8's own — where each block lands, how far the break moves,
+// exhaustion and ENOMEM, `calloc`'s 16-bit overflow — is held to the document's layout: a block is a
+// 2-byte header and its payload rounded up to even, so `malloc(10)` takes 12 bytes and the next
+// block's payload is 12 bytes on.
 
 // What the Bitty8-only programs share: `base` is the address `at` prints offsets from (`N` for a
 // null pointer), `grew` prints how far the break has moved since `top` as an unsigned number, and
@@ -22,24 +24,16 @@ private val heap_prelude = raw"""
     static void en(void) { pd(errno == ENOMEM); errno = 0; }
     """ + "\n"
 
-// `body` run by this compiler over `libc.b8a` alone; it must print `expected` and exit 0.
-private heap_b8(body: string, expected: string) -> B8Run
-    var t = test_files()
+// `body` after the heap prelude, run by `libc_expect`: it must print `expected` and exit 0.
+private heap_b8(body: string, expected: string) -> B8Run = libc_expect(heap_prelude + body, expected)
 
-    t.add("t.c", prelude + libc_prelude + heap_prelude + body)
-
-    val r = b8_run_with(t, libc_members())
-
-    assert_eq(r.outcome, Outcome(expected, 0))
-    r
-
-// -- what the host agrees with --------------------------------------------------------------------
+// -- what C99 makes portable ----------------------------------------------------------------------
 
 // Every result is even — stricter than the ABI's alignment of 1 — and none overlaps another: each is
 // filled with its own byte and read back after all are made, through `malloc`, `realloc` and `calloc`.
 @test
 lib_malloc_results_are_even_and_disjoint()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         static unsigned char *p[24];
         static uint16_t n[24];
         static uint16_t odd, bad;
@@ -59,7 +53,7 @@ lib_malloc_results_are_even_and_disjoint()
 // `malloc(0)` answers a pointer of its own each time, never NULL.
 @test
 lib_malloc_of_zero_answers_distinct_pointers()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             void *p = malloc(0), *q = malloc(0);
             pd(p != NULL); pd(q != NULL); pd(p != q);
@@ -71,7 +65,7 @@ lib_malloc_of_zero_answers_distinct_pointers()
 // `free(NULL)` does nothing, before any allocation and between them.
 @test
 lib_free_of_null_does_nothing()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             char *p;
             free(NULL);
@@ -85,7 +79,7 @@ lib_free_of_null_does_nothing()
 // Contents survive `realloc` moving, shrinking and growing, as far as both sizes reach.
 @test
 lib_realloc_keeps_the_contents()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             unsigned char *p = malloc(10), *g = malloc(10);
             int i;
@@ -105,7 +99,7 @@ lib_realloc_keeps_the_contents()
 // `realloc(NULL, n)` is `malloc(n)`: the block it answers holds `n` bytes and frees like any other.
 @test
 lib_realloc_of_null_allocates()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             char *p = realloc(NULL, 3);
             p[0] = 'h'; p[1] = 'i'; p[2] = 0;
@@ -117,7 +111,7 @@ lib_realloc_of_null_allocates()
 // `calloc` zeroes a block that was dirty when it was freed.
 @test
 lib_calloc_zeroes_reused_memory()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         int main(void) {
             unsigned char *a = malloc(20), *b = malloc(20), *q;
             uint16_t s = 0, i;
@@ -134,10 +128,10 @@ lib_calloc_zeroes_reused_memory()
 // filled with its own pattern and checked before it is freed or resized, after it is resized as far
 // as both sizes reach, and at the end, when no two live blocks may overlap. What it prints — the
 // faults found, the failed requests, the live blocks and a checksum of their bytes — does not depend
-// on where the allocator puts anything, so the host must print the same.
+// on where the allocator puts anything; host clang's library printed the same.
 @test
 lib_malloc_free_realloc_under_a_fixed_seed_stress()
-    val _ = libc_same(raw"""
+    val _ = libc_expect(raw"""
         #define SLOTS 48
         static unsigned char *p[SLOTS];
         static uint16_t n[SLOTS];

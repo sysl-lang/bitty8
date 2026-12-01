@@ -1,0 +1,28 @@
+// The C library checked by running it: programs over `libc.b8a`, compiled by `cc`, linked behind
+// `crt0.b8o` with the emulator's system stubs and the runtime archive, and run hosted by the emulator
+// through `cc`'s harness, each held to the output, exit status and files its test writes down as
+// literals. Module `sh.sysl.bitty8.libccheck`.
+
+package {
+  name    = "libccheck"
+  version = "0.1.0"
+  sysl    = "0.14.6"
+}
+
+dependencies {
+  // The compiler, the library's sources and the harness that runs a program (`expect_run`).
+  cc      { workspace = true }
+  // Linking and running in-process, and assembling a member to measure it.
+  e2e     { workspace = true }
+  // The runtime's and the system stubs' archives, and the TRAP scan.
+  rtcheck { workspace = true }
+  // Decoding the library's code, and its archive.
+  isa     { workspace = true }
+  obj     { workspace = true }
+}
+
+// **`os`** for the scratch roots the file tests run in; **`heap`** for the programs and their outputs.
+requires {
+  os   = true
+  heap = true
+}

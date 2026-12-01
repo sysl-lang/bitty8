@@ -16,7 +16,7 @@ import e2e.sh.sysl.bitty8.e2e.linked_program
 import emu.sh.sysl.bitty8.emu.{Event, machine}
 import ld.sh.sysl.bitty8.ld.SymLine
 import obj.sh.sysl.bitty8.obj.write_archive
-import rtcheck.sh.sysl.bitty8.rtcheck.{archive_named, host_library, host_sources_configured}
+import rtcheck.sh.sysl.bitty8.rtcheck.{archive_named, host_library, host_sources_configured, traps_in}
 
 // The default target with plain `char` signed.
 private signed_chars() -> Target

@@ -20,28 +20,6 @@ import sysl.text.str_builder
 // C to the standard rather than to clang's extensions; `-w` silences the warnings that fully
 // parenthesised C draws (`if ((a == b))`), none of which is an error.
 
-// The files of a test, by path relative to the temporary directory.
-struct TestFiles
-    names: Buf[string]
-    texts: Buf[string]
-
-    add(*self, name: string, text: string)
-        self.names.push(name)
-        self.texts.push(text)
-
-    // The same files as a reader the preprocessor can use, each under `prefix`.
-    reader(self) -> MemoryFiles
-        var m = memory_files()
-
-        for i in 0..<self.names.len()
-            m.add(self.names[i], self.texts[i])
-
-        m
-    end reader
-end TestFiles
-
-test_files() -> TestFiles = TestFiles(buf(), buf())
-
 // The directory part of a relative `name`, or `""`.
 private parent(name: string) -> string = dir_of(name)
 

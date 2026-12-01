@@ -1,30 +1,35 @@
-module sh.sysl.bitty8.cc
+module sh.sysl.bitty8.libccheck
 @tests
 
 import sysl.buf.{Buf, buf}
+import cc.sh.sysl.bitty8.cc.*
 import e2e.sh.sysl.bitty8.e2e.{linked_program, run_program}
 
 // The printf family's floating conversions (`docs/libc.md` § Floating conversions). Every program whose
-// answer C99 fixes is held to host clang over the host's C library, whose printf is correctly rounded
-// (probed: `pff_the_host_is_correctly_rounded`), with the peephole pass on and off and with `-mint32`
-// (`libc_same`). Where the host departs from C99 — it prints a NaN without its sign or the `+` and
-// space flags, and rounds `%a`'s halfway cases toward zero — the program is held to the text
-// (`pff_only`). Values are written as bit patterns, so no constant of the program can differ.
+// answer C99 fixes is held, with the peephole pass on and off and with `-mint32` (`libc_expect`), to
+// what host clang's printf printed for it, captured once into `tests_libc_printf_float_vectors.sysl`:
+// that printf is correctly rounded (`pff_correctly_rounded_against_exact_digits` holds this one to
+// digits computed here), so there is one right answer. Where the host departs from C99 — it prints a
+// NaN without its sign or the `+` and space flags, and rounds `%a`'s halfway cases toward zero — the
+// program is held to the text (`pff_only`). Values are written as bit patterns, so no constant of the
+// program can differ.
 
 // What a floating sweep may call: `db` makes a double from its bits.
 private val pff_prelude = raw"""
     static double db(uint64_t u) { union { double d; uint64_t u; } x; x.u = u; return x.d; }
     """ + "\n"
 
-// `values` under `formats` held to the host by `libc_same`, in programs of at most `per` values each, so
-// that each run's expansions fit its instruction budget (an extreme value's take about 1.2 million
-// instructions a conversion).
-private sweeps(values: []const string, formats: []const string, per: usize)
+// `values` under `formats` held by `libc_expect` to `want`, a line for each value, in programs of at
+// most `per` values each, so that each run's expansions fit its instruction budget (an extreme value's
+// take about 1.2 million instructions a conversion).
+private sweeps(values: []const string, formats: []const string, per: usize, want: []const string)
+    assert_eq(want.len, values.len)
+
     var i: usize = 0
 
     while i < values.len
         val end = if i + per < values.len then i + per else values.len
-        val _ = libc_same(sweep(values[i..<end], formats))
+        val _ = libc_expect(sweep(values[i..<end], formats), lines_text(want[i..<end]))
 
         i = end
 end sweeps
@@ -47,17 +52,11 @@ end sweep
 // `body` after the preludes, compiled by this compiler alone for both widths of `int`, with the
 // peephole pass on and off, over the whole C library built the same way: each must print `expected`.
 private pff_only(body: string, expected: string)
-    var t = test_files()
+    val _ = expect_run(prelude + pff_prelude + body, expected, library = Library.Whole)
 
-    t.add("t.c", prelude + pff_prelude + body)
-
-    for target in [default_target(), int32_target()]
-        for optimize in [true, false]
-            val r = b8_run_with(t, libc_members(optimize, target), "", optimize, target)
-
-            if r.outcome.output != expected then
-                panic(s"int ${target.int_size * 8} bits, peephole pass ${optimize}:\n${r.outcome.output}\nwanted:\n${expected}")
-end pff_only
+// `body` after the preludes, run by `libc_expect`: it must print `want`'s lines.
+private pff_expect(want: []const string, body: string)
+    val _ = libc_expect(pff_prelude + body, lines_text(want))
 
 // `s` as a C bit pattern constant.
 private bits(u: u64) -> string = f"db(0x${u}%016XULL)"
@@ -76,14 +75,14 @@ private val halfway = ["0.5", "1.5", "2.5", "3.5", "-2.5", "0.125", "0.375", "0.
 private val tens = ["1e15", "1e16", "1e17", "1e21", "1e22", "1e23", "1e300", "1e308", "1e-5", "1e-300", "1e-307", "1e-308", "1e-310",
     "1e-320", "1e-323", "0x1p1023", "0x1p-1022", "0x1p-1074", "0x1p52", "0x1p53", "0x1p64", "0x1.fffffffffffffp-1"]
 
-// -- the host -------------------------------------------------------------------------------------
+// -- digits known independently -------------------------------------------------------------------
 
-// The oracle: the host's printf against values whose digits are known independently — 2^-1074 is
-// 5^1074 / 10^1074, whose 751 digits a 2560-bit integer gives here; 0.1 is 3602879701896397 / 2^55;
-// 1e23's double is the one below it — and halfway cases rounding to even. A wrong oracle fails here
-// rather than passing everything after it.
+// This printf against values whose digits are known independently — 2^-1074 is 5^1074 / 10^1074,
+// whose 751 digits a 2560-bit integer gives here; 0.1 is 3602879701896397 / 2^55; 1e23's double is the
+// one below it — and halfway cases rounding to even. Host clang's printf printed the same when the
+// vectors were captured, which is what makes its captured answers right ones.
 @test
-pff_the_host_is_correctly_rounded()
+pff_correctly_rounded_against_exact_digits()
     var p: u2560 = 1
 
     for _ in 0..<1074 do p *= 5
@@ -93,18 +92,16 @@ pff_the_host_is_correctly_rounded()
 
     for _ in d.len..<1075 do want = want + "0"
 
-    val out = host_run(prelude + pff_prelude + raw"""
+    assert_eq(d.len, 751)
+
+    val _ = libc_expect(pff_prelude + raw"""
         int main(void) {
             printf("%.1074e\n", db(1));
             printf("%.55f|%.0f|%.0f|%.1f|%.2f|%.17g|%.0f\n", 0.1, 0.5, 2.5, 0.25, 0.125, 1e23, 1e23);
             return 0;
         }
-        """).output
-    val lines = out.split("\n")
-
-    assert_eq(d.len, 751)
-    assert_eq(lines[0], want + "e-324")
-    assert_eq(lines[1], "0.1000000000000000055511151231257827021181583404541015625|0|2|0.2|0.12|9.9999999999999992e+22|99999999999999991611392")
+        """, want + "e-324\n" +
+        "0.1000000000000000055511151231257827021181583404541015625|0|2|0.2|0.12|9.9999999999999992e+22|99999999999999991611392\n")
 
 // -- the design ----------------------------------------------------------------------------------
 
@@ -114,7 +111,7 @@ pff_the_host_is_correctly_rounded()
 // none.
 @test
 pff_conversions_flags_widths_and_precisions()
-    val _ = libc_same(pff_prelude + raw"""
+    pff_expect(pff_conversions_flags_widths_and_precisions_out, raw"""
         int main(void) {
             double a = 1.5, b = -0.1, c = 123.456, d = 1e-5, z = 0.0, m = -0.0, h = 255.0, q = 1.0 / 3;
             printf("[%f][%e][%g][%a][%F][%E][%G][%A]\n", c, c, c, c, c, c, c, c);
@@ -140,7 +137,7 @@ pff_conversions_flags_widths_and_precisions()
 // greatest subnormal and of the greatest double, and 309-digit integers.
 @test
 pff_exact_expansions_in_full()
-    val _ = libc_same(pff_prelude + raw"""
+    pff_expect(pff_exact_expansions_in_full_out, raw"""
         int main(void) {
             printf("%.1074f\n", db(1));
             printf("%.766e\n", db(0x000FFFFFFFFFFFFFull));
@@ -156,9 +153,11 @@ pff_exact_expansions_in_full()
 // and g's choice of style.
 @test
 pff_rounding_ties_to_even_and_carries()
-    val _ = libc_same(sweep(halfway, ["%.0f", "%.1f", "%.2f", "%.0e", "%.1e", "%.3g", "%.1g", "%.17g"]))
-    val _ = libc_same(sweep(["9.995", "99.995", "0.95", "0.995", "9.5", "99999.95", "999999.5", "9.9999999999999999e22", "0.000095",
-        "0.0000999999"], ["%.2f", "%.1f", "%.0f", "%.2e", "%.1e", "%.0e", "%g", "%.2g", "%.1g", "%#.2g"]))
+    val want = pff_rounding_ties_to_even_and_carries_out
+
+    sweeps(halfway, ["%.0f", "%.1f", "%.2f", "%.0e", "%.1e", "%.3g", "%.1g", "%.17g"], halfway.len, want[0..<halfway.len])
+    sweeps(["9.995", "99.995", "0.95", "0.995", "9.5", "99999.95", "999999.5", "9.9999999999999999e22", "0.000095",
+        "0.0000999999"], ["%.2f", "%.1f", "%.0f", "%.2e", "%.1e", "%.0e", "%g", "%.2g", "%.1g", "%#.2g"], 10, want[halfway.len..<want.len])
 
 // `%a`: the exact hexadecimal significand, a subnormal normalized to a leading 1, zero as 0x0p+0, with a
 // precision rounded to nearest with ties to even — `%.0a` of 1.5 is 0x2p+0 — the leading digit
@@ -182,7 +181,7 @@ pff_hex_conversions_round_to_even()
 // and prints a NaN with no sign at all, so NaNs are held to the text.
 @test
 pff_infinities_and_nans()
-    val _ = libc_same(pff_prelude + raw"""
+    val _ = libc_expect(pff_prelude + raw"""
         int main(void) {
             double i = db(0x7FF0000000000000ull);
             printf("[%f][%e][%g][%a][%F][%E][%G][%A][%f][%+f][% f][%010f][%-10f|][%+010F][%.3f][%#g]\n", i, i, i, i, i, i, i, i, -i, i, i, i, i, i, i, i);
@@ -207,29 +206,31 @@ private val edge_formats = ["%f", "%e", "%g", "%a", "%.0f", "%.1e", "%.17g", "%.
 // expansions fit one run's instruction budget.
 @test
 pff_edges_small()
-    sweeps([edges[0], edges[1], edges[10], edges[11], edges[12], edges[13]], edge_formats, 6)
+    sweeps([edges[0], edges[1], edges[10], edges[11], edges[12], edges[13]], edge_formats, 6, pff_edges_small_out)
 
 @test
 pff_edges_least_subnormals()
-    sweeps([edges[2], edges[3], edges[4]], ["%e", "%g", "%.17g", "%.40e", "%a", "%.0e", "%E"], 1)
+    sweeps([edges[2], edges[3], edges[4]], ["%e", "%g", "%.17g", "%.40e", "%a", "%.0e", "%E"], 1, pff_edges_least_subnormals_out)
 
 @test
 pff_edges_around_dbl_min()
-    sweeps([edges[5], edges[6], edges[7]], ["%e", "%.17g", "%g", "%a", "%.30e", "%.3G"], 1)
+    sweeps([edges[5], edges[6], edges[7]], ["%e", "%.17g", "%g", "%a", "%.30e", "%.3G"], 1, pff_edges_around_dbl_min_out)
 
 @test
 pff_edges_greatest()
-    sweeps([edges[8], edges[9]], ["%e", "%.17g", "%g", "%a", "%.0f", "%f", "%#.3e", "%.30e", "%G"], 1)
+    sweeps([edges[8], edges[9]], ["%e", "%.17g", "%g", "%a", "%.0f", "%f", "%#.3e", "%.30e", "%G"], 1, pff_edges_greatest_out)
 
 @test
 pff_powers_of_ten()
-    sweeps(tens[0..<6], ["%e", "%.17g", "%f", "%g", "%a", "%.0e", "%.25e"], 6)
-    sweeps(tens[6..<8], ["%e", "%.17g", "%g", "%a", "%.0f"], 1)
-    sweeps(tens[8..<15], ["%e", "%.17g", "%g", "%a", "%.20e"], 2)
+    val want = pff_powers_of_ten_out
+
+    sweeps(tens[0..<6], ["%e", "%.17g", "%f", "%g", "%a", "%.0e", "%.25e"], 6, want[0..<6])
+    sweeps(tens[6..<8], ["%e", "%.17g", "%g", "%a", "%.0f"], 1, want[6..<8])
+    sweeps(tens[8..<15], ["%e", "%.17g", "%g", "%a", "%.20e"], 2, want[8..<15])
 
 @test
 pff_powers_of_two()
-    sweeps(tens[15..<22], ["%e", "%.17g", "%g", "%a", "%.20e"], 2)
+    sweeps(tens[15..<22], ["%e", "%.17g", "%g", "%a", "%.20e"], 2, pff_powers_of_two_out)
 
 // -- random doubles -------------------------------------------------------------------------------
 
@@ -256,11 +257,11 @@ end random_doubles
 
 @test
 pff_random_doubles_near_one()
-    sweeps(random_doubles(12345, 24, false).view(), ["%.17g", "%e", "%.3f", "%g", "%a", "%.10e"], 24)
+    sweeps(random_doubles(12345, 24, false).view(), ["%.17g", "%e", "%.3f", "%g", "%a", "%.10e"], 24, pff_random_doubles_near_one_out)
 
 @test
 pff_random_doubles_of_any_exponent()
-    sweeps(random_doubles(987654321, 16, true).view(), ["%.17g", "%.25e", "%a", "%g"], 2)
+    sweeps(random_doubles(987654321, 16, true).view(), ["%.17g", "%.25e", "%a", "%g"], 2, pff_random_doubles_of_any_exponent_out)
 
 // -- the cost to a program that prints no float -------------------------------------------------------
 

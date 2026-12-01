@@ -2,7 +2,7 @@ module sh.sysl.bitty8.cc
 @tests
 
 // `long long` and `unsigned long long` (`docs/abi.md` § Data types, `docs/cc.md` § The target). Every
-// program is held to host clang, whose `long long` is 64 bits too, through `same` and `libc_same`: with
+// program is held to host clang, whose `long long` is 64 bits too, through `same`: with
 // the peephole pass on and off, and compiled with `-mint32` as well, so each mixed-width conversion is
 // checked at both widths of `int`. What Bitty8 answers differently from the host — a 32-bit `long`
 // meeting a `long long`, 16-bit pointers, the layout without padding — is held to the text
@@ -20,9 +20,6 @@ val ll_prelude = raw"""
 
 // `body` after the preludes, held to host clang by `same`; the host must print `expected`.
 private ll_same(body: string, expected: string) = same(ll_prelude + body, expected)
-
-// `body` after the preludes, held to host clang over the whole C library by `libc_same`.
-private ll_libc_same(body: string, expected: string) = libc_same(ll_prelude + body, expected)
 
 // `body` after the preludes, compiled by this compiler alone for both widths of `int`, with the
 // peephole pass on and off, over the whole C library built the same way: each must print `expected`
@@ -572,54 +569,3 @@ ll_loops_pointers_and_conditional_arms()
         }
         """, "4611686020574871550 4 10 13 -1 9223372036854775807 4294967296 -2 1 \n" +
         "1 -1 0000000000000000 9223372036854775807 9223372032559808511 \n")
-
-// -- the library ---------------------------------------------------------------------------------
-
-// `printf`'s `ll` and `j` before every integer conversion, with flags, widths and precisions, beside
-// arguments of every other width.
-@test
-ll_printf_lld_llu_llx_llo_and_jd()
-    ll_libc_same(raw"""
-        #include <inttypes.h>
-        int main(void) {
-            long long mn = LLONG_MIN, mx = LLONG_MAX; unsigned long long um = ULLONG_MAX; intmax_t j = -1234567890123LL; uintmax_t uj = 0xABCDEF0123ull;
-            printf("%lld %lld %llu %llx %llX %llo %lli\n", mn, mx, um, um, 0xDEADBEEFCAFEull, um, -1LL);
-            printf("%jd %ju %jx %llu %lld %llx\n", j, uj, uj, 0ull, 0LL, 0x8000000000000000ull);
-            printf("[%25lld] [%-25lld] [%+lld] [% lld] [%025lld] [%.22lld] [%#llx] [%#llo] [%.0lld]\n", mn, mx, 5LL, 5LL, -42LL, mx, um, 8ull, 0LL);
-            printf("%lld %d %ld %llu %hd %s %llx %c\n", 1LL, 2, -3L, 4ull, (short)-5, "six", 0x77ull, '8');
-            printf("%" PRId64 " %" PRIu64 " %" PRIx64 " %" PRIX64 " %" PRIo64 " %" PRIdMAX " %" PRIi64 "\n", mn, um, um, 0xABCull, 8ull, j, mx);
-            printf("[%*lld] [%-*.*llx]\n", 12, -77LL, 10, 6, 0xABCull);
-            return 0;
-        }
-        """, "-9223372036854775808 9223372036854775807 18446744073709551615 ffffffffffffffff DEADBEEFCAFE " +
-        "1777777777777777777777 -1\n-1234567890123 737894400291 abcdef0123 0 0 8000000000000000\n" +
-        "[     -9223372036854775808] [9223372036854775807      ] [+5] [ 5] [-000000000000000000000042] " +
-        "[0009223372036854775807] [0xffffffffffffffff] [010] []\n1 2 -3 4 -5 six 77 8\n" +
-        "-9223372036854775808 18446744073709551615 ffffffffffffffff ABC 10 -1234567890123 9223372036854775807\n" +
-        "[         -77] [000abc    ]\n")
-
-// `strtoll`, `strtoull`, `strtoimax` and `strtoumax` at their limits, with `errno` and the end pointer;
-// `atoll`, `llabs`, `lldiv`, `imaxabs` and `imaxdiv`.
-@test
-ll_strtoll_and_the_stdlib_functions()
-    ll_libc_same(raw"""
-        #include <errno.h>
-        #include <inttypes.h>
-        static void sl(const char *s, int base) { char *end; long long v; errno = 0; v = strtoll(s, &end, base); pll(v); pd(errno == ERANGE); pd((int16_t)(end - s)); ps("| "); }
-        static void su(const char *s, int base) { char *end; unsigned long long v; errno = 0; v = strtoull(s, &end, base); pull(v); pd(errno == ERANGE); pd((int16_t)(end - s)); ps("| "); }
-        int main(void) {
-            sl("9223372036854775807", 10); sl("9223372036854775808", 10); sl("-9223372036854775808", 10); sl("-9223372036854775809", 0); nl();
-            sl("  +12abc", 10); sl("zz", 10); sl("0x7fffffffffffffff", 0); sl("0777777777777777777777", 0); sl("1y2p0ij32e8e7", 36); sl("-0x8000000000000001", 16); nl();
-            su("18446744073709551615", 10); su("18446744073709551616", 10); su("-1", 10); su("0xFFFFFFFFFFFFFFFF", 16); su("99999999999999999999999", 0); su("-", 10); nl();
-            pll(atoll(" -9223372036854775807")); pll(atoll("123456789012")); pll(llabs(-0x7FFFFFFFFFFFFFFFLL)); pll(llabs(42)); pll(imaxabs(-5)); nl();
-            { lldiv_t d = lldiv(-100000000007LL, 10); imaxdiv_t e = imaxdiv(100000000007LL, -10); lldiv_t f = lldiv(LLONG_MIN, 3);
-              pll(d.quot); pll(d.rem); pll(e.quot); pll(e.rem); pll(f.quot); pll(f.rem); nl(); }
-            { char *end; errno = 0; pll(strtoimax("-77x", &end, 10)); pd((int16_t)(*end)); pull(strtoumax("777", 0, 8)); pd(errno); nl(); }
-            return 0;
-        }
-        """, "9223372036854775807 0 19 | 9223372036854775807 1 19 | -9223372036854775808 0 20 | -9223372036854775808 1 20 | \n" +
-        "12 0 5 | 0 0 0 | 9223372036854775807 0 18 | 9223372036854775807 0 22 | 9223372036854775807 0 13 | " +
-        "-9223372036854775808 1 19 | \n18446744073709551615 0 20 | 18446744073709551615 1 20 | 18446744073709551615 0 2 | " +
-        "18446744073709551615 0 18 | 18446744073709551615 1 23 | 0 0 0 | \n" +
-        "-9223372036854775807 123456789012 9223372036854775807 42 5 \n-10000000000 -7 -10000000000 7 -3074457345618258602 -2 \n" +
-        "-77 120 511 0 \n")

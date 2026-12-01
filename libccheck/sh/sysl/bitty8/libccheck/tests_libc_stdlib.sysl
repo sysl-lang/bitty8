@@ -1,9 +1,10 @@
-module sh.sysl.bitty8.cc
+module sh.sysl.bitty8.libccheck
 @tests
 
-// `stdlib.h`'s functions from `libc.b8a` against the host's C library, each over the inputs at its
-// edges; `rand` against a host program computing the generator `docs/libc.md` specifies, since the
-// host's `rand` is another one.
+// `stdlib.h`'s functions from `libc.b8a`, each over the inputs at its edges, held to what C99 §7.20
+// answers; `rand` to the sequence the generator `docs/libc.md` specifies gives, computed here.
+
+import cc.sh.sysl.bitty8.cc.B8Run
 
 // What the sorting and searching tests share: `cmp16` orders `int16_t`s, `calls` counts the
 // comparisons, `pa` prints `n` of them.
@@ -17,27 +18,14 @@ private val stdlib_prelude = raw"""
     static void pa(const int16_t *a, uint16_t n) { uint16_t i; for (i = 0; i < n; i++) pd(a[i]); nl(); }
     """ + "\n"
 
-private stdlib_same(body: string, expected: string = "") -> B8Run = libc_same(stdlib_prelude + body, expected)
-
-// `b8` run by this compiler over `libc.b8a` prints what `host` prints built by host clang, and that
-// is `expected`.
-private same_as_host_formula(b8: string, host: string, expected: string)
-    val h = host_run(prelude + host)
-    var t = test_files()
-
-    t.add("t.c", prelude + b8)
-
-    val r = b8_run_with(t, libc_members())
-
-    assert_eq(h.output, expected)
-    assert_eq(r.outcome, h)
-end same_as_host_formula
+// `body` after the preludes, which must print `expected` and exit with `exit`.
+private stdlib_expect(body: string, expected: string, exit: u16 = 0) -> B8Run = libc_expect(stdlib_prelude + body, expected, exit)
 
 // -- abs ------------------------------------------------------------------------------------------
 
 @test
 lib_abs_of_positive_negative_and_zero()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             pd(abs(5)); pd(abs(-5)); pd(abs(0)); pd(abs(1)); pd(abs(-1));
             nl();
@@ -47,7 +35,7 @@ lib_abs_of_positive_negative_and_zero()
 
 @test
 lib_abs_at_the_ends_of_int()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             pd(abs(32767)); pd(abs(-32767)); pd(abs(256)); pd(abs(-256)); pd(abs(-255));
             nl();
@@ -59,7 +47,7 @@ lib_abs_at_the_ends_of_int()
 
 @test
 lib_atoi_of_digits()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             pd(atoi("0")); pd(atoi("7")); pd(atoi("123")); pd(atoi("4096")); pd(atoi("32767"));
             nl();
@@ -69,7 +57,7 @@ lib_atoi_of_digits()
 
 @test
 lib_atoi_with_a_sign()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             pd(atoi("-1")); pd(atoi("+42")); pd(atoi("-0")); pd(atoi("+0")); pd(atoi("-32767")); pd(atoi("-32768"));
             nl();
@@ -79,7 +67,7 @@ lib_atoi_with_a_sign()
 
 @test
 lib_atoi_skips_leading_white_space()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             pd(atoi(" 12")); pd(atoi("\t\n\v\f\r 34")); pd(atoi("   -56")); pd(atoi("\n+7"));
             nl();
@@ -89,7 +77,7 @@ lib_atoi_skips_leading_white_space()
 
 @test
 lib_atoi_stops_at_the_first_byte_that_is_not_a_digit()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             pd(atoi("12abc")); pd(atoi("3 4")); pd(atoi("99-1")); pd(atoi("8.5")); pd(atoi("7\n")); pd(atoi("1x0"));
             nl();
@@ -99,7 +87,7 @@ lib_atoi_stops_at_the_first_byte_that_is_not_a_digit()
 
 @test
 lib_atoi_with_no_digits_is_zero()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             pd(atoi("")); pd(atoi("abc")); pd(atoi("-")); pd(atoi("+")); pd(atoi("   ")); pd(atoi("- 5")); pd(atoi("+-3")); pd(atoi("--3"));
             nl();
@@ -109,7 +97,7 @@ lib_atoi_with_no_digits_is_zero()
 
 @test
 lib_atoi_with_leading_zeros()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             pd(atoi("000123")); pd(atoi("-007")); pd(atoi("0000")); pd(atoi("010"));
             nl();
@@ -121,7 +109,7 @@ lib_atoi_with_leading_zeros()
 // stands where one should begin.
 @test
 lib_atoi_stops_at_a_byte_from_128_up()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             pd(atoi("\x85" "5")); pd(atoi("\xA0" "6")); pd(atoi("4\xB9")); pd(atoi("\xFF"));
             nl();
@@ -133,7 +121,7 @@ lib_atoi_stops_at_a_byte_from_128_up()
 
 @test
 lib_labs()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             printf("%ld %ld %ld %ld %ld %ld %ld\n", labs(0L), labs(5L), labs(-5L), labs(70000L), labs(-70000L), labs(-2147483647L), labs(65536L));
             return 0;
@@ -142,7 +130,7 @@ lib_labs()
 
 @test
 lib_ldiv_rounds_toward_zero()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         static void show(long n, long d) { ldiv_t r = ldiv(n, d); printf("%ld %ld|", r.quot, r.rem); }
         int main(void) {
             show(7L, 2L); show(-7L, 2L); show(7L, -2L); show(-7L, -2L); show(100000L, 7L); show(-100000L, 7L);
@@ -154,7 +142,7 @@ lib_ldiv_rounds_toward_zero()
 
 @test
 lib_atol()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             printf("%ld %ld %ld %ld %ld %ld %ld %ld %ld %ld\n", atol("0"), atol("70000"), atol("-70000"), atol(" +2147483647"),
                 atol("-2147483648"), atol("12abc"), atol(""), atol("x1"), atol(" \t-0"), atol("0065536"));
@@ -172,18 +160,12 @@ private val strto_prelude = raw"""
     static void su(const char *s, int base) { char *end; unsigned long v; errno = 0; v = strtoul(s, &end, base); printf("%lu %d %d|", v, (int)(end - s), errno); }
     """ + "\n"
 
-// The same program run by this compiler alone: what it printed. For what the host's 64-bit `long`
-// cannot say — a range of 32 bits.
-private strto_b8(body: string) -> string
-    var t = test_files()
-
-    t.add("t.c", prelude + libc_prelude + strto_prelude + body)
-    b8_run_with(t, libc_members()).outcome.output
-end strto_b8
+// A program over `strto_prelude`, which must print `expected`.
+private strto_expect(body: string, expected: string) -> B8Run = libc_expect(strto_prelude + body, expected)
 
 @test
 lib_strtol_in_base_10()
-    val _ = stdlib_same(strto_prelude + raw"""
+    val _ = stdlib_expect(strto_prelude + raw"""
         int main(void) {
             sl("123", 10); sl("-123", 10); sl("  +77xyz", 10); sl("2147483647", 10); sl("-2147483648", 10); sl("-0", 10);
             printf("%ld\n", strtol("42", NULL, 10));
@@ -193,7 +175,7 @@ lib_strtol_in_base_10()
 
 @test
 lib_strtol_in_bases_0_8_and_16()
-    val _ = stdlib_same(strto_prelude + raw"""
+    val _ = stdlib_expect(strto_prelude + raw"""
         int main(void) {
             sl("0x1F", 16); sl("0X1f", 0); sl("1f", 16); sl("+0x10", 0); sl("-0x80000000", 16); sl("017", 0); sl("017", 10);
             sl("019", 0); sl("777", 8); sl("10", 0); sl("0", 0); printf("\n");
@@ -203,7 +185,7 @@ lib_strtol_in_bases_0_8_and_16()
 
 @test
 lib_strtol_in_bases_2_and_36()
-    val _ = stdlib_same(strto_prelude + raw"""
+    val _ = stdlib_expect(strto_prelude + raw"""
         int main(void) {
             sl("1011", 2); sl("12", 2); sl("z", 36); sl("Zz", 36); sl("-zz", 36); sl("1z", 35); printf("\n");
             return 0;
@@ -215,7 +197,7 @@ lib_strtol_in_bases_2_and_36()
 // host's library sets EINVAL where there are no digits, which C99 does not ask (`lib_strto_with_no_digits_leaves_errno`).
 @test
 lib_strtol_with_no_digits()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         static void sn(const char *s, int base) { char *end; long v = strtol(s, &end, base); printf("%ld %d|", v, (int)(end - s)); }
         static void un(const char *s, int base) { char *end; unsigned long v = strtoul(s, &end, base); printf("%lu %d|", v, (int)(end - s)); }
         int main(void) {
@@ -228,13 +210,13 @@ lib_strtol_with_no_digits()
 // Bitty8's library sets `errno` only for a value out of range (C99 §7.20.1.4p8).
 @test
 lib_strto_with_no_digits_leaves_errno()
-    assert_eq(strto_b8(raw"""
+    val _ = strto_expect(raw"""
         int main(void) { sl("", 10); sl("-", 0); sl("z", 10); su("", 0); su("+", 16); printf("\n"); return 0; }
-        """), "0 0 0|0 0 0|0 0 0|0 0 0|0 0 0|\n")
+        """, "0 0 0|0 0 0|0 0 0|0 0 0|0 0 0|\n")
 
 @test
 lib_strtoul_in_range()
-    val _ = stdlib_same(strto_prelude + raw"""
+    val _ = stdlib_expect(strto_prelude + raw"""
         int main(void) {
             su("4294967295", 10); su("0xFFFFFFFF", 0); su("  123abc", 0); su("0777", 0); su("1z", 36); su("+65536", 10);
             printf("%lu\n", strtoul("7", NULL, 0));
@@ -243,50 +225,58 @@ lib_strtoul_in_range()
         """, "4294967295 10 0|4294967295 10 0|123 5 0|511 4 0|71 2 0|65536 6 0|7\n")
 
 // Past `long`, `strtol` answers `LONG_MAX` or `LONG_MIN` and `ERANGE` (34), having read every digit.
-// The host's `long` is 64 bits, so this is held to C99 §7.20.1.4 at Bitty8's 32.
+// Held to C99 §7.20.1.4 at Bitty8's 32-bit `long`.
 @test
 lib_strtol_out_of_range()
-    assert_eq(strto_b8(raw"""
+    val _ = strto_expect(raw"""
         int main(void) {
             sl("2147483648", 10); sl("-2147483649", 10); sl("99999999999999999999", 10); sl("0x100000000", 0);
             sl("-0x80000001", 0); sl("  -2147483648x", 10); sl("4294967296", 10); printf("\n");
             return 0;
         }
-        """), "2147483647 10 34|-2147483648 11 34|2147483647 20 34|2147483647 11 34|-2147483648 11 34|-2147483648 13 0|2147483647 10 34|\n")
+        """, "2147483647 10 34|-2147483648 11 34|2147483647 20 34|2147483647 11 34|-2147483648 11 34|-2147483648 13 0|2147483647 10 34|\n")
 
 // `strtoul` negates a minus sign's value as an `unsigned long`, and past `ULONG_MAX` answers it and
-// `ERANGE`, held to C99 at 32 bits for the same reason.
+// `ERANGE`, held to C99 at 32 bits.
 @test
 lib_strtoul_negation_and_out_of_range()
-    assert_eq(strto_b8(raw"""
+    val _ = strto_expect(raw"""
         int main(void) {
             su("-1", 10); su("-4294967295", 10); su("-4294967296", 10); su("4294967296", 10); su("0x1FFFFFFFF", 16);
             su("-0", 0); su("99999999999", 0); printf("\n");
             return 0;
         }
-        """), "4294967295 2 0|1 11 0|4294967295 11 34|4294967295 10 34|4294967295 11 34|0 2 0|4294967295 11 34|\n")
+        """, "4294967295 2 0|1 11 0|4294967295 11 34|4294967295 10 34|4294967295 11 34|0 2 0|4294967295 11 34|\n")
 
 // -- rand and srand-------------------------------------------------------------------------------
 
-// The generator of `docs/libc.md` § Pseudo-random numbers, written out for the host.
-private val rand_formula = raw"""
-    static uint16_t next = 1;
-    static void ref_srand(uint16_t seed) { next = seed; }
-    static int16_t ref_rand(void) { next = (uint16_t)(next * 25173u + 13849u); return (int16_t)(next >> 1); }
-    """ + "\n"
+// `n` draws of the generator of `docs/libc.md` § Pseudo-random numbers from `seed`, each followed by a
+// space: the state steps as next = next · 25173 + 13849 modulo 2^16, and a draw is its top 15 bits.
+private rand_sequence(seed: u16, n: int) -> string
+    var next = seed
+    var s = ""
+
+    for _ in 0..<n
+        next = next *% 25173 +% 13849
+        s = s + s"${next >> 1} "
+
+    s
+end rand_sequence
 
 @test
 lib_rand_from_the_initial_state_is_the_specified_sequence()
-    same_as_host_formula(raw"""
+    val want = rand_sequence(1, 12)
+
+    assert_eq(want, "19511 30543 10098 22502 1941 10629 32608 9708 15251 10459 13038 8210 ")
+
+    val _ = stdlib_expect(raw"""
         int main(void) { int i; for (i = 0; i < 12; i++) pd(rand()); nl(); return 0; }
-        """, rand_formula + raw"""
-        int main(void) { int i; for (i = 0; i < 12; i++) pd(ref_rand()); nl(); return 0; }
-        """, "19511 30543 10098 22502 1941 10629 32608 9708 15251 10459 13038 8210 \n")
+        """, want + "\n")
 
 // C99 §7.20.2.2: before any `srand`, `rand` runs as if `srand(1)` had been called.
 @test
 lib_srand_1_restarts_the_initial_sequence()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int a = rand(), b = rand(), c = rand();
             rand(); rand();
@@ -299,25 +289,24 @@ lib_srand_1_restarts_the_initial_sequence()
 
 @test
 lib_srand_seeds_give_the_specified_sequences()
-    same_as_host_formula(raw"""
+    var want = ""
+
+    for seed in [0u16, 42, 32768, 65535] do want = want + rand_sequence(seed, 6) + "\n"
+
+    assert_eq(want, "6924 24371 15611 8590 6962 30673 \n11269 21472 13420 3091 25435 8046 \n23308 7987 31995 24974 23346 14289 \n27106 18198 21125 27445 11984 17948 \n")
+
+    val _ = stdlib_expect(raw"""
         int main(void) {
             unsigned seeds[4] = { 0, 42, 32768u, 65535u };
             int i, k;
             for (k = 0; k < 4; k++) { srand(seeds[k]); for (i = 0; i < 6; i++) pd(rand()); nl(); }
             return 0;
         }
-        """, rand_formula + raw"""
-        int main(void) {
-            uint16_t seeds[4] = { 0, 42, 32768u, 65535u };
-            int i, k;
-            for (k = 0; k < 4; k++) { ref_srand(seeds[k]); for (i = 0; i < 6; i++) pd(ref_rand()); nl(); }
-            return 0;
-        }
-        """, "6924 24371 15611 8590 6962 30673 \n11269 21472 13420 3091 25435 8046 \n23308 7987 31995 24974 23346 14289 \n27106 18198 21125 27445 11984 17948 \n")
+        """, want)
 
 @test
 lib_srand_with_one_seed_repeats_its_sequence()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int first[5], i, same = 1;
             srand(1234);
@@ -333,11 +322,11 @@ lib_srand_with_one_seed_repeats_its_sequence()
 // Every value is from 0 to RAND_MAX, and over a few thousand draws both ends of the range appear.
 @test
 lib_rand_stays_within_0_and_rand_max()
-    val body = raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int i, bad = 0, low = 0, high = 0;
             for (i = 0; i < 4000; i++) {
-                int r = RAND();
+                int r = rand();
                 if (r < 0 || r > 32767) bad++;
                 if (r < 1024) low = 1;
                 if (r > 32767 - 1024) high = 1;
@@ -346,15 +335,13 @@ lib_rand_stays_within_0_and_rand_max()
             nl();
             return 0;
         }
-        """
-
-    same_as_host_formula("#define RAND rand\n" + body, rand_formula + "#define RAND ref_rand\n" + body, "0 1 1 \n")
+        """, "0 1 1 \n")
 
 // -- qsort ----------------------------------------------------------------------------------------
 
 @test
 lib_qsort_with_duplicates()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int16_t a[12] = { 5, 3, 9, 3, 1, 9, 0, -4, 5, 3, -32767 - 1, 32767 };
             qsort(a, 12, sizeof a[0], cmp16);
@@ -365,7 +352,7 @@ lib_qsort_with_duplicates()
 
 @test
 lib_qsort_already_sorted()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int16_t a[11] = { -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5 };
             qsort(a, 11, sizeof a[0], cmp16);
@@ -376,7 +363,7 @@ lib_qsort_already_sorted()
 
 @test
 lib_qsort_reversed()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int16_t a[10] = { 10, 9, 8, 7, 6, 5, 4, 3, 2, 1 };
             qsort(a, 10, sizeof a[0], cmp16);
@@ -387,7 +374,7 @@ lib_qsort_reversed()
 
 @test
 lib_qsort_all_equal()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int16_t a[7] = { 4, 4, 4, 4, 4, 4, 4 };
             qsort(a, 7, sizeof a[0], cmp16);
@@ -399,7 +386,7 @@ lib_qsort_all_equal()
 // No element: nothing is compared and nothing moves.
 @test
 lib_qsort_of_zero_elements()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int16_t a[2] = { 9, 1 };
             qsort(a, 0, sizeof a[0], cmp16);
@@ -411,7 +398,7 @@ lib_qsort_of_zero_elements()
 
 @test
 lib_qsort_of_one_element()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int16_t a[2] = { 9, 1 };
             qsort(a, 1, sizeof a[0], cmp16);
@@ -423,7 +410,7 @@ lib_qsort_of_one_element()
 
 @test
 lib_qsort_of_two_elements_either_way()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int16_t a[2] = { 9, 1 }, b[2] = { 1, 9 };
             qsort(a, 2, sizeof a[0], cmp16);
@@ -436,7 +423,7 @@ lib_qsort_of_two_elements_either_way()
 // Bytes as elements of size 1, the bytes beside the array untouched.
 @test
 lib_qsort_of_one_byte_elements()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         static int cmp8(const void *a, const void *b) { return *(const unsigned char *)a - *(const unsigned char *)b; }
         int main(void) {
             unsigned char b[11] = { 0xAA, 200, 0, 255, 17, 128, 1, 17, 127, 0, 0xAA };
@@ -449,7 +436,7 @@ lib_qsort_of_one_byte_elements()
 // Records of three bytes, ordered by `memcmp`.
 @test
 lib_qsort_of_three_byte_elements()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         static int cmp3(const void *a, const void *b) { return memcmp(a, b, 3); }
         int main(void) {
             char r[7][3] = { "dog", "cat", "ant", "cow", "bee", "cab", "dab" };
@@ -465,7 +452,7 @@ lib_qsort_of_three_byte_elements()
 // packed, so the host's are 17 bytes too.
 @test
 lib_qsort_of_seventeen_byte_elements()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         #pragma pack(1)
         struct rec { char tag; char pad[14]; int16_t key; };
         static int by_key(const void *a, const void *b) {
@@ -487,7 +474,7 @@ lib_qsort_of_seventeen_byte_elements()
 
 @test
 lib_qsort_with_a_descending_comparison()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         static int desc(const void *a, const void *b) { return cmp16(b, a); }
         int main(void) {
             int16_t a[8] = { 3, -1, 8, 8, 0, 2, -7, 5 };
@@ -500,7 +487,7 @@ lib_qsort_with_a_descending_comparison()
 // Two hundred values from a generator of the test's own: sorted, and the same values as before.
 @test
 lib_qsort_of_many_elements()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int16_t a[200];
             uint16_t x = 7, sum = 0, after = 0, i, ordered = 1;
@@ -511,14 +498,14 @@ lib_qsort_of_many_elements()
             nl();
             return 0;
         }
-        """)
+        """, "1 1 -48 48 \n")
 
 // -- bsearch --------------------------------------------------------------------------------------
 
 // Each element of an odd and an even number of them is found where it is, the ends among them.
 @test
 lib_bsearch_finds_every_element()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int16_t a[7] = { -9, -2, 0, 4, 5, 100, 32767 }, i;
             for (i = 0; i < 7; i++) pp(bsearch(&a[i], a, 7, sizeof a[0], cmp16), a);
@@ -531,7 +518,7 @@ lib_bsearch_finds_every_element()
 
 @test
 lib_bsearch_of_what_is_not_there()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int16_t a[6] = { -9, -2, 0, 4, 5, 100 };
             int16_t keys[6] = { -32767 - 1, -10, -1, 3, 99, 32767 }, i;
@@ -544,7 +531,7 @@ lib_bsearch_of_what_is_not_there()
 // No element: nothing is compared, and the answer is NULL.
 @test
 lib_bsearch_of_zero_elements()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int16_t a[1] = { 5 }, k = 5;
             pp(bsearch(&k, a, 0, sizeof a[0], cmp16), a); pu(calls);
@@ -555,7 +542,7 @@ lib_bsearch_of_zero_elements()
 
 @test
 lib_bsearch_of_one_element()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int16_t a[1] = { 5 }, k1 = 5, k2 = 4, k3 = 6;
             pp(bsearch(&k1, a, 1, sizeof a[0], cmp16), a); pp(bsearch(&k2, a, 1, sizeof a[0], cmp16), a); pp(bsearch(&k3, a, 1, sizeof a[0], cmp16), a);
@@ -567,7 +554,7 @@ lib_bsearch_of_one_element()
 // Among equal elements any may be found; it compares equal to the key.
 @test
 lib_bsearch_among_duplicates()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) {
             int16_t a[7] = { 1, 3, 3, 3, 3, 3, 8 }, k = 3, n = 9;
             const int16_t *p = bsearch(&k, a, 7, sizeof a[0], cmp16);
@@ -580,7 +567,7 @@ lib_bsearch_among_duplicates()
 // C99 §7.20.5.1p2: the key is the first argument of every comparison.
 @test
 lib_bsearch_passes_the_key_first()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         static const int16_t *the_key;
         static int wrong;
         static int keyed(const void *k, const void *e) { if (k != the_key) wrong++; return cmp16(k, e); }
@@ -597,7 +584,7 @@ lib_bsearch_passes_the_key_first()
 // Records of three bytes, searched with `memcmp`.
 @test
 lib_bsearch_of_three_byte_elements()
-    val _ = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         static int cmp3(const void *a, const void *b) { return memcmp(a, b, 3); }
         int main(void) {
             static const char r[5][3] = { "ant", "bee", "cat", "dog", "emu" };
@@ -612,14 +599,9 @@ lib_bsearch_of_three_byte_elements()
 
 @test
 lib_exit_failure_and_success_as_statuses()
-    val r = stdlib_same(raw"""
+    val _ = stdlib_expect(raw"""
         int main(void) { ps("x"); nl(); exit(EXIT_FAILURE); return 0; }
-        """, "x\n")
-
-    assert_eq(r.outcome.status, 1)
-
-    val s = stdlib_same(raw"""
+        """, "x\n", exit = 1)
+    val _ = stdlib_expect(raw"""
         int main(void) { return EXIT_SUCCESS; }
-        """)
-
-    assert_eq(s.outcome.status, 0)
+        """, "", exit = 0)

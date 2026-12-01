@@ -1,0 +1,50 @@
+module sh.sysl.bitty8.libccheck
+
+import cc.sh.sysl.bitty8.cc.{B8Run, Library, STEPS, expect_run, prelude}
+import e2e.sh.sysl.bitty8.e2e.{AsmFile, assembled}
+
+// `libc.b8a` as the toolchain builds it (`libc_members`, `cc/…/libc_sources.sysl`): every C source under
+// `libc/src/` compiled by the compiler, assembled and stored as one member each. A test program is
+// linked as `crt0.b8o t.b8o libc.b8a libb8host.b8a libb8rt.b8a` and run hosted by `cc`'s harness
+// (`expect_run`), held to the output and exit status the test writes down: a value plainly right, the
+// text's where `docs/libc.md` says what Bitty8 answers, or host clang's captured once by a throwaway
+// program and pasted in.
+
+// The bytes of `.text` the assembly member `f` assembles to.
+asm_text_bytes(f: AsmFile) -> i64
+    val o = assembled(f) match
+        Ok(o) -> o
+        Err(e) -> panic(s"${f.name} does not assemble:\n${e.message}")
+    var n: i64 = 0
+
+    for i in 0..<o.sections.len()
+        if o.sections[i].name == ".text" then n += i64(o.sections[i].size)
+
+    n
+
+// What every library test program may call besides the prelude's helpers: `sg` prints the sign of a
+// comparison's result (`<`, `=` or `>`), `pp` where a pointer points relative to `base` (`N` for a
+// null pointer), and `pm` `n` bytes from `p` in decimal.
+val libc_prelude = raw"""
+    #include <string.h>
+    #include <ctype.h>
+    static void sg(int r) { putchar(r < 0 ? '<' : r > 0 ? '>' : '='); putchar(' '); }
+    static void pp(const void *p, const void *base) { if (!p) ps("N "); else pd((int16_t)((const char *)p - (const char *)base)); }
+    static void pm(const void *p, uint16_t n) { const unsigned char *b = p; uint16_t i; for (i = 0; i < n; i++) pu(b[i]); nl(); }
+    """ + "\n"
+
+// `lines` as a program prints them, each ended by a newline: how a vectors file's expected output
+// reads back.
+lines_text(lines: []const string) -> string
+    var s = ""
+
+    for l in lines do s = s + l + "\n"
+
+    s
+
+// `body` after the preludes, run by `expect_run` over `libc.b8a` without the transcendental functions
+// (which no such program calls): with the peephole pass on and off and `int` 16 and 32 bits, each run
+// must print `out` and exit with `exit` (at a 32-bit `int`, `out32` and `exit32` where given).
+libc_expect(body: string, out: string, exit: u16 = 0, out32: Option[string] = None, exit32: Option[u16] = None,
+        input: string = "", steps: u64 = STEPS) -> B8Run =
+    expect_run(prelude + libc_prelude + body, out, exit, out32, exit32, input, Library.Core, steps = steps)

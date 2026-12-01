@@ -140,11 +140,37 @@ read; `strtoul` negates a minus sign's value as an `unsigned long` (`"-1"` is `U
 comparisons on any input, no recursion, no memory beyond its frame — so equal elements may end in
 any order; `bsearch` passes the key as the first argument of every comparison (C99 §7.20.5.1).
 
-The tests build `libc.b8a` from every source, link each test program as `crt0.b8o prog.b8o libc.b8a
-libb8host.b8a libb8rt.b8a`, and hold it to the same program built by host clang over the host's C
-library — but the transcendental functions, whose results are not exact and whose tests hold them to
-fixed vectors instead (§ Transcendental functions). Not provided: `fenv.h`, `scanf`, `freopen`,
-`tmpfile` and `tmpnam`, locales, wide characters, time, signals.
+Not provided: `fenv.h`, `scanf`, `freopen`, `tmpfile` and `tmpnam`, locales, wide characters, time,
+signals.
+
+## Testing
+
+The library's tests are their own workspace member, **`libccheck/`** (module
+`sh.sysl.bitty8.libccheck`), apart from the compiler's in `cc/`. They build `libc.b8a` from every
+source, link each test program as `crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a`, and run it
+hosted through the compiler's harness (`cc/…/harness.sysl`): `expect_run` (and `libc_expect`, which
+puts the preludes before the body) compiles the program with `int` 16 and 32 bits, each with the
+peephole pass on and off over a library built the same way, and holds every run to the output and
+exit status the test writes down; `expect_files` does the same for a program run beneath a scratch
+root, with its stderr and the files it leaves behind. Where a value differs between the widths of
+`int` the test states both (`out32`). **Nothing in the suite runs a host compiler.** An expected value
+is one of three things:
+
+- **plainly right** — a value C99 or this document fixes, or one the test computes itself (`ctype.h`'s
+  classes from the characters they name, `rand`'s sequence from the generator of § Pseudo-random
+  numbers, 2^-1074's 751 digits from 5^1074);
+- **this document's** answer, where Bitty8's differs from a host's or C99 leaves it to the library
+  (`%p`, `(null)`, a NaN's sign, errno, `abort` not flushing, the heap's layout);
+- **captured once** from host clang: a throwaway program built by host clang over the host's C
+  library and run, its output pasted into the test. Large ones live in vectors files beside the tests
+  (`tests_libc_math_vectors.sysl`, `tests_libc_printf_float_vectors.sysl`,
+  `tests_libc_strtod_vectors.sysl`), each output as an array of its lines; a test whose value is
+  captured is backed by one that checks the same functions against digits computed independently
+  (`pff_correctly_rounded_against_exact_digits`, `std_correctly_rounded_against_exact_decimals`). A
+  new captured value is made the same way: write the program, build it with host clang, run it, paste
+  what it printed.
+
+The transcendental functions are held to fixed vectors of their own (§ Transcendental functions).
 
 ## Errors
 
@@ -314,9 +340,9 @@ The streams sit on five internal members, `__b8_files` (the table and the consol
 `__b8_flush`, `__b8_put` (every write, and the buffering modes), `__b8_in` and `__b8_get` (every
 read). The tests hold what is portable — every mode, missing files, reading back, append, truncation,
 the counts at the end of a file, `fgets` across the buffer's edge, `ungetc`, the indicators,
-`fflush(NULL)`, `exit`'s flush, `remove`, `rename`, `perror` and `strerror` — to host clang over the
-host's C library, run in a scratch directory and the emulator in another as its root, comparing the
-output and the files left behind; and what is Bitty8's own — the order stdout's and stderr's bytes
+`fflush(NULL)`, `exit`'s flush, `remove`, `rename`, `perror` and `strerror` — to what host clang over
+the host's C library printed and left behind in a scratch directory, captured once (§ Testing), the
+emulator running each with a scratch directory of its own as its root; and what is Bitty8's own — the order stdout's and stderr's bytes
 reach the console under each mode, `setvbuf`, `printf`'s negative answer, EMFILE, EACCES with no
 root, `abort` — to this section.
 
@@ -351,8 +377,9 @@ root, `abort` — to this section.
 `snprintf(s, n, …)` and `vsnprintf` follow C99 §7.19.6.5: at most n − 1 bytes are stored, then a
 NUL; with n = 0 nothing is stored and `s` may be null, so `snprintf(NULL, 0, …)` measures. `sprintf`
 and `vsprintf` take the rest of the address space as their room. The tests hold every conversion,
-flag, width, precision and modifier to the same program built by host clang over the host's C
-library, with 16-bit values so a 32-bit host `int` prints what Bitty8's does, and `l` conversions of
+flag, width, precision and modifier to what the same program built by host clang over the host's C
+library printed, captured once (§ Testing), with 16-bit values so either width of `int` prints the
+same, and `l` conversions of
 `long` values written with an `L` or `UL` suffix or cast, which the host's 64-bit `long` holds
 unchanged (`%lx` of `0xDEADBEEFul` prints `deadbeef` on both); `%p`, a null `%s` and
 the sequences written as they stand, where the host differs or has no answer, are held to the text
@@ -391,7 +418,7 @@ modifier, `l` (which changes nothing) or `L` (a `long double`), follow C99 §7.1
 - **Infinities and NaNs** are `inf` and `nan` (`INF`, `NAN` for the uppercase conversions), with the
   value's sign and the `+` and space flags as for any value — C99's `[-]inf` and `[-]nan` — and the
   `0` flag padding with spaces. macOS prints a NaN with no sign at all; the tests hold NaNs to this
-  text and infinities to the host.
+  text and infinities to what the host printed.
 
 **The algorithm.** A finite value is m · 2^e with m odd. For e ≥ 0 the integer m · 2^e is built in
 base-10000 limbs — m by doubling and adding its bits, then times 4 at a time, each limb's carry found by
@@ -668,9 +695,7 @@ t.c:5: main: assertion failed: x == 1
 `abort`, which flushes nothing, so whatever waits in stdout's buffer is lost; `stderr` is
 unbuffered, so the line itself is written. The program ends as an abort does, `b8emu` exiting 134,
 which is the status a host shell reports for the host's own failed assertion (128 + SIGABRT). The
-tests hold the status to host clang, and the exact line, which is worded unlike the host's, to this
-section; the host's own `abort` flushes stdout, so what a failing program had printed is not
-compared.
+tests hold the status and the exact line, which is worded unlike a host's, to this section.
 
 ## Pseudo-random numbers
 
@@ -685,8 +710,8 @@ The constants satisfy Hull–Dobell (13849 is odd, 25173 − 1 is a multiple of 
 through all 65536 values before it repeats. `rand` answers the top 15 bits, the better ones of a
 power-of-two modulus. The state is an `unsigned short`, so the sequence is the same with a 32-bit
 `int`. `srand(seed)` sets `next` to `seed` (its low 16 bits), and before any `srand` the state is 1, as
-if `srand(1)` had been called (C99 §7.20.2.2). The sequence is fixed: the tests hold it to a host
-program computing the same formula, since the host's `rand` is a different generator. The C
+if `srand(1)` had been called (C99 §7.20.2.2). The sequence is fixed: the tests compute it from the
+formula and hold `rand` to it. The C
 standard's example generator needs a 32-bit `long` of state, which the compiler does not yet have.
 
 ## Memory allocation
@@ -736,7 +761,7 @@ functions: `malloc(0)` answers a block with no payload, a header alone, a non-nu
 The allocator takes itself to be the break's only mover: a program that moves the break with `_sbrk`
 itself must not also use `malloc`. The tests hold what is portable — contents kept across `realloc`,
 results even and disjoint, `calloc` zeroing, a 2000-operation fixed-seed stress run's counts and
-checksum — to host clang, and where each block lands, how far the break moves, exhaustion and
+checksum — to what host clang's library gave, captured once, and where each block lands, how far the break moves, exhaustion and
 `calloc`'s overflow to this section.
 
 ## Configuration

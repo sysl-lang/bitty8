@@ -1,21 +1,24 @@
-module sh.sysl.bitty8.cc
+module sh.sysl.bitty8.libccheck
 @tests
 
-// The C library's headers held to clang at Bitty8's widths, the values they give as this compiler reads
-// them, `putchar`'s result, and the size of every function `libc.b8a` compiles.
+import sysl.buf.{Buf, buf}
+import cc.sh.sysl.bitty8.cc.*
 
-// Every limit and type of `limits.h`, `stdint.h`, `stddef.h` and `stdbool.h` against what clang
-// predefines for `--target=msp430 -funsigned-char`, which has the ABI's widths. The one difference is
-// chosen: `int16_t` and `uint16_t` are `int` and `unsigned int`, where clang's are `short`, so an
-// `int16_t *` and an `int *` are one type.
+// The C library's headers at Bitty8's widths, the values they give as this compiler reads them,
+// `putchar`'s result, and the size of every function `libc.b8a` compiles.
+
+// Every limit and type of `limits.h`, `stdint.h`, `stddef.h` and `stdbool.h`, checked by this compiler
+// as constant expressions: the values are what clang predefines for `--target=msp430
+// -funsigned-char`, which has the ABI's widths (`__INT_MAX__` 32767, `__LONG_MAX__` 2147483647L,
+// `__SIZE_MAX__` 65535U, `__INT8_TYPE__` signed char, `__INT32_TYPE__` long int, `__SIZE_TYPE__`
+// unsigned int …, read once from `clang --target=msp430 -funsigned-char -dM -E`). The one difference
+// is chosen: `int16_t` and `uint16_t` are `int` and `unsigned int`, where clang's are `short`, so an
+// `int16_t *` and an `int *` are one type. A constant's type is told by its size and sign, a typedef's
+// by assigning a pointer to it from a pointer to the type it must be, which this compiler refuses
+// between incompatible types.
 @test
-lib_headers_agree_with_clang_at_bitty8_widths()
-    var t = test_files()
-    val h = libc_headers()
-
-    for i in 0..<h.names.len() do t.add("inc/" + h.names[i][8..<h.names[i].len], h.texts[i])
-
-    t.add("t.c", raw"""
+lib_headers_have_the_values_and_types_of_bitty8s_widths()
+    val _ = b8_compile(raw"""
         #include <limits.h>
         #include <stdint.h>
         #include <stddef.h>
@@ -27,41 +30,63 @@ lib_headers_agree_with_clang_at_bitty8_widths()
         #include <stdio.h>
         #include <errno.h>
         #include <sys/b8stubs.h>
-        #define SAME(a, b) _Static_assert((a) == (b), #a)
-        #define TYPE(e, t) _Static_assert(_Generic((e), t: 1, default: 0), #e)
-        TYPE((va_list)0, __builtin_va_list); TYPE((__b8_va_list)0, __builtin_va_list); SAME(EOF, -1);
-        SAME(RAND_MAX, 32767); SAME(EXIT_SUCCESS, 0); SAME(EXIT_FAILURE, 1);
-        TYPE(RAND_MAX, int); TYPE(EXIT_FAILURE, int);
-        SAME(CHAR_BIT, __CHAR_BIT__); SAME(MB_LEN_MAX, 1);
-        SAME(SCHAR_MIN, -__SCHAR_MAX__ - 1); SAME(SCHAR_MAX, __SCHAR_MAX__); SAME(UCHAR_MAX, __SCHAR_MAX__ * 2 + 1);
-        SAME(CHAR_MIN, (char)0); SAME(CHAR_MAX, (char)-1);
-        SAME(SHRT_MIN, -__SHRT_MAX__ - 1); SAME(SHRT_MAX, __SHRT_MAX__); SAME(USHRT_MAX, (unsigned short)-1);
-        SAME(INT_MIN, -__INT_MAX__ - 1); SAME(INT_MAX, __INT_MAX__); SAME(UINT_MAX, __INT_MAX__ * 2u + 1);
-        TYPE(SCHAR_MIN, int); TYPE(UCHAR_MAX, int); TYPE(CHAR_MAX, int); TYPE(SHRT_MIN, int); TYPE(USHRT_MAX, unsigned int);
-        TYPE(INT_MIN, int); TYPE(INT_MAX, int); TYPE(UINT_MAX, unsigned int);
-        TYPE((int8_t)0, __INT8_TYPE__); TYPE((uint8_t)0, __UINT8_TYPE__); TYPE((int16_t)0, int); TYPE((uint16_t)0, unsigned int);
-        SAME(sizeof(int16_t), sizeof(__INT16_TYPE__)); SAME(sizeof(uint16_t), sizeof(__UINT16_TYPE__));
-        TYPE((intptr_t)0, __INTPTR_TYPE__); TYPE((uintptr_t)0, __UINTPTR_TYPE__);
-        SAME(INT8_MIN, -__INT8_MAX__ - 1); SAME(INT8_MAX, __INT8_MAX__); SAME(UINT8_MAX, __UINT8_MAX__);
-        SAME(INT16_MIN, -__INT16_MAX__ - 1); SAME(INT16_MAX, __INT16_MAX__); SAME(UINT16_MAX, __UINT16_MAX__);
-        SAME(INTPTR_MIN, -__INTPTR_MAX__ - 1); SAME(INTPTR_MAX, __INTPTR_MAX__); SAME(UINTPTR_MAX, __UINTPTR_MAX__);
-        SAME(PTRDIFF_MIN, -__PTRDIFF_MAX__ - 1); SAME(PTRDIFF_MAX, __PTRDIFF_MAX__); SAME(SIZE_MAX, __SIZE_MAX__);
-        TYPE(INT16_MIN, int); TYPE(UINT16_MAX, unsigned int); TYPE(SIZE_MAX, size_t); TYPE(UINT8_MAX, int);
-        TYPE((size_t)0, __SIZE_TYPE__); TYPE(sizeof(int), size_t); TYPE((ptrdiff_t)0, __PTRDIFF_TYPE__);
-        TYPE((char *)0 - (char *)0, ptrdiff_t); TYPE(NULL, void *);
-        TYPE((bool)0, _Bool); TYPE(true, int); TYPE(false, int); SAME(true, 1); SAME(false, 0);
-        SAME(__bool_true_false_are_defined, 1);
-        SAME(LONG_MIN, -__LONG_MAX__ - 1); SAME(LONG_MAX, __LONG_MAX__); SAME(ULONG_MAX, __LONG_MAX__ * 2ul + 1);
-        TYPE(LONG_MIN, long); TYPE(LONG_MAX, long); TYPE(ULONG_MAX, unsigned long);
-        TYPE((int32_t)0, __INT32_TYPE__); TYPE((uint32_t)0, __UINT32_TYPE__);
-        SAME(INT32_MIN, -__INT32_MAX__ - 1); SAME(INT32_MAX, __INT32_MAX__); SAME(UINT32_MAX, __UINT32_MAX__);
-        TYPE(INT32_MIN, long); TYPE(INT32_MAX, long); TYPE(UINT32_MAX, unsigned long);
+        #define SAME(a, b) extern char checked[(a) == (b) ? 1 : -1]
+        #define IS(c) extern char checked[(c) ? 1 : -1]
+        #define INT(e) IS(sizeof(e) == 2 && 0 * (e) - 1 < 0)
+        #define UINT(e) IS(sizeof(e) == 2 && 0 * (e) - 1 > 0)
+        #define LONG(e) IS(sizeof(e) == 4 && 0 * (e) - 1 < 0)
+        #define ULONG(e) IS(sizeof(e) == 4 && 0 * (e) - 1 > 0)
+        #define TYPE(a, b) { a *p = (b *)0; (void)p; }
+        SAME(EOF, -1); SAME(RAND_MAX, 32767); SAME(EXIT_SUCCESS, 0); SAME(EXIT_FAILURE, 1); INT(RAND_MAX); INT(EXIT_FAILURE);
+        SAME(CHAR_BIT, 8); SAME(MB_LEN_MAX, 1);
+        SAME(SCHAR_MIN, -128); SAME(SCHAR_MAX, 127); SAME(UCHAR_MAX, 255); SAME(CHAR_MIN, 0); SAME(CHAR_MAX, 255);
+        SAME(SHRT_MIN, -32767 - 1); SAME(SHRT_MAX, 32767); SAME(USHRT_MAX, 65535u);
+        SAME(INT_MIN, -32767 - 1); SAME(INT_MAX, 32767); SAME(UINT_MAX, 65535u);
+        INT(SCHAR_MIN); INT(UCHAR_MAX); INT(CHAR_MAX); INT(SHRT_MIN); UINT(USHRT_MAX); INT(INT_MIN); INT(INT_MAX); UINT(UINT_MAX);
+        SAME(sizeof(int16_t), 2); SAME(sizeof(uint16_t), 2);
+        SAME(INT8_MIN, -128); SAME(INT8_MAX, 127); SAME(UINT8_MAX, 255);
+        SAME(INT16_MIN, -32767 - 1); SAME(INT16_MAX, 32767); SAME(UINT16_MAX, 65535u);
+        SAME(INTPTR_MIN, -32767 - 1); SAME(INTPTR_MAX, 32767); SAME(UINTPTR_MAX, 65535u);
+        SAME(PTRDIFF_MIN, -32767 - 1); SAME(PTRDIFF_MAX, 32767); SAME(SIZE_MAX, 65535u);
+        INT(INT16_MIN); UINT(UINT16_MAX); UINT(SIZE_MAX); INT(UINT8_MAX);
+        UINT(sizeof(int)); SAME(sizeof((char *)0 - (char *)0), sizeof(ptrdiff_t));
+        INT(true); INT(false); SAME(true, 1); SAME(false, 0); SAME(__bool_true_false_are_defined, 1);
+        SAME(LONG_MIN, -2147483647L - 1); SAME(LONG_MAX, 2147483647L); SAME(ULONG_MAX, 4294967295ul);
+        LONG(LONG_MIN); LONG(LONG_MAX); ULONG(ULONG_MAX);
+        SAME(INT32_MIN, -2147483647L - 1); SAME(INT32_MAX, 2147483647L); SAME(UINT32_MAX, 4294967295ul);
+        LONG(INT32_MIN); LONG(INT32_MAX); ULONG(UINT32_MAX);
+        void types(void) {
+            TYPE(va_list, __b8_va_list) TYPE(int8_t, signed char) TYPE(uint8_t, unsigned char) TYPE(int16_t, int)
+            TYPE(uint16_t, unsigned int) TYPE(intptr_t, int) TYPE(uintptr_t, unsigned int) TYPE(size_t, unsigned int)
+            TYPE(ptrdiff_t, int) TYPE(bool, _Bool) TYPE(int32_t, long) TYPE(uint32_t, unsigned long)
+        }
         """ + "\n")
+end lib_headers_have_the_values_and_types_of_bitty8s_widths
 
-    target_refusal_of(t, "t.c", "c11") match
-        Some(e) -> panic(e)
-        None -> ()
-end lib_headers_agree_with_clang_at_bitty8_widths
+// The check above can fail: a wrong value and a wrong type are each refused.
+@test
+lib_headers_check_refuses_a_wrong_value_or_type()
+    assert(refused_with_headers("#include <limits.h>\nextern char checked[(INT_MAX) == (32766) ? 1 : -1];\n"))
+    assert(refused_with_headers("#include <stdint.h>\nvoid f(void) { int16_t *p = (short *)0; (void)p; }\n"))
+    assert(refused_with_headers("#include <limits.h>\nextern char checked[sizeof(ULONG_MAX) == 2 ? 1 : -1];\n"))
+    assert(!refused_with_headers("#include <stdint.h>\nvoid f(void) { int16_t *p = (int *)0; (void)p; }\n"))
+end lib_headers_check_refuses_a_wrong_value_or_type
+
+// Whether this compiler refuses `text`, with the C library's headers as `<…>`.
+private refused_with_headers(text: string) -> bool
+    var files = test_file(text).reader()
+    val h = libc_headers()
+
+    for i in 0..<h.names.len() do files.add(h.names[i], h.texts[i])
+
+    var dirs: Buf[string] = buf()
+
+    dirs.push("include")
+
+    val (g, _) = compile_file(&files, "t.c", dirs)
+
+    g.report.has_errors()
+end refused_with_headers
 
 // The same values as this compiler computes them, in a program it runs.
 @test
@@ -164,7 +189,7 @@ lib_offsetof_in_case_labels_and_static_initializers()
 // `putchar` answers what it wrote, `(unsigned char)c` (C99 §7.19.7.3), whatever the high byte of `c`.
 @test
 lib_putchar_answers_c_as_an_unsigned_char()
-    val r = libc_same(raw"""
+    val r = libc_expect(raw"""
         int main(void) {
             pd(putchar(256 + 65)); pd(putchar(-191)); pd(putchar(-190)); pd(putchar('C')); pd(putchar(0x7F00 + 'D'));
             nl();
@@ -175,7 +200,7 @@ lib_putchar_answers_c_as_an_unsigned_char()
     assert(r.outcome.status == 0)
 
 // A negative `c` prints its low byte and answers it as a value from 0 to 255, never EOF. The bytes it
-// prints are not UTF-8, which the host run cannot read back, so the host is held to the status only.
+// prints are not UTF-8, and come back read as text.
 @test
 lib_putchar_of_a_negative_c_answers_its_low_byte()
     val text = prelude + raw"""
@@ -187,7 +212,6 @@ lib_putchar_of_a_negative_c_answers_its_low_byte()
         """
     val r = b8_run(text)
 
-    assert_eq(host_run(text).status, 7)
     assert_eq(r.outcome.status, 7)
     assert_eq(r.outcome.output, "\u{FFFD}\u{FFFD}\u{0}\n")
 
@@ -246,11 +270,11 @@ lib_function_sizes_and_the_budgets()
 
         if name == "malloc.c" || name == "free.c" || name == "calloc.c" || name == "realloc.c" then heap_total += n
 
-        if is_one_of(name, exp_set) then exp_total += n
+        if exp_set.contains(name) then exp_total += n
 
-        if is_one_of(name, sin_set) then sin_total += n
+        if sin_set.contains(name) then sin_total += n
 
-        if is_one_of(name, pow_set) then pow_total += n
+        if pow_set.contains(name) then pow_total += n
 
         if i >= sources.len() - trans_count then
             trans_total += n
@@ -258,7 +282,7 @@ lib_function_sizes_and_the_budgets()
             math_total += n
         elif i >= sources.len() - trans_count - math_count - float_count then
             if name.starts_with("strto") || name == "atof.c" || name == "__b8_strtod.c" then stdlib_total += n else stdio_total += n
-        elif is_stdlib_source(name) then
+        elif stdlib_sources.contains(name) then
             stdlib_total += n
         elif name == "__b8_assert.c" then
             ()
@@ -339,21 +363,9 @@ lib_the_peephole_pass_shrinks_the_library()
         if p.fired[r] == 0 then panic(s"the rule ${RULES[r]} never fires on the library")
 end lib_the_peephole_pass_shrinks_the_library
 
-private is_one_of(name: string, names: []const string) -> bool
-    for s in names
-        if s == name then return true
-
-    false
-
-private is_stdlib_source(name: string) -> bool
-    val stdlib = ["abs.c", "atoi.c", "labs.c", "ldiv.c", "atol.c", "__b8_strto.c", "strtol.c", "strtoul.c", "llabs.c", "lldiv.c",
-        "atoll.c", "__b8_strtoll.c", "strtoll.c", "strtoull.c", "imaxabs.c", "imaxdiv.c", "strtoimax.c", "strtoumax.c", "rand.c",
-        "srand.c", "qsort.c", "bsearch.c", "malloc.c", "free.c", "calloc.c", "realloc.c", "exit.c", "abort.c"]
-
-    for s in stdlib
-        if s == name then return true
-
-    false
+private val stdlib_sources = ["abs.c", "atoi.c", "labs.c", "ldiv.c", "atol.c", "__b8_strto.c", "strtol.c", "strtoul.c", "llabs.c",
+    "lldiv.c", "atoll.c", "__b8_strtoll.c", "strtoll.c", "strtoull.c", "imaxabs.c", "imaxdiv.c", "strtoimax.c", "strtoumax.c",
+    "rand.c", "srand.c", "qsort.c", "bsearch.c", "malloc.c", "free.c", "calloc.c", "realloc.c", "exit.c", "abort.c"]
 
 // Each function is its own member, named after it: the 246 C sources, then the 72 assembly members —
 // setjmp and longjmp, the float hook, the six inner loops of the decimal conversions, and the 63

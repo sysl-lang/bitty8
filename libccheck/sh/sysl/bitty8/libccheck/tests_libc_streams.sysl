@@ -1,8 +1,10 @@
-module sh.sysl.bitty8.cc
+module sh.sysl.bitty8.libccheck
 @tests
 
-// What the streams do that is Bitty8's own (`docs/libc.md` § Streams, § Buffering), held to that text
-// rather than to host clang: the order the emulator records stdout's and stderr's bytes in under each
+import cc.sh.sysl.bitty8.cc.*
+
+// What the streams do that is Bitty8's own (`docs/libc.md` § Streams, § Buffering), held to that
+// text: the order the emulator records stdout's and stderr's bytes in under each
 // buffering, `printf`'s negative answer on a failed write, the limits of the table, `abort`, a full
 // heap, and the library's answers where C99 leaves the behaviour open.
 

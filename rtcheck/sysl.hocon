@@ -16,6 +16,8 @@ dependencies {
   ld  { workspace = true }
   emu { workspace = true }
   obj { workspace = true }
+  // Decoding an archive's code for the TRAP scan.
+  isa { workspace = true }
   // `source_of` and the assembler's report.
   parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
 }

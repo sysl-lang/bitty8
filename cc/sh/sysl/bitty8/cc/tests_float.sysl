@@ -3,7 +3,7 @@ module sh.sysl.bitty8.cc
 
 // `float`, `double` and `long double` (`docs/abi.md` § Data types, `docs/cc.md` § Floating types). Every
 // program is held to host clang, whose `float` and `double` are the same IEEE formats (and, on the arm64
-// host, whose `long double` is binary64 too), through `same` and `libc_same`: with the peephole pass on
+// host, whose `long double` is binary64 too), through `same`: with the peephole pass on
 // and off, and compiled with `-mint32` as well. There is no `%f` yet, so a value is printed as its bit
 // pattern; a NaN, whose bits the host may give otherwise (it keeps an operand's payload, the runtime makes
 // the canonical NaN), is printed as `nan`. What Bitty8 answers by its own choice — the canonical NaN's
@@ -24,9 +24,6 @@ val fl_prelude = raw"""
 // `body` after the preludes, held to host clang by `same`; the host must print `expected` when it is
 // given.
 private fl_same(body: string, expected: string = "") = same(fl_prelude + body, expected)
-
-// `body` after the preludes, held to host clang over the whole C library by `libc_same`.
-private fl_libc_same(body: string, expected: string = "") = libc_same(fl_prelude + body, expected)
 
 // `body` after the preludes, compiled by this compiler alone for both widths of `int`, with the
 // peephole pass on and off, over the whole C library built the same way: each must print `expected`
@@ -575,21 +572,6 @@ fl_conditionals_commas_and_loops()
             while (f < 10) { f += 0.75f; n++; } pd(n); pf(f);
             for (d = 1; d > 1e-10; d /= 8) n++; pd(n); pdb(d);
             do f -= 1.5f; while (f > 0 && k); pf(f); pd(f && d); pd(f || 0); pd(!f || !d); nl();
-            return 0;
-        }
-        """)
-
-// A program over the C library: `qsort` with a `double` comparator, and `float` data copied by
-// `memcpy`.
-@test
-fl_the_library_sorts_and_copies_floats()
-    fl_libc_same(raw"""
-        #include <string.h>
-        static int cmp(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return (x > y) - (x < y); }
-        int main(void) {
-            double v[7] = { 3.5, -0.25, 1e10, -1e-5, 0, 2.75, -7 }; float f[3] = { 1.5f, -2, 0.1f }, g[3]; int i;
-            qsort(v, 7, sizeof v[0], cmp); memcpy(g, f, sizeof f);
-            for (i = 0; i < 7; i++) pdb(v[i]); for (i = 0; i < 3; i++) pf(g[i]); nl();
             return 0;
         }
         """)
