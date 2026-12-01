@@ -1,13 +1,13 @@
 module sh.sysl.bitty8.cc
 @tests
 
-// The code generator against host clang: pointers, arrays, strings, structs and unions. Sizes and
-// offsets are printed only where they are the same on both machines (`char`/`uint8_t` members, or
-// values computed from `sizeof` of a fixed-width type).
+// The code generator's runs, each held to host clang's output captured once: pointers, arrays,
+// strings, structs and unions. Sizes and offsets are printed only where they are the same on both
+// machines (`char`/`uint8_t` members, or values computed from `sizeof` of a fixed-width type).
 
 @test
 gen_address_of_and_dereference()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         int main(void) {
             int16_t x = 5, *p = &x, **pp = &p;
             uint8_t c = 7, *q = &c;
@@ -19,7 +19,7 @@ gen_address_of_and_dereference()
 
 @test
 gen_pointer_arithmetic_scales_by_the_pointee_size()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         struct three { uint8_t a, b, c; };
         int main(void) {
             int16_t a[6] = {10, 20, 30, 40, 50, 60};
@@ -33,11 +33,11 @@ gen_pointer_arithmetic_scales_by_the_pointee_size()
             s += k; s->b = 9; pd(t[2].b); s++; pd((int16_t)(s - t));
             return 0;
         }
-        """)
+        """, "30 30 60 50 6 -6 3 3 -3 9 30 40 20 20 30 20 40 40 9 3 ")
 
 @test
 gen_pointer_comparisons_are_unsigned()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         int main(void) {
             uint8_t buf[4];
             uint8_t *a = buf, *b = buf + 3, *n = 0;
@@ -50,7 +50,7 @@ gen_pointer_comparisons_are_unsigned()
 
 @test
 gen_arrays_decay_and_index()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         static int16_t sum(const int16_t *v, int16_t n) { int16_t s = 0, i; for (i = 0; i < n; i++) s += v[i]; return s; }
         int main(void) {
             int16_t a[5];
@@ -62,11 +62,11 @@ gen_arrays_decay_and_index()
             pu((uint16_t)sizeof a / (uint16_t)sizeof a[0]); pu((uint16_t)sizeof b); pu((uint16_t)sizeof b[0]);
             return 0;
         }
-        """)
+        """, "15 13 23 10 20 0 12 5 12 4 ")
 
 @test
 gen_string_literals_are_read_only_data()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         static uint16_t len(const char *s) { const char *p = s; while (*p) p++; return (uint16_t)(p - s); }
         int main(void) {
             const char *s = "hello, world";
@@ -75,11 +75,11 @@ gen_string_literals_are_read_only_data()
             pu(s[12] == 0); ps("tab\there\n"); pu((uint16_t)sizeof "four");
             return 0;
         }
-        """)
+        """, "hello, world\n12 0 yqc1 tab\there\n5 ")
 
 @test
 gen_char_arrays_initialized_from_strings()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         int main(void) {
             char a[] = "abc";
             char b[8] = "hi";
@@ -90,11 +90,11 @@ gen_char_arrays_initialized_from_strings()
             a[0] = 'X'; ps(a);
             return 0;
         }
-        """)
+        """, "abc4 hi104 105 0 0 0 0 0 0 xyzXbc")
 
 @test
 gen_struct_members_dot_and_arrow()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         struct point { int16_t x; uint8_t tag; int16_t y; };
         struct box { struct point lo, hi; uint8_t name[3]; };
         int main(void) {
@@ -110,7 +110,7 @@ gen_struct_members_dot_and_arrow()
 
 @test
 gen_struct_assignment_copies_every_byte()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         struct small { uint8_t a; int16_t b; };
         struct big { uint8_t bytes[300]; int16_t tail; };
         static struct big g1, g2;
@@ -126,11 +126,11 @@ gen_struct_assignment_copies_every_byte()
             *p = s; pu(p->a); (t = s).b; pu(t.a);
             return 0;
         }
-        """)
+        """, "1 -2 1 37470 1234 9 9 ")
 
 @test
 gen_structs_pass_and_return_by_value()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         struct pair { int16_t a, b; };
         struct odd { uint8_t x, y, z; };
         static struct pair swap(struct pair p) { struct pair r; r.a = p.b; r.b = p.a; p.a = 99; return r; }
@@ -150,7 +150,7 @@ gen_structs_pass_and_return_by_value()
 
 @test
 gen_unions_share_their_storage()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         union u { uint16_t w; uint8_t b[2]; int8_t s; };
         int main(void) {
             union u x;
@@ -162,7 +162,7 @@ gen_unions_share_their_storage()
 
 @test
 gen_linked_structs_through_pointers()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         struct node { int16_t v; struct node *next; };
         int main(void) {
             struct node n[5];
@@ -177,7 +177,7 @@ gen_linked_structs_through_pointers()
 
 @test
 gen_compound_literals()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         struct pt { int16_t x, y; };
         static int16_t dot(struct pt a, struct pt b) { return a.x * b.x + a.y * b.y; }
         int main(void) {
@@ -189,7 +189,7 @@ gen_compound_literals()
 
 @test
 gen_large_frames_reach_locals_past_an_offset_byte()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         static int16_t f(int16_t a, int16_t b) {
             uint8_t big[200];
             int16_t i, s = 0;
@@ -204,4 +204,4 @@ gen_large_frames_reach_locals_past_an_offset_byte()
             pd(f(x, 1000)); pd(pad[149]); pd(pad[0]); pd(x);
             return 0;
         }
-        """)
+        """, "3929 9 1 3 ")

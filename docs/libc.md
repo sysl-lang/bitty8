@@ -829,8 +829,8 @@ and `b8cc --sysroot DIR` takes both from `DIR`. What could tell them apart acros
 The suite holds every key at its least and greatest and one past each, the refusals, the order of
 the file and the options, the headers' text for the default and another configuration, the members
 each tunable reaches, programs under a small configuration (`fopen_max` 3, `bufsiz` 16, an 8-byte
-stream buffer, a one-byte sink), a large one, the least and the greatest against host clang for the
-default target, `-mint32` and `-fsigned-char`, and `sysroot.conf` rebuilding its sysroot.
+stream buffer, a one-byte sink), a large one, the least and the greatest held to host clang's
+outcome, captured once, for the default target, `-mint32` and `-fsigned-char`, and `sysroot.conf` rebuilding its sysroot.
 
 ## Size budget
 

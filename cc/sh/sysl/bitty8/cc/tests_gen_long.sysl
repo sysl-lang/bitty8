@@ -1,11 +1,12 @@
 module sh.sysl.bitty8.cc
 @tests
 
-// The code generator's `long` and `unsigned long` against host clang (`tests_gen_support.sysl`). The
-// programs use `int32_t` and `uint32_t`, which are `long` and `unsigned long` on Bitty8 and `int` and
-// `unsigned int` on the host, so both compute at 32 bits; `pl`, `pul` and `px` print a 32-bit value
-// signed, unsigned and as eight hex digits, through 32-bit division and shifts of their own. Operands
-// come from `volatile` objects where a constant would let the compilers fold the expression away.
+// The code generator's `long` and `unsigned long` (`tests_gen_support.sysl`), each program held to host
+// clang's output captured once. The programs use `int32_t` and `uint32_t`, which are `long` and
+// `unsigned long` on Bitty8 and `int` and `unsigned int` on the host, so both compute at 32 bits; `pl`,
+// `pul` and `px` print a 32-bit value signed, unsigned and as eight hex digits, through 32-bit division
+// and shifts of their own. Operands come from `volatile` objects where a constant would let the
+// compilers fold the expression away.
 
 private val long_prelude = raw"""
     static void put_ul(uint32_t v) { if (v >= 10) put_ul(v / 10); putchar('0' + (int)(v % 10)); }
@@ -14,12 +15,12 @@ private val long_prelude = raw"""
     static void px(uint32_t v) { int16_t i; for (i = 28; i >= 0; i -= 4) putchar("0123456789abcdef"[(v >> i) & 15]); putchar(' '); }
     """ + "\n"
 
-// `body` after the preludes, run both ways; the host's output must be `expected` when it is given.
-private long_same(body: string, expected: string = "") -> B8Run = same(long_prelude + body, expected)
+// `body` after the preludes, run in every variant; each must print `out`.
+private long_runs(body: string, out: string) -> B8Run = runs(long_prelude + body, out)
 
 @test
 glong_prints_the_edges()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile int32_t a = 0, b = 1, c = -1, d = INT32_MIN, e = INT32_MAX;
             volatile uint32_t u = UINT32_MAX, v = 0xFFFF, w = 0x10000, x = 0x7FFF, y = 0x8000;
@@ -34,7 +35,7 @@ glong_prints_the_edges()
 
 @test
 glong_add_carries_across_each_byte()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile uint32_t a = 0xFF, b = 0xFFFF, c = 0xFFFFFF, d = 0xFFFFFFFF, one = 1;
             volatile int32_t m = -1, n = INT32_MIN, p = INT32_MAX;
@@ -48,7 +49,7 @@ glong_add_carries_across_each_byte()
 
 @test
 glong_subtract_borrows_across_each_byte()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile uint32_t a = 0x100, b = 0x10000, c = 0x1000000, z = 0, one = 1;
             volatile int32_t m = -1, n = INT32_MIN, p = INT32_MAX;
@@ -62,7 +63,7 @@ glong_subtract_borrows_across_each_byte()
 
 @test
 glong_negate_and_complement()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile int32_t a = 1, b = -1, c = 0x10000, d = INT32_MAX, z = 0;
             volatile uint32_t u = 0x12345678;
@@ -74,7 +75,7 @@ glong_negate_and_complement()
 
 @test
 glong_bitwise_operators()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile uint32_t a = 0xF0F0F0F0, b = 0x3C3C3C3C;
             volatile int32_t s = -2;
@@ -87,7 +88,7 @@ glong_bitwise_operators()
 
 @test
 glong_multiply()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile uint32_t a = 0xFFFF, b = 0x10000, c = 0xFFFFFFFF, d = 12345, e = 67890;
             volatile int32_t m = -1, n = -300, p = 1000, q = INT32_MAX;
@@ -99,7 +100,7 @@ glong_multiply()
 
 @test
 glong_division_follows_the_sign_rules()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile int32_t a = 7, b = -7, two = 2, mtwo = -2, big = 100000, n = INT32_MIN;
             volatile uint32_t u = 0xFFFFFFFF, v = 0x10000, w = 7;
@@ -113,7 +114,7 @@ glong_division_follows_the_sign_rules()
 
 @test
 glong_shifts_by_constants()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile uint32_t u = 0x80000001;
             volatile int32_t s = INT32_MIN + 1, p = 0x40000001;
@@ -127,7 +128,7 @@ glong_shifts_by_constants()
 
 @test
 glong_shifts_by_variables()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile uint32_t u = 0x80000001;
             volatile int32_t s = INT32_MIN + 1;
@@ -144,7 +145,10 @@ glong_shifts_by_variables()
             nl();
             return 0;
         }
-        """)
+        """, "80000001 00000002 00000100 00008000 00010000 00020000 01000000 80000000 \n" +
+        "80000001 40000000 00800000 00010000 00008000 00004000 00000080 00000001 \n" +
+        "80000001 c0000000 ff800000 ffff0000 ffff8000 ffffc000 ffffff80 ffffffff \n" +
+        "08000000 00000010 16 -2048 \n")
 
 // -- comparisons and conditions -------------------------------------------------------------------
 
@@ -152,7 +156,7 @@ glong_shifts_by_variables()
 // byte only, in each byte.
 @test
 glong_compares_every_pair_of_edges()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         static void cmp(int32_t a, int32_t b) {
             putchar('0' + (a < b)); putchar('0' + (a <= b)); putchar('0' + (a > b));
             putchar('0' + (a >= b)); putchar('0' + (a == b)); putchar('0' + (a != b));
@@ -171,13 +175,13 @@ glong_compares_every_pair_of_edges()
             }
             return 0;
         }
-        """)
+        """, lines_text(glong_compares_out))
 
 // `int16_t` and `uint16_t` against `int32_t` are compared as `int32_t` (an `unsigned int` converts to
 // `long`, which holds it), and anything against `uint32_t` as `uint32_t`.
 @test
 glong_compares_mix_sixteen_and_thirty_two_bits()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile int32_t v[6] = { 0, -1, 0xFFFF, 0x8000, INT32_MIN, 0x10000 };
             volatile int16_t s[4] = { 0, -1, INT16_MIN, INT16_MAX };
@@ -194,11 +198,13 @@ glong_compares_mix_sixteen_and_thirty_two_bits()
             }
             return 0;
         }
-        """)
+        """, "010110001 100001000 100001000 010001000 \n010001111 010011011 100001111 010001111 \n" +
+        "101101111 100100000 101101010 101101111 \n101101111 100001000 100100000 101101111 \n" +
+        "010001111 010001010 010001010 010001111 \n101101111 101101010 101101010 101101111 \n")
 
 @test
 glong_compares_against_constants()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile int32_t v[7] = { 0, -1, 0xFFFF, 0x10000, INT32_MIN, INT32_MAX, 0x8000 };
             int16_t i;
@@ -214,12 +220,12 @@ glong_compares_against_constants()
             nl();
             return 0;
         }
-        """)
+        """, "0101011010100 1001111011011 0110011010101 0110000111101 1001011001001 0110010111101 0110011010101 \n")
 
 // A `long` whose low word is zero is still true: every test of truth looks at all four bytes.
 @test
 glong_truth_values_read_all_four_bytes()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile int32_t z = 0, h = 0x10000, t = 0x1000000, l = 1, n = INT32_MIN;
             _Bool b;
@@ -238,7 +244,7 @@ glong_truth_values_read_all_four_bytes()
 
 @test
 glong_narrows_to_every_smaller_type()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile int32_t a = 0x12345678, b = -2, c = 0x8080;
             volatile uint32_t u = 0xFFFF8001;
@@ -252,7 +258,7 @@ glong_narrows_to_every_smaller_type()
 
 @test
 glong_widens_by_the_signedness_of_the_source()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             volatile signed char sc = -5; volatile unsigned char uc = 250; volatile char ch = 200;
             volatile int16_t si = -300; volatile uint16_t ui = 65000; volatile _Bool bb = 1;
@@ -268,7 +274,7 @@ glong_widens_by_the_signedness_of_the_source()
 // The spellings of the type: `long`, `long int`, `signed long`, `unsigned long int`, `long unsigned`.
 @test
 glong_every_spelling_of_the_types()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int main(void) {
             long a = -70000; long int b = 70000; signed long c = a + b; unsigned long int d = 0xFFFFFFFF; long unsigned e = 3;
             pl(a); pl(b); pl(c); pul(d); pul(e); pul(d / e); nl();
@@ -298,7 +304,7 @@ glong_pointer_conversions()
 
 @test
 glong_increments_and_decrements()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int32_t g = 0xFFFF;
         struct s { char c; int32_t v; int16_t t; } st = { 1, -1, 2 };
         int main(void) {
@@ -314,7 +320,7 @@ glong_increments_and_decrements()
 
 @test
 glong_compound_assignment()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int32_t g = 5;
         int main(void) {
             int32_t c = 1000, arr[2] = { 0, 0x7FFF };
@@ -327,11 +333,12 @@ glong_compound_assignment()
             p += (int32_t)1; pl(*p); p -= (int32_t)1; pl(*p); nl();
             return 0;
         }
-        """)
+        """, "71000 70995 -212985 -30426 -426 \n-6816 -1704 2384 67920 -67921 \n65535 -16384 838860800 \n" +
+        "4564 15 13692 -10768 65535 \n-16384 65535 \n")
 
 @test
 glong_objects_with_static_storage_and_initializers()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         int32_t g1 = -2, g2 = 0x12345678, g3;
         uint32_t ga[4] = { 1, 0xFFFFFFFF, 0x10000 };
         struct rec { char c; int32_t l; uint16_t w; uint32_t u; } gr = { 'x', -100000, 65535u, 0xDEADBEEF };
@@ -350,7 +357,7 @@ glong_objects_with_static_storage_and_initializers()
 
 @test
 glong_locals_with_initializers()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         struct rec { char c; int32_t l; uint16_t w; uint32_t u; };
         int main(void) {
             volatile int16_t k = -7;
@@ -369,7 +376,7 @@ glong_locals_with_initializers()
 // A frame past 127 bytes: the parameter, the locals and their copies are reached through X.
 @test
 glong_objects_in_a_large_frame()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         static int32_t far(int32_t a) {
             volatile char pad[200];
             int32_t x = a, y;
@@ -386,7 +393,7 @@ glong_objects_in_a_large_frame()
 
 @test
 glong_arguments_and_results()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         static int32_t many(int32_t a, int16_t b, char c, uint32_t d, int32_t e, int16_t f, int32_t g) {
             return a - b + c - (int32_t)d + e * f - g;
         }
@@ -407,7 +414,7 @@ glong_arguments_and_results()
 
 @test
 glong_variadic_arguments()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         #include <stdarg.h>
         static int32_t mix(const char *f, ...) {
             va_list ap;
@@ -441,7 +448,7 @@ glong_variadic_arguments()
 
 @test
 glong_switch()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         static int16_t classify(int32_t v) {
             switch (v) {
             case 0: return 1;
@@ -471,7 +478,7 @@ glong_switch()
 // An assignment's value is the value stored, through a name, a pointer or a member, and as an argument.
 @test
 glong_assignments_have_the_value_stored()
-    val _ = long_same(raw"""
+    val _ = long_runs(raw"""
         struct pair { int16_t tag; int32_t v; };
         static struct pair make(int32_t v) { struct pair p; p.tag = 1; p.v = v; return p; }
         int main(void) {

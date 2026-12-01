@@ -4,7 +4,7 @@ module sh.sysl.bitty8.cc
 import sysl.buf.{Buf, buf}
 import sysl.fs.{exists, make_dir, make_dir_all, make_temp_dir, read_bytes, read_text, remove_dir_all, write_bytes, write_text}
 import sysl.io.{bytes_reader, bytes_writer}
-import sysl.process.{Status, capture}
+import sysl.process.capture
 import sysl.text.from_utf8_lossy
 import e2e.sh.sysl.bitty8.e2e.{AsmFile, Piece, input_of}
 import emu.sh.sysl.bitty8.emu.{Options, run_image}
@@ -14,7 +14,7 @@ import rtcheck.sh.sysl.bitty8.rtcheck.{host_library, library}
 
 // The driver, `drive`, run as `b8cc` would be over files in a scratch directory: sysroots built into
 // it by `--make-sysroot`, programs built from several `.c` and `.s` files and run by the emulator,
-// every outcome held to the same program built by host clang, and every error held to leaving no file
+// every outcome held to what the program plainly prints, and every error held to leaving no file
 // behind.
 
 // A run of the driver: its exit status and what it wrote on stdout and stderr.
@@ -80,30 +80,9 @@ run_bin(path: string, base: Option[u16] = None) -> Outcome
     Outcome(from_utf8_lossy(out.view()), u16(status))
 end run_bin
 
-// The C files `sources` built by host clang as one program and run.
-host_outcome(dir: string, sources: []const string) -> Outcome
-    var args: Buf[string] = buf()
-    val flags = ["-std=c99", "-funsigned-char", "-fno-builtin", "-w", "-o", s"${dir}/host.exe"]
-
-    for f in flags do args.push(f)
-
-    for s in sources do args.push(s)
-
-    val built = capture("clang", args.view(), stderr = true).unwrap()
-
-    if built.status != Status.Exited(0) then panic(s"clang refused the program:\n${built.err.unwrap_or("")}")
-
-    val ran = capture(s"${dir}/host.exe").unwrap()
-    val status = ran.status match
-        Exited(n) -> u16(n & 0xFF)
-        _ -> panic(s"the host program did not exit: ${ran.status}")
-
-    Outcome(ran.text, status)
-end host_outcome
-
 // The program of several files every hosted test builds: `main.c` and `util.c` share `util.h`, `add`
-// is written in assembly in `add.s` (and in C in `add_host.c` for the host), and the program reaches
-// `printf`, `string.h` and `malloc` in the C library. It prints four lines and exits with 42.
+// is written in assembly in `add.s`, and the program reaches `printf`, `string.h` and `malloc` in the
+// C library. It prints five lines and exits with 42 (`program_outcome`).
 val util_h = raw"""
     #ifndef UTIL_H
     #define UTIL_H
@@ -148,8 +127,6 @@ val add_s = raw"""
             RET
     """
 
-val add_host_c = "int add(int a, int b) { return a + b; }\n"
-
 // The program's sources written under `dir/src`; answers `main.c`, `util.c` and `add.s`, in that order.
 program_in(dir: string) -> Buf[string]
     var files: Buf[string] = buf()
@@ -161,11 +138,10 @@ program_in(dir: string) -> Buf[string]
     files
 end program_in
 
-// What host clang makes of the program.
-program_on_host(dir: string) -> Outcome
-    val host_add = put(dir, "host/add_host.c", add_host_c)
-
-    host_outcome(dir, [s"${dir}/src/main.c", s"${dir}/src/util.c", host_add])
+// How the program ends: `twice(i)` is `2i` and `add(i, 100)` is `i + 100` for `i` from 0 to 3, the
+// names go round `zero one two`, each `twice` counts `counter` up from 5 to 9, and `main` answers
+// 9 + 33.
+val program_outcome = Outcome("0 zero 100\n2 one 101\n4 two 102\n6 zero 103\ntwo! 4 counter=9\n", 42)
 
 // A start file for a bare program: SP from the map, `main` called, its result the exit status.
 val start_s = raw"""
@@ -341,12 +317,7 @@ driver_builds_a_program_of_several_c_and_s_files_as_clang_does()
     assert_eq(d.out, "")
     assert_eq(d.err, "")
 
-    val host = program_on_host(dir)
-    val b8 = run_bin(bin)
-
-    assert_eq(host.output, "0 zero 100\n2 one 101\n4 two 102\n6 zero 103\ntwo! 4 counter=9\n")
-    assert_eq(host.status, 42)
-    assert_eq(b8, host)
+    assert_eq(run_bin(bin), program_outcome)
     // The map and the symbol file go beside the image, as `b8ld` writes them.
     assert(read_text(s"${dir}/prog.sym").unwrap().contains(" main\n"))
     assert(exists(s"${dir}/prog.map"))
@@ -398,7 +369,7 @@ driver_links_a_users_archive_among_its_inputs()
 
     val _ = b8cc_ok(["--sysroot", root, files[0], files[1], s"${dir}/libadd.b8a", "-o", s"${dir}/prog.bin"])
 
-    assert_eq(run_bin(s"${dir}/prog.bin"), program_on_host(dir))
+    assert_eq(run_bin(s"${dir}/prog.bin"), program_outcome)
     remove_dir_all(dir).unwrap()
 end driver_links_a_users_archive_among_its_inputs
 
@@ -583,7 +554,7 @@ driver_o0_and_o1_sysroots_differ_in_libc_alone_and_run_alike()
     val _ = b8cc_ok(["-O0", "--sysroot", off, files[0], files[1], files[2], "-o", s"${dir}/off.bin"])
 
     assert_eq(run_bin(s"${dir}/off.bin"), run_bin(s"${dir}/on.bin"))
-    assert_eq(run_bin(s"${dir}/on.bin"), program_on_host(dir))
+    assert_eq(run_bin(s"${dir}/on.bin"), program_outcome)
     remove_dir_all(dir).unwrap()
 end driver_o0_and_o1_sysroots_differ_in_libc_alone_and_run_alike
 

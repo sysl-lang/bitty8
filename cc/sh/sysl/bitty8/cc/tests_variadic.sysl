@@ -5,7 +5,7 @@ import sysl.buf.{Buf, buf}
 
 // Variadic functions and `stdarg.h`'s builtins (C99 §7.15, `docs/abi.md` § Calls): what the checker
 // refuses, each refusal held to clang at Bitty8's widths, and what the generated code does, each
-// program run against host clang over the host's `stdarg.h`.
+// program held to host clang's output over the host's `stdarg.h`, captured once.
 
 // -- the checker ----------------------------------------------------------------------------------
 
@@ -183,7 +183,7 @@ val va_prelude = "#include <stdarg.h>\n"
 
 @test
 var_ints_summed_through_va_arg()
-    val _ = same(va_prelude + raw"""
+    val _ = runs(va_prelude + raw"""
         static int16_t sum(int16_t n, ...) {
             va_list ap; int16_t t = 0;
             va_start(ap, n);
@@ -195,11 +195,11 @@ var_ints_summed_through_va_arg()
             pd(sum(0)); pd(sum(1, 7)); pd(sum(3, 1, -2, 3)); pd(sum(4, 32767, 1, -32767 - 1, -1)); nl();
             return sum(2, 40, 2);
         }
-        """, "0 7 2 -1 \n")
+        """, "0 7 2 -1 \n", exit = 42)
 
 @test
 var_unsigned_and_pointers_through_va_arg()
-    val _ = same(va_prelude + raw"""
+    val _ = runs(va_prelude + raw"""
         static void show(const char *kinds, ...) {
             va_list ap;
             va_start(ap, kinds);
@@ -226,7 +226,7 @@ var_unsigned_and_pointers_through_va_arg()
 // read back as `int` it keeps its value.
 @test
 var_narrow_arguments_are_promoted()
-    val _ = same(va_prelude + raw"""
+    val _ = runs(va_prelude + raw"""
         static void as_int(int n, ...) {
             va_list ap; va_start(ap, n);
             while (n--) pd((int16_t)va_arg(ap, int));
@@ -241,7 +241,8 @@ var_narrow_arguments_are_promoted()
         """, "200 -5 255 -300 1 4 \n")
 
 // Read as its own promotable type — undefined by C99, and warned of — an integer argument is the low
-// bytes of its promotion's slot, as clang's code makes of it too: held to host clang. A `float` was
+// bytes of its promotion's slot, as clang's code makes of it too: held to host clang's output,
+// captured once. A `float` was
 // passed as a `double`, and Bitty8 reads all eight bytes and converts them, so the value is the one
 // the caller passed and what follows is still found; host clang steps over the eight bytes but reads
 // the low four as a `float` (`0` for `-2.75f`), so that half is held to the text. Both widths of
@@ -270,31 +271,16 @@ var_a_promotable_type_reads_its_promotion()
         }
         int main(void) { float f = -2.75f; as_float(6, f, 77, 1000.0, 0.1, 1e300, -9); return 0; }
         """
-    val host = host_run(integers)
 
-    assert_eq(host.output, "200 -5 255 -300 1 65535 77 \n")
-
-    for target in [default_target(), int32_target()]
-        for optimize in [true, false]
-            var t = test_files()
-
-            t.add("t.c", integers)
-
-            val r = b8_run_with(t, libc_console(optimize, target), "", optimize, target, true)
-
-            if r.outcome != host then panic(s"int ${target.int_size * 8} bits, peephole pass ${optimize}\nhost: ${host}\nb8:   ${r.outcome}")
-
-            var u = test_files()
-
-            u.add("t.c", floats)
-            assert_eq(b8_run_with(u, libc_console(optimize, target), "", optimize, target, true).outcome.output, "-11 77 1000 1 1 -9 \n")
+    val _ = expect_run(integers, "200 -5 255 -300 1 65535 77 \n", library = Library.Console, warned = true)
+    val _ = expect_run(floats, "-11 77 1000 1 1 -9 \n", library = Library.Console, warned = true)
 end var_a_promotable_type_reads_its_promotion
 
 // A struct travels copied, its size rounded up to even, so what follows an odd-sized one is still
 // found; `va_arg` of a struct reads it where it lies.
 @test
 var_structs_through_va_arg()
-    val _ = same(va_prelude + raw"""
+    val _ = runs(va_prelude + raw"""
         struct pt { int16_t x; int16_t y; char tag; };
         struct one { char c; };
         static void walk(int n, ...) {
@@ -317,7 +303,7 @@ var_structs_through_va_arg()
 
 @test
 var_va_copy_walks_the_arguments_twice()
-    val _ = same(va_prelude + raw"""
+    val _ = runs(va_prelude + raw"""
         static void twice(int n, ...) {
             va_list ap, again; int i;
             va_start(ap, n);
@@ -335,7 +321,7 @@ var_va_copy_walks_the_arguments_twice()
 // through a pointer, which `va_arg`, `va_copy` and `va_end` then work on in memory.
 @test
 var_va_list_passed_down_and_through_a_pointer()
-    val _ = same(va_prelude + raw"""
+    val _ = runs(va_prelude + raw"""
         static int16_t vsum(int16_t n, va_list ap) {
             int16_t t = 0;
             while (n-- > 0) t = (int16_t)(t + va_arg(ap, int));
@@ -367,7 +353,7 @@ var_va_list_passed_down_and_through_a_pointer()
 // `char` as the named parameters before the `...`, a struct result, and a call through a pointer.
 @test
 var_many_arguments_and_unusual_frames()
-    val _ = same(va_prelude + raw"""
+    val _ = runs(va_prelude + raw"""
         struct pt { int16_t x; char tag; };
         static int16_t many(int16_t n, ...) {
             char pad[200]; va_list ap; int16_t t = 0, i;
@@ -401,4 +387,4 @@ var_many_arguments_and_unusual_frames()
             m = make(1, 2, 'z'); pd(m.x); putchar(m.tag); nl();
             return 0;
         }
-        """)
+        """, "7036 612 46 96 3 z\n")

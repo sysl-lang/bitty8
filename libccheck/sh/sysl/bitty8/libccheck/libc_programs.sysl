@@ -33,15 +33,6 @@ val libc_prelude = raw"""
     static void pm(const void *p, uint16_t n) { const unsigned char *b = p; uint16_t i; for (i = 0; i < n; i++) pu(b[i]); nl(); }
     """ + "\n"
 
-// `lines` as a program prints them, each ended by a newline: how a vectors file's expected output
-// reads back.
-lines_text(lines: []const string) -> string
-    var s = ""
-
-    for l in lines do s = s + l + "\n"
-
-    s
-
 // `body` after the preludes, run by `expect_run` over `libc.b8a` without the transcendental functions
 // (which no such program calls): with the peephole pass on and off and `int` 16 and 32 bits, each run
 // must print `out` and exit with `exit` (at a 32-bit `int`, `out32` and `exit32` where given).

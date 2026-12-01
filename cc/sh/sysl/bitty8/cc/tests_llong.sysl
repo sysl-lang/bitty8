@@ -2,9 +2,9 @@ module sh.sysl.bitty8.cc
 @tests
 
 // `long long` and `unsigned long long` (`docs/abi.md` § Data types, `docs/cc.md` § The target). Every
-// program is held to host clang, whose `long long` is 64 bits too, through `same`: with
-// the peephole pass on and off, and compiled with `-mint32` as well, so each mixed-width conversion is
-// checked at both widths of `int`. What Bitty8 answers differently from the host — a 32-bit `long`
+// program is held to host clang's output captured once — its `long long` is 64 bits too — through
+// `runs`: with the peephole pass on and off, and compiled with `-mint32` as well, so each mixed-width
+// conversion is checked at both widths of `int`. What Bitty8 answers differently from the host — a 32-bit `long`
 // meeting a `long long`, 16-bit pointers, the layout without padding — is held to the text
 // (`ll_only`).
 
@@ -18,8 +18,8 @@ val ll_prelude = raw"""
     static void pxl(unsigned long long v) { int i; for (i = 60; i >= 0; i -= 4) putchar("0123456789abcdef"[(int)(v >> i) & 15]); putchar(' '); }
     """ + "\n"
 
-// `body` after the preludes, held to host clang by `same`; the host must print `expected`.
-private ll_same(body: string, expected: string) = same(ll_prelude + body, expected)
+// `body` after the preludes, run in every variant over the console members; each must print `out`.
+private ll_runs(body: string, out: string) = runs(ll_prelude + body, out)
 
 // `body` after the preludes, compiled by this compiler alone for both widths of `int`, with the
 // peephole pass on and off, over the whole C library built the same way: each must print `expected`
@@ -56,7 +56,7 @@ end ll_asm
 // conversions, and the predefined macros.
 @test
 ll_the_type_and_its_conversions()
-    ll_same(raw"""
+    ll_runs(raw"""
         int main(void) {
             long long a = -5; unsigned long long b = 5; signed long long int c = 7; long int long d = -9; long unsigned long e = 11;
             volatile int i = -3; volatile long l = -70000L; volatile unsigned u = 3; volatile unsigned char uc = 200;
@@ -73,7 +73,7 @@ ll_the_type_and_its_conversions()
 // Each is read by its size and by whether subtracting one from zero of its type is negative.
 @test
 ll_constants_take_their_type_from_the_list()
-    ll_same(raw"""
+    ll_runs(raw"""
         #define T(c) pd(sizeof(c)); pd((c) - (c) - 1 < 0); ps("| ");
         int main(void) {
             T(1LL) T(1ll) T(1uLL) T(1ULL) T(1llu) T(1LLU) T(0x1Ull)
@@ -91,7 +91,7 @@ ll_constants_take_their_type_from_the_list()
 // `#if` arithmetic is `intmax_t`'s, 64 bits, signed and unsigned (C99 §6.10.1p4).
 @test
 ll_if_arithmetic_is_sixty_four_bits()
-    ll_same(raw"""
+    ll_runs(raw"""
         int main(void) {
         #if 0x100000000 > 0xFFFFFFFF && (1LL << 40) == 1099511627776 && 9223372036854775807 / 3 == 3074457345618258602
             ps("wide ");
@@ -118,7 +118,7 @@ ll_if_arithmetic_is_sixty_four_bits()
 // a struct with `long long` members is copied, passed and returned as any struct is.
 @test
 ll_calls_pass_and_return_sixty_four_bits()
-    ll_same(raw"""
+    ll_runs(raw"""
         static long long add3(long long a, int b, long long c) { return a + b + c; }
         static unsigned long long twice(unsigned long long x) { return x + x; }
         static long long fact(int n) { return n <= 1 ? 1 : n * fact(n - 1); }
@@ -143,7 +143,7 @@ ll_calls_pass_and_return_sixty_four_bits()
 // the helpers (`* / % << >>`), on values whose carries cross every 16-bit boundary.
 @test
 ll_operators_inline_and_through_the_helpers()
-    ll_same(raw"""
+    ll_runs(raw"""
         int main(void) {
             volatile long long a = 0x0000FFFFFFFFFFFFLL, b = 1, c = -0x123456789ALL, d = 1000007;
             volatile unsigned long long u = 0xFFFF0000FFFF0000ull; volatile int n = 33;
@@ -162,7 +162,7 @@ ll_operators_inline_and_through_the_helpers()
 // narrows to its low bytes, `_Bool` tests all eight, and a pointer is an index or an offset.
 @test
 ll_conversions_to_and_from_every_width()
-    ll_same(raw"""
+    ll_runs(raw"""
         int main(void) {
             volatile long long big = 0x123456789ABCDEF0LL, neg = -0x123456789ABCDEFLL, hi = 0x100000000LL;
             volatile int16_t s = -5; volatile uint16_t us = 65535; volatile int8_t sc = -1; volatile uint8_t uc = 255;
@@ -184,7 +184,7 @@ ll_conversions_to_and_from_every_width()
 // `switch` on a 64-bit value compares every word of each case.
 @test
 ll_switch_compares_all_four_words()
-    ll_same(raw"""
+    ll_runs(raw"""
         static int sw(long long x) {
             switch (x) {
             case 0: return 1;
@@ -217,7 +217,7 @@ ll_switch_compares_all_four_words()
 // pointers, and `va_arg` steps over each by its own size.
 @test
 ll_varargs_mix_long_long_with_every_width()
-    ll_same(raw"""
+    ll_runs(raw"""
         #include <stdarg.h>
         static const char base[] = "0123456789";
         static long long mix(const char *kinds, ...) {
@@ -247,7 +247,7 @@ ll_varargs_mix_long_long_with_every_width()
 // and `?:`, `,`, `&&` and `||` take 64-bit operands.
 @test
 ll_initializers_and_the_other_operators()
-    ll_same(raw"""
+    ll_runs(raw"""
         static long long g = -2;
         static unsigned long long ug = 0xFEDCBA9876543210ull;
         static long long arr[3] = { 1, -1, 0x7FFFFFFF00000000LL };
@@ -269,7 +269,7 @@ ll_initializers_and_the_other_operators()
 // computes in `long long` and keeps its low bytes; a bit-field likewise.
 @test
 ll_compound_assignment_and_increments()
-    ll_same(raw"""
+    ll_runs(raw"""
         static long long g = 0xFFFFFFFFLL;
         int main(void) {
             long long x = 0xFFFF, arr[2] = { -1, 0 }, *p = &arr[1];
@@ -340,10 +340,10 @@ val ll_edges = raw"""
 
 // Every operator over every pair of the edge values, each row's results folded into one hash per
 // operator (`h * 33 + r`, unsigned); signed `/` and `%` skip a zero divisor and `LLONG_MIN / -1`.
-// The table is held to host clang alone: 160 hashes are not worth writing out here.
+// The table is held to host clang's 160 hashes, captured once into `tests_gen_vectors.sysl`.
 @test
 ll_every_operator_on_every_pair_of_edges()
-    ll_same(ll_edges + raw"""
+    ll_runs(ll_edges + raw"""
         int main(void) {
             int i, j;
             for (i = 0; i < N; i++) {
@@ -361,14 +361,14 @@ ll_every_operator_on_every_pair_of_edges()
             }
             return 0;
         }
-        """, "")
+        """, lines_text(ll_operators_out))
 
 // Every shift count the helpers treat apart — 0, 1, 15, 16, 31, 32, 33 and 63 — as a constant and in
-// a variable, left, logically right and arithmetically right, of every edge value; held to host clang
-// alone, the 768 results being too many to write out here.
+// a variable, left, logically right and arithmetically right, of every edge value; held to host
+// clang's 768 results, captured once into `tests_gen_vectors.sysl`.
 @test
 ll_shifts_by_every_named_count()
-    ll_same(ll_edges + raw"""
+    ll_runs(ll_edges + raw"""
         #define S(k) pxl(u << k); pxl(u >> k); pxl((unsigned long long)(s >> k));
         int main(void) {
             static const int n[] = { 0, 1, 15, 16, 31, 32, 33, 63 };
@@ -382,13 +382,13 @@ ll_shifts_by_every_named_count()
             }
             return 0;
         }
-        """, "")
+        """, lines_text(ll_shifts_out))
 
 // Division and remainder with every sign combination, by 1 and by -1, of large and small values, and
 // the quotient's rounding toward zero.
 @test
 ll_division_with_every_sign()
-    ll_same(raw"""
+    ll_runs(raw"""
         int main(void) {
             static const long long n[] = { 7, -7, 100000000000LL, -100000000000LL, LLONG_MAX, LLONG_MIN, 1, 0 };
             static const long long d[] = { 2, -2, 1, -1, 3, -3, 4294967296LL, -4294967296LL, LLONG_MAX, LLONG_MIN };
@@ -417,7 +417,7 @@ ll_division_with_every_sign()
 // bits are `<`, `<=`, `>`, `>=`, `==` and `!=`.
 @test
 ll_comparisons_of_every_pair_of_edges()
-    ll_same(ll_edges + raw"""
+    ll_runs(ll_edges + raw"""
         int main(void) {
             int i, j;
             for (i = 0; i < N; i++) {
@@ -441,7 +441,7 @@ ll_comparisons_of_every_pair_of_edges()
 // each against every edge value, as a value and as a branch, with an operand whose call still happens.
 @test
 ll_comparisons_with_zero()
-    ll_same(ll_edges + raw"""
+    ll_runs(ll_edges + raw"""
         static int calls;
         static unsigned long long u(unsigned long long x) { calls++; return x; }
         int main(void) {
@@ -463,7 +463,7 @@ ll_comparisons_with_zero()
 // negations at 0xFFFF, 0xFFFFFFFF and 0xFFFFFFFFFFFF.
 @test
 ll_carries_through_every_word()
-    ll_same(raw"""
+    ll_runs(raw"""
         int main(void) {
             static const unsigned long long b[] = { 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0x10000, 0x100000000, 0x1000000000000, 0 };
             int i;
@@ -486,11 +486,11 @@ ll_carries_through_every_word()
         "ffff000000000000 fffeffffffffffff 0002000100010001 \n0000000000000001 ffffffffffffffff 0000000000000001 " +
         "ffffffffffffffff 0000000000000000 0000000000000000 0000000000000000 ffffffffffffffff 0001000100010001 \n")
 
-// Every narrower type against both 64-bit types in arithmetic, comparisons and assignments; `same`
+// Every narrower type against both 64-bit types in arithmetic, comparisons and assignments; `runs`
 // also runs each with a 32-bit `int`, where the promotions differ.
 @test
 ll_mixed_widths_with_every_narrower_type()
-    ll_same(raw"""
+    ll_runs(raw"""
         int main(void) {
             volatile int16_t s = -300; volatile uint16_t us = 65000; volatile int8_t sc = -128; volatile uint8_t uc = 255;
             volatile int32_t l = -100000; volatile uint32_t ul = 4000000000u; volatile _Bool t = 1; volatile int i = -2; volatile unsigned u = 2;
@@ -510,7 +510,7 @@ ll_mixed_widths_with_every_narrower_type()
 // tested, switched on, used as an index; a 64-bit value passed through a struct return.
 @test
 ll_nested_calls_and_results_in_every_position()
-    ll_same(raw"""
+    ll_runs(raw"""
         static int calls;
         static long long f(long long x) { calls++; return x * 3; }
         static unsigned long long g(int n) { calls++; return 0xFFFFFFFFFFFFFFFFull >> n; }
@@ -532,7 +532,7 @@ ll_nested_calls_and_results_in_every_position()
 // Locals past the reach of `[SP+o]` (127 bytes), where every load, store and step goes through X.
 @test
 ll_locals_past_the_reach_of_an_offset()
-    ll_same(raw"""
+    ll_runs(raw"""
         static long long id(long long x) { return x; }
         int main(void) {
             volatile char pad[200];
@@ -552,7 +552,7 @@ ll_locals_past_the_reach_of_an_offset()
 // stepped through an array, and a `long long` index.
 @test
 ll_loops_pointers_and_conditional_arms()
-    ll_same(raw"""
+    ll_runs(raw"""
         int main(void) {
             long long arr[5] = { 1, -2, 0x100000000LL, LLONG_MAX, 0 }, *p, sum = 0, k;
             unsigned long long bits = 0x8000000000000000ull; int n = 0; volatile int16_t w = -1;

@@ -3,7 +3,7 @@ module sh.sysl.bitty8.cc
 
 // The peephole pass on whole programs: `volatile` accesses survive it, and `b8cc -O0` is the
 // generator's code as written. (Every program the code generator's tests run is also run with the
-// pass off and held to the same output: `unoptimized_same`.)
+// pass off and held to the same literal: `expect_run`.)
 
 private compiled(text: string, optimize: bool) -> string
     var t = test_files()
@@ -39,7 +39,7 @@ peep_volatile_through_a_pointer_is_kept()
 
 @test
 peep_volatile_programs_run_the_same()
-    val _ = same("int main(void) { volatile int16_t v = 5; int16_t w; v; v; w = v; pd(v + w); v++; pd(v); return v; }\n", "10 6 ")
+    val _ = runs("int main(void) { volatile int16_t v = 5; int16_t w; v; v; w = v; pd(v + w); v++; pd(v); return v; }\n", "10 6 ", exit = 6)
 
 // With the pass off the code is the generator's own: the same `.text` it counts, and more of it.
 @test

@@ -2,12 +2,13 @@ module sh.sysl.bitty8.cc
 @tests
 
 // `float`, `double` and `long double` (`docs/abi.md` § Data types, `docs/cc.md` § Floating types). Every
-// program is held to host clang, whose `float` and `double` are the same IEEE formats (and, on the arm64
-// host, whose `long double` is binary64 too), through `same`: with the peephole pass on
-// and off, and compiled with `-mint32` as well. There is no `%f` yet, so a value is printed as its bit
-// pattern; a NaN, whose bits the host may give otherwise (it keeps an operand's payload, the runtime makes
-// the canonical NaN), is printed as `nan`. What Bitty8 answers by its own choice — the canonical NaN's
-// bits, a conversion out of range — is held to the text (`fl_only`).
+// program is held to host clang's output captured once — its `float` and `double` are the same IEEE
+// formats (and, on the arm64 host, its `long double` is binary64 too) — through `runs`: with the
+// peephole pass on and off, and compiled with `-mint32` as well; the largest outputs are in
+// `tests_gen_vectors.sysl`. A value is printed as its bit pattern; a NaN, whose bits the host may give
+// otherwise (it keeps an operand's payload, the runtime makes the canonical NaN), is printed as `nan`.
+// What Bitty8 answers by its own choice — the canonical NaN's bits, a conversion out of range — is held
+// to the text (`fl_only`).
 
 // What every program here may call besides the prelude's helpers: `pf` prints a `float`'s bits as 8
 // hex digits, `pdb` a `double`'s as 16, each followed by a space, or `nan ` for a NaN; `pxl` prints a
@@ -21,9 +22,8 @@ val fl_prelude = raw"""
     static double db(uint64_t u) { union { double d; uint64_t u; } x; x.u = u; return x.d; }
     """ + "\n"
 
-// `body` after the preludes, held to host clang by `same`; the host must print `expected` when it is
-// given.
-private fl_same(body: string, expected: string = "") = same(fl_prelude + body, expected)
+// `body` after the preludes, run in every variant over the console members; each must print `out`.
+private fl_runs(body: string, out: string) = runs(fl_prelude + body, out)
 
 // `body` after the preludes, compiled by this compiler alone for both widths of `int`, with the
 // peephole pass on and off, over the whole C library built the same way: each must print `expected`
@@ -60,7 +60,7 @@ end fl_asm
 // and `float` meeting `float` stays `float`, FLT_EVAL_METHOD 0), and arithmetic in each.
 @test
 fl_the_types_and_their_arithmetic()
-    fl_same(raw"""
+    fl_runs(raw"""
         int main(void) {
             volatile float a = 1.5f, b = -2.25f; volatile double c = 0.1, d = 3.0; volatile long double e = 2.5L;
             volatile int i = 7; volatile unsigned char uc = 200;
@@ -77,7 +77,7 @@ fl_the_types_and_their_arithmetic()
 // where computing in double would give another answer.
 @test
 fl_float_arithmetic_rounds_in_float()
-    fl_same(raw"""
+    fl_runs(raw"""
         int main(void) {
             volatile float a = 16777216.0f, b = 1.0f, c = 3.0f, x = 1e30f;
             pf(a + b + b); pf(a + (b + b)); pf(b / c * c); pf(x * x / x); pf((float)((double)x * x / x)); nl();
@@ -88,7 +88,7 @@ fl_float_arithmetic_rounds_in_float()
 // `<float.h>` and the predefined macros it is made of: every value the host's has.
 @test
 fl_float_h_is_the_hosts()
-    fl_same(raw"""
+    fl_runs(raw"""
         #include <float.h>
         int main(void) {
             pd(FLT_RADIX); pd(FLT_ROUNDS); pd(FLT_EVAL_METHOD); pd(DECIMAL_DIG); nl();
@@ -108,7 +108,7 @@ fl_float_h_is_the_hosts()
 // rounding twice where an `f` constant rounds once.
 @test
 fl_constants_round_once_to_their_type()
-    fl_same(raw"""
+    fl_runs(raw"""
         int main(void) {
             pf(0.1f); pdb(0.1); pdb(0.1L); pf(1e-45f); pf(0x1p-149f); pdb(0x1p-1074); pdb(4.9406564584124654e-324); nl();
             pdb(2.4703282292062328e-324); pdb(2.2250738585072009e-308); pdb(2.2250738585072014e-308); pf(1.17549421e-38f); nl();
@@ -165,7 +165,7 @@ fl_integer_constant_expressions_take_a_floating_constant_only_as_a_cast_operand(
     assert_check_error("int g(int x) { switch (x) { case 1.0 < 2.0: return 1; } return 0; }",
         "t.c:1:34: a case label must be an integer constant expression")
     assert_check_error("struct s { unsigned f : (int)2.0 * 2.0; };", "t.c:1:25: the width of bit-field 'f' has the type 'double', which is not an integer type")
-    fl_same(raw"""
+    fl_runs(raw"""
         static int s1 = (int)(1.5 + 1.0), s2 = 1.0 < 2.0, s3 = 2.5 && 0.0, s4 = (int)-2.9, s5 = !0.0;
         int a[(int)2.5];
         enum { E = (int)3.9 };
@@ -182,7 +182,7 @@ fl_hash_if_refuses_a_floating_constant()
 // initializer below is the same expression computed at run time from `volatile` operands.
 @test
 fl_static_initializers_are_folded_as_the_code_computes()
-    fl_same(raw"""
+    fl_runs(raw"""
         static float sf[] = { 1.0f / 3, 0.1f + 0.2f, 1e30f * 1e10f, -0.0f, 3, (float)0.1, 16777217, 1e-40f * 0.5f, 3e38f - -3e38f };
         static double sd[] = { 0.1 + 0.2, 1.0 / 3, 1e308 * 10, 4.9e-324 / 2, -(0.0 - 0.0), 0.1f, 9007199254740993LL, -0.0 * 5 };
         static int si[] = { 2.9, -2.9, (int)(1.5 + 1.0), 1.0 < 2.0, 0.5 && 0.0, 1e-300 > 0, (int)(0.1 * 30) };
@@ -200,14 +200,18 @@ fl_static_initializers_are_folded_as_the_code_computes()
             for (i = 0; i < 7; i++) pd(si[i]); pd(uc); pd(b1); pd(b2); pd(b3); pxl(ll); pxl(ull); pxl(ul); nl();
             return 0;
         }
-        """)
+        """, "3eaaaaab 3e99999a 7f800000 80000000 40400000 3dcccccd 4b800000 00008b61 7f800000 \n" +
+        "3eaaaaab 3e99999a 7f800000 80000000 40400000 3dcccccd 4b800000 00008b61 7f800000 \n" +
+        "3fd3333333333334 3fd5555555555555 7ff0000000000000 0000000000000000 8000000000000000 3fb99999a0000000 4340000000000000 8000000000000000 \n" +
+        "3fd3333333333334 3fd5555555555555 7ff0000000000000 0000000000000000 8000000000000000 3fb99999a0000000 4340000000000000 8000000000000000 \n" +
+        "2 -2 2 1 0 1 3 200 1 0 1 f21f494c589c0000 f9ccd8a1c5080000 00000000ee6b2800 \n")
 
 // Arguments and results: a `float` passed in four bytes and returned in X:D, a `double` and a `long
 // double` passed in eight and returned through the hidden pointer, a struct holding both, conversions
 // to a parameter's and a result's type, a function pointer, and recursion.
 @test
 fl_calls_pass_and_return_floats_and_doubles()
-    fl_same(raw"""
+    fl_runs(raw"""
         float addf(float a, float b) { return a + b; }
         double addd(double a, double b) { return a + b; }
         long double addl(long double a, long double b) { return a + b; }
@@ -230,13 +234,15 @@ fl_calls_pass_and_return_floats_and_doubles()
             addd(1, 2); (void)addl(3, 4); addf(0.1, 2.5); pf(addf(0.1, 2.5)); pf(ret_f() * 2); nl();
             return 0;
         }
-        """)
+        """, "40600000 3fd3333333333334 3ff8000000000000 4270000000061400 \n" +
+        "3fa00000 4000000000000000 bfe0000000000000 -7 3fc00000 c006000000000000 q\n" +
+        "43c0e1b3be415a00 4529a940c33f6121 40701062 4008000000000000 3ff8000000000000 4024000000000000 \n40266666 40200000 \n")
 
 // Default argument promotions (§6.5.2.2p6, p7): a `float` reaches a variadic function, or one called
 // without a prototype, as a `double`, which `va_arg` reads in eight bytes among words and longs.
 @test
 fl_varargs_and_unprototyped_calls_promote_float_to_double()
-    fl_same(raw"""
+    fl_runs(raw"""
         #include <stdarg.h>
         double vsum(int n, ...) { va_list ap; double s = 0; va_start(ap, n); while (n--) s += va_arg(ap, double); va_end(ap); return s; }
         double vmix(const char *k, ...) {
@@ -260,13 +266,13 @@ fl_varargs_and_unprototyped_calls_promote_float_to_double()
             return 0;
         }
         double half(double x) { return x / 2; }
-        """)
+        """, "4010666666800000 0000000000000000 7e37e43c8800759c \n4202a067abc40000 \n3fe8000000000000 3ff8000000000000 \n")
 
 // Conversions both ways with every integer width, `_Bool` included, at values each type holds:
 // toward zero from floating to integer, rounded to nearest even from integer to floating.
 @test
 fl_conversions_with_every_integer_width()
-    fl_same(raw"""
+    fl_runs(raw"""
         #define IN(lo, hi) (v > (double)(lo) - 1 && v < (double)(hi) + 1)
         static void to_ints(double v) {
             if (IN(-128, 127)) pxl((uint64_t)(int64_t)(signed char)v); else ps("- ");
@@ -296,13 +302,13 @@ fl_conversions_with_every_integer_width()
             for (i = 0; i < (int)(sizeof vs / sizeof vs[0]); i++) to_ints_f((float)vs[i]);
             return 0;
         }
-        """)
+        """, lines_text(fl_conversions_out))
 
 // Integers to `float` and `double` at every width's limits and at the halfway points of each format:
 // `2^24 + 1` and `2^53 + 1` tie to the even neighbour, one more rounds up.
 @test
 fl_integers_convert_to_floating_rounded_to_nearest_even()
-    fl_same(raw"""
+    fl_runs(raw"""
         int main(void) {
             volatile signed char sc = -128; volatile unsigned char uc = 255; volatile int16_t s = -32768; volatile uint16_t us = 65535;
             volatile int32_t i = 2147483647, j = -2147483647 - 1, t1 = 16777217, t2 = 16777219, t3 = 16777218;
@@ -316,7 +322,10 @@ fl_integers_convert_to_floating_rounded_to_nearest_even()
             pdb(l); pdb(m); pdb(n1); pdb(n2); pdb(v); pdb(v2); pdb(v3); pdb(v4); nl();
             return 0;
         }
-        """)
+        """, "c3000000 437f0000 c7000000 477fff00 4f000000 cf000000 4b800000 4b800002 4b800001 4f800000 4f000000 4f000000 3f800000 \n" +
+        "5f000000 df000000 5a000000 5f800000 5f000000 5f000001 5a000001 \n" +
+        "c060000000000000 406fe00000000000 c0e0000000000000 40efffe000000000 41dfffffffc00000 c1e0000000000000 41efffffffe00000 3ff0000000000000 \n" +
+        "43e0000000000000 c3e0000000000000 4340000000000000 4340000000000002 43f0000000000000 43e0000010000000 43e0000010000000 4340000010000000 \n")
 
 // Bitty8's own answer where C's is undefined (§6.3.1.4p1), the same from the checker's folding and from
 // the runtime: a conversion to an integer type saturates at the type's limits, and a NaN gives 0; a
@@ -357,7 +366,7 @@ fl_nan_results_are_the_canonical_nan()
 // and in an array, and a bit-field with a floating operand.
 @test
 fl_compound_assignment_and_increments()
-    fl_same(raw"""
+    fl_runs(raw"""
         struct B { int b : 5; unsigned u : 3; };
         static float gf = 2; static double gd = -1; static struct B sb = { -2.9, 5.5f };
         int main(void) {
@@ -373,13 +382,17 @@ fl_compound_assignment_and_increments()
             bf.b += 2.5; pd(bf.b); bf.u *= 2.5; pd(bf.u); bf.b -= 0.5f; pd(bf.b); pd(bf.u /= 0.5); pd(sb.b); pd(sb.u); bf.b = 3.99; pd(bf.b); nl();
             return 0;
         }
-        """)
+        """, "40600000 41c40000 4102aaab 40fd5556 4024d55560000000 c024d55560000000 \n9 8 12 48 253 101 -4 1 9 \n" +
+        "fffffffffffffc7c fffffffffffff736 4042caaaa8000000 450d1eab \n" +
+        "450d2eab 450d2eab 450d3eab 450d2eab 450d2eab 450d1eab 40434aaaa8000000 40434aaaa8000000 4042caaaa8000000 \n" +
+        "40800000 40200000 40800000 40200000 40200000 3f000000 \n3fb5555555555555 401c000000000000 401c000000000000 4020000000000000 \n" +
+        "c0900000 bff8000000000000 bff8000000000000 3fe0000000000000 \n5 2 4 4 -2 5 3 \n")
 
 // Floating members, arrays, statics and locals in every place: static and automatic initializers,
 // designators, compound literals, a struct copied whole, and locals past `[SP+127]`.
 @test
 fl_members_arrays_statics_and_locals()
-    fl_same(raw"""
+    fl_runs(raw"""
         struct S { char c; float f; double d; long double l; float a[2]; };
         static struct S gs = { 'x', 1.5f, -0.25, 3, { 1e-3f, -7 } };
         static struct S garr[2] = { [1] = { .d = 2.5, .a[1] = 9 } };
@@ -392,7 +405,8 @@ fl_members_arrays_statics_and_locals()
             pdb(deep(1.25)); nl();
             return 0;
         }
-        """)
+        """, "40400000 bfd0000000000000 4008000000000000 3a83126f 40300000 00000000 bff0000000000000 401e000000000000 41100000 " +
+        "00000000 bfc00000 40f00000 \n4063180000000000 \n")
 
 // The ABI in the assembly: every operation and conversion calls its helper, negation is a sign flip,
 // a `float` argument is four bytes pushed and a `double` eight, and a `double` result goes through the
@@ -463,7 +477,7 @@ end fl_the_checker_refuses_what_c99_forbids
 // smallest normal, ±1, the largest finite value, the infinities, a NaN, and values that round.
 @test
 fl_float_operators_on_every_pair_of_edges()
-    fl_same(raw"""
+    fl_runs(raw"""
         int main(void) {
             static const uint32_t e[] = { 0, 0x80000000u, 1, 0x007fffff, 0x00800000, 0x3f800000, 0xbf800000, 0x3fc00000, 0x40400000,
                 0x3eaaaaab, 0x7f7fffff, 0xff7fffff, 0x7f800000, 0xff800000, 0x7fc00000, 0x4b800001, 0x33800000 };
@@ -477,12 +491,12 @@ fl_float_operators_on_every_pair_of_edges()
             }
             return 0;
         }
-        """)
+        """, lines_text(fl_float_operators_out))
 
 // The same over a `double` edge set.
 @test
 fl_double_operators_on_every_pair_of_edges()
-    fl_same(raw"""
+    fl_runs(raw"""
         int main(void) {
             static const uint64_t e[] = { 0, 0x8000000000000000ull, 1, 0x000fffffffffffffull, 0x0010000000000000ull, 0x3ff0000000000000ull,
                 0xbff0000000000000ull, 0x3ff8000000000000ull, 0x3fd5555555555555ull, 0x7fefffffffffffffull, 0x7ff0000000000000ull,
@@ -497,14 +511,14 @@ fl_double_operators_on_every_pair_of_edges()
             }
             return 0;
         }
-        """)
+        """, lines_text(fl_double_operators_out))
 
 // A NaN is unordered: `!=` is true and every other comparison false, in a value and in a branch, with
 // either operand a NaN, against a constant, and through `!`, `&&`, `||`, `?:` and a conversion to
 // `_Bool`, where a NaN is true.
 @test
 fl_nan_compares_unordered()
-    fl_same(raw"""
+    fl_runs(raw"""
         int main(void) {
             volatile float z = 0; volatile double zd = 0; float n = z / z; double m = zd / zd; double one = 1;
             pd(n < 1); pd(n <= 1); pd(n > 1); pd(n >= 1); pd(n == 1); pd(n != 1); pd(n == n); pd(n != n); nl();
@@ -519,7 +533,7 @@ fl_nan_compares_unordered()
 // quotient takes the XOR of the signs, and -0 equals 0 without being less.
 @test
 fl_signed_zeros()
-    fl_same(raw"""
+    fl_runs(raw"""
         int main(void) {
             volatile float pz = 0.0f, nz = -0.0f, five = 5, x = 3.25f; volatile double dpz = 0.0, dnz = -0.0, dx = 1e-300;
             pf(nz + nz); pf(nz + pz); pf(pz + nz); pf(pz - pz); pf(nz - nz); pf(nz - pz); pf(x - x); pf(nz * five); pf(pz * -five); pf(nz / five); pf(five / nz); pf(-pz); nl();
@@ -534,7 +548,7 @@ fl_signed_zeros()
 // even, into the subnormals and to an infinity past the largest `float`.
 @test
 fl_round_trips_and_narrowing()
-    fl_same(raw"""
+    fl_runs(raw"""
         int main(void) {
             static const uint32_t e[] = { 0, 0x80000000u, 1, 0x007fffff, 0x00800000, 0x3f800001, 0x7f7fffff, 0x7f800000, 0xff800000, 0x12345678 };
             static const uint64_t n[] = { 0x3ff0000010000000ull, 0x3ff0000030000000ull, 0x3ff0000010000001ull, 0x36a0000000000000ull,
@@ -547,24 +561,26 @@ fl_round_trips_and_narrowing()
             nl();
             return 0;
         }
-        """)
+        """, "0000000000000000 1 8000000000000000 1 36a0000000000000 1 380fffffc0000000 1 3810000000000000 1 3ff0000020000000 1 " +
+        "47efffffe0000000 1 7ff0000000000000 1 fff0000000000000 1 3a468acf00000000 1 \n" +
+        "3f800000 3f800002 3f800001 00000001 00000000 00000001 00000003 7f7fffff 7f7fffff 00800000 007fffff 7f800000 ff800000 \n")
 
 // Recursion with floating locals and parameters, each call's own, and a deep call chain mixing the
 // types.
 @test
 fl_recursion_with_floating_locals()
-    fl_same(raw"""
+    fl_runs(raw"""
         static double harmonic(int n) { double here = 1.0 / n; float f = (float)here; if (n == 1) return here; return harmonic(n - 1) + here + (f - f); }
         static float pw(float x, int n) { float h; if (n == 0) return 1; h = pw(x, n / 2); return n % 2 ? h * h * x : h * h; }
         static double ack(double m, double n) { if (m == 0) return n + 1; if (n == 0) return ack(m - 1, 1); return ack(m - 1, ack(m, n - 1)); }
         int main(void) { pdb(harmonic(30)); pf(pw(1.5f, 13)); pf(pw(0.5f, 140)); pdb(ack(2, 3)); nl(); return 0; }
-        """)
+        """, "400ff5bbd019f39b 43429e98 00000200 4022000000000000 \n")
 
 // `?:` with floating and integer arms, `,` dropping a `double`, loops and conditions on floating
 // values, and logical operators mixing them.
 @test
 fl_conditionals_commas_and_loops()
-    fl_same(raw"""
+    fl_runs(raw"""
         int main(void) {
             volatile int k = 1; float f = 0; double d = 0; int n = 0;
             pdb(k ? 1 : 2.5); pdb(!k ? 1 : 2.5); pf(k ? 1.5f : 'a'); pdb(k ? (float)0.1 : 0.2); nl();
@@ -574,4 +590,5 @@ fl_conditionals_commas_and_loops()
             do f -= 1.5f; while (f > 0 && k); pf(f); pd(f && d); pd(f || 0); pd(!f || !d); nl();
             return 0;
         }
-        """)
+        """, "3ff0000000000000 4004000000000000 3fc00000 3fb99999a0000000 \n400c000000000000 40000000 4012000000000000 \n" +
+        "11 41240000 23 3db0000000000000 be800000 1 1 0 \n")

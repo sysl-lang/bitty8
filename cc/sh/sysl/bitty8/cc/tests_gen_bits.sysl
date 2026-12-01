@@ -1,9 +1,10 @@
 module sh.sysl.bitty8.cc
 @tests
 
-// Bit-fields against host clang, both laying them out as `#pragma pack(1)` does (`cc.md` § Layout):
-// reads and stores at every kind of place, the assignments, `++` and `--`, initializers automatic and
-// static, `long` ones, promotions; then the edges, one test each.
+// Bit-fields laid out as `#pragma pack(1)` does (`cc.md` § Layout), each program held to host clang's
+// output captured once with the same pragma: reads and stores at every kind of place, the
+// assignments, `++` and `--`, initializers automatic and static, `long` ones, promotions; then the
+// edges, one test each.
 
 // What every program here may call beside the prelude's: `pl` prints a 32-bit value as its two
 // halves, `dump` the bytes of an object.
@@ -14,7 +15,7 @@ val bits_prelude = raw"""
     static void dump(const void *v, int16_t n) { const uint8_t *b = v; for (int16_t i = 0; i < n; i++) pu(b[i]); nl(); }
     """ + "\n"
 
-private bits_same(body: string, expected: string = "") -> B8Run = same(bits_prelude + body, expected)
+private bits_runs(body: string, out: string) -> B8Run = runs(bits_prelude + body, out)
 
 // How often `needle` is in `text`.
 private occurrences(text: string, needle: string) -> usize = (text.len - text.replace_all(needle, "").len) / needle.len
@@ -23,7 +24,7 @@ private occurrences(text: string, needle: string) -> usize = (text.len - text.re
 
 @test
 gen_bit_fields_read_and_write_at_every_kind_of_place()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { uint16_t a : 3; int16_t b : 6; uint16_t c : 7; int d : 5; uint8_t e; };
         struct s g;
         static void show(struct s *p) { pu(p->a); pd(p->b); pu(p->c); pd(p->d); pu(p->e); nl(); }
@@ -43,7 +44,7 @@ gen_bit_fields_read_and_write_at_every_kind_of_place()
 
 @test
 gen_bit_field_compound_assignments_answer_the_value_stored()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { uint16_t u : 5; int16_t v : 7; uint8_t w : 4; } x, *p = &x;
         int main(void) {
             volatile int16_t k = 3;
@@ -54,11 +55,11 @@ gen_bit_field_compound_assignments_answer_the_value_stored()
             x.u = 5; pd(x.u /= -1); pd(x.u); x.v = 20; pd(x.v %= -k); pd(x.v >>= k); nl();
             return 0;
         }
-        """)
+        """, "3 3 27 17 8 1 8 4 7 6 25 \n50 20 40 -13 -3 -48 -12 \n12 4 1 0 3 \n27 27 2 0 \n")
 
 @test
 gen_bit_field_increments_and_decrements()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { uint16_t u : 3; int16_t v : 4; _Bool b : 1; uint16_t pad : 8; } x, *p = &x;
         int main(void) {
             x.u = 6; pu(x.u++); pu(x.u); pu(x.u++); pu(x.u); pu(++x.u); pu(--x.u); pu(x.u--); pu(x.u); nl();
@@ -71,7 +72,7 @@ gen_bit_field_increments_and_decrements()
 
 @test
 gen_bit_fields_in_automatic_initializers()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct in { uint8_t k : 2; uint16_t m : 9; };
         struct s { uint16_t a : 3; int16_t : 2; int16_t b : 5; uint8_t c; struct in n; int16_t : 0; uint16_t d : 12; };
         int main(void) {
@@ -85,11 +86,12 @@ gen_bit_fields_in_automatic_initializers()
             pu(x.a); pd(x.b); pu(x.n.k); pu(x.n.m); pu(x.d); pu(z[1].n.k); pu(q[2].m); nl();
             return 0;
         }
-        """)
+        """, "165 3 200 179 4 0 160 15 \n32 1 0 252 7 0 1 0 \n65 0 3 9 0 0 4 0 197 0 7 0 0 0 0 0 \n65 0 0 0 0 0 7 0 \n" +
+        "9 0 0 0 52 1 \n5 -3 3 300 4000 0 77 \n")
 
 @test
 gen_bit_fields_in_static_initializers_are_clangs_bytes()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct in { uint8_t k : 2; uint16_t m : 9; };
         struct s { uint16_t a : 3; int16_t : 2; int16_t b : 5; uint8_t c; struct in n; int16_t : 0; uint16_t d : 12; _Bool t : 1; };
         struct s x = {5, -3, 200, {3, 300}, 4000, 2};
@@ -103,11 +105,12 @@ gen_bit_fields_in_static_initializers_are_clangs_bytes()
             pu(x.a); pd(x.b); pu(x.n.k); pu(x.n.m); pu(x.d); pu(x.t); pu(z[1].n.k); pu(q[2].m); nl();
             return 0;
         }
-        """)
+        """, "165 3 200 179 4 0 160 31 \n32 1 0 252 7 0 1 0 \n65 0 3 9 0 0 4 16 230 0 8 0 0 0 0 0 \n65 0 0 0 0 0 7 0 \n" +
+        "9 0 0 0 52 1 \n0 0 0 0 0 0 0 0 \n5 -3 3 300 4000 1 0 77 \n")
 
 @test
 gen_long_bit_fields()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct L { uint8_t t : 3; int32_t a : 20; uint32_t b : 17; uint8_t g : 5; int32_t c : 32; uint32_t d : 32; int32_t e : 10; uint32_t f : 16; };
         struct L s = {5, -300000, 100000, 17, -2000000000, 4000000000u, -500, 65535};
         int main(void) {
@@ -121,11 +124,16 @@ gen_long_bit_fields()
             dump(&l, sizeof l);
             return 0;
         }
-        """)
+        """, "5 65531 27680 1 34464 17 35018 27648 61035 10240 -500 65535 \n" +
+        "65529 10176 65529 10176 1 65535 4660 22136 35243 52719 -24 4464 \n" +
+        "65530 44640 65530 44637 1 65533 9029 26496 1128 44272 137 43981 45 58351 65535 64957 \n" +
+        "65530 44637 65530 44638 1 65532 1128 44273 137 43981 137 43980 \n" +
+        "5 17 -24 4464 -2400 65530 44614 65531 27681 \n" +
+        "245 114 85 254 255 49 158 21 141 128 121 53 17 0 125 184 8 \n")
 
 @test
 gen_bit_fields_promote_as_arguments_and_operands()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { uint16_t u : 3; int16_t v : 5; uint16_t w : 16; int32_t l : 12; } x;
         static int16_t take(int16_t a) { return a * 2; }
         static uint8_t narrow(void) { return x.v; }
@@ -151,7 +159,7 @@ gen_bit_fields_promote_as_arguments_and_operands()
 
 @test
 gen_bit_fields_in_unions_and_nested_structs()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct nib { uint8_t lo : 4; uint8_t hi : 4; };
         union u { uint8_t byte; struct nib n; uint16_t wide : 9; int8_t sign : 3; };
         struct outer { uint8_t tag : 2; struct nib n[2]; union u un; };
@@ -164,13 +172,13 @@ gen_bit_fields_in_unions_and_nested_structs()
             dump(&o, sizeof o);
             return 0;
         }
-        """)
+        """, "5 10 -3 53 255 511 255 511 \n1 4 5 15 2 2 \n1 47 67 90 0 \n")
 
 // -- edges ----------------------------------------------------------------------------------------
 
 @test
 gen_bit_field_crossing_a_byte_boundary()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { uint8_t a : 6; uint16_t x : 5; int16_t y : 5; } v = {63, 0, 0};
         int main(void) {
             v.x = 31; pu(v.x); pu(v.a); dump(&v, sizeof v);
@@ -181,7 +189,7 @@ gen_bit_field_crossing_a_byte_boundary()
 
 @test
 gen_sixteen_bit_field_at_an_odd_bit()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { uint8_t a : 3; uint16_t x : 16; int16_t y : 16; uint8_t b : 5; } v, *p = &v;
         int main(void) {
             v.a = 7; v.b = 31; v.x = 0xBEEF; v.y = -12345; pu(v.x); pd(v.y); pu(v.a); pu(v.b); nl();
@@ -189,11 +197,11 @@ gen_sixteen_bit_field_at_an_odd_bit()
             pu(p->x += 0x1111); pd(p->y -= 1); pu(p->x++); pu(p->x); pu(p->a); pu(p->b); nl();
             return 0;
         }
-        """)
+        """, "48879 -12345 7 31 \n127 247 61 126 254 \n53248 -12346 53248 53249 7 31 \n")
 
 @test
 gen_one_bit_signed_field_holds_0_and_minus_1()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { int16_t one : 1; uint8_t rest : 7; } v = {-1, 0};
         int main(void) {
             pd(v.one); v.one = 0; pd(v.one); v.one = 1; pd(v.one); pd(v.one = 2); pd(v.one = 3); pd(v.one + 1); pu(v.rest); nl();
@@ -203,7 +211,7 @@ gen_one_bit_signed_field_holds_0_and_minus_1()
 
 @test
 gen_storing_an_out_of_range_value_truncates_it()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { uint16_t u : 5; int16_t v : 5; } x;
         int main(void) {
             pu(x.u = 300); pu(x.u); pd(x.v = 300); pd(x.v); pd(x.v = -17); pd(x.v = 16); pu(x.u = -1); nl();
@@ -213,7 +221,7 @@ gen_storing_an_out_of_range_value_truncates_it()
 
 @test
 gen_a_store_leaves_its_neighbours()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { uint8_t a : 3; uint16_t b : 9; uint8_t c : 4; uint8_t d; } v = {7, 511, 15, 255};
         int main(void) {
             struct s l = v;
@@ -225,7 +233,7 @@ gen_a_store_leaves_its_neighbours()
 
 @test
 gen_zero_width_bit_field_starts_the_next_unit()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { uint16_t a : 3; uint16_t : 0; uint16_t b : 3; uint8_t : 0; uint8_t c : 2; } v = {5, 6, 3};
         int main(void) {
             pu(sizeof v); dump(&v, sizeof v); v.b = 1; pu(v.a); pu(v.b); pu(v.c); nl();
@@ -235,7 +243,7 @@ gen_zero_width_bit_field_starts_the_next_unit()
 
 @test
 gen_unnamed_bit_field_is_padding_an_initializer_skips()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { uint8_t a : 2; uint8_t : 3; uint8_t b : 3; };
         struct s g = {3, 7};
         int main(void) {
@@ -247,7 +255,7 @@ gen_unnamed_bit_field_is_padding_an_initializer_skips()
 
 @test
 gen_bool_bit_field_holds_0_or_1()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { uint8_t a : 3; _Bool t : 1; uint8_t b : 4; } v = {0, 5, 0};
         int main(void) {
             volatile int16_t big = 256;
@@ -258,7 +266,7 @@ gen_bool_bit_field_holds_0_or_1()
 
 @test
 gen_union_bit_field_aliased_by_a_byte()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         union u { uint8_t byte[2]; uint16_t f : 11; int16_t g : 4; };
         int main(void) {
             union u v;
@@ -270,7 +278,7 @@ gen_union_bit_field_aliased_by_a_byte()
 
 @test
 gen_enum_bit_field()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         enum colour { RED, GREEN, BLUE };
         struct s { uint8_t a : 1; enum colour c : 2; } v;
         int main(void) {
@@ -281,7 +289,7 @@ gen_enum_bit_field()
 
 @test
 gen_compound_assignment_and_postfix_increment_values()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { uint8_t a : 2; uint16_t n : 4; uint8_t z : 2; } v = {3, 14, 3};
         int main(void) {
             pu(v.n++); pu(v.n++); pu(v.n); pu(v.n += 20); pu(v.n--); pu(v.n); pu(v.a); pu(v.z); nl();
@@ -313,7 +321,7 @@ gen_volatile_bit_field_accesses_are_kept()
     assert_eq(occurrences(on, "[v]"), occurrences(off, "[v]"))
     assert_eq(occurrences(on, "[v+1]"), occurrences(off, "[v+1]"))
 
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         struct s { uint8_t a : 3; uint16_t b : 9; };
         volatile struct s v;
         int main(void) {
@@ -328,7 +336,7 @@ end gen_volatile_bit_field_accesses_are_kept
 // initialized, and in a struct the bit-field holds the last value given it.
 @test
 gen_bit_field_initializers_overridden_by_later_designators()
-    val _ = bits_same(raw"""
+    val _ = bits_runs(raw"""
         union u { uint8_t a : 3; uint8_t c; };
         struct s { uint8_t a : 3; uint8_t b : 5; };
         union w { uint8_t c[2]; uint16_t h; struct s n; };
@@ -343,7 +351,7 @@ gen_bit_field_initializers_overridden_by_later_designators()
             dump(&gw, 2); dump(&gn, 2); dump(&gp, 2); dump(&lw, 2); dump(&ln, 2); dump(&lp, 2);
             return 0;
         }
-        """)
+        """, "1 \n19 \n1 \n19 \n1 0 \n77 0 \n3 0 \n1 0 \n77 0 \n3 0 \n")
 
 // What a bit-field access costs in `.text`, the peephole pass run: the bytes a function reaching one
 // takes beyond the same function reaching an ordinary member at the same place.

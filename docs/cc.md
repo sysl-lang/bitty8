@@ -252,8 +252,8 @@ whose code differs when compiled signed are those that load a plain `char`; each
 against zero, compares it for equality with another `char` or an ASCII constant, hands it to a ctype
 function (where a negative value is in no class, as a byte from 0x80 up is), copies it or converts
 it to `unsigned char`. `strcmp`, `strncmp` and `memcmp` compare as `unsigned char` (C99 §7.21.4), so
-they compile alike. The tests compile the whole library both ways and run programs over it against
-host clang with the same option.
+they compile alike. The tests compile the whole library both ways and run programs over it, each
+held to host clang's output with the same option, captured once.
 
 **With the default target the output is what it was before there was one**: both sysroots, and
 `-S` and `-c` of every `tests/c` program, byte for byte against the previous compiler, apart from
@@ -261,13 +261,12 @@ the headers' text (`limits.h`, `stdint.h`, `stddef.h`, `sys/b8stubs.h`, a commen
 now `__SIZE_TYPE__`, in `stdio.h`, `stdlib.h` and `string.h`). The suite pins the library's bytes at
 `-O0` and `-O1`.
 
-**Every program the suite holds to host clang also runs with `-mint32`**, with the peephole pass on
-and off over a library built the same way (`int32_same`, called by `same`, `char_same` and the
-corpus; `expect_run` and `expect_files`, which hold a program to literals, run every width
-themselves). The host's `int` is 32 bits as well, so it is the oracle
-there too; its `long` is 64, so where the two `long`s would answer differently — `unsigned int`
-meeting `long`, a `long` printed after a 32-bit overflow — and where only Bitty8's widths decide —
-16-bit pointers, `size_t` and addresses — `tests_int32.sysl` holds the program to the text instead.
+**Every program the suite runs also runs with `-mint32`**, with the peephole pass on and off over a
+library built the same way (`expect_run` and `expect_files` run every width themselves). The host's
+`int` is 32 bits as well, so its output, captured once, is the literal there too; its `long` is 64,
+so where the two `long`s would answer differently — `unsigned int` meeting `long`, a `long` printed
+after a 32-bit overflow — and where only Bitty8's widths decide — 16-bit pointers, `size_t` and
+addresses — `tests_int32.sysl` holds the program to the text instead.
 What that cannot see: a program the host and the emulator both get wrong the same way, and the
 `long`-width cases beyond the ones written out.
 
@@ -297,8 +296,8 @@ int`, `signed long`, `long unsigned int`…), `long long` and `unsigned long lon
 `signed long long`, `long int long`…), `float` IEEE binary32 and `double` and `long double` binary64,
 pointers 16, every alignment 1. The tests hold every type,
 value and layout to clang with `--target=msp430 -funsigned-char` (which has these widths), layouts
-under `#pragma pack(1)` (which has this alignment), and plain `char` both ways to host clang with
-`-fsigned-char` and `-funsigned-char`. A plain `char` bit-field is signed exactly when plain `char`
+under `#pragma pack(1)` (which has this alignment), and plain `char` both ways to host clang's output
+with `-fsigned-char` and `-funsigned-char`, captured once. A plain `char` bit-field is signed exactly when plain `char`
 is, as with clang.
 
 - **Scopes**: file, block, function body (with its parameters) and prototype scopes, for ordinary
@@ -528,13 +527,13 @@ relaxed and it is written out with `isa.format`.
   `b`, `d`, `x`, `y`, `sp`, `f` in either case — is written in parentheses, `[(x)]`, `CALL (f)`.
 - **`main`** reaching its `}` returns 0 (C99 §5.1.2.2.3).
 
-The tests compile every program twice — with host clang, natively, and with this compiler, run in
-the emulator — and hold the two to the same output and exit status, or hold this compiler's run to
-the output and status the test writes down (§ Testing); they also hold the bytes of
-`.text` the generator counts to what the assembler makes. The corpus programs under `tests/c/` run
-the same way behind drivers of their own (`tests_gen_corpus.sysl`), except `format.c`, whose own
-`va_` macros walk the Bitty8 argument area and so run in the emulator alone, held to the text; their
-code is 587 bytes (`list.c`), 627 (`strings.c`), 848 (`state.c`) and 974 (`format.c`), from 746, 830,
+The tests compile every program with this compiler, run it in the emulator and hold the run to the
+output and exit status the test writes down — host clang's for the same program, captured once, or
+the text's (§ Testing); they also hold the bytes of `.text` the generator counts to what the
+assembler makes. The corpus programs under `tests/c/` run the same way behind drivers of their own
+(`tests_gen_corpus.sysl`), each driver's expected output a literal beside it, except that
+`format.c`, whose own `va_` macros walk the Bitty8 argument area, runs with a 16-bit `int` alone and
+is held to the text; their code is 587 bytes (`list.c`), 627 (`strings.c`), 848 (`state.c`) and 974 (`format.c`), from 746, 830,
 921 and 1151 with the pass off. Every program the tests run is run a second time compiled with the
 pass off, over a C library compiled with it off, and held to the same output and exit status.
 
@@ -587,9 +586,9 @@ absent and `FLT_ROUNDS` is 1. Every NaN an operation makes is the canonical quie
   type`); a bit-field of a floating type; a cast between a pointer and a floating type; assignment
   between a pointer and a floating type.
 
-The tests (`tests_float.sysl`) hold every program to host clang, whose `float` and `double` are the
-same formats and, on its arm64 host, whose `long double` is binary64 too, with the pass on and off and
-under `-mint32`, printing each value as its bits (a NaN as `nan`, the host keeping payloads the
+The tests (`tests_float.sysl`) hold every program to host clang's output, captured once (its `float`
+and `double` are the same formats and, on its arm64 host, its `long double` is binary64 too), with
+the pass on and off and under `-mint32`, printing each value as its bits (a NaN as `nan`, the host keeping payloads the
 runtime does not): every operator on every pair of a `float` and a `double` edge set, the NaN
 comparisons, the signed zeros, the constants at their halfway points, the subnormal and hexadecimal
 constants, the conversions at every integer width's limits and halfway points, `float` to `double`
@@ -771,6 +770,26 @@ emulator.
 
 An expected value is plainly right, or the text's where this document or `libc.md` gives Bitty8's own
 answer, or captured once: a throwaway program built by host clang and run, its output pasted into the
-test. **No helper of the harness runs a host compiler.** Many of the compiler's own tests still hold a
-program to host clang live (`same`, `char_same`, `int32_same`, the corpus, `host_files_run`, and the
-preprocessor's and the printer's oracles in `tests_support.sysl`).
+test. **No helper of the harness runs a host compiler.**
+
+**Every program the compiler's tests run is held to a literal.** The code generator's tests call
+`runs(body, out, exit = 0, input = "")` (`tests_gen_support.sysl`): `body` after the prelude, through
+`expect_run` over the console members. Their files wrap it with a prelude of their own (`bits_runs`,
+`long_runs`, `fl_runs`, `ll_runs`); `tests_int32.sysl`'s `wide_runs` runs a program at a 32-bit `int`
+alone; `tests_target.sysl`'s `both` runs it with plain `char` unsigned and then signed, each with its
+literal; `tests_sysroot_config.sysl`'s `tuned_expect` holds a program under a tuned sysroot to a
+`FilesOutcome`. The corpus drivers (`tests_gen_corpus.sysl`) carry their expected output as a literal
+beside the driver, in the test. The literals were captured from host clang with the options the old
+live comparison used — `clang -std=c99 -funsigned-char -fno-builtin -w` (`-fsigned-char` for the
+signed half of `both`), the corpus with a `b8types.h` taking the fixed-width types from the host's
+`<stdint.h>` — and the statuses modulo 256. Outputs too long to read in a test — the `float` and
+`double` operator tables, the conversions at every integer width, the `long` and `long long`
+comparison, operator and shift tables — are arrays of lines in `tests_gen_vectors.sysl`, read back
+with `lines_text`. A new one is captured the same way: write the program, build it with host clang
+with those options, run it, paste what it printed and its status.
+
+What still runs host clang live is the front end's oracles in `tests_support.sysl`, called from the
+preprocessor's, the parser's, the type checker's, the corpus's, the driver's and the variadic tests:
+`clang_preprocess` (`-E -P`), `clang_refusal` and `clang_refusal_of` (`-fsyntax-only`), `target_refusal`
+and `target_varargs_refusal` (`--target=msp430`), `clang_run` (`tests_precedence.sysl`), the driver's
+`-E` comparison, and `tests_target.sysl`'s `clang -dM -E` for the predefined macros.

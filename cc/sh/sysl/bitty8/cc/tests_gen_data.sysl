@@ -1,12 +1,12 @@
 module sh.sysl.bitty8.cc
 @tests
 
-// The code generator against host clang: objects with static storage and their initializers, and
+// The code generator's runs, each held to host clang's output captured once: objects with static storage and their initializers, and
 // the initializers of locals.
 
 @test
 gen_globals_with_constant_initializers()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         int16_t g = -5;
         uint8_t gb = 200;
         static int16_t hidden = 7;
@@ -25,7 +25,7 @@ gen_globals_with_constant_initializers()
 
 @test
 gen_nested_and_designated_static_initializers()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         struct inner { uint8_t a; int16_t b[2]; };
         struct outer { int16_t n; struct inner in[2]; uint8_t tail; };
         struct outer o = { 1, { {2, {3, 4}}, {5, {6}} }, 7 };
@@ -42,11 +42,11 @@ gen_nested_and_designated_static_initializers()
             pd(grid[0][2]); pd(grid[1][0]); pd(grid[1][2]); pd(flat[1][0]); pd(flat[1][1]);
             return 0;
         }
-        """)
+        """, "1 2 3 4 5 6 0 7 \n2 0 8 -3 9 \n7 8 \n1 10 11 0 40 0 \n3 4 0 3 0 ")
 
 @test
 gen_address_constants_in_static_initializers()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         int16_t table[4] = {10, 20, 30, 40};
         int16_t *p = &table[2];
         int16_t *q = table + 3;
@@ -65,7 +65,7 @@ gen_address_constants_in_static_initializers()
 
 @test
 gen_static_locals_keep_their_value_between_calls()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         static int16_t counter(void) { static int16_t n = 100; static int16_t m; m++; return n++ + m; }
         static const char *word(int16_t i) { static const char *w[] = {"a", "bb", "ccc"}; return w[i]; }
         int main(void) {
@@ -76,7 +76,7 @@ gen_static_locals_keep_their_value_between_calls()
 
 @test
 gen_local_initializers_zero_what_they_do_not_name()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         struct rec { uint8_t a; int16_t b; uint8_t c[3]; };
         static void show(int16_t seed) {
             int16_t v[5] = {seed, seed + 1};
@@ -95,11 +95,11 @@ gen_local_initializers_zero_what_they_do_not_name()
             show(8);
             return 0;
         }
-        """)
+        """, "238 239 0 0 3 0 0 238 0 238 1 \n8 9 0 0 3 0 0 8 0 8 1 \n")
 
 @test
 gen_register_named_globals_are_symbols_not_registers()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         int16_t a = 1, b = 2, d = 3, x = 4, y = 5, sp = 6, f = 7, X = 8;
         static int16_t A(void) { return 40; }
         int main(void) {
@@ -111,7 +111,7 @@ gen_register_named_globals_are_symbols_not_registers()
 
 @test
 gen_globals_too_large_for_a_byte_count_and_bss()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         uint8_t buf[600];
         struct pair { int16_t a, b; } pairs[100];
         int main(void) {
@@ -122,4 +122,4 @@ gen_globals_too_large_for_a_byte_count_and_bss()
             pd(s); pu(buf[599]); pd(pairs[99].b); pd(pairs[0].a);
             return 0;
         }
-        """)
+        """, "0 87 5 0 ")

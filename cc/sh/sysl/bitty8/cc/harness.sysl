@@ -28,6 +28,15 @@ val prelude = raw"""
 // The instruction budget of one run.
 val STEPS: u64 = 20_000_000
 
+// `lines` as a program prints them, each ended by a newline: how a vectors file's expected output
+// reads back.
+lines_text(lines: []const string) -> string
+    var s = ""
+
+    for l in lines do s = s + l + "\n"
+
+    s
+
 // The files of a test, by path.
 struct TestFiles
     names: Buf[string]

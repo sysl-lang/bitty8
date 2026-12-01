@@ -38,7 +38,7 @@ A sysl workspace of several projects:
 | `sys/none/` | the stubs of a machine with no system (`b8cc --make-sysroot --host none`): ENOSYS, a halting `_exit` and `_abort`, and `_sbrk` over a fixed heap (`docs/abi.md` § The none host) |
 | `libc/` | the C library, `libc.b8a` (`docs/libc.md`): `include/` with `stddef.h`, `stdint.h`, `inttypes.h`, `stdbool.h`, `limits.h`, `stdarg.h`, `string.h`, `ctype.h`, `stdio.h`, `stdlib.h`, `errno.h` and `sys/b8stubs.h`, and `src/` with their functions in C, one file each, reaching the system only through the stubs; a hosted program links `crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a` |
 | `docs/` | the ISA, the C ABI, the object format, the runtime helpers, the C library, the C compiler and the emulator's debugger |
-| `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; `tests/c/`, the C corpus, checked against host clang |
+| `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; `tests/c/`, the C corpus, checked against clang's front end and run behind drivers held to host clang's output, captured once |
 
 The parsers are written on [`parsing`](https://github.com/sysl-lang/parsing).
 
@@ -137,8 +137,8 @@ shifts in `libb8rt.b8a`), `float`, `double` and `long double` (IEEE binary32 and
 operation and conversion an IEEE soft-float helper in `libb8rt.b8a`, written in Bitty8 assembly and
 checked bit for bit against the host's arithmetic), pointers, arrays, structs, unions and bit-fields,
 static data, every statement and
-calls by value and through pointers, variadic definitions, every program checked against host clang
-and against itself compiled without the peephole pass, which makes the code a sixth smaller. The C
+calls by value and through pointers, variadic definitions, every program held to host clang's output, captured once,
+and to itself compiled without the peephole pass, which makes the code a sixth smaller. The C
 library has `string.h`, `ctype.h`, `stdio.h` (streams, files and the `printf` family, `%lld`, `%jd`
 and the floating conversions `%f %e %g %a` among them, exact to the last digit and linked only by a
 program that may print a floating value), `errno.h`, `stdlib.h` (`strtoll` and the other `long long`

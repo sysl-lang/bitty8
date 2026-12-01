@@ -3,8 +3,8 @@ module sh.sysl.bitty8.cc
 
 // A sysroot's configuration (`docs/libc.md` § Configuration): the `key = value` file and its exact
 // refusals, the order the file and the command line are applied in, the headers written from it, the
-// library compiled over it, programs run under small, large, least and greatest configurations against
-// host clang where the behaviour is portable, the stubs of `--host none`, and `sysroot.conf` building
+// library compiled over it, programs run under small, large, least and greatest configurations and
+// held to host clang's outcome, captured once, where the behaviour is portable, the stubs of `--host none`, and `sysroot.conf` building
 // its sysroot again byte for byte.
 
 import sysl.buf.{Buf, buf}
@@ -522,20 +522,17 @@ private targets() -> Buf[Target]
     t.push(signed_chars())
     t
 
-// `body` run by host clang and, for each of `targets()`, over a library and headers built with
-// `tunables`; every outcome must be the host's, which must be `expected` when it is given.
-private tuned_same(tunables: Tunables, body: string, fixtures: []const Fixture, names: []const string, expected: string = "")
-    val host = host_files_run(body, fixtures, names)
-
-    if expected != "" then assert_eq(host.output, expected)
-
+// `body` run, for each of `targets()`, over a library and headers built with `tunables`, beneath a
+// fresh root; every run must end as `want` says — host clang's outcome over the host's C library,
+// captured once — `names` being the files it reports.
+private tuned_expect(tunables: Tunables, body: string, names: []const string, want: FilesOutcome)
     val ts = targets()
 
     for i in 0..<ts.len()
-        val b8 = b8_files_run(body, fixtures, names, "", 0, false, ts[i], tunables)
+        val b8 = b8_files_run(body, [], names, "", 0, false, ts[i], tunables)
 
-        if host != b8 then panic(s"target ${i}\nhost: ${host}\nb8:   ${b8}")
-end tuned_same
+        if b8 != want then panic(s"target ${i}\nran:    ${b8}\nwanted: ${want}")
+end tuned_expect
 
 // The same run here alone, for each of `targets()`; the output must be `expected` each time.
 private tuned_only(tunables: Tunables, body: string, expected: string)
@@ -582,11 +579,28 @@ val output_program = raw"""
     }
     """ + "\n"
 
+// How `output_program` ends, with `out` the file it reports: host clang's outcome, captured once.
+val output_program_outcome = FilesOutcome(
+    "0,37,74,111,148,185,222,259,296,333,370,407,444,481,518,555,592,629,666,703,740,777,814,851,888,925,962,999," +
+    "1036,1073,1110,1147,1184,1221,1258,1295,1332,1369,1406,1443,1480,1517,1554,1591,1628,1665,1702,1739,1776,1813," +
+    "1850,1887,1924,1961,1998,2035,2072,2109,2146,2183,\n" +
+    "a line longer than every buffer in this configuration\n0 \n" +
+    "line 6 of the file through fprintf\nline 13 of the file through fprintf\n20 1 \n20 40 32 \n" +
+    "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuv\n",
+    status = 3,
+    files = "out: line 0 of the file through fprintf\nline 1 of the file through fprintf\nline 2 of the file through fprintf\n" +
+        "line 3 of the file through fprintf\nline 4 of the file through fprintf\nline 5 of the file through fprintf\n" +
+        "line 6 of the file through fprintf\nline 7 of the file through fprintf\nline 8 of the file through fprintf\n" +
+        "line 9 of the file through fprintf\nline 10 of the file through fprintf\nline 11 of the file through fprintf\n" +
+        "line 12 of the file through fprintf\nline 13 of the file through fprintf\nline 14 of the file through fprintf\n" +
+        "line 15 of the file through fprintf\nline 16 of the file through fprintf\nline 17 of the file through fprintf\n" +
+        "line 18 of the file through fprintf\nline 19 of the file through fprintf\n\n")
+
 // FOPEN_MAX 3, BUFSIZ 16, an 8-byte stream buffer and a one-byte sink: output larger than every
 // buffer comes out as clang's does, through stdout and through a file.
 @test
 config_a_small_configuration_against_clang()
-    tuned_same(tuned(["fopen_max=3", "bufsiz=16", "stream_buffer=8", "sink_buffer=1"]), output_program, [], ["out"])
+    tuned_expect(tuned(["fopen_max=3", "bufsiz=16", "stream_buffer=8", "sink_buffer=1"]), output_program, ["out"], output_program_outcome)
 end config_a_small_configuration_against_clang
 
 // With FOPEN_MAX 3 the three standard streams fill the table: a fourth stream is refused with EMFILE
@@ -617,7 +631,7 @@ end config_a_small_table_refuses_a_fourth_stream
 config_a_large_configuration()
     val large = tuned(["fopen_max=20", "bufsiz=4096", "filename_max=1024", "stream_buffer=1024", "sink_buffer=1024", "sbrk_margin=4096"])
 
-    tuned_same(large, output_program, [], ["out"])
+    tuned_expect(large, output_program, ["out"], output_program_outcome)
     tuned_only(large, raw"""
         int main(void) {
             FILE *f[6];
@@ -651,9 +665,12 @@ config_the_least_and_the_greatest_configurations()
             return 0;
         }
         """ + "\n"
+    val want = FilesOutcome("[0][1][4][9][16][25][36][49][64][81][100][121][144][169][196][225][256][289][324][361][400][441][484]" +
+        "[529][576][625][676][729][784][841][900][961][1024][1089][1156][1225][1296][1369][1444][1521][1600][1681][1764][1849]" +
+        "[1936][2025][2116][2209][2304][2401]\n1 heap 42\n")
 
-    tuned_same(tuned(["fopen_max=3", "bufsiz=1", "filename_max=2", "stream_buffer=1", "sink_buffer=1", "sbrk_margin=0", "heap_top=0"]), body, [], [])
-    tuned_same(tuned(["fopen_max=255", "bufsiz=32767", "filename_max=32767", "stream_buffer=8192", "sink_buffer=1024", "heap_top=0xFFFF"]), body, [], [])
+    tuned_expect(tuned(["fopen_max=3", "bufsiz=1", "filename_max=2", "stream_buffer=1", "sink_buffer=1", "sbrk_margin=0", "heap_top=0"]), body, [], want)
+    tuned_expect(tuned(["fopen_max=255", "bufsiz=32767", "filename_max=32767", "stream_buffer=8192", "sink_buffer=1024", "heap_top=0xFFFF"]), body, [], want)
 end config_the_least_and_the_greatest_configurations
 
 // The emulator's `_sbrk` keeps `sbrk_margin` bytes below SP: with a margin of 0x4000 the heap gives

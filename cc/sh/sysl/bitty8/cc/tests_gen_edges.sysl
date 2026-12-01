@@ -1,12 +1,12 @@
 module sh.sysl.bitty8.cc
 @tests
 
-// The code generator against host clang: where constructs meet — assignments in chains, calls inside
+// The code generator's runs, each held to host clang's output captured once: where constructs meet — assignments in chains, calls inside
 // calls, structs through every path, conversions at returns and arguments, names the generator makes.
 
 @test
 gen_assignment_chains_and_values_of_assignments()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         struct s { int16_t a; uint8_t b; };
         int main(void) {
             int16_t a, b, c;
@@ -22,7 +22,7 @@ gen_assignment_chains_and_values_of_assignments()
 
 @test
 gen_calls_nested_in_arguments_keep_the_stack()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         static int16_t f(int16_t a, int16_t b, int16_t c) { return a * 100 + b * 10 + c; }
         static int16_t g(int16_t a) { return a + 1; }
         int main(void) {
@@ -32,11 +32,11 @@ gen_calls_nested_in_arguments_keep_the_stack()
             pd(g(f(1, 2, 3)) + g(f(3, 2, 1)) * g(2));
             return 0;
         }
-        """)
+        """, "1533 253 2 3 1090 ")
 
 @test
 gen_char_and_bool_results_are_extended_by_the_callee()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         static int8_t neg(void) { volatile int16_t v = 0x1F0; return v; }
         static uint8_t pos(void) { volatile int16_t v = -1; return v; }
         static _Bool truth(int16_t v) { return v; }
@@ -50,7 +50,7 @@ gen_char_and_bool_results_are_extended_by_the_callee()
 
 @test
 gen_struct_members_through_computed_indices_and_pointers()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         struct item { uint8_t kind; int16_t count; struct item *link; };
         int main(void) {
             struct item items[4];
@@ -63,11 +63,11 @@ gen_struct_members_through_computed_indices_and_pointers()
             pu(&items[3].count > &items[0].count); pu(items[0].link == &items[1]);
             return 0;
         }
-        """)
+        """, "c-6 -5 -15 -109 99 -2 -2 -3 1 1 ")
 
 @test
 gen_conditionals_of_pointers_and_structs()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         struct v { int16_t x, y; };
         int main(void) {
             struct v a = {1, 2}, b = {3, 4}, c;
@@ -82,7 +82,7 @@ gen_conditionals_of_pointers_and_structs()
 
 @test
 gen_block_scope_externs_and_shadowing()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         int16_t shared = 5;
         static int16_t peek(void) { extern int16_t shared; return shared; }
         int main(void) {
@@ -96,7 +96,7 @@ gen_block_scope_externs_and_shadowing()
 
 @test
 gen_func_name_and_sizeof_are_constants_of_their_function()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         static void name(void) { ps(__func__); }
         int main(void) {
             volatile int16_t calls = 0;
@@ -108,7 +108,7 @@ gen_func_name_and_sizeof_are_constants_of_their_function()
 
 @test
 gen_file_scope_compound_literals_and_pointer_tables()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         int16_t *gp = (int16_t[]){7, 8, 9};
         char rows[3][4] = {"ab", "cde", "f"};
         const char *const words[] = {"one", "two", rows[1]};
@@ -120,7 +120,7 @@ gen_file_scope_compound_literals_and_pointer_tables()
 
 @test
 gen_switch_with_many_cases_relaxes_its_branches()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         static int16_t pick(int16_t v) {
             switch (v) {
             case 0: return 10; case 1: return 11; case 2: return 12; case 3: return 13; case 4: return 14;
@@ -132,11 +132,11 @@ gen_switch_with_many_cases_relaxes_its_branches()
             return 0;
         }
         int main(void) { int16_t i; for (i = -2; i < 26; i++) pd(pick(i)); return 0; }
-        """)
+        """, "0 -1 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 0 0 ")
 
 @test
 gen_bool_conversions_of_pointers_and_wide_values()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         int main(void) {
             int16_t x;
             int16_t *p = &x, *n = 0;
@@ -174,7 +174,7 @@ gen_expressions_from_one_macro_body_keep_their_own_types()
 
 @test
 gen_a_cast_inside_a_macro_truncates()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         #define IS_FF(x) ((uint8_t)(x) == 255)
         #define LOW(x) ((uint8_t)(x) + 0)
         int main(void) {
@@ -186,7 +186,7 @@ gen_a_cast_inside_a_macro_truncates()
 
 @test
 gen_char_compares_against_negative_constants()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         int main(void) {
             volatile int8_t s = -100;
             volatile uint8_t u = 156;
@@ -200,7 +200,7 @@ gen_char_compares_against_negative_constants()
 // they are the decremented value's, and after a call the callee's last instruction's.
 @test
 gen_signed_compares_against_zero_after_a_postfix_decrement()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         int main(void) {
             int16_t vals[4] = { 1, 0, -1, 2 }, i, n;
             for (i = 0; i < 4; i++) {
@@ -215,7 +215,7 @@ gen_signed_compares_against_zero_after_a_postfix_decrement()
 
 @test
 gen_signed_compares_against_zero_after_a_call()
-    val _ = same(raw"""
+    val _ = runs(raw"""
         static int16_t id(int16_t v) { int16_t w = (int16_t)(v + 5); return (int16_t)(w - 5); }
         static int8_t id8(int8_t v) { return v; }
         int main(void) {

@@ -7,9 +7,9 @@ import sysl.process.{Status, capture}
 
 // The target description (`target.sysl`): the default is `docs/abi.md`'s ABI, a value the compiler
 // does not handle is refused by name, the predefined macros are clang's for the same ABI, and plain
-// `char` signed (`-fsigned-char`) or unsigned (the default, `-funsigned-char`) is held to host clang
-// with the same option — each program compiled here, linked with the whole C library compiled for the
-// same target, run with the peephole pass and without.
+// `char` signed (`-fsigned-char`) or unsigned (the default, `-funsigned-char`) is held to host clang's
+// output with the same option, captured once — each program compiled here, linked with the whole C
+// library compiled for the same target, run with the peephole pass and without.
 
 // The default target with plain `char` signed when `signed`.
 private with_char(signed: bool) -> Target
@@ -18,42 +18,13 @@ private with_char(signed: bool) -> Target
     t.char_signed = signed
     t
 
-// `body` after the prelude, run as `char_same` says with plain `char` unsigned and then signed; the
-// host must print `unsigned_out` and `signed_out`.
-private both(body: string, unsigned_out: string, signed_out: string, input: string = "")
-    char_same(body, false, unsigned_out, input)
-    char_same(body, true, signed_out, input)
-
-// `body` after the prelude, compiled by host clang with `-fsigned-char` when `signed` and
-// `-funsigned-char` when not, and here for the matching target over `libc.b8a`'s members compiled
-// for it too; the outcomes must match, with the peephole pass on (program and library) and off, and
-// the host's output must be `expected`. The same runs with `int` 32 bits (`-mint32`) as well.
-private char_same(body: string, signed: bool, expected: string, input: string = "")
-    val target = with_char(signed)
-    var t = test_files()
-
-    t.add("t.c", prelude + body)
-
-    val host = host_run_files(t, input, signed)
-
-    assert_eq(host.output, expected)
-
-    val on = b8_run_with(t, libc_members(true, target), input, true, target)
-
-    if host != on.outcome then panic(s"signed ${signed}\nhost: ${host}\nb8:   ${on.outcome}")
-
-    val off = b8_run_with(t, libc_members(false, target), input, false, target)
-
-    if off.outcome != on.outcome then panic(s"signed ${signed}\nwith the peephole pass: ${on.outcome}\nwithout it:            ${off.outcome}")
-
-    // And with a 32-bit `int` (`-mint32`) beside the same plain `char`.
-    val wide = with_int_size(target, 4)
-
-    for optimize in [true, false]
-        val r = b8_run_with(t, libc_members(optimize, wide), input, optimize, wide)
-
-        if host != r.outcome then panic(s"signed ${signed}, -mint32, peephole pass ${optimize}\nhost: ${host}\nb8:   ${r.outcome}")
-end char_same
+// `body` after the prelude, compiled here with plain `char` unsigned and then signed, each over all of
+// `libc.b8a` compiled for the same target, with `int` 16 bits and 32 and the peephole pass on (program
+// and library) and off, reading `input`: every run must print `unsigned_out` or `signed_out` — host
+// clang's output with `-funsigned-char` or `-fsigned-char` — and exit with `exit`.
+private both(body: string, unsigned_out: string, signed_out: string, input: string = "", exit: u16 = 0)
+    val _ = expect_run(prelude + body, unsigned_out, exit, input = input, library = Library.Whole)
+    val _ = expect_run(prelude + body, signed_out, exit, input = input, library = Library.Whole, signed_char = true)
 
 // -- the description ------------------------------------------------------------------------------
 
@@ -351,7 +322,7 @@ target_the_checker_reads_the_target()
         assert_eq(c.lookup("E").unwrap().value, if signed then -128 else 128)
 end target_the_checker_reads_the_target
 
-// -- plain char against host clang ----------------------------------------------------------------
+// -- plain char, held to host clang's output ------------------------------------------------------
 
 // Arithmetic, comparisons and every promotion of a `char` with its high bit set.
 @test
@@ -381,7 +352,7 @@ target_char_arithmetic_and_promotion()
         }
         """ + "\n",
         "240 256 224 0 1 1 1 120 80 2 480 -240 -241 1 0 0 \n128 128 0 128 0 \n1 1 0 0 1 1 1 128 1 200 328 \n",
-        "-16 0 -32 1 0 1 0 -8 -5 -2 -32 16 15 0 1 0 \n-128 65408 -1 65408 65535 \n1 1 0 1 0 1 1 -128 0 -56 -184 \n")
+        "-16 0 -32 1 0 1 0 -8 -5 -2 -32 16 15 0 1 0 \n-128 65408 -1 65408 65535 \n1 1 0 1 0 1 1 -128 0 -56 -184 \n", exit = 240)
 end target_char_arithmetic_and_promotion
 
 // A `switch` on a `char`, character constants, `#if`, string bytes compared with `<`, and
@@ -606,7 +577,7 @@ end target_the_default_library_is_unchanged
 // way; the floating conversions also order one against an ASCII range ('0'–'9', 'a'–'z'), which a byte
 // from 0x80 up lies outside whichever way it is extended. The comparisons C defines through `unsigned
 // char` (`strcmp`, `strncmp`, `memcmp`) convert first and compile alike. The programs above and below
-// run the signed library against host clang.
+// run the signed library and are held to host clang's output.
 @test
 target_the_library_differs_only_where_it_loads_plain_char()
     val sources = libc_c_sources()

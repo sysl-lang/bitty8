@@ -2,25 +2,10 @@ module sh.sysl.bitty8.cc
 @tests
 
 // The C programs under `tests/c/` compiled: each assembles to the size the generator counts, and each
-// one that is not refused is driven by a `main` of its own and run against host clang. On the host,
-// `b8types.h` is replaced by one that takes the fixed-width types from the host's `<stdint.h>`.
-
-// The host's `b8types.h`.
-val host_b8types_h = raw"""
-    #ifndef B8TYPES_H
-    #define B8TYPES_H
-    #include <stdint.h>
-    typedef uint16_t size_t;
-    typedef int16_t ptrdiff_t;
-    typedef _Bool bool;
-    #define NULL ((void *)0)
-    #define true 1
-    #define false 0
-    #define INT16_MAX 32767
-    #define INT16_MIN (-INT16_MAX - 1)
-    #define UINT16_MAX 0xFFFFu
-    #endif
-    """ + "\n"
+// one that is not refused is driven by a `main` of its own, written here, and run in every variant
+// `expect_run_files` runs. The driver's expected output is a literal beside it: host clang's, captured
+// once with `b8types.h` replaced by one taking the fixed-width types from the host's `<stdint.h>`
+// (`docs/cc.md` § Testing), or the text's for `format.c`, which only Bitty8's ABI can run.
 
 // What a driver may call, over `b8types.h`'s types alone.
 val driver_prelude = raw"""
@@ -45,27 +30,19 @@ corpus_size(name: string, text: string) -> i64
     text_size(g.text, g.text_bytes)
 end corpus_size
 
-// The driver `main_c`, which includes the corpus program `name`, run both ways.
-corpus_same(name: string, text: string, main_c: string) -> B8Run
-    var host = test_files()
-    var b8 = test_files()
+// The driver `main_c`, which includes the corpus program `name`, beside `b8types.h`.
+corpus_files(name: string, text: string, main_c: string) -> TestFiles
+    var t = test_files()
 
-    host.add("t.c", driver_prelude + main_c)
-    host.add(name, text)
-    host.add("b8types.h", host_b8types_h)
-    b8.add("t.c", driver_prelude + main_c)
-    b8.add(name, text)
-    b8.add("b8types.h", b8types_h)
+    t.add("t.c", driver_prelude + main_c)
+    t.add(name, text)
+    t.add("b8types.h", b8types_h)
+    t
 
-    val h = host_run_files(host)
-    val r = b8_run_files(b8)
-
-    if h != r.outcome then panic(s"host: ${h}\nb8:   ${r.outcome}")
-
-    unoptimized_same(b8, libc_console(false), r)
-    int32_same(b8, h, "", true)
-    r
-end corpus_same
+// The driver `main_c`, which includes the corpus program `name`, run in every variant over the
+// console members; each run must print `out` and exit with 0.
+corpus_runs(name: string, text: string, main_c: string, out: string) -> B8Run =
+    expect_run_files(corpus_files(name, text, main_c), out, library = Library.Console)
 
 @test
 gen_corpus_programs_assemble_to_the_counted_size()
@@ -79,12 +56,11 @@ gen_corpus_programs_assemble_to_the_counted_size()
 
 // `format.c` walks the arguments with macros of its own, which take the address of the last named
 // parameter and step two bytes at a time: the Bitty8 ABI's layout, which the host's is not, so it runs
-// in the emulator alone and is held to the text.
+// in the emulator alone and is held to the text, with a 16-bit `int` (whose arguments are the two-byte
+// slots it steps) and the peephole pass on and off.
 @test
 gen_corpus_formatter_runs()
-    var b8 = test_files()
-
-    b8.add("t.c", driver_prelude + raw"""
+    val t = corpus_files("format.c", format_c, raw"""
         #include "format.c"
         static void to_console(char c, void *ctx) { (void)ctx; putchar(c); }
         int main(void) {
@@ -96,17 +72,14 @@ gen_corpus_formatter_runs()
             return 0;
         }
         """)
-    b8.add("format.c", format_c)
-    b8.add("b8types.h", b8types_h)
 
-    val r = b8_run_files(b8)
-
-    assert_eq(r.outcome.output, "[-42|    7|ab  |00be|BEEF|z|65535|%|%q]\n39 k=0055 ")
-    unoptimized_same(b8, libc_console(false), r)
+    for optimize in [true, false]
+        assert_eq(b8_run_with(t, libc_console(optimize), optimize = optimize).outcome,
+            Outcome("[-42|    7|ab  |00be|BEEF|z|65535|%|%q]\n39 k=0055 ", 0))
 
 @test
 gen_corpus_linked_list_runs()
-    val _ = corpus_same("list.c", list_c, raw"""
+    val _ = corpus_runs("list.c", list_c, raw"""
         #include "list.c"
         static int16_t count_visit(node_t *n, void *ctx) { (*(int16_t *)ctx)++; return n->value > 40; }
         int main(void) {
@@ -129,11 +102,12 @@ gen_corpus_linked_list_runs()
             for (i = 0; i < 20; i++) if (!list_push(&head, i)) { ps("full at "); pd(i); break; }
             return 0;
         }
-        """)
+        """, "10 165 23 36 -1 12 25 38 1 14 27 -10 \n-10 -1 1 12 14 23 25 27 36 38 \n38 36 27 25 23 14 12 1 -1 -10 \n" +
+        "1 0 0 10 38 36 27 25 23 14 12 1 -1 -10 0 full at 16 ")
 
 @test
 gen_corpus_string_functions_run()
-    val _ = corpus_same("strings.c", strings_c, raw"""
+    val _ = corpus_runs("strings.c", strings_c, raw"""
         #include "strings.c"
         int main(void) {
             char buf[32], other[32];
@@ -149,11 +123,11 @@ gen_corpus_string_functions_run()
             pd(atoi("123")); pd(atoi("-456")); pd(atoi("  78x")); pd(atoi("+9"));
             return 0;
         }
-        """)
+        """, "0 5 abc3 120 0 0 1 1 0 e e1 qqqqqcopied1 0 65535\nbeef\n101\n0\n123 -456 78 9 ")
 
 @test
 gen_corpus_state_machine_runs()
-    val _ = corpus_same("state.c", state_c, raw"""
+    val _ = corpus_runs("state.c", state_c, raw"""
         #include "state.c"
         int main(void) {
             struct machine m;
@@ -164,4 +138,4 @@ gen_corpus_state_machine_runs()
             pu(pairs); pu(errors); ps(state_name(m.state)); pd(m.value); pu(m.line);
             return 0;
         }
-        """)
+        """, "3 0 start\n?\n2 1 error2 1 ")
