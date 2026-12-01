@@ -1,0 +1,335 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import e2e.sh.sysl.bitty8.e2e.{linked_program, run_program}
+
+// The printf family's floating conversions (`docs/libc.md` § Floating conversions). Every program whose
+// answer C99 fixes is held to host clang over the host's C library, whose printf is correctly rounded
+// (probed: `pff_the_host_is_correctly_rounded`), with the peephole pass on and off and with `-mint32`
+// (`libc_same`). Where the host departs from C99 — it prints a NaN without its sign or the `+` and
+// space flags, and rounds `%a`'s halfway cases toward zero — the program is held to the text
+// (`pff_only`). Values are written as bit patterns, so no constant of the program can differ.
+
+// What a floating sweep may call: `db` makes a double from its bits.
+private val pff_prelude = raw"""
+    static double db(uint64_t u) { union { double d; uint64_t u; } x; x.u = u; return x.d; }
+    """ + "\n"
+
+// `values` under `formats` held to the host by `libc_same`, in programs of at most `per` values each, so
+// that each run's expansions fit its instruction budget (an extreme value's take about 1.2 million
+// instructions a conversion).
+private sweeps(values: []const string, formats: []const string, per: usize)
+    var i: usize = 0
+
+    while i < values.len
+        val end = if i + per < values.len then i + per else values.len
+        val _ = libc_same(sweep(values[i..<end], formats))
+
+        i = end
+end sweeps
+
+// A program printing each of `values` (C expressions of type double) under each of `formats`, every
+// conversion between brackets, one line a value.
+private sweep(values: []const string, formats: []const string) -> string
+    var b = pff_prelude + "int main(void) {\n"
+
+    for i in 0..<values.len
+        b = b + s"    { volatile double v = ${values[i]};\n"
+
+        for j in 0..<formats.len do b = b + s"      printf(\"[${formats[j]}]\", v);\n"
+
+        b = b + "      putchar('\\n'); }\n"
+
+    b + "    return 0;\n}\n"
+end sweep
+
+// `body` after the preludes, compiled by this compiler alone for both widths of `int`, with the
+// peephole pass on and off, over the whole C library built the same way: each must print `expected`.
+private pff_only(body: string, expected: string)
+    var t = test_files()
+
+    t.add("t.c", prelude + pff_prelude + body)
+
+    for target in [default_target(), int32_target()]
+        for optimize in [true, false]
+            val r = b8_run_with(t, libc_members(optimize, target), "", optimize, target)
+
+            if r.outcome.output != expected then
+                panic(s"int ${target.int_size * 8} bits, peephole pass ${optimize}:\n${r.outcome.output}\nwanted:\n${expected}")
+end pff_only
+
+// `s` as a C bit pattern constant.
+private bits(u: u64) -> string = f"db(0x${u}%016XULL)"
+
+// The doubles at the edges: the zeros, the least and greatest subnormals and their neighbours, the
+// least normal, the greatest finite, ±1, the infinities, decimal halfway points that are exact in
+// binary, and powers of 10 and 2 near the ends of the range.
+private val edges = [
+    bits(0), bits(0x8000_0000_0000_0000), bits(1), bits(2), bits(3), bits(0x000F_FFFF_FFFF_FFFF), bits(0x0010_0000_0000_0000),
+    bits(0x0010_0000_0000_0001), bits(0x7FEF_FFFF_FFFF_FFFF), bits(0x7FEF_FFFF_FFFF_FFFE), bits(0x3FF0_0000_0000_0000),
+    bits(0xBFF0_0000_0000_0000), bits(0x7FF0_0000_0000_0000), bits(0xFFF0_0000_0000_0000)]
+
+private val halfway = ["0.5", "1.5", "2.5", "3.5", "-2.5", "0.125", "0.375", "0.25", "9.5", "99.5", "999.5", "0.0625", "1e21 + 0.5 * 0",
+    "12345.5", "1.25", "-0.75", "4503599627370496.5", "9007199254740993.0"]
+
+private val tens = ["1e15", "1e16", "1e17", "1e21", "1e22", "1e23", "1e300", "1e308", "1e-5", "1e-300", "1e-307", "1e-308", "1e-310",
+    "1e-320", "1e-323", "0x1p1023", "0x1p-1022", "0x1p-1074", "0x1p52", "0x1p53", "0x1p64", "0x1.fffffffffffffp-1"]
+
+// -- the host -------------------------------------------------------------------------------------
+
+// The oracle: the host's printf against values whose digits are known independently — 2^-1074 is
+// 5^1074 / 10^1074, whose 751 digits a 2560-bit integer gives here; 0.1 is 3602879701896397 / 2^55;
+// 1e23's double is the one below it — and halfway cases rounding to even. A wrong oracle fails here
+// rather than passing everything after it.
+@test
+pff_the_host_is_correctly_rounded()
+    var p: u2560 = 1
+
+    for _ in 0..<1074 do p *= 5
+
+    val d = s"${p}"
+    var want = d[0..<1] + "." + d[1..<d.len]
+
+    for _ in d.len..<1075 do want = want + "0"
+
+    val out = host_run(prelude + pff_prelude + raw"""
+        int main(void) {
+            printf("%.1074e\n", db(1));
+            printf("%.55f|%.0f|%.0f|%.1f|%.2f|%.17g|%.0f\n", 0.1, 0.5, 2.5, 0.25, 0.125, 1e23, 1e23);
+            return 0;
+        }
+        """).output
+    val lines = out.split("\n")
+
+    assert_eq(d.len, 751)
+    assert_eq(lines[0], want + "e-324")
+    assert_eq(lines[1], "0.1000000000000000055511151231257827021181583404541015625|0|2|0.2|0.12|9.9999999999999992e+22|99999999999999991611392")
+
+// -- the design ----------------------------------------------------------------------------------
+
+// Every conversion with every flag, a width and a precision, each alone and in combination, and `*`
+// for either: C99 §7.19.6.1's rules for e, f, g and a — the precision's defaults, `#` keeping the
+// point and g's zeros, `0` after the sign and the `0x`, `-` beating `0`, a negative `*` precision as
+// none.
+@test
+pff_conversions_flags_widths_and_precisions()
+    val _ = libc_same(pff_prelude + raw"""
+        int main(void) {
+            double a = 1.5, b = -0.1, c = 123.456, d = 1e-5, z = 0.0, m = -0.0, h = 255.0, q = 1.0 / 3;
+            printf("[%f][%e][%g][%a][%F][%E][%G][%A]\n", c, c, c, c, c, c, c, c);
+            printf("[%f][%e][%g][%a][%f][%e][%g][%a]\n", z, z, z, z, m, m, m, m);
+            printf("[%.0f][%.1f][%.3f][%.10f][%.20f][%.0e][%.1e][%.10e][%.20e]\n", q, q, q, q, q, q, q, q, q);
+            printf("[%.0g][%.1g][%.2g][%.3g][%.10g][%.17g][%.20g][%g][%g]\n", c, c, c, c, c, c, c, d, 1e-4);
+            printf("[%#f][%#.0f][%#e][%#.0e][%#g][%#.0g][%#.3g][%#a][%#.0a][%#x]\n", a, a, a, a, a, a, a, a, 1.0, 0);
+            printf("[%+f][% f][%+e][% e][%+g][% g][%+a][% a][%+ f][% +e]\n", a, a, b, b, a, b, h, h, a, a);
+            printf("[%12f][%-12f][%012f][%+012.3f][% 012.3e][%-+15.4e][%015g][%#015.3g][%20a][%-20A][%020a][%-020a]\n",
+                b, b, b, a, a, c, c, d, h, h, h, h);
+            printf("[%012e][%012g][%012a][%-012e][%0-12f][%-0+12f][%06.0f][%6.2e]\n", -c, -c, -h, c, a, a, -0.5, 1e100);
+            printf("[%*.*f][%-*.*e][%.*g][%*f][%.*f][%.*e]\n", 10, 3, c, 12, 2, a, -1, q, -10, a, 0, 2.5, 2, 9.995);
+            printf("[%lf][%Lf][%Le][%Lg][%La][%lg]\n", a, (long double)c, (long double)d, (long double)q, (long double)h, q);
+            printf("[%5.1f][%-8.2e|][%+.3g][% .0e][%.0e][%.0e]\n", m, z, -1e-10, 9.5, 1.5, 2.5);
+            printf("[%g][%g][%g][%g][%g][%g][%G][%g][%g][%g]\n", 100000.0, 1000000.0, 0.0001, 0.00001, 123456789.0, 1e100, 1e-100, 9.9999995, 999999.5, 0.00009999995);
+            printf("[%.1g][%.2g][%#.1g][%#g][%g][%.3g][%#.3g][%g]\n", 9.5, 99.5, 0.0, 0.0, 1e-4, 1e-5, 100.0, 1e15);
+            return 0;
+        }
+        """)
+
+// The value is m · 2^e built exactly: an integer part from doublings of m and a fraction from halvings,
+// each digit as the exact expansion has it. Long expansions in full — every digit of 2^-1074, of the
+// greatest subnormal and of the greatest double, and 309-digit integers.
+@test
+pff_exact_expansions_in_full()
+    val _ = libc_same(pff_prelude + raw"""
+        int main(void) {
+            printf("%.1074f\n", db(1));
+            printf("%.766e\n", db(0x000FFFFFFFFFFFFFull));
+            printf("%f\n%.0f\n", db(0x7FEFFFFFFFFFFFFFull), 1e308);
+            printf("%.40e|%.40e|%.30f\n", db(1), db(2), 1e-300);
+            return 0;
+        }
+        """)
+
+// The rounding of the exact digits, to nearest with ties to even, at every place: halfway values that
+// binary holds exactly round to the even digit, values just off halfway round away from it, and a
+// carry runs through nines into a new digit (9.995 → 10.00, 999999.5 → 1e+06), moving e's exponent
+// and g's choice of style.
+@test
+pff_rounding_ties_to_even_and_carries()
+    val _ = libc_same(sweep(halfway, ["%.0f", "%.1f", "%.2f", "%.0e", "%.1e", "%.3g", "%.1g", "%.17g"]))
+    val _ = libc_same(sweep(["9.995", "99.995", "0.95", "0.995", "9.5", "99999.95", "999999.5", "9.9999999999999999e22", "0.000095",
+        "0.0000999999"], ["%.2f", "%.1f", "%.0f", "%.2e", "%.1e", "%.0e", "%g", "%.2g", "%.1g", "%#.2g"]))
+
+// `%a`: the exact hexadecimal significand, a subnormal normalized to a leading 1, zero as 0x0p+0, with a
+// precision rounded to nearest with ties to even — `%.0a` of 1.5 is 0x2p+0 — the leading digit
+// becoming 2 rather than the exponent moving. The host rounds a tie toward zero, so the ties are held
+// to C99's correct rounding here; the rest of `%a` is held to the host in the sweeps.
+@test
+pff_hex_conversions_round_to_even()
+    pff_only(raw"""
+        int main(void) {
+            printf("[%.0a][%.0a][%.0a][%.0a][%.0a][%.1a][%.1a][%.1a][%.1a]\n", 1.5, 2.5, 3.0, 0x1.4p0, 0x1.cp0, 0x1.18p0, 0x1.28p0, 0x1.38p0, 0x1.f8p0);
+            printf("[%.2a][%.12a][%.12a][%.0a][%.1a][%.3a][%.0A]\n", 0x1.ff8p0, 0x1.0000000000008p0, 0x1.0000000000018p0, db(1), db(3), db(0x000FFFFFFFFFFFFFull), -1.5);
+            printf("[%.13a][%.20a][%a][%a][%A][%.0a][%#.0a]\n", 0.1, 0.1, db(0x000FFFFFFFFFFFFFull), db(1), -db(2), 0.0, 0.0);
+            return 0;
+        }
+        """, "[0x2p+0][0x1p+1][0x2p+1][0x1p+0][0x2p+0][0x1.2p+0][0x1.2p+0][0x1.4p+0][0x2.0p+0]\n" +
+        "[0x2.00p+0][0x1.000000000000p+0][0x1.000000000002p+0][0x1p-1074][0x1.8p-1073][0x2.000p-1023][-0X2P+0]\n" +
+        "[0x1.999999999999ap-4][0x1.999999999999a0000000p-4][0x1.ffffffffffffep-1023][0x1p-1074][-0X1P-1073][0x0p+0][0x0.p+0]\n")
+
+// C99 §7.19.6.1p8: an infinity is [-]inf and a NaN [-]nan, uppercase for F, E, G and A, a sign and the
+// `+` and space flags as for any value, and `0` padding with spaces. The host agrees for infinities,
+// and prints a NaN with no sign at all, so NaNs are held to the text.
+@test
+pff_infinities_and_nans()
+    val _ = libc_same(pff_prelude + raw"""
+        int main(void) {
+            double i = db(0x7FF0000000000000ull);
+            printf("[%f][%e][%g][%a][%F][%E][%G][%A][%f][%+f][% f][%010f][%-10f|][%+010F][%.3f][%#g]\n", i, i, i, i, i, i, i, i, -i, i, i, i, i, i, i, i);
+            return 0;
+        }
+        """, "[inf][inf][inf][inf][INF][INF][INF][INF][-inf][+inf][ inf][       inf][inf       |][      +INF][inf][inf]\n")
+    pff_only(raw"""
+        int main(void) {
+            double n = db(0x7FF8000000000000ull), q = db(0xFFF8000000000001ull);
+            printf("[%f][%e][%g][%a][%F][%E][%G][%A]\n", n, n, n, n, n, n, n, n);
+            printf("[%f][%+f][% f][%010f][%-6f|][%+e][%F][%.2f]\n", q, n, n, n, n, q, q, q);
+            return 0;
+        }
+        """, "[nan][nan][nan][nan][NAN][NAN][NAN][NAN]\n[-nan][+nan][ nan][       nan][nan   |][-nan][-NAN][-nan]\n")
+
+// -- the edges ------------------------------------------------------------------------------------
+
+private val edge_formats = ["%f", "%e", "%g", "%a", "%.0f", "%.1e", "%.17g", "%.3g", "%#.0e", "%+.2f", "% .4e", "%-14.3g", "%014.2e", "%G",
+    "%E", "%A", "%.20e"]
+
+// The edge set under every conversion and the common precisions and flags, in programs whose
+// expansions fit one run's instruction budget.
+@test
+pff_edges_small()
+    sweeps([edges[0], edges[1], edges[10], edges[11], edges[12], edges[13]], edge_formats, 6)
+
+@test
+pff_edges_least_subnormals()
+    sweeps([edges[2], edges[3], edges[4]], ["%e", "%g", "%.17g", "%.40e", "%a", "%.0e", "%E"], 1)
+
+@test
+pff_edges_around_dbl_min()
+    sweeps([edges[5], edges[6], edges[7]], ["%e", "%.17g", "%g", "%a", "%.30e", "%.3G"], 1)
+
+@test
+pff_edges_greatest()
+    sweeps([edges[8], edges[9]], ["%e", "%.17g", "%g", "%a", "%.0f", "%f", "%#.3e", "%.30e", "%G"], 1)
+
+@test
+pff_powers_of_ten()
+    sweeps(tens[0..<6], ["%e", "%.17g", "%f", "%g", "%a", "%.0e", "%.25e"], 6)
+    sweeps(tens[6..<8], ["%e", "%.17g", "%g", "%a", "%.0f"], 1)
+    sweeps(tens[8..<15], ["%e", "%.17g", "%g", "%a", "%.20e"], 2)
+
+@test
+pff_powers_of_two()
+    sweeps(tens[15..<22], ["%e", "%.17g", "%g", "%a", "%.20e"], 2)
+
+// -- random doubles -------------------------------------------------------------------------------
+
+// The next state of a 64-bit linear congruential generator (Knuth's MMIX constants).
+private next_random(s: u64) -> u64 = s *% 6364136223846793005 +% 1442695040888963407
+
+// `n` random finite doubles from `seed`: with `wide`, any exponent at all; otherwise exponents within
+// 2^±64, where most printing happens.
+private random_doubles(seed: u64, n: int, wide: bool) -> Buf[string]
+    var s = seed
+    var out: Buf[string] = buf()
+
+    while out.len() < usize(n)
+        s = next_random(s)
+
+        var u = s
+
+        if !wide then u = (u & 0x800F_FFFF_FFFF_FFFF) | ((1023 - 64 + ((s >> 40) % 129)) << 52)
+
+        if ((u >> 52) & 0x7FF) != 0x7FF then out.push(bits(u))
+
+    out
+end random_doubles
+
+@test
+pff_random_doubles_near_one()
+    sweeps(random_doubles(12345, 24, false).view(), ["%.17g", "%e", "%.3f", "%g", "%a", "%.10e"], 24)
+
+@test
+pff_random_doubles_of_any_exponent()
+    sweeps(random_doubles(987654321, 16, true).view(), ["%.17g", "%.25e", "%a", "%g"], 2)
+
+// -- the cost to a program that prints no float -------------------------------------------------------
+
+// The members a program links, by name.
+private linked_members(text: string) -> Buf[string]
+    val g = b8_compile(text)
+    val pieces = pieces_with(g.text, libc_members())
+    val l = linked_program(pieces.view()).unwrap()
+    var names: Buf[string] = buf()
+
+    for i in 0..<l.units.len() do names.push(l.units[i].name)
+
+    names
+end linked_members
+
+private links(names: Buf[string], member: string) -> bool = names.view().position(n -> n == s"libc.b8a(${member})").is_some()
+
+// The formatter is pulled only by a unit that imports `__b8_format_float`, which b8cc writes for a unit
+// that may reach a floating conversion; `__format` itself reaches it through a weak import. A program
+// printing integers links `__format` and the 2-byte hook, and neither the formatter, its work area nor
+// any soft-float helper; one printing a double links them.
+@test
+pff_a_program_printing_no_float_links_no_float_code()
+    val ints = linked_members("#include <stdio.h>\nint main(void) { printf(\"%d %s\\n\", 42, \"x\"); return 0; }\n")
+    val reals = linked_members("#include <stdio.h>\nint main(void) { printf(\"%g\\n\", 0.5); return 0; }\n")
+
+    assert(links(ints, "__format.b8o") && links(ints, "__b8_float_hook.b8o"))
+    assert(!links(ints, "__b8_format_float.b8o") && !links(ints, "__b8_fpwork.b8o") && !links(ints, "__b8_halve12.b8o"))
+    assert(!links(ints, "__b8_unpack.b8o"))
+    assert(links(reals, "__b8_format_float.b8o") && links(reals, "__b8_fpwork.b8o") && links(reals, "__b8_halve12.b8o"))
+    // Printing needs only the unpacking; the rounding core is strtod's and math.h's.
+    assert(links(reals, "__b8_quadruple.b8o") && links(reals, "__b8_unpack.b8o") && !links(reals, "__b8_pack.b8o"))
+
+// Which units import the formatter (`gen_float.sysl`): a direct call of a printf-family function whose
+// format is a literal free of floating conversions does not, nor a call of a function the unit defines
+// itself with internal linkage; a literal with one does, whatever its length modifier; a format that is
+// not a literal does; every `v` function does, its arguments having been gathered elsewhere; and so does
+// any other use of a family name, which may become a call.
+@test
+pff_the_units_that_import_the_formatter()
+    val mark = "        .global __b8_format_float\n"
+    val head = "#include <stdio.h>\n#include <stdarg.h>\n"
+
+    for body in ["int main(void) { printf(\"%d %5.2s %%f %c\\n\", 1, \"ab\", 'c'); return 0; }",
+        "int main(void) { char b[9]; sprintf(b, \"%x\", 3); snprintf(b, 9, \"%u\", 4u); return fprintf(stdout, \"%%e\\n\"); }",
+        "int printf(const char *f, ...) { va_list ap; int n; va_start(ap, f); n = vprintf(f, ap); va_end(ap); return n; }"]
+        assert(!b8_compile(head + body + "\n").text.contains(mark))
+
+    // A function of the unit's own, with internal linkage, is not the library's.
+    assert(!b8_compile("static int printf(const char *f, ...) { return 0; }\nint main(void) { return printf(\"%f\", 1.0); }\n").text.contains(mark))
+
+    for body in ["int main(void) { printf(\"%f\\n\", 1.0); return 0; }", "int main(void) { printf(\"%5.3Lg\\n\", 1.0L); return 0; }",
+        "int main(void) { printf(\"%hhe\\n\", 1.0); return 0; }", "int main(int c, char **v) { printf(v[0], 1); return 0; }",
+        "int main(void) { char b[9]; return snprintf(b, 9, \"%a\", 1.0); }", "int f(const char *s, va_list ap) { return vprintf(s, ap); }",
+        "int f(char *b, const char *s, va_list ap) { return vsnprintf(b, 4, s, ap); }",
+        "int (*p)(const char *, ...) = printf;", "int main(void) { int (*p)(const char *, ...) = &printf; return p(\"x\"); }"]
+        assert(b8_compile(head + body + "\n").text.contains(mark))
+
+// A float conversion in a program that links no formatter — possible only for a call the compiler did
+// not see, here a unit whose import was taken out — is outside the set and written as it stands, taking
+// no argument, through the weak hook's null pointer.
+@test
+pff_without_the_formatter_a_floating_conversion_is_written_as_it_stands()
+    val text = "#include <stdio.h>\nint main(void) { printf(\"[%f][%5.2e][%d]\\n\", 7); return 0; }\n"
+    val g = b8_compile(text)
+    val unmarked = g.text.replace_all("        .global __b8_format_float\n", "")
+
+    assert(unmarked != g.text)
+
+    val r = run_program(pieces_with(unmarked, libc_members()).view(), STEPS, "".bytes).unwrap()
+
+    assert_eq(r.text(), "[%f][%5.2e][7]\n")

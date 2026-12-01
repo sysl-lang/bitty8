@@ -1,5 +1,6 @@
 module sh.sysl.bitty8.cc
 
+import sysl.buf.Buf
 import isa.sh.sysl.bitty8.isa.{AluOp, Inst, Ptr, Reg, Src, Word, WordMem}
 
 // `float`, `double` and `long double`. **A `float` is held as a `long` is, in X:D** (the high word,
@@ -35,6 +36,38 @@ impl Gen
     // The type an argument of `t` is passed as where no prototype says (C99 §6.5.2.2p6, p7): the
     // integer promotion, and `double` for a `float`.
     arg_promote(self, t: CType) -> CType = if self.is_float(t) then t_double() else self.promote(t)
+
+    // -- the printf family's floating conversions ---------------------------------------------------
+    //
+    // `__format` writes a floating conversion through a weak import of `FLOAT_FORMAT`, so a program
+    // links the formatter only when one of its units imports it (`docs/libc.md` § Floating
+    // conversions). A unit does when it may reach such a conversion: a direct call of a printf-family
+    // function whose format is not a string literal free of them, any call of a `v` one (its
+    // arguments were gathered elsewhere), or any other use of one of their names, which may become a
+    // call this unit cannot see — but not a call made inside the definition of one of the family,
+    // which forwards. The names are the library's (C99 §7.1.3 reserves them), unless the unit defines
+    // its own with internal linkage.
+
+    // A use of the function `name` other than as the callee of a direct call.
+    note_function_use(*self, name: string)
+        if format_argument(name).is_some() && self.external(name) then self.float_format = true
+
+    // A direct call of the function `name` with `args`. Inside the definition of a printf-family
+    // function — the library's `printf` passing its arguments on to `vfprintf` — it only forwards what
+    // its own caller passed, and that caller's unit imports the formatter if they may need it.
+    note_call(*self, name: string, args: Buf[Expr])
+        if format_argument(self.fname).is_some() && self.external(self.fname) then return
+
+        format_argument(name) match
+            Some((at, varargs_list)) ->
+                if self.external(name) && (varargs_list || at >= args.len() || !literal_without_float(args[at])) then
+                    self.float_format = true
+            None -> ()
+
+    // Whether the file-scope `name` has external linkage; a function declared only in a block does.
+    private external(self, name: string) -> bool = self.c.lookup(name) match
+        Some(s) -> s.linkage == Linkage.External
+        None -> true
 
     // The floating constant `x` of type `t` in its home.
     load_float_const(*self, t: CType, x: real)
@@ -348,3 +381,48 @@ impl Gen
         self.float_apply(bop, ct)
     end float_operand
 end Gen
+
+// The formatter of the printf family's floating conversions, which a unit that may reach one imports.
+val FLOAT_FORMAT = "__b8_format_float"
+
+// The index of the format argument of the printf-family function `name`, and whether it takes a
+// `va_list` rather than the values themselves; none for any other name.
+private format_argument(name: string) -> Option[(usize, bool)] = name match
+    "printf" -> Some((0, false))
+    "fprintf" -> Some((1, false))
+    "sprintf" -> Some((1, false))
+    "snprintf" -> Some((2, false))
+    "vprintf" -> Some((0, true))
+    "vfprintf" -> Some((1, true))
+    "vsprintf" -> Some((1, true))
+    "vsnprintf" -> Some((2, true))
+    _ -> None
+
+// Whether `e` is a string literal holding no floating conversion: no `%`, after its flags, width,
+// precision and length modifier, is followed by one of `aAeEfFgG`.
+private literal_without_float(e: Expr) -> bool
+    val bytes = e.kind match
+        StrLit(b) -> b
+        _ -> return false
+    var i: usize = 0
+
+    while i < bytes.len()
+        if bytes[i] != u8('%') then
+            i += 1
+            continue
+
+        i += 1
+
+        while i < bytes.len() && is_spec_part(bytes[i]) do i += 1
+
+        if i < bytes.len() && is_float_conversion(bytes[i]) then return false
+
+        i += 1
+
+    true
+end literal_without_float
+
+// A flag, a digit, `*`, `.` or a length modifier: what may stand between `%` and its conversion.
+private is_spec_part(b: u8) -> bool = "-+ #0123456789*.hljztL".bytes.position(c -> c == b).is_some()
+
+private is_float_conversion(b: u8) -> bool = "aAeEfFgG".bytes.position(c -> c == b).is_some()

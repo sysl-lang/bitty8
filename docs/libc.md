@@ -55,7 +55,8 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | `stdarg.h` | `va_list` (a `char *`), `va_start`, `va_arg`, `va_end`, `va_copy` |
 | `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr`, `strerror` |
 | `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
-| `stdlib.h` | `abs`, `labs`, `llabs`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `exit`, `abort` |
+| `stdlib.h` | `abs`, `labs`, `llabs`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `exit`, `abort` |
+| `math.h` | the functions whose results are exact or correctly rounded by definition, in double, `f` and `l` forms; the classification and comparison macros; `HUGE_VAL`, `INFINITY`, `NAN`, `FP_` and `MATH_` macros, `float_t`, `double_t` (§ math.h) |
 | `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf` (§ Streams) |
 | `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
 | `sys/b8stubs.h` | the system stubs of `abi.md` § Stubs and `_open`'s `O_` flags (Bitty8's own header) |
@@ -90,8 +91,8 @@ values are clang's for MSP430 and the header depends on no configuration.
 | `MIN` | `1.17549435e-38F` | `2.2250738585072014e-308` |
 
 `FLT_RADIX` is 2, `DECIMAL_DIG` 17, `FLT_EVAL_METHOD` 0 (each operation in its operands' type) and
-`FLT_ROUNDS` 1, to nearest, the one rounding mode there is: there is no `fenv.h`. The library itself
-has no floating code yet: `printf`'s floating conversions, `strtod` and `math.h` are absent.
+`FLT_ROUNDS` 1, to nearest, the one rounding mode there is: there is no `fenv.h`. The library's
+floating code — `printf`'s conversions, `strtod` and `math.h` — is § Floating point.
 
 **With a 32-bit `int`** (`b8cc -mint32`, `abi.md` § The 32-bit int) the headers are written in for
 it (§ Configuration): `size_t` and `ptrdiff_t` are `unsigned short` and `short`; `limits.h`'s
@@ -119,7 +120,7 @@ without the `unsigned char` cast C asks for) is in no class, as the byte is.
 
 `stdlib.h` has `NULL`, `size_t`, `ldiv_t`, `lldiv_t`, `EXIT_SUCCESS` (0), `EXIT_FAILURE` (1), `RAND_MAX`
 (32767) and `abs`, `labs`, `llabs`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`,
-`strtoll`, `strtoull`, `rand`, `srand`, `malloc`,
+`strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`,
 `free`, `calloc`, `realloc` (§ Memory allocation), `qsort`, `bsearch`, `exit` and `abort`. `atoi`,
 `atol` and `atoll` skip `isspace` bytes, take one `+` or `-`, and read decimal digits up to the first byte that
 is not one; no digits give 0, and a value outside `int` (`long`, `long long`) is undefined (C99 §7.20.1).
@@ -141,8 +142,8 @@ any order; `bsearch` passes the key as the first argument of every comparison (C
 
 The tests build `libc.b8a` from every source, link each test program as `crt0.b8o prog.b8o libc.b8a
 libb8host.b8a libb8rt.b8a`, and hold it to the same program built by host clang over the host's C
-library. Not provided: `printf`'s floating conversions, `strtod`, `atof`, `math.h` and `fenv.h`,
-`scanf`, `freopen`, `tmpfile` and `tmpnam`, locales, wide characters, time, signals.
+library. Not provided: `math.h`'s transcendental functions (`exp`, `log`, `pow`, `sin` and the rest)
+and `fenv.h`, `scanf`, `freopen`, `tmpfile` and `tmpnam`, locales, wide characters, time, signals.
 
 ## Errors
 
@@ -320,8 +321,9 @@ root, `abort` — to this section.
 
 ### `printf` subset
 
-- **Conversions** `%d %i %u %x %X %o %c %s %p %%`. `%p` is `0x` and exactly four lowercase hex
-  digits (`0x00a0`); `%c` writes the low byte of its `int`, a NUL included.
+- **Conversions** `%d %i %u %x %X %o %c %s %p %%`, and the floating ones `%f %F %e %E %g %G %a %A`
+  (§ Floating conversions). `%p` is `0x` and exactly four lowercase hex digits (`0x00a0`); `%c`
+  writes the low byte of its `int`, a NUL included.
 - **Flags** `-`, `+`, space, `#` and `0`, in any order and repeated. `+` and space give a sign to `%d`
   and `%i` only, `+` winning over space. `#` puts `0x` (`0X`) before a nonzero `%x` (`%X`) and makes
   the first digit of `%o` a 0, which `%#.0o` of 0 prints as `0`. `-` beats `0`, and a precision turns
@@ -340,8 +342,8 @@ root, `abort` — to this section.
 - **A null `%s`** is undefined in C; this library writes `(null)`, cut by a precision like any other
   string.
 - **Deliberately absent**: `l` before `c` and `s` (wide characters), and `l`, `ll` and `j` before
-  `p`; `%f`, `%e`, `%g` and `%a`, not written yet; `L`, `z` and `t`; `%n`, with
-  any modifier. A `%` sequence outside the set — an absent modifier
+  `p`; `L` before anything but a floating conversion, and `h`, `hh`, `ll` and `j` before one; `z` and
+  `t`; `%n`, with any modifier. A `%` sequence outside the set — an absent modifier
   or conversion, or a `%` that ends the format — is written as it stands, takes no argument, and is
   counted like any other output.
 
@@ -354,6 +356,165 @@ library, with 16-bit values so a 32-bit host `int` prints what Bitty8's does, an
 unchanged (`%lx` of `0xDEADBEEFul` prints `deadbeef` on both); `%p`, a null `%s` and
 the sequences written as they stand, where the host differs or has no answer, are held to the text
 above.
+
+## Floating point
+
+Every floating member works on bits: a double is binary64 and a float binary32 (`abi.md` § Data
+types), and `long double` is binary64 too, so each `l` function and `strtold` is its double function
+under a second name, an assembly member of one `JMP` (`libc_sources.sysl`'s `ALIASES`), passed and
+returned exactly as a double is. Two internal members carry what the exact computations share:
+`__b8_unpack` writes a finite nonzero double as m · 2^e with m's bit 52 set, a subnormal normalized,
+and `__b8_pack` rounds an exact value q · 2^e — q a 64-bit integer with any bits below it jammed into
+its last — once, to nearest with ties to even, into binary64 or binary32, the subnormals included,
+and sets errno by § Range errors. strtod, strtof, fma, fmaf, sqrt, scalbn and scalbnf end in it, so
+each rounds once.
+
+### Floating conversions
+
+`%f %F %e %E %g %G %a %A`, with every flag, a width and a precision (or `*` for either), and no length
+modifier, `l` (which changes nothing) or `L` (a `long double`), follow C99 §7.19.6.1:
+
+- **e, f and g are exact.** The value's decimal expansion is built in full — every digit of it — and
+  rounded once, to nearest with ties to even, at the place the precision names; beyond the digits the
+  expansion has, zeros. `%.1074f` of the least subnormal prints all 751 significant digits, `%f` of
+  `DBL_MAX` all 309 of its integer, and `%.17g`, `%.40e` and the rest round exactly. A carry through
+  nines makes a new digit (`%.2f` of 9.995 is `10.00`, `%g` of 999999.5 is `1e+06`), moving e's exponent
+  and g's choice of style, which is made after rounding to the precision's significant digits, as
+  §7.19.6.1p8 asks. g drops the fraction's trailing zeros and a bare point unless `#`.
+- **a** writes `0xh.hhhp±d` from the bits: a normal value's leading digit is 1, a subnormal is
+  normalized to a leading 1 (`0x1p-1074`), zero is `0x0p+0`, and with no precision the digits are
+  exact, trailing zeros dropped. A precision rounds to nearest with ties to even, C99's correct
+  rounding, the leading digit becoming 2 rather than the exponent moving (`%.0a` of 1.5 is `0x2p+0`,
+  of 2.5 `0x1p+1`). macOS rounds a tie toward zero instead (`0x1p+0` for 1.5); the tests hold the ties
+  to this text.
+- **Infinities and NaNs** are `inf` and `nan` (`INF`, `NAN` for the uppercase conversions), with the
+  value's sign and the `+` and space flags as for any value — C99's `[-]inf` and `[-]nan` — and the
+  `0` flag padding with spaces. macOS prints a NaN with no sign at all; the tests hold NaNs to this
+  text and infinities to the host.
+
+**The algorithm.** A finite value is m · 2^e with m odd. For e ≥ 0 the integer m · 2^e is built in
+base-10000 limbs — m by doubling and adding its bits, then times 4 at a time, each limb's carry found by
+taking 10000 away at most three times, so no division is made — and written out as decimal digits.
+For e < 0, m's digits (one a byte) are divided by 2^12 at a time: each step is 10·r + d, the quotient
+digit its top four bits and the remainder its low twelve, all within 16 bits; the remainder ends in
+exactly twelve more digits, which the same loop writes after twelve zero digits put after the
+number. A quotient digit is never written after the digit it came from, so the work is in place,
+and leading zeros move the point. A final division by what is left of 2^-e (1 to 11 bits) finishes it.
+The two inner loops — `__b8_halve12` and `__b8_quadruple` — are assembly members taking a pointer to
+a struct of pointers and shorts (`libc/src/__fp.h`), so they run alike at either width of `int`; in
+C, a 32-bit `int` makes every step 32-bit arithmetic, some five times slower.
+
+**Memory.** A double's expansion has at most 767 significant digits (the subnormal just below
+`DBL_MIN`), and an integer part at most 309, so the digits fit `__b8_fpwork`, a 784-byte array in
+`.bss` (a member of its own, shared with strtod and linked only with one of them), with a division's
+twelve digits in hand; the limbs lie in its upper half. The formatter's own frame is 88 bytes and its
+deepest call, through a division, about 120 bytes of stack below `__format`'s. Its static state is
+ten bytes.
+
+**Cost.** Printing an ordinary value takes some 45 000 instructions in the emulator, at either width
+of `int`; `DBL_MAX`, the extreme integer, about 700 000; the largest subnormal, the longest
+expansion, about 1.2 million.
+
+**What a program pays.** `__format` reaches the formatter only through `__b8_float_hook`, a 2-byte
+assembly member holding `.word __b8_format_float` behind a weak import (`object-format.md`
+§ Linking): the import pulls nothing, and is 0 when no unit of the program imports the formatter. b8cc
+writes `.global __b8_format_float` into a unit that may reach a floating conversion (`cc.md` § The
+printf family's floating conversions), and that import pulls the formatter, `__b8_unpack`, the two
+loops and the work area. A program printing only integers links none of them — `__format` and the
+2-byte word, nothing more — and a floating conversion in such a program, possible only through a call
+the compiler did not see (an assembly caller), is written as it stands, as a sequence outside the set
+is.
+
+### strtod
+
+`strtod`, `strtof`, `strtold` (strtod) and `atof` (strtod with no end pointer) read C99 §7.20.1.3's
+subject sequence: white space, a sign, then a decimal with an optional point and an `e` exponent, a
+hexadecimal (`0x`, digits with an optional point, an optional `p` exponent), `inf` or `infinity`, or
+`nan` with an optional `(n-char-sequence)` of digits, letters and underscores, each word in either
+case. The end pointer goes just past the longest such prefix — `1e+` ends after the `1`, `0x` after the
+`0`, `nan(a b)` after `nan` — and to the string itself when there is none (the value then +0). A NaN
+is the canonical one, negative after a `-`; its n-char-sequence is read and ignored. macOS reads
+`nan(` to the closing parenthesis whatever stands between; the tests hold that to this text.
+
+**Correctly rounded.** A decimal is read as N · 10^d, N the integer of its first 768 significant digits;
+a nonzero digit past them becomes a final 1, which leaves every comparison with a double or a halfway
+point between two as it was, since each of those has at most 767 significant digits. With d ≥ 0 the
+value is the integer N · 5^d · 2^d, whose top 64 bits, the rest jammed into the last, are packed. With
+d < 0 it is (N · 2^s / 5^-d) · 2^(d-s): s is chosen so the quotient has 63 or 64 bits, the quotient is
+found by long division one bit at a time, and the remainder's being nonzero is jammed below it.
+`__b8_pack` rounds the result once, so strtof rounds the decimal itself, not a double
+(`1.00000005960464477539062500000000001` is 1.0000001f, where through a double it would be 1.0f).
+Past `10^310` the value overflows and below `10^-325` it is zero, decided before any arithmetic. A
+hexadecimal keeps its first 15 significant digits, 60 bits, jamming the rest.
+
+The two big integers live in `__b8_fpwork`, 392 bytes each; their inner loops — times 10 plus a digit,
+times 125, subtraction and halving — are the assembly members `__b8_big_mul10`, `__b8_big_mul125`,
+`__b8_big_sub` and `__b8_big_half`. strtod's frame is 56 bytes, about 80 at its deepest. An ordinary
+decimal takes 150 000 to 350 000 instructions; one of 800 digits about 4 million.
+
+Overflow answers ±`HUGE_VAL` (±`HUGE_VALF` for strtof) and sets ERANGE; underflow sets ERANGE when the
+result is subnormal or zero and not exact (§ Range errors) — C99 leaves whether to the
+implementation, and macOS does the same — so `0x1p-1074` and `4.9406564584124654e-324` read the same
+double, the first exactly with errno untouched, the second with ERANGE.
+
+### math.h
+
+The functions whose results C99 defines exactly or as correctly rounded, each in its double, `f` and
+`l` forms:
+
+| Group | Functions |
+| --- | --- |
+| rounding | `fabs`, `floor`, `ceil`, `trunc`, `round`, `lround`, `llround`, `rint`, `lrint`, `llrint`, `nearbyint` |
+| remainders | `fmod`, `remainder`, `remquo` |
+| roots and fused | `sqrt`, `fma` |
+| exponents | `frexp`, `ldexp`, `scalbn`, `scalbln`, `ilogb`, `logb`, `modf` |
+| signs and neighbours | `copysign`, `nan`, `nextafter`, `nexttoward`, `fdim`, `fmax`, `fmin` |
+
+- **Rounding to integers** works on the bits (`__b8_integral`), so it is exact and keeps a zero's
+  sign; `rint` and `nearbyint` round to nearest with ties to even, the one mode there is, and are one
+  function (neither can raise anything, there being no floating-point environment). The integer
+  forms convert the rounded value: out of the type's range the answer is the compiler's conversion's,
+  saturated, with ERANGE, and a NaN gives 0 with EDOM.
+- **Remainders** find the quotient bit by bit over the exponents' difference on the 53-bit
+  significands (`__b8_remainder`), so they are exact at any distance; `remainder`'s quotient rounds to
+  even, and `remquo` stores the low 15 bits of its magnitude with its sign.
+- **sqrt** finds the 55-bit integer root of m · 2^56 two radicand bits at a time with its remainder,
+  jams the remainder's being nonzero, and packs. **fma** places the 106-bit product and the addend in
+  128 bits with their tops at bit 125, shifts the smaller right with its lost bits jammed, adds or
+  subtracts, and packs the top 64 bits once (`__b8_fma`); `fmaf` packs into binary32 from the same
+  exact sum, where rounding through a double would round twice. An exact zero sum is +0.
+- **The float forms** that are exact work through the double their arguments convert to exactly
+  (`floorf`, `fmodf`, `frexpf`, …), and `sqrtf` rounds the double root to a float, which the double's
+  53 bits — more than twice a float's 24 and two — make correctly rounded. `fdimf` subtracts in float,
+  `scalbnf` and `fmaf` pack into binary32, and the sign and neighbour functions work on the float's
+  own bits.
+- **The implementation's answers**: `nan(tag)` is the canonical quiet NaN whatever the tag;
+  `FP_ILOGB0` and `FP_ILOGBNAN` are `INT_MIN`, and `ilogb` of an infinity is `INT_MAX`; `fmax` of two
+  zeros is +0 and `fmin` −0; `FP_NAN`, `FP_INFINITE`, `FP_ZERO`, `FP_SUBNORMAL` and `FP_NORMAL` are 0
+  to 4.
+
+**The macros.** `HUGE_VAL`, `HUGE_VALF`, `HUGE_VALL` and `INFINITY` are products of constants that
+overflow, and `NAN` is `0.0f / 0.0f`, each a constant expression the compiler folds (`cc.md`
+§ Floating types). `fpclassify` and `signbit` choose a float's function or a double's by `sizeof`, in
+the two arms of a conditional, so a float is classified by its own bits (a subnormal float is a
+normal double) and the argument is evaluated once; `isfinite`, `isinf`, `isnan` and `isnormal` are
+`fpclassify`'s. `isgreater`, `isgreaterequal`, `isless` and `islessequal` are the relational
+operators themselves, which are already false and quiet for a NaN; `islessgreater` and `isunordered`
+are functions over `long double`, which every real floating type converts to exactly. `float_t` is
+`float` and `double_t` `double` (`FLT_EVAL_METHOD` 0). The transcendental functions are not declared.
+
+### Range errors
+
+`math_errhandling` is `MATH_ERRNO`: with no `fenv.h`, errors are reported in errno alone, Annex F's
+exceptions mapped as C99 §7.12.1 does. **EDOM** for an invalid operation: `sqrt` of a negative value
+(not −0), `fmod`, `remainder` and `remquo` of an infinite x or a zero y, `fma` of an infinity times
+zero or of infinities cancelling, `ilogb` of zero, an infinity or a NaN, and an integer rounding of a
+NaN. **ERANGE** for overflow to an infinity (`ldexp`, `scalbn`, `fma`, `fdim`, `nextafter`, strtod and
+the integer roundings out of range), for a pole (`logb` of zero), and for underflow: a result that is
+subnormal or zero and not exact (`ldexp(3.0, -1075)` but not `ldexp(1.0, -1074)`; `nextafter` to or
+toward a subnormal or zero). A NaN operand is no error, and errno is otherwise left alone. The host's
+library sets no errno (its `math_errhandling` is `MATH_ERREXCEPT`), so the tests hold errno to this
+text.
 
 ## Non-local jumps
 
@@ -541,17 +702,21 @@ default target, `-mint32` and `-fsigned-char`, and `sysroot.conf` rebuilding its
 
 ## Size budget
 
-Target sizes: `crt0` under 64 bytes, `string.h` complete under 832 bytes, `printf` under 2048
-bytes, the stream core under 1024 bytes, the allocator under 768. Each budget is the measurement
-below with about a tenth more, room for a fix.
+Target sizes: `crt0` under 64 bytes, `string.h` complete under 832 bytes, `printf` under 2176
+bytes, `printf` with its floating conversions under 8128, strtod under 8064, the stream core under
+1024 bytes, the allocator under 768. Each budget is the measurement below with about a tenth more,
+room for a fix.
 
 Measured, as bytes of `.text` with the peephole pass (`cc.md` § The peephole pass), and in brackets
 without it, `b8cc -O0` (the test `lib_function_sizes_and_the_budgets` holds `string.h` under its
 832, `printf` — `printf`, `vfprintf` and `__format`, the C of its own a program calling `printf`
-links — under its 2048, the stream core — the members every program can reach through `putchar`,
-`getchar` and `exit` — under its 1024, and the allocator — `malloc`, `free`, `calloc` and
-`realloc` — under its 768; `lib_the_peephole_pass_shrinks_the_library` holds every member to no
-more than its size without the pass):
+links — under its 2176, `printf` with floating conversions — those, `__b8_format_float`,
+`__b8_unpack`, `__b8_halve12` and `__b8_quadruple` — under its 8128, strtod — `strtod`,
+`__b8_strtod`, `__b8_pack` and the four `__b8_big_` loops — under its 8064, the stream core — the
+members every program can reach through `putchar`, `getchar` and `exit` — under its 1024, and the
+allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768;
+`lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
+pass):
 
 | `string.h` | bytes | `ctype.h` | bytes | `stdlib.h`, `inttypes.h` | bytes |
 | --- | --- | --- | --- | --- | --- |
@@ -584,7 +749,7 @@ more than its size without the pass):
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__b8_files` | 0 (0) | `__format` | 1683 (1931) | `fopen` | 335 (392) |
+| `__b8_files` | 0 (0) | `__format` | 1803 (2064) | `fopen` | 335 (392) |
 | `__b8_flush` | 118 (168) | `printf` | 28 (36) | `fclose` | 59 (80) |
 | `__b8_put` | 239 (287) | `vprintf` | 17 (19) | `fflush` | 76 (94) |
 | `__b8_in` | 88 (121) | `fprintf` | 27 (35) | `setvbuf` | 135 (157) |
@@ -603,25 +768,59 @@ more than its size without the pass):
 | | | | | `ftell` | 326 (372) |
 | | | | | `rewind` | 37 (45) |
 | | | | | `fgetpos`, `fsetpos` | 80 (94), 21 (25) |
-| **total** | **844 (1076)** | **total** | **2059 (2392)** | **total** | **1776 (2115)** |
+| **total** | **844 (1076)** | **total** | **2179 (2525)** | **total** | **1776 (2115)** |
 
 | `assert.h` | bytes | `setjmp.h` (assembly) | bytes |
 | --- | --- | --- | --- |
 | `__b8_assert` | 168 (175) | `setjmp` | 15 |
 | | | `longjmp` | 17 |
 
-The library's C comes to 10856 bytes, 12611 without the pass, and its assembly to 32 more, which the
-pass does not touch (`jmp_setjmp_and_longjmp_sizes` holds them). `stdio.h` comes to 4679 bytes (5583).
+| floating conversions | bytes | assembly | bytes |
+| --- | --- | --- | --- |
+| `__b8_format_float` | 4690 (5273) | `__b8_halve12` | 123 |
+| `__b8_unpack` | 489 (495) | `__b8_quadruple` | 77 |
+| `__b8_pack` | 2096 (2149) | `__b8_big_mul10` | 70 |
+| `__b8_strtod` | 4847 (5372) | `__b8_big_mul125` | 78 |
+| `strtod`, `strtof`, `atof` | 85 (88), 42 (47), 45 (48) | `__b8_big_sub` | 60 |
+| `__b8_fpwork` | 0 (784 bytes of `.bss`) | `__b8_big_half` | 21 |
+| | | `__b8_float_hook` | 0 (2 bytes of `.rodata`) |
+| | | each alias (`fabsl`, …) | 3 |
+| **total** | **12294 (13472)** | **total** | **429, and 108 of aliases** |
+
+| `math.h`: cores | bytes | `math.h`: double | bytes | `math.h`: float | bytes |
+| --- | --- | --- | --- | --- | --- |
+| `__b8_integral` | 1573 (1600) | `fabs`, `copysign` | 79 (84), 119 (127) | `fabsf`, `copysignf` | 24 (30), 42 (50) |
+| `__b8_remainder` | 2037 (2098) | `floor` … `rint` | 54–55 (57) each | `floorf` … `rintf` | 39–40 (42) each |
+| `__b8_fma` | 6532 (6631) | `lround`, `lrint` | 181 (185) each | `lroundf`, `lrintf` | 21 (23) each |
+| `__b8_fpclassify`, `…f` | 233 (239), 208 (215) | `llround`, `llrint` | 201 (205) each | `llroundf`, `llrintf` | 53 (55) each |
+| `__b8_signbit`, `…f` | 55 (57), 30 (34) | `fmod`, `remainder`, `remquo` | 74 (81), 75 (81), 70 (72) | `fmodf`, `remainderf`, `remquof` | 50 (52), 50 (52), 53 (55) |
+| `__b8_islessgreater` | 76 (79) | `sqrt` | 2026 (2060) | `sqrtf` | 36 (38) |
+| `__b8_isunordered` | 76 (79) | `frexp`, `modf` | 531 (536), 353 (356) | `frexpf`, `modff` | 39 (41), 88 (96) |
+| | | `scalbln`, `scalbn` | 420 (429), 63 (65) | `scalblnf`, `scalbnf` | 349 (359), 25 (27) |
+| | | `ilogb`, `logb` | 249 (251), 341 (345) | `ilogbf`, `logbf` | 21 (23), 36 (38) |
+| | | `nan`, `nextafter` | 70 (75), 854 (862) | `nanf`, `nextafterf`, `nexttowardf` | 17 (25), 552 (564), 632 (644) |
+| | | `fdim`, `fmax`, `fmin` | 439 (447), 305 (310) each | `fdimf`, `fmaxf`, `fminf` | 308 (316), 130 (136) each |
+| | | `fma` | 115 (118) | `fmaf` | 78 (83) |
+| **total** | | | | | **21353 (21837)** |
+
+The library's C comes to 44623 bytes, 48053 without the pass, and its assembly to 569 more, which the
+pass does not touch (`jmp_setjmp_and_longjmp_sizes` holds `setjmp.h`'s). The C but the floating
+members comes to 10976 bytes (12744), which the pass shrinks by more than a tenth; the floating
+members, nearly all 64-bit arithmetic in helper calls and memory, shrink by under a twentieth. A
+program printing a double links `printf` with its floating conversions, 7336 bytes of the 8128, and
+`libb8rt`'s 64-bit helpers; one reading one links strtod, 7257 of its 8064. `stdio.h` comes to 4799
+bytes (5716).
 Positioning — `fseek`, `ftell`, `rewind`, `fgetpos` and `fsetpos` — is 695 of them (802), linked only
 by a program that positions; `ftell` is the largest, its corrections being 32-bit arithmetic on the
 position, and `fopen` carries the marking of an appending stream. Positioning is outside the stream
 core. `__b8_files` is data: the table, 8 slots of 14 bytes in `.data`, and the console buffers, 257
 bytes of `.bss`.
 
-**Built with `-mint32`** the library's C comes to 22709 bytes with the pass, against 10856: every
+**Built with `-mint32`** the library's C comes to 71345 bytes with the pass, against 44623, and the
+C but the floating members to 23036, against 10976: every
 `int` local, argument and result is four bytes, held in X:D and computed in memory a byte at a time,
 and multiplication, division and variable shifts of an `int` call the 32-bit helpers. `__format` is
-3984 bytes (1683), `__b8_strto` 1205 (554), `__b8_strtoll` 1488 (834), `malloc` 1124 (459), `qsort` 823 (322), `fopen` 914
+4311 bytes (1803), `__b8_format_float` 10686 (4690), `__b8_strtod` 8972 (4847), `__b8_strto` 1205 (554), `__b8_strtoll` 1488 (834), `malloc` 1124 (459), `qsort` 823 (322), `fopen` 914
 (335), the stream core's `__b8_put` 759 (239); the ctype functions grow most for their size
 (`isalpha` 151 against 40), each now comparing a 32-bit argument. No budget holds them
 (`int32_library_sizes` prints every member both ways).
@@ -637,8 +836,9 @@ since `exit` flushes the streams: a program that only writes links `putchar`, `f
 `__b8_flush` and `exit`, 474 bytes (598), and reading adds `fgetc`, `__b8_in` and `__b8_get`, 406
 more (527).
 
-**`printf`** comes to 1837 bytes of its 2048 (2123 without the pass), plus the stream core's writing
-half. `vfprintf` is 126 of them: besides setting up the sink it saves, clears and restores the
+**`printf`** comes to 1957 bytes of its 2176 (2256 without the pass), plus the stream core's writing
+half; 120 of them are `__format`'s reading of `L` and its call of a floating conversion through
+`__b8_float_hook`, which every program printing anything carries. `vfprintf` is 126 of them: besides setting up the sink it saves, clears and restores the
 stream's error indicator so that a failed write answers `EOF`, as C99 asks, and `__format` puts each
 full chunk on the stream. The digits are a large part of `__format`: every value is widened to an
 `unsigned long long`, so every digit is a call to `__umod64` and one to `__udiv64` with both

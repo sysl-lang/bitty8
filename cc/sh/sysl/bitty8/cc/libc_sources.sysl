@@ -107,6 +107,86 @@ private[cc] val vsprintf_c = from_utf8_lossy(embed("../../../../../libc/src/vspr
 private[cc] val snprintf_c = from_utf8_lossy(embed("../../../../../libc/src/snprintf.c"))
 private[cc] val vsnprintf_c = from_utf8_lossy(embed("../../../../../libc/src/vsnprintf.c"))
 private[cc] val assert_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_assert.c"))
+private[cc] val fp_internal_h = from_utf8_lossy(embed("../../../../../libc/src/__fp.h"))
+private[cc] val format_float_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_format_float.c"))
+private[cc] val fpwork_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_fpwork.c"))
+private[cc] val pack_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_pack.c"))
+private[cc] val unpack_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_unpack.c"))
+private[cc] val float_hook_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_float_hook.s"))
+private[cc] val halve12_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_halve12.s"))
+private[cc] val quadruple_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_quadruple.s"))
+private[cc] val big_mul10_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_big_mul10.s"))
+private[cc] val big_mul125_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_big_mul125.s"))
+private[cc] val big_sub_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_big_sub.s"))
+private[cc] val big_half_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_big_half.s"))
+private[cc] val strtod_core_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_strtod.c"))
+private[cc] val strtod_c = from_utf8_lossy(embed("../../../../../libc/src/strtod.c"))
+private[cc] val strtof_c = from_utf8_lossy(embed("../../../../../libc/src/strtof.c"))
+private[cc] val atof_c = from_utf8_lossy(embed("../../../../../libc/src/atof.c"))
+private[cc] val integral_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_integral.c"))
+private[cc] val remainder_core_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_remainder.c"))
+private[cc] val fma_core_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_fma.c"))
+private[cc] val fpclassify_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_fpclassify.c"))
+private[cc] val fpclassifyf_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_fpclassifyf.c"))
+private[cc] val signbit_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_signbit.c"))
+private[cc] val signbitf_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_signbitf.c"))
+private[cc] val islessgreater_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_islessgreater.c"))
+private[cc] val isunordered_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_isunordered.c"))
+private[cc] val fabs_c = from_utf8_lossy(embed("../../../../../libc/src/fabs.c"))
+private[cc] val floor_c = from_utf8_lossy(embed("../../../../../libc/src/floor.c"))
+private[cc] val ceil_c = from_utf8_lossy(embed("../../../../../libc/src/ceil.c"))
+private[cc] val trunc_c = from_utf8_lossy(embed("../../../../../libc/src/trunc.c"))
+private[cc] val round_c = from_utf8_lossy(embed("../../../../../libc/src/round.c"))
+private[cc] val lround_c = from_utf8_lossy(embed("../../../../../libc/src/lround.c"))
+private[cc] val llround_c = from_utf8_lossy(embed("../../../../../libc/src/llround.c"))
+private[cc] val rint_c = from_utf8_lossy(embed("../../../../../libc/src/rint.c"))
+private[cc] val lrint_c = from_utf8_lossy(embed("../../../../../libc/src/lrint.c"))
+private[cc] val llrint_c = from_utf8_lossy(embed("../../../../../libc/src/llrint.c"))
+private[cc] val fmod_c = from_utf8_lossy(embed("../../../../../libc/src/fmod.c"))
+private[cc] val remainder_c = from_utf8_lossy(embed("../../../../../libc/src/remainder.c"))
+private[cc] val remquo_c = from_utf8_lossy(embed("../../../../../libc/src/remquo.c"))
+private[cc] val sqrt_c = from_utf8_lossy(embed("../../../../../libc/src/sqrt.c"))
+private[cc] val frexp_c = from_utf8_lossy(embed("../../../../../libc/src/frexp.c"))
+private[cc] val scalbln_c = from_utf8_lossy(embed("../../../../../libc/src/scalbln.c"))
+private[cc] val scalbn_c = from_utf8_lossy(embed("../../../../../libc/src/scalbn.c"))
+private[cc] val ilogb_c = from_utf8_lossy(embed("../../../../../libc/src/ilogb.c"))
+private[cc] val logb_c = from_utf8_lossy(embed("../../../../../libc/src/logb.c"))
+private[cc] val modf_c = from_utf8_lossy(embed("../../../../../libc/src/modf.c"))
+private[cc] val copysign_c = from_utf8_lossy(embed("../../../../../libc/src/copysign.c"))
+private[cc] val nan_c = from_utf8_lossy(embed("../../../../../libc/src/nan.c"))
+private[cc] val nextafter_c = from_utf8_lossy(embed("../../../../../libc/src/nextafter.c"))
+private[cc] val fdim_c = from_utf8_lossy(embed("../../../../../libc/src/fdim.c"))
+private[cc] val fmax_c = from_utf8_lossy(embed("../../../../../libc/src/fmax.c"))
+private[cc] val fmin_c = from_utf8_lossy(embed("../../../../../libc/src/fmin.c"))
+private[cc] val fma_c = from_utf8_lossy(embed("../../../../../libc/src/fma.c"))
+private[cc] val fabsf_c = from_utf8_lossy(embed("../../../../../libc/src/fabsf.c"))
+private[cc] val floorf_c = from_utf8_lossy(embed("../../../../../libc/src/floorf.c"))
+private[cc] val ceilf_c = from_utf8_lossy(embed("../../../../../libc/src/ceilf.c"))
+private[cc] val truncf_c = from_utf8_lossy(embed("../../../../../libc/src/truncf.c"))
+private[cc] val roundf_c = from_utf8_lossy(embed("../../../../../libc/src/roundf.c"))
+private[cc] val lroundf_c = from_utf8_lossy(embed("../../../../../libc/src/lroundf.c"))
+private[cc] val llroundf_c = from_utf8_lossy(embed("../../../../../libc/src/llroundf.c"))
+private[cc] val rintf_c = from_utf8_lossy(embed("../../../../../libc/src/rintf.c"))
+private[cc] val lrintf_c = from_utf8_lossy(embed("../../../../../libc/src/lrintf.c"))
+private[cc] val llrintf_c = from_utf8_lossy(embed("../../../../../libc/src/llrintf.c"))
+private[cc] val fmodf_c = from_utf8_lossy(embed("../../../../../libc/src/fmodf.c"))
+private[cc] val remainderf_c = from_utf8_lossy(embed("../../../../../libc/src/remainderf.c"))
+private[cc] val remquof_c = from_utf8_lossy(embed("../../../../../libc/src/remquof.c"))
+private[cc] val sqrtf_c = from_utf8_lossy(embed("../../../../../libc/src/sqrtf.c"))
+private[cc] val frexpf_c = from_utf8_lossy(embed("../../../../../libc/src/frexpf.c"))
+private[cc] val scalblnf_c = from_utf8_lossy(embed("../../../../../libc/src/scalblnf.c"))
+private[cc] val scalbnf_c = from_utf8_lossy(embed("../../../../../libc/src/scalbnf.c"))
+private[cc] val ilogbf_c = from_utf8_lossy(embed("../../../../../libc/src/ilogbf.c"))
+private[cc] val logbf_c = from_utf8_lossy(embed("../../../../../libc/src/logbf.c"))
+private[cc] val modff_c = from_utf8_lossy(embed("../../../../../libc/src/modff.c"))
+private[cc] val copysignf_c = from_utf8_lossy(embed("../../../../../libc/src/copysignf.c"))
+private[cc] val nanf_c = from_utf8_lossy(embed("../../../../../libc/src/nanf.c"))
+private[cc] val nextafterf_c = from_utf8_lossy(embed("../../../../../libc/src/nextafterf.c"))
+private[cc] val nexttowardf_c = from_utf8_lossy(embed("../../../../../libc/src/nexttowardf.c"))
+private[cc] val fdimf_c = from_utf8_lossy(embed("../../../../../libc/src/fdimf.c"))
+private[cc] val fmaxf_c = from_utf8_lossy(embed("../../../../../libc/src/fmaxf.c"))
+private[cc] val fminf_c = from_utf8_lossy(embed("../../../../../libc/src/fminf.c"))
+private[cc] val fmaf_c = from_utf8_lossy(embed("../../../../../libc/src/fmaf.c"))
 private[cc] val setjmp_s = from_utf8_lossy(embed("../../../../../libc/src/setjmp.s"))
 private[cc] val longjmp_s = from_utf8_lossy(embed("../../../../../libc/src/longjmp.s"))
 private[cc] val setjmp32_s = from_utf8_lossy(embed("../../../../../libc/src/int32/setjmp.s"))
@@ -128,6 +208,7 @@ private[cc] val errno_h = from_utf8_lossy(embed("../../../../../libc/include/err
 private[cc] val b8stubs_h = from_utf8_lossy(embed("../../../../../libc/include/sys/b8stubs.h"))
 private[cc] val setjmp_h = from_utf8_lossy(embed("../../../../../libc/include/setjmp.h"))
 private[cc] val assert_h = from_utf8_lossy(embed("../../../../../libc/include/assert.h"))
+private[cc] val math_h = from_utf8_lossy(embed("../../../../../libc/include/math.h"))
 
 // One source of the library: its file name (a header's relative to `include/`) and its text.
 struct CSource
@@ -158,6 +239,7 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(CSource("sys/b8stubs.h", filled("sys/b8stubs.h", b8stubs_h, v)))
     h.push(CSource("setjmp.h", setjmp_h))
     h.push(CSource("assert.h", assert_h))
+    h.push(CSource("math.h", math_h))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -255,7 +337,8 @@ libc_console_sources() -> Buf[CSource]
 end libc_console_sources
 
 // The C sources of `libc.b8a`: the console members, then `string.h`'s functions, then `ctype.h`'s,
-// then `stdlib.h`'s, then `stdio.h`'s, the formatting core among them.
+// then `stdlib.h`'s, then `stdio.h`'s, the formatting core among them, then the floating conversions
+// (`libc_float_sources`) and `math.h`'s (`libc_math_sources`).
 libc_c_sources() -> Buf[CSource]
     var b = libc_console_sources()
 
@@ -343,12 +426,110 @@ libc_c_sources() -> Buf[CSource]
     b.push(CSource("fgetpos.c", fgetpos_c))
     b.push(CSource("fsetpos.c", fsetpos_c))
     b.push(CSource("__b8_assert.c", assert_c))
+
+    for s in libc_float_sources() do b.push(s)
+
+    for s in libc_math_sources() do b.push(s)
+
     b
 end libc_c_sources
 
-// The library's assembly members, `setjmp.h`'s two functions, which no C can write: they read and set
-// SP and the return address (`docs/libc.md` § Non-local jumps). For a 32-bit `int` they are
-// `libc/src/int32/`'s, which answer in X:D, and a third member defines `INT32_MARK`.
+// The floating conversions: printf's formatter, the work area it shares with strtod, the unpacking and
+// the rounding cores every exact computation starts and ends in, and `stdlib.h`'s strtod, strtof and
+// atof.
+libc_float_sources() -> Buf[CSource]
+    var b: Buf[CSource] = buf()
+
+    b.push(CSource("__b8_format_float.c", format_float_c))
+    b.push(CSource("__b8_fpwork.c", fpwork_c))
+    b.push(CSource("__b8_unpack.c", unpack_c))
+    b.push(CSource("__b8_pack.c", pack_c))
+    b.push(CSource("__b8_strtod.c", strtod_core_c))
+    b.push(CSource("strtod.c", strtod_c))
+    b.push(CSource("strtof.c", strtof_c))
+    b.push(CSource("atof.c", atof_c))
+    b
+end libc_float_sources
+
+// `math.h`'s functions written in C, their cores first: the double ones, then the float ones (the
+// long double ones are `ALIASES`).
+libc_math_sources() -> Buf[CSource]
+    var b: Buf[CSource] = buf()
+
+    b.push(CSource("__b8_integral.c", integral_c))
+    b.push(CSource("__b8_remainder.c", remainder_core_c))
+    b.push(CSource("__b8_fma.c", fma_core_c))
+    b.push(CSource("__b8_fpclassify.c", fpclassify_c))
+    b.push(CSource("__b8_fpclassifyf.c", fpclassifyf_c))
+    b.push(CSource("__b8_signbit.c", signbit_c))
+    b.push(CSource("__b8_signbitf.c", signbitf_c))
+    b.push(CSource("__b8_islessgreater.c", islessgreater_c))
+    b.push(CSource("__b8_isunordered.c", isunordered_c))
+    b.push(CSource("fabs.c", fabs_c))
+    b.push(CSource("floor.c", floor_c))
+    b.push(CSource("ceil.c", ceil_c))
+    b.push(CSource("trunc.c", trunc_c))
+    b.push(CSource("round.c", round_c))
+    b.push(CSource("lround.c", lround_c))
+    b.push(CSource("llround.c", llround_c))
+    b.push(CSource("rint.c", rint_c))
+    b.push(CSource("lrint.c", lrint_c))
+    b.push(CSource("llrint.c", llrint_c))
+    b.push(CSource("fmod.c", fmod_c))
+    b.push(CSource("remainder.c", remainder_c))
+    b.push(CSource("remquo.c", remquo_c))
+    b.push(CSource("sqrt.c", sqrt_c))
+    b.push(CSource("frexp.c", frexp_c))
+    b.push(CSource("scalbln.c", scalbln_c))
+    b.push(CSource("scalbn.c", scalbn_c))
+    b.push(CSource("ilogb.c", ilogb_c))
+    b.push(CSource("logb.c", logb_c))
+    b.push(CSource("modf.c", modf_c))
+    b.push(CSource("copysign.c", copysign_c))
+    b.push(CSource("nan.c", nan_c))
+    b.push(CSource("nextafter.c", nextafter_c))
+    b.push(CSource("fdim.c", fdim_c))
+    b.push(CSource("fmax.c", fmax_c))
+    b.push(CSource("fmin.c", fmin_c))
+    b.push(CSource("fma.c", fma_c))
+    b.push(CSource("fabsf.c", fabsf_c))
+    b.push(CSource("floorf.c", floorf_c))
+    b.push(CSource("ceilf.c", ceilf_c))
+    b.push(CSource("truncf.c", truncf_c))
+    b.push(CSource("roundf.c", roundf_c))
+    b.push(CSource("lroundf.c", lroundf_c))
+    b.push(CSource("llroundf.c", llroundf_c))
+    b.push(CSource("rintf.c", rintf_c))
+    b.push(CSource("lrintf.c", lrintf_c))
+    b.push(CSource("llrintf.c", llrintf_c))
+    b.push(CSource("fmodf.c", fmodf_c))
+    b.push(CSource("remainderf.c", remainderf_c))
+    b.push(CSource("remquof.c", remquof_c))
+    b.push(CSource("sqrtf.c", sqrtf_c))
+    b.push(CSource("frexpf.c", frexpf_c))
+    b.push(CSource("scalblnf.c", scalblnf_c))
+    b.push(CSource("scalbnf.c", scalbnf_c))
+    b.push(CSource("ilogbf.c", ilogbf_c))
+    b.push(CSource("logbf.c", logbf_c))
+    b.push(CSource("modff.c", modff_c))
+    b.push(CSource("copysignf.c", copysignf_c))
+    b.push(CSource("nanf.c", nanf_c))
+    b.push(CSource("nextafterf.c", nextafterf_c))
+    b.push(CSource("nexttowardf.c", nexttowardf_c))
+    b.push(CSource("fdimf.c", fdimf_c))
+    b.push(CSource("fmaxf.c", fmaxf_c))
+    b.push(CSource("fminf.c", fminf_c))
+    b.push(CSource("fmaf.c", fmaf_c))
+    b
+end libc_math_sources
+
+// The library's assembly members: `setjmp.h`'s two functions, which no C can write — they read and set
+// SP and the return address (`docs/libc.md` § Non-local jumps); `__b8_float_hook`, the word through
+// which `__format` reaches the floating formatter by a weak import, and `__b8_halve12` and
+// `__b8_quadruple`, the formatter's inner loops (§ Floating conversions); `__b8_big_mul10`,
+// `__b8_big_mul125`, `__b8_big_sub` and `__b8_big_half`, strtod's (§ strtod); and the functions that
+// are another under a second name (`ALIASES`). For a 32-bit `int` the two are
+// `libc/src/int32/`'s, which answer in X:D, and a member defines `INT32_MARK`.
 libc_asm_members(target: Target = default_target()) -> Buf[AsmFile]
     var m: Buf[AsmFile] = buf()
 
@@ -356,12 +537,42 @@ libc_asm_members(target: Target = default_target()) -> Buf[AsmFile]
         m.push(AsmFile("setjmp.s", setjmp32_s))
         m.push(AsmFile("longjmp.s", longjmp32_s))
         m.push(AsmFile("__b8_int32.s", int32_mark_s))
-        return m
+    else
+        m.push(AsmFile("setjmp.s", setjmp_s))
+        m.push(AsmFile("longjmp.s", longjmp_s))
 
-    m.push(AsmFile("setjmp.s", setjmp_s))
-    m.push(AsmFile("longjmp.s", longjmp_s))
+    m.push(AsmFile("__b8_float_hook.s", float_hook_s))
+    m.push(AsmFile("__b8_halve12.s", halve12_s))
+    m.push(AsmFile("__b8_quadruple.s", quadruple_s))
+    m.push(AsmFile("__b8_big_mul10.s", big_mul10_s))
+    m.push(AsmFile("__b8_big_mul125.s", big_mul125_s))
+    m.push(AsmFile("__b8_big_sub.s", big_sub_s))
+    m.push(AsmFile("__b8_big_half.s", big_half_s))
+
+    for (name, target_name) in ALIASES do m.push(alias_member(name, target_name))
+
     m
 end libc_asm_members
+
+// The functions the library defines as another one under a second name, each with that one: every
+// `long double` function of `math.h` and `strtold` are their `double` ones, `long double` being
+// binary64 and passed and returned as a `double` is (`docs/abi.md` § Calls); `nearbyint` is `rint`
+// (there is no floating-point environment, so neither raises anything); `ldexp` is `scalbn`
+// (FLT_RADIX is 2); and `nexttoward` is `nextafter`.
+val ALIASES = [
+    ("fabsl", "fabs"), ("floorl", "floor"), ("ceill", "ceil"), ("truncl", "trunc"), ("roundl", "round"),
+    ("lroundl", "lround"), ("llroundl", "llround"), ("rintl", "rint"), ("lrintl", "lrint"), ("llrintl", "llrint"),
+    ("nearbyint", "rint"), ("nearbyintf", "rintf"), ("nearbyintl", "rint"), ("fmodl", "fmod"),
+    ("remainderl", "remainder"), ("remquol", "remquo"), ("sqrtl", "sqrt"), ("frexpl", "frexp"), ("ldexp", "scalbn"),
+    ("ldexpf", "scalbnf"), ("ldexpl", "scalbn"), ("scalbnl", "scalbn"), ("scalblnl", "scalbln"), ("ilogbl", "ilogb"),
+    ("logbl", "logb"), ("modfl", "modf"), ("copysignl", "copysign"), ("nanl", "nan"), ("nextafterl", "nextafter"),
+    ("nexttoward", "nextafter"), ("nexttowardl", "nextafter"), ("fdiml", "fdim"), ("fmaxl", "fmax"), ("fminl", "fmin"),
+    ("fmal", "fma"), ("strtold", "strtod")]
+
+// The member defining `name` as a jump to `target`, which leaves the stack, the arguments and the
+// return address as the caller made them.
+alias_member(name: string, target: string) -> AsmFile =
+    AsmFile(s"${name}.s", s"; ${name}: ${target} under a second name (docs/libc.md § math.h).\n\n        .global ${name}\n${name}:\n        JMP  ${target}\n")
 
 // What the compiler makes of the library source `s`, with the library's headers as `<…>` and the
 // internal `__stdio.h` and `__heap.h` beside it, as they are under `libc/src/`; the peephole pass runs
@@ -379,6 +590,7 @@ libc_compiled(s: CSource, optimize: bool = true, debug: bool = false, target: Ta
     files.add(s.name, s.text)
     files.add("__stdio.h", stdio_internal_h)
     files.add("__heap.h", heap_internal_h)
+    files.add("__fp.h", fp_internal_h)
 
     for i in 0..<h.len() do files.add(s"include/${h[i].name}", h[i].text)
 

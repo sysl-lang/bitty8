@@ -69,9 +69,10 @@ b8_compile_files(t: TestFiles) -> Generated = b8_compile_named(t, "t.c")
 
 // The assembly the compiler writes for `name` among `t`, with the C library's headers as `<…>`, the
 // peephole pass run when `optimize`, for `target`, over the headers of a sysroot with `tunables`; any
-// diagnostic fails the test.
+// diagnostic fails the test, but a warning when the program is `warned` (its warnings are what the
+// test is about and are held to their text elsewhere).
 b8_compile_named(t: TestFiles, name: string, optimize: bool = true, target: Target = default_target(),
-        tunables: Tunables = default_tunables()) -> Generated
+        tunables: Tunables = default_tunables(), warned: bool = false) -> Generated
     var files = t.reader()
     val h = libc_headers(target, tunables)
 
@@ -83,7 +84,8 @@ b8_compile_named(t: TestFiles, name: string, optimize: bool = true, target: Targ
 
     val (g, c) = compile_file(&files, name, dirs, optimize, "", false, target)
 
-    if !g.report.is_empty() then panic(s"b8cc refused ${name}:\n${g.report.render_in(c.parsed.sources.set)}")
+    if (if warned then g.report.has_errors() else !g.report.is_empty()) then
+        panic(s"b8cc refused ${name}:\n${g.report.render_in(c.parsed.sources.set)}")
 
     g
 end b8_compile_named
@@ -141,10 +143,10 @@ b8_run(text: string, input: string = "") -> B8Run
 b8_run_files(t: TestFiles, input: string = "") -> B8Run = b8_run_with(t, libc_console(), input)
 
 // The same with `libc` as the members of `libc.b8a`, the program compiled with the peephole pass when
-// `optimize`, for `target`.
+// `optimize`, for `target`, its warnings let pass when `warned`.
 b8_run_with(t: TestFiles, libc: Buf[AsmFile], input: string = "", optimize: bool = true,
-        target: Target = default_target()) -> B8Run
-    val g = b8_compile_named(t, "t.c", optimize, target)
+        target: Target = default_target(), warned: bool = false) -> B8Run
+    val g = b8_compile_named(t, "t.c", optimize, target, default_tunables(), warned)
     val size = text_size(g.text, g.text_bytes)
 
     run_program(pieces_with(g.text, libc, target).view(), STEPS, input.bytes) match

@@ -161,20 +161,20 @@ stdio_p_is_four_hex_digits()
     assert_eq(r.output, "0x0000 0x1234 0xbeef [  0x0005] [0x00a0  ]\n42 ")
 
 // A `%` sequence outside the set is written as it stands and takes no argument: `l` before `c`, `s`,
-// `p` or `%`, `ll` before `p` and `j` before `c`, `l` after `h`, the length modifiers `L`, `z` and
-// `t`, a third `h`, an unknown conversion with flags, a width or a precision, and a `%` that ends the
-// format.
+// `p` or `%`, `ll` before `p` and `j` before `c`, `l` after `h`, `L` before an integer conversion,
+// `h` or `ll` before a floating one, the length modifiers `z` and `t`, a third `h`, an unknown
+// conversion with flags, a width or a precision, and a `%` that ends the format.
 @test
 stdio_a_sequence_outside_the_set_is_printed_as_is()
     val r = b8_stdio(raw"""
         int main(void) {
-            int n = printf("[%lc] [%ls] [%lp] [%hld] [%l%] [%llp] [%Lf] [%jc] [%zu] [%td] [%hhhd] [%5k] [%-q] [%+#.3y] [%f] [%d] %", 7);
+            int n = printf("[%lc] [%ls] [%lp] [%hld] [%l%] [%llp] [%Ld] [%jc] [%zu] [%td] [%hhhd] [%5k] [%-q] [%+#.3y] [%hf] [%llg] [%d] %", 7);
             nl(); pd((int16_t)n);
             return 0;
         }
         """)
 
-    assert_eq(r.output, "[%lc] [%ls] [%lp] [%hld] [%l%] [%llp] [%Lf] [%jc] [%zu] [%td] [%hhhd] [%5k] [%-q] [%+#.3y] [%f] [7] %\n101 ")
+    assert_eq(r.output, "[%lc] [%ls] [%lp] [%hld] [%l%] [%llp] [%Ld] [%jc] [%zu] [%td] [%hhhd] [%5k] [%-q] [%+#.3y] [%hf] [%llg] [7] %\n109 ")
 
 // A format ending in `l` writes it as it stands.
 @test

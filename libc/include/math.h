@@ -1,0 +1,154 @@
+/* Mathematics (C99 §7.12, docs/libc.md § math.h): the functions whose results are exact or correctly
+   rounded by definition — rounding to integers, remainders, sqrt, the exponent and sign functions,
+   nextafter, fdim, fmax, fmin and fma — each in its double, float (f) and long double (l) forms, and
+   the classification and comparison macros. There is no floating-point environment, so errors are
+   reported through errno alone: EDOM for a domain error, ERANGE for a range error (math_errhandling
+   is MATH_ERRNO). long double is binary64, so each l function is its double one. */
+#ifndef _MATH_H
+#define _MATH_H
+
+/* FLT_EVAL_METHOD is 0: each type is evaluated in itself. */
+typedef float float_t;
+typedef double double_t;
+
+/* Positive infinities and a quiet NaN, as constant expressions folded by the compiler. */
+#define HUGE_VAL (1e300 * 1e300)
+#define HUGE_VALF (1e30f * 1e30f)
+#define HUGE_VALL (1e300L * 1e300L)
+#define INFINITY HUGE_VALF
+#define NAN (0.0f / 0.0f)
+
+#define FP_NAN 0
+#define FP_INFINITE 1
+#define FP_ZERO 2
+#define FP_SUBNORMAL 3
+#define FP_NORMAL 4
+
+#define FP_ILOGB0 (-__INT_MAX__ - 1)
+#define FP_ILOGBNAN (-__INT_MAX__ - 1)
+
+#define MATH_ERRNO 1
+#define MATH_ERREXCEPT 2
+#define math_errhandling MATH_ERRNO
+
+int __b8_fpclassify(double x);
+int __b8_fpclassifyf(float x);
+int __b8_signbit(double x);
+int __b8_signbitf(float x);
+int __b8_islessgreater(long double x, long double y);
+int __b8_isunordered(long double x, long double y);
+
+/* A float is classified by its own bits; a double or a long double by a double's. Only one arm of the
+   conditional is evaluated, so x is evaluated once. */
+#define fpclassify(x) (sizeof(x) == sizeof(float) ? __b8_fpclassifyf(x) : __b8_fpclassify(x))
+#define isfinite(x) (fpclassify(x) >= FP_ZERO)
+#define isinf(x) (fpclassify(x) == FP_INFINITE)
+#define isnan(x) (fpclassify(x) == FP_NAN)
+#define isnormal(x) (fpclassify(x) == FP_NORMAL)
+#define signbit(x) (sizeof(x) == sizeof(float) ? __b8_signbitf(x) : __b8_signbit(x))
+
+/* Comparisons that are false, and quiet, for a NaN: the relational operators already are. */
+#define isgreater(x, y) ((x) > (y))
+#define isgreaterequal(x, y) ((x) >= (y))
+#define isless(x, y) ((x) < (y))
+#define islessequal(x, y) ((x) <= (y))
+#define islessgreater(x, y) __b8_islessgreater((x), (y))
+#define isunordered(x, y) __b8_isunordered((x), (y))
+
+double fabs(double x);
+float fabsf(float x);
+long double fabsl(long double x);
+double floor(double x);
+float floorf(float x);
+long double floorl(long double x);
+double ceil(double x);
+float ceilf(float x);
+long double ceill(long double x);
+double trunc(double x);
+float truncf(float x);
+long double truncl(long double x);
+double round(double x);
+float roundf(float x);
+long double roundl(long double x);
+long lround(double x);
+long lroundf(float x);
+long lroundl(long double x);
+long long llround(double x);
+long long llroundf(float x);
+long long llroundl(long double x);
+double rint(double x);
+float rintf(float x);
+long double rintl(long double x);
+long lrint(double x);
+long lrintf(float x);
+long lrintl(long double x);
+long long llrint(double x);
+long long llrintf(float x);
+long long llrintl(long double x);
+double nearbyint(double x);
+float nearbyintf(float x);
+long double nearbyintl(long double x);
+
+double fmod(double x, double y);
+float fmodf(float x, float y);
+long double fmodl(long double x, long double y);
+double remainder(double x, double y);
+float remainderf(float x, float y);
+long double remainderl(long double x, long double y);
+double remquo(double x, double y, int *quo);
+float remquof(float x, float y, int *quo);
+long double remquol(long double x, long double y, int *quo);
+
+double sqrt(double x);
+float sqrtf(float x);
+long double sqrtl(long double x);
+
+double frexp(double x, int *e);
+float frexpf(float x, int *e);
+long double frexpl(long double x, int *e);
+double ldexp(double x, int n);
+float ldexpf(float x, int n);
+long double ldexpl(long double x, int n);
+double scalbn(double x, int n);
+float scalbnf(float x, int n);
+long double scalbnl(long double x, int n);
+double scalbln(double x, long n);
+float scalblnf(float x, long n);
+long double scalblnl(long double x, long n);
+int ilogb(double x);
+int ilogbf(float x);
+int ilogbl(long double x);
+double logb(double x);
+float logbf(float x);
+long double logbl(long double x);
+double modf(double x, double *ip);
+float modff(float x, float *ip);
+long double modfl(long double x, long double *ip);
+
+double copysign(double x, double y);
+float copysignf(float x, float y);
+long double copysignl(long double x, long double y);
+double nan(const char *tag);
+float nanf(const char *tag);
+long double nanl(const char *tag);
+double nextafter(double x, double y);
+float nextafterf(float x, float y);
+long double nextafterl(long double x, long double y);
+double nexttoward(double x, long double y);
+float nexttowardf(float x, long double y);
+long double nexttowardl(long double x, long double y);
+
+double fdim(double x, double y);
+float fdimf(float x, float y);
+long double fdiml(long double x, long double y);
+double fmax(double x, double y);
+float fmaxf(float x, float y);
+long double fmaxl(long double x, long double y);
+double fmin(double x, double y);
+float fminf(float x, float y);
+long double fminl(long double x, long double y);
+double fma(double x, double y, double z);
+float fmaf(float x, float y, float z);
+long double fmal(long double x, long double y, long double z);
+
+#endif

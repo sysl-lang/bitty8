@@ -589,7 +589,11 @@ impl Gen
         if is_array(self.type_of(e)) then return self.lvalue_const(e)
 
         e.kind match
-            Name(name) -> if is_func(self.type_of(e)) then Some((name, 0)) else None
+            Name(name) ->
+                if !is_func(self.type_of(e)) then return None
+
+                self.note_function_use(name)
+                Some((name, 0))
             Unary(op, x) -> if op == "&" then self.lvalue_const(x) else None
             Cast(_, x) ->
                 if is_integer(self.rtype(x)) then
@@ -622,7 +626,9 @@ impl Gen
                     Some(i) -> i
                     None -> return None
 
-                if is_func(self.type_of(e)) then return Some((name, 0))
+                if is_func(self.type_of(e)) then
+                    self.note_function_use(name)
+                    return Some((name, 0))
 
                 Some((self.static_label(idx), 0))
             StrLit(bytes) -> Some((self.string_label(bytes), 0))

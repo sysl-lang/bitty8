@@ -1,6 +1,8 @@
 module sh.sysl.bitty8.cc
 @tests
 
+import sysl.buf.{Buf, buf}
+
 // Variadic functions and `stdarg.h`'s builtins (C99 §7.15, `docs/abi.md` § Calls): what the checker
 // refuses, each refusal held to clang at Bitty8's widths, and what the generated code does, each
 // program run against host clang over the host's `stdarg.h`.
@@ -42,11 +44,45 @@ var_definitions_with_the_builtins_check()
         int via(va_list *pap) { return __builtin_va_arg(*pap, int); }
         """ + "\n")
 
-// `char` is promoted to `int` on the way in, so `va_arg(ap, char)` is undefined by C99; clang only
-// warns, and Bitty8 reads the low byte of the word, which is where the `char` is.
+// An argument of a type the default argument promotions widen arrives as its promotion, so
+// `va_arg(ap, char)` or `va_arg(ap, float)` is undefined by C99: clang's -Wvarargs warning, in its
+// words and at its place, for every such type and only those, the promotion named as the target has
+// it. The program still compiles (`var_a_promotable_type_reads_its_promotion` runs one).
 @test
-var_va_arg_of_a_promotable_type_checks()
-    assert_checks(va_decls + "int f(int n, ...) { va_list ap; __builtin_va_start(ap, n); return __builtin_va_arg(ap, char) + __builtin_va_arg(ap, short); }\n")
+var_va_arg_of_a_promotable_type_warns_as_clang_does()
+    val reads = ["float", "char", "signed char", "unsigned char", "short", "unsigned short", "_Bool", "const float",
+        "int", "unsigned", "long", "double", "long double", "enum e"]
+    var body = va_decls + "enum e { A };\nint f(int n, ...) {\n    va_list ap; __builtin_va_start(ap, n);\n"
+
+    for i in 0..<reads.len do body = body + s"    (void)__builtin_va_arg(ap, ${reads[i]});\n"
+
+    body = body + "    return 0;\n}\n"
+
+    val promoted = ["double", "int", "int", "int", "int", "unsigned int", "int", "double"]
+    val clang = target_varargs_refusal(body).unwrap()
+    var want: Buf[string] = buf()
+
+    for i in 0..<promoted.len
+        val message = s"second argument to 'va_arg' is of promotable type '${reads[i]}'; this va_arg has undefined behavior " +
+            s"because arguments will be promoted to '${promoted[i]}'"
+
+        want.push(s"t.c:${i + 5}:32: ${message}")
+
+        // clang places a qualified type's warning at its specifier, past `const `; this checker at the
+        // type name's first token.
+        val column = if reads[i].starts_with("const ") then 38 else 32
+
+        if !clang.contains(s"t.c:${i + 5}:${column}: error: ${message} [-Werror,-Wvarargs]") then panic(s"clang says otherwise:\n${clang}")
+
+    assert_eq(check_diagnostics(body).join("\n"), want.join("\n"))
+
+    // With a 32-bit `int`, `unsigned short` promotes to `int`.
+    val wide = check_text("t.c", va_decls + "int f(int n, ...) { va_list ap; __builtin_va_start(ap, n); return __builtin_va_arg(ap, unsigned short); }\n",
+        int32_target()).report()
+
+    assert_eq(wide.len(), 1)
+    assert(wide.at(0).message.ends_with("because arguments will be promoted to 'int'"))
+end var_va_arg_of_a_promotable_type_warns_as_clang_does
 
 @test
 var_va_start_in_a_function_with_fixed_parameters()
@@ -187,7 +223,7 @@ var_unsigned_and_pointers_through_va_arg()
         """, "65535 hi 0 -9 1 \n\na bc \n")
 
 // A `char`, `signed char`, `unsigned char`, `short` or `_Bool` argument travels promoted to `int`;
-// read back as `int` it keeps its value, and read as its own type it is the low byte of the word.
+// read back as `int` it keeps its value.
 @test
 var_narrow_arguments_are_promoted()
     val _ = same(va_prelude + raw"""
@@ -196,19 +232,63 @@ var_narrow_arguments_are_promoted()
             while (n--) pd((int16_t)va_arg(ap, int));
             va_end(ap); nl();
         }
-        static void as_own(int n, ...) {
-            va_list ap; va_start(ap, n);
-            pu(va_arg(ap, char)); pd(va_arg(ap, signed char)); pu(va_arg(ap, unsigned char)); pd(va_arg(ap, short)); pu(va_arg(ap, _Bool));
-            va_end(ap); nl();
-        }
         int main(void) {
             char c = 200; signed char sc = -5; unsigned char uc = 255; short sh = -300; _Bool b = 1;
             enum { E = 4 } e = E;
             as_int(6, c, sc, uc, sh, b, e);
-            as_own(5, c, sc, uc, sh, b);
             return 0;
         }
-        """, "200 -5 255 -300 1 4 \n200 -5 255 -300 1 \n")
+        """, "200 -5 255 -300 1 4 \n")
+
+// Read as its own promotable type — undefined by C99, and warned of — an integer argument is the low
+// bytes of its promotion's slot, as clang's code makes of it too: held to host clang. A `float` was
+// passed as a `double`, and Bitty8 reads all eight bytes and converts them, so the value is the one
+// the caller passed and what follows is still found; host clang steps over the eight bytes but reads
+// the low four as a `float` (`0` for `-2.75f`), so that half is held to the text. Both widths of
+// `int`, the peephole pass on and off.
+@test
+var_a_promotable_type_reads_its_promotion()
+    val integers = prelude + va_prelude + raw"""
+        static void as_own(int n, ...) {
+            va_list ap; va_start(ap, n);
+            pu(va_arg(ap, char)); pd(va_arg(ap, signed char)); pu(va_arg(ap, unsigned char)); pd(va_arg(ap, short)); pu(va_arg(ap, _Bool));
+            pu(va_arg(ap, unsigned short)); pd(va_arg(ap, int));
+            va_end(ap); nl();
+        }
+        int main(void) {
+            char c = 200; signed char sc = -5; unsigned char uc = 255; short sh = -300; _Bool b = 1;
+            as_own(7, c, sc, uc, sh, b, (unsigned short)65535, 77);
+            return 0;
+        }
+        """
+    val floats = prelude + va_prelude + raw"""
+        static void as_float(int n, ...) {
+            va_list ap; va_start(ap, n);
+            pd((int16_t)(va_arg(ap, float) * 4)); pd(va_arg(ap, int)); pd((int16_t)va_arg(ap, const float));
+            pd(va_arg(ap, float) == 0.1f); pd(va_arg(ap, float) > 3.4e38f); pd(va_arg(ap, int));
+            va_end(ap); nl();
+        }
+        int main(void) { float f = -2.75f; as_float(6, f, 77, 1000.0, 0.1, 1e300, -9); return 0; }
+        """
+    val host = host_run(integers)
+
+    assert_eq(host.output, "200 -5 255 -300 1 65535 77 \n")
+
+    for target in [default_target(), int32_target()]
+        for optimize in [true, false]
+            var t = test_files()
+
+            t.add("t.c", integers)
+
+            val r = b8_run_with(t, libc_console(optimize, target), "", optimize, target, true)
+
+            if r.outcome != host then panic(s"int ${target.int_size * 8} bits, peephole pass ${optimize}\nhost: ${host}\nb8:   ${r.outcome}")
+
+            var u = test_files()
+
+            u.add("t.c", floats)
+            assert_eq(b8_run_with(u, libc_console(optimize, target), "", optimize, target, true).outcome.output, "-11 77 1000 1 1 -9 \n")
+end var_a_promotable_type_reads_its_promotion
 
 // A struct travels copied, its size rounded up to even, so what follows an odd-sized one is still
 // found; `va_arg` of a struct reads it where it lies.

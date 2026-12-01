@@ -237,12 +237,12 @@ private read_refusal(o: Object) -> string = read(write(o).view()) match
 debug_section_holds_no_symbols_and_takes_no_relocations()
     var o = with_debug(sample_debug())
 
-    o.symbols.push(Symbol("in_debug", 3, false, 0))
+    o.symbols.push(Symbol("in_debug", 3, false, 0, false))
     assert_eq(read_refusal(o), "symbol 0 is in section 3, which is debug and holds no symbols")
 
     var p = with_debug(sample_debug())
 
-    p.symbols.push(Symbol("main", 0, true, 0))
+    p.symbols.push(Symbol("main", 0, true, 0, false))
     p.relocs.push(Reloc(3, Abs16, 1, 0, 0))
     assert_eq(read_refusal(p), "relocation 0 patches a debug section, whose places are sections and offsets")
 end debug_section_holds_no_symbols_and_takes_no_relocations

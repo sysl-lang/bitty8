@@ -332,6 +332,32 @@ asm_a_global_constant_is_an_absolute_symbol()
     assert_refused("    .global k\nk .equ k2\n", "an exported .equ must be a constant")
 end asm_a_global_constant_is_an_absolute_symbol
 
+// `.weak` makes each name a weak import, whether or not a relocation reaches it, once however often it
+// is named; the relocation names the weak symbol. A plain import stays strong.
+@test
+asm_weak_names_are_weak_imports()
+    val o = assembled("    .weak hook, other\n    .weak hook\n    CALL hook\n    CALL plain\n")
+
+    assert_eq(o.symbols.len(), 3)
+    assert_eq(o.symbols[0].name, "hook")
+    assert_eq(o.symbols[0].section, UNDEFINED)
+    assert(o.symbols[0].global && o.symbols[0].weak_import)
+    assert_eq(o.symbols[1].name, "other")
+    assert(o.symbols[1].weak_import)
+    assert_eq(o.symbols[2].name, "plain")
+    assert(o.symbols[2].global && !o.symbols[2].weak_import)
+    assert_eq(o.relocs[0].symbol, 0)
+    assert_eq(o.relocs[1].symbol, 2)
+
+// A weak name is an import only: a label, a constant, an export or a local label is refused.
+@test
+asm_a_weak_name_defined_or_exported_is_refused()
+    assert_refused("    .weak f\nf:  RET\n", "'f' is defined in this file, and a .weak name is an import")
+    assert_refused("    .weak k\nk .equ 3\n", "'k' is defined in this file, and a .weak name is an import")
+    assert_refused("    .global g\n    .weak g\n", "'g' is .global, and a .weak name is a weak import")
+    assert_refused("f:  .weak .x\n", "'.x' is a local label, and a local label cannot be imported")
+    assert_refused("    .weak 3\n", "expected a name to import, found")
+
 @test
 asm_label_difference_in_one_section_is_a_constant()
     val o = assembled("start: NOP\n NOP\nend:\n .byte end-start\n .word end - start + 0x100\n")

@@ -280,7 +280,7 @@ config_headers_are_written_in()
     for cfg in [default_config(), c]
         val h = libc_include(cfg)
 
-        assert_eq(h.len(), 16)
+        assert_eq(h.len(), 17)
 
         for i in 0..<h.len()
             assert(!h[i].text.contains("@"))
@@ -922,7 +922,7 @@ config_the_default_sysroot_is_the_old_one()
 
     assert_eq(names.join(" "), "crt0.b8o libc.b8a libb8host.b8a libb8rt.b8a include/stdint.h include/inttypes.h include/stdio.h include/stdlib.h " +
         "include/stddef.h include/stdbool.h include/limits.h include/float.h include/string.h include/ctype.h include/stdarg.h include/errno.h " +
-        "include/sys/b8stubs.h include/setjmp.h include/assert.h include/b8config.h sysroot.conf")
+        "include/sys/b8stubs.h include/setjmp.h include/assert.h include/math.h include/b8config.h sysroot.conf")
     assert(same_bytes(files[1].bytes, archive_bytes(libc_members())))
     assert(same_bytes(files[2].bytes, write_archive(host_library())))
 

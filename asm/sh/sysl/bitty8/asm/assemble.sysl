@@ -229,6 +229,7 @@ assemble(src: Source) -> Assembly
 
     var label_order: Buf[string] = buf()
     var globals: Buf[Spanned[string]] = buf()
+    var weaks: Buf[Spanned[string]] = buf()
     var cur = no_section
 
     // The debug records (`.file`, `.loc`, `.func`), the object's number for each `.file` number, and
@@ -297,6 +298,7 @@ assemble(src: Source) -> Assembly
                         report.add(d)
                         good = false
             Global(name) -> globals.push(Spanned(name, st.span))
+            Weak(name) -> weaks.push(Spanned(name, st.span))
             File(n, name) ->
                 file_index.get(n) match
                     Some(k) ->
@@ -464,7 +466,7 @@ assemble(src: Source) -> Assembly
         val l = a.labels.get(name).unwrap()
 
         index.put(name, u16.wrap(o.symbols.len()))
-        o.symbols.push(Symbol(name, u8.wrap(l.section), exported.has(name), u16.wrap(l.offset)))
+        o.symbols.push(Symbol(name, u8.wrap(l.section), exported.has(name), u16.wrap(l.offset), false))
 
     for g in 0..<globals.len()
         val name = globals[g].value
@@ -478,12 +480,24 @@ assemble(src: Source) -> Assembly
                         report.add(error(globals[g].span, s"'${name}' is ${k}, which does not fit a symbol's 16 bits"))
                     else
                         index.put(name, u16.wrap(o.symbols.len()))
-                        o.symbols.push(Symbol(name, ABSOLUTE, true, u16.wrap(k)))
+                        o.symbols.push(Symbol(name, ABSOLUTE, true, u16.wrap(k), false))
                 Ok(_) -> report.add(error(globals[g].span, s"'${name}' is an address, and an exported .equ must be a constant"))
                 Err(d) -> report.add(d)
         else
             index.put(name, u16.wrap(o.symbols.len()))
-            o.symbols.push(Symbol(name, UNDEFINED, true, 0))
+            o.symbols.push(Symbol(name, UNDEFINED, true, 0, false))
+
+    // A weak name is an import and nothing else: neither defined here nor exported.
+    for w in 0..<weaks.len()
+        val name = weaks[w].value
+
+        if a.labels.has(name) || a.equs.has(name) then
+            report.add(error(weaks[w].span, s"'${name}' is defined in this file, and a .weak name is an import"))
+        elif exported.has(name) then
+            report.add(error(weaks[w].span, s"'${name}' is .global, and a .weak name is a weak import"))
+        elif !index.has(name) then
+            index.put(name, u16.wrap(o.symbols.len()))
+            o.symbols.push(Symbol(name, UNDEFINED, true, 0, true))
 
     for r in 0..<pending.len()
         val x = pending[r]
@@ -493,7 +507,7 @@ assemble(src: Source) -> Assembly
                 val n = u16.wrap(o.symbols.len())
 
                 index.put(x.fix.sym, n)
-                o.symbols.push(Symbol(x.fix.sym, UNDEFINED, true, 0))
+                o.symbols.push(Symbol(x.fix.sym, UNDEFINED, true, 0, false))
                 n
 
         o.relocs.push(Reloc(u8.wrap(x.section), x.fix.kind, u16.wrap(x.offset), sym, i16.wrap(x.fix.addend)))

@@ -68,7 +68,7 @@ write(o: Object) -> Buf[u8]
 
         push16(&body, strings.offset_of(y.name))
         body.push(y.section)
-        body.push(if y.global then 1 else 0)
+        body.push(if y.weak_import then 2 elif y.global then 1 else 0)
         push16(&body, y.value)
 
     for i in 0..<o.relocs.len()
@@ -199,14 +199,17 @@ read(bytes: []const u8) -> Result[Object, ObjError]
         if section != UNDEFINED && section != ABSOLUTE && section >= nsections then
             return Err(ObjError(at + 2, s"symbol ${i} is in section ${section}, and the object has ${nsections}"))
 
-        if binding > 1 then
-            return Err(ObjError(at + 3, s"symbol ${i} has binding ${binding}; a binding is 0 local or 1 global"))
+        if binding > 2 then
+            return Err(ObjError(at + 3, s"symbol ${i} has binding ${binding}; a binding is 0 local, 1 global or 2 weak"))
+
+        if binding == 2 && section != UNDEFINED then
+            return Err(ObjError(at + 3, s"symbol ${i} is weak and defined; only an import is weak"))
 
         if section < nsections && sections[usize(section)].kind == Debug then
             return Err(ObjError(at + 2, s"symbol ${i} is in section ${section}, which is debug and holds no symbols"))
 
         symbol_names.push(name)
-        symbols.push(Symbol("", section, binding == 1, value))
+        symbols.push(Symbol("", section, binding != 0, value, binding == 2))
 
     var relocs: Buf[Reloc] = buf()
 
@@ -257,7 +260,7 @@ read(bytes: []const u8) -> Result[Object, ObjError]
     for i in 0..<symbols.len()
         val y = symbols[i]
 
-        symbols[i] = Symbol(name_at(table, base, symbol_names[i], s"symbol ${i}")?, y.section, y.global, y.value)
+        symbols[i] = Symbol(name_at(table, base, symbol_names[i], s"symbol ${i}")?, y.section, y.global, y.value, y.weak_import)
 
     for i in 0..<sections.len()
         if sections[i].kind == Debug then

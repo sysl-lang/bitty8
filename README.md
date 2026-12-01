@@ -138,10 +138,14 @@ checked bit for bit against the host's arithmetic), pointers, arrays, structs, u
 static data, every statement and
 calls by value and through pointers, variadic definitions, every program checked against host clang
 and against itself compiled without the peephole pass, which makes the code a sixth smaller. The C
-library has `string.h`, `ctype.h`, `stdio.h` (streams, files and the `printf` family, `%lld` and
-`%jd` among its conversions, no floating ones yet), `errno.h`, `stdlib.h` (`strtoll` and the other `long long` functions
-among it), `stdint.h`, `inttypes.h`, `limits.h`, `float.h`, `setjmp.h` and `assert.h`, all portable C over the
-system stubs but `setjmp` and `longjmp`, compiled by `cc` and checked against the host's C library.
+library has `string.h`, `ctype.h`, `stdio.h` (streams, files and the `printf` family, `%lld`, `%jd`
+and the floating conversions `%f %e %g %a` among them, exact to the last digit and linked only by a
+program that may print a floating value), `errno.h`, `stdlib.h` (`strtoll` and the other `long long`
+functions, and `strtod` and `strtof`, correctly rounded from any number of digits), `math.h` (the exact
+and correctly rounded functions — rounding, remainders, `sqrt`, `fma`, the exponent and sign functions —
+in double, float and long double forms, and its macros), `stdint.h`, `inttypes.h`, `limits.h`,
+`float.h`, `setjmp.h` and `assert.h`, all portable C over the system stubs but `setjmp`, `longjmp` and
+the decimal conversions' inner loops, compiled by `cc` and checked against the host's C library.
 
 ## License
 

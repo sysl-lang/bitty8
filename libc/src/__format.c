@@ -1,17 +1,19 @@
 /* __format: the formatting core of the printf family (C99 §7.19.6.1, docs/libc.md § printf subset).
    Conversions d i u x X o c s p %, the flags - 0 + space #, a field width (or *, where a negative one
    is the - flag), a precision (or *, where a negative one is none) for s and the integer conversions,
-   and the length modifiers h and hh, and l, ll and j for every integer conversion but p. A conversion
-   outside the set, an l, ll or j before c, s or p among them, is written as it stands. */
+   and the length modifiers h and hh, and l, ll and j for every integer conversion but p. The floating
+   conversions a A e E f F g G, with no length modifier, l or L, are __b8_format_float's, reached
+   through __b8_float_hook when the program links it (docs/libc.md § Floating conversions). A
+   conversion outside the set, an l, ll or j before c, s or p among them, is written as it stands. */
 #include <stdarg.h>
 #include "__stdio.h"
 
 /* The flags, each the bit of its place in flag_chars. */
-#define LEFT 1u
-#define ZERO 2u
-#define PLUS 4u
-#define SPACE 8u
-#define ALT 16u
+#define LEFT __B8_LEFT
+#define ZERO __B8_ZERO
+#define PLUS __B8_PLUS
+#define SPACE __B8_SPACE
+#define ALT __B8_ALT
 
 static const char flag_chars[] = "-0+ #";
 
@@ -132,7 +134,7 @@ int __format(struct __sink *s, const char *f, va_list ap)
             f++;
             prec = field(&f);
         }
-        /* l is 1, ll and j (intmax_t is long long) 2; h changes nothing where int is as wide as
+        /* l is 1, ll and j (intmax_t is long long) 2, L 3; h changes nothing where int is as wide as
            short. */
         if (*f == 'l') {
             l = 1;
@@ -142,6 +144,9 @@ int __format(struct __sink *s, const char *f, va_list ap)
             }
         } else if (*f == 'j') {
             l = 2;
+            f++;
+        } else if (*f == 'L') {
+            l = 3;
             f++;
         } else if (*f == 'h' && *++f == 'h') {
             hh = 1;
@@ -153,9 +158,15 @@ int __format(struct __sink *s, const char *f, va_list ap)
             h = 1;
 #endif
         c = *f;
+        /* A floating conversion with no length modifier, l or L (no h, hh, ll or j, which leave l 2 or
+           an h just before it), when the program has the formatter. */
+        if (find("aAeEfFgG", c) < 8 && l != 2 && f[-1] != 'h' && __b8_float_hook) {
+            __b8_float_hook(c, flags, width, prec, &args, l == 3, put_n);
+            continue;
+        }
         i = find(int_chars, c);
-        /* l, ll or j before anything but d i o x X u is outside the set; c = 1 sends it there. */
-        if (l && i > 5 && c) {
+        /* l, ll, j or L before anything but d i o x X u is outside the set; c = 1 sends it there. */
+        if ((l == 3 || (l && i > 5)) && c) {
             i = 7;
             c = 1;
         }

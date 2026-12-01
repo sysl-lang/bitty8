@@ -68,6 +68,7 @@ reason (`ST A, #1`: ST stores to memory; `SUB A, #1`: no immediate, add the nega
 | `.text` `.rodata` `.data` `.bss` | switch to that section (kind of the same name); code before any is in `.text` |
 | `.section name, kind` | switch to section `name` of kind `text`, `rodata`, `data` or `bss` (a `debug` section is made by § Debug directives, not opened) |
 | `.global name, …` | export the names; a name not defined here is an import |
+| `.weak name, …` | make the names weak imports (`object-format.md` § Linking): neither defined here nor `.global` |
 | `.byte e, …` | bytes, −128…255; `lo()`/`hi()` of an address allowed |
 | `.word e, …` | little-endian words, −32768…65535 or an address |
 | `.ascii "s", …` / `.asciz "s", …` | the string's bytes / each followed by a NUL |

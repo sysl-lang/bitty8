@@ -114,7 +114,8 @@ private struct Resolver
             if !y.global then continue
 
             if y.section == UNDEFINED then
-                if !self.wanted_by.has(y.name) then
+                // A weak import asks for nothing: it is what a definition made anyway gives, else 0.
+                if !y.weak_import && !self.wanted_by.has(y.name) then
                     self.wanted_by.put(y.name, name)
                     self.wanted.push(y.name)
             elif self.provided.has(y.name) then
@@ -214,7 +215,7 @@ private address_of(units: Buf[Unit], defs: Map[string, Def], values: Map[string,
 
     defs.get(s.name) match
         Some(d) -> address_of(units, defs, values, base, d.unit, d.symbol)
-        None -> values.get(s.name).unwrap()
+        None -> if s.weak_import then values.get(s.name).unwrap_or(0) else values.get(s.name).unwrap()
 end address_of
 
 // Every unit that imports `name`, as a list.

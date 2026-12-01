@@ -97,6 +97,9 @@ struct Gen
     marks: Buf[Mark]
     files: Buf[string]
     file_numbers: Map[string, i64]
+    // Whether the unit may reach a floating conversion of the printf family (`note_format_use`), and so
+    // imports the formatter that writes one.
+    float_format: bool
 end Gen
 
 // Under `-g`: a statement of line `line` of file number `file` begins at line `at` of the function
@@ -108,7 +111,7 @@ struct Mark
 
 new_gen(c: Checked, optimize: bool, debug: bool) -> Gen =
     Gen(c, report(), buf(), buf(), buf(), buf(), 0, 0, 0, map(), map(), buf(), map(), 0, 0, 0, 0, buf(), buf(), buf(), t_void(), -1, "",
-        "", 0, optimize, new_peephole(), false, map(), debug, buf(), buf(), map())
+        "", 0, optimize, new_peephole(), false, map(), debug, buf(), buf(), map(), false)
 
 // `c` generated; a unit with errors generates nothing. With `optimize` off the peephole pass does not
 // run, and the code is what the generator writes (`b8cc -O0`). With `debug` the text also carries
@@ -614,6 +617,10 @@ impl Gen
         // A unit compiled for a 32-bit `int` imports the symbol only such a library defines, so a link
         // with a 16-bit `int` one is refused (`docs/abi.md` § The 32-bit int).
         if self.target().int_size == 4 then b.push(s"        .global ${INT32_MARK}\n")
+
+        // A unit that may print a floating value imports the formatter, which `__format` reaches only
+        // through a weak import (`docs/libc.md` § Floating conversions).
+        if self.float_format then b.push(s"        .global ${FLOAT_FORMAT}\n")
 
         for i in 0..<self.files.len() do b.push(s"        .file ${i}, ${asm_string(self.files[i])}\n")
 

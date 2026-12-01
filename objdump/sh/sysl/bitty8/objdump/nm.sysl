@@ -8,8 +8,8 @@ module sh.sysl.bitty8.objdump
 //     0004 r msg
 //
 // The value is four hex digits, blank for an undefined symbol. The letter is the symbol's section
-// kind: `T` text, `R` rodata, `D` data, `B` bss, `A` absolute, `U` undefined; lowercase for a local
-// symbol, except `U`, an import being global. Lines are sorted by name; `-n` sorts by value, the
+// kind: `T` text, `R` rodata, `D` data, `B` bss, `A` absolute, `U` undefined, `w` a weak import;
+// lowercase for a local symbol, except `U`, an import being global. Lines are sorted by name; `-n` sorts by value, the
 // undefined symbols, which have none, first. Ties fall to the name, then the value, then the order of
 // the symbol table. `-u` keeps only the undefined symbols, `-g` only the global ones, imports
 // included. An archive's members, and every object when several files are named, are each headed by
@@ -32,7 +32,7 @@ struct NmOptions
 
 // The type letter of symbol `y` of `o`.
 nm_letter(o: Object, y: Symbol) -> string
-    if y.section == UNDEFINED then return "U"
+    if y.section == UNDEFINED then return if y.weak_import then "w" else "U"
 
     val k = if y.section == ABSOLUTE then 4 else usize(kind_code(o.sections[usize(y.section)].kind))
     val letters = if y.global then "TRDBA" else "trdba"

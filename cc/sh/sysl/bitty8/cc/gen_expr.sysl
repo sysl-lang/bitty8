@@ -147,7 +147,10 @@ impl Gen
             None -> ()
 
         e.kind match
-            Name(name) -> self.ins_sym(LdImm16(Word.D, 0), name)
+            Name(name) ->
+                if is_func(self.type_of(e)) then self.note_function_use(name)
+
+                self.ins_sym(LdImm16(Word.D, 0), name)
             Unary(op, x) ->
                 if op == "*" then self.gen(x) else self.gen(e)
             Index(base, index) -> self.element_addr(base, index, self.size(self.type_of(e)))
@@ -229,7 +232,10 @@ impl Gen
             Name(name) ->
                 self.place_of(e) match
                     Some(p) -> self.load_place(p, t)
-                    None -> self.ins_sym(LdImm16(Word.D, 0), name)
+                    None ->
+                        if is_func(t) then self.note_function_use(name)
+
+                        self.ins_sym(LdImm16(Word.D, 0), name)
             StrLit(_) -> self.addr(e)
             Unary(op, x) -> self.unary(op, x, e)
             Postfix(op, x) -> self.incdec(x, op, false)
@@ -925,7 +931,9 @@ impl Gen
             _ -> None
 
         direct match
-            Some(name) -> self.call_sym(name)
+            Some(name) ->
+                self.note_call(name, args)
+                self.call_sym(name)
             None ->
                 self.gen(callee)
                 self.ins(MovPtrD(Ptr.X))
@@ -962,9 +970,11 @@ impl Gen
 
     // `va_arg(ap, t)`: `ap` moved past the next argument, and the argument read where `ap` was. A
     // struct is left where it lies, which is its address; a type narrower than `int` was passed as its
-    // promotion and is the low bytes of that argument's slot.
+    // promotion and is the low bytes of that argument's slot; a `float` was passed as a `double`, which
+    // is read from its eight bytes and converted, as clang's code for the same call does.
     va_arg(*self, ap: Expr, t: CType)
-        val slot = self.target().slot_bytes(self.size(self.promote(t)))
+        val passed = self.arg_promote(t)
+        val slot = self.target().slot_bytes(self.size(passed))
 
         self.place_of(ap) match
             Some(p) ->
@@ -981,7 +991,12 @@ impl Gen
                 self.store_mem(MemRef.IdxX(0), ptr_to(t_char()))
 
         self.pop_d()
-        self.load_indirect(t)
+
+        if self.is_float(t) then
+            self.load_indirect(passed)
+            self.convert(passed, t)
+        else
+            self.load_indirect(t)
     end va_arg
 end Gen
 

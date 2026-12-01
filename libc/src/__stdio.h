@@ -60,4 +60,24 @@ struct __sink {
 /* Formats `format` with the arguments at `ap` into `s`; answers s->count. */
 int __format(struct __sink *s, const char *format, __b8_va_list ap);
 
+/* A conversion's flags, each the bit of its place in "-0+ #": - 0 + space #. */
+#define __B8_LEFT 1u
+#define __B8_ZERO 2u
+#define __B8_PLUS 4u
+#define __B8_SPACE 8u
+#define __B8_ALT 16u
+
+/* Writes n bytes from p, p moving on by step after each (n copies of *p when step is 0); nothing when
+   n is not positive. */
+typedef void __b8_put_n(const char *p, int n, int step);
+
+/* Writes the floating conversion c (one of a A e E f F g G) of the next argument at *ap — a long
+   double when ldbl, else a double — with the flags, the field width (not negative) and the precision
+   (negative when there is none), through put_n (docs/libc.md § Floating conversions). */
+void __b8_format_float(int c, unsigned flags, int width, int prec, __b8_va_list *ap, int ldbl, __b8_put_n *put_n);
+
+/* __b8_format_float's address, or a null pointer in a program that links no unit importing it: the
+   word __b8_float_hook.s holds through a weak import, so __format never pulls the formatter in. */
+extern void (*const __b8_float_hook)(int, unsigned, int, int, __b8_va_list *, int, __b8_put_n *);
+
 #endif

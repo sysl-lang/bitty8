@@ -24,6 +24,7 @@ rules of § Linking, and writes the same three outputs (`cc.md` § The driver).
 | --- | --- |
 | Sections | `.text`, `.rodata`, `.data`, `.bss`, `.section name, kind` |
 | Export / import | `.global name`; undefined names are imports automatically |
+| Weak import | `.weak name`: an import that pulls no archive member and is 0 when nothing defines it |
 | Data | `.byte`, `.word`, `.ascii`, `.asciz`, `.space n` |
 | Constants | `name .equ expr` |
 | Local labels | `.name` — scoped to the preceding global label |
@@ -38,7 +39,7 @@ An expression that refers to a symbol outside the current section becomes a relo
 | --- | --- |
 | Header | magic `B8O` + version byte `1`; u16 section count; u16 symbol count; u16 relocation count; u16 string-table size |
 | Sections | per section: u16 name (string offset); u8 kind; u16 size; then `size` bytes of contents (none for `bss`) |
-| Symbols | per symbol: u16 name; u8 section index (`0xFF` undefined, `0xFE` absolute); u8 binding (0 local, 1 global); u16 value (offset within the section) |
+| Symbols | per symbol: u16 name; u8 section index (`0xFF` undefined, `0xFE` absolute); u8 binding (0 local, 1 global, 2 weak import); u16 value (offset within the section) |
 | Relocations | per relocation: u8 section index; u8 type; u16 offset of the patched byte(s); u16 symbol index; i16 addend |
 | String table | NUL-terminated names |
 
@@ -52,6 +53,9 @@ Section kinds: 0 `text`, 1 `rodata`, 2 `data`, 3 `bss`, 4 `debug`.
   `0xFF` are the absolute and undefined markers.
 - Every label is in the symbol table. A local label `.name` is stored with binding 0 under its
   qualified name `func.name`; an import is an undefined global. A relocation's symbol may be local.
+- Binding 2 is a weak import, a global that only an undefined symbol may be; a reader refuses it on a
+  defined or absolute one. The assembler writes it for a name given to `.weak`, which may be neither
+  defined in the file nor `.global`.
 - A field a relocation patches holds zeros in the file; the addend lives only in the relocation.
 - An exported `.equ` is an absolute symbol (section `0xFE`, value = the constant).
 
@@ -92,7 +96,11 @@ it uses.
 1. Load every object named on the command line.
 2. For each archive, in command-line order: while some undefined symbol is defined by a member
    of this archive, add that member. Repeat until no member is added.
-3. Any symbol still undefined, or defined twice as global, is an error naming the objects.
+3. Any symbol still undefined, or defined twice as global, is an error naming the objects. A weak
+   import is not looked for in step 2 and is no error here: it is the address of whatever definition
+   the link has anyway — in an object, in a member another import pulled, or a linker symbol — and 0
+   when there is none. The C library reaches its floating formatter so (`libc.md` § Floating
+   conversions).
 4. Place sections by the memory map (below), in input order within each kind. A `debug` section is
    not placed.
 5. Define the linker symbols, apply relocations, merge the debug sections (§ Debug information),
@@ -330,8 +338,9 @@ undefined symbol), a type letter, and its name (a local label under its qualifie
 | `B` / `b` | in a `bss` section |
 | `A` / `a` | absolute (an exported `.equ`) |
 | `U` | undefined (an import) |
+| `w` | a weak import |
 
-Uppercase is global, lowercase local. The value is the symbol's offset within its section, as the
+Uppercase is global, lowercase local; a weak import, global though it is, is `w`, as GNU `nm` writes it. The value is the symbol's offset within its section, as the
 object holds it, or an absolute symbol's number. Lines are sorted by name, byte by byte; `-n` sorts by
 value with the undefined symbols, which have none, first. Ties fall to the name, then the value, then
 the symbol table's order. `-u` lists only the undefined symbols and `-g` only the global ones, imports

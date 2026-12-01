@@ -368,8 +368,13 @@ is, as with clang.
   an lvalue; `__builtin_va_end(ap)` and `__builtin_va_copy(dest, src)` are `void`. Each `ap` (and
   `dest`) must be a modifiable lvalue of type `char *` — clang's builtins take theirs by reference
   too — and `src` a `char *` value, so a `va_list` may be passed down and used through a pointer. A
-  type that promotes (`char`, `short`) is accepted by `va_arg` and reads the low byte of its word, as
-  clang accepts it with a warning; a caller always passes the promoted value. Each misuse is an error
+  type the default argument promotions change (`float`, `char`, `short`, `_Bool`, and `unsigned short`
+  where `int` is 16 bits) is accepted by `va_arg` with clang's `-Wvarargs` **warning**, in its words:
+  `second argument to 'va_arg' is of promotable type 'float'; this va_arg has undefined behavior
+  because arguments will be promoted to 'double'`, the promotion named as the target has it (`unsigned
+  int` for `unsigned short` beside a 16-bit `int`). It is placed at the type name's first token, where
+  clang places a qualified type's at its specifier (`const float`'s at `float`). The generator reads
+  the promotion (§ Code generation). Each misuse is an error
   naming the builtin, e.g. `'va_start' used in a function that is not variadic`, `the second argument
   of 'va_start' must be 'b', the last named parameter`, `the second argument of 'va_arg' must be a
   complete object type, not 'void'`, `the first argument of 'va_arg' must be a modifiable 'va_list' (a
@@ -501,9 +506,10 @@ relaxed and it is written out with `isa.format`.
   result is on the top. A call through a pointer is `CALL X`.
 - **`stdarg.h`.** The variadic arguments lie above the named ones, the first just past the last
   named parameter's slot, so `va_start` stores that frame address in `ap` and `va_copy` copies a
-  pointer. `va_arg(ap, t)` moves `ap` on by `t`'s size rounded up to an even one and reads a `t` where
-  `ap` was — a one-byte type is the low byte of its word, a `double` its eight bytes, and a struct is
-  left where it lies, its address the value. `va_end` only evaluates `ap`.
+  pointer. `va_arg(ap, t)` moves `ap` on by the size of `t`'s promotion rounded up to an even one and
+  reads a `t` where `ap` was — a type narrower than `int` is the low bytes of its promotion's slot, a
+  `double` its eight bytes, a `float` the `double` it was passed as, read from all eight bytes and
+  converted, and a struct is left where it lies, its address the value. `va_end` only evaluates `ap`.
 - **`switch`** is a chain of compares of the promoted value with each case, then a jump to `default`
   or past the end.
 - **Data.** An object with static storage is written from its initializer — flattened the way the
@@ -569,7 +575,10 @@ absent and `FLT_ROUNDS` is 1. Every NaN an operation makes is the canonical quie
   exact; `double` to `float` rounds, to an infinity past `FLT_MAX` and into the subnormals.
 - **Calls.** A `float` argument passed through a prototype is four bytes; one passed to a variadic
   function or without a prototype is promoted to `double` (§6.5.2.2p6, p7), so `va_arg(ap, double)`
-  reads it. `va_arg(ap, float)` reads four bytes of the eight, as the undefined behaviour it is.
+  reads it. `va_arg(ap, float)` — undefined, and warned of — reads that `double` and converts it, so
+  the value is the one the caller passed and the next argument is still found; host clang's code on
+  arm64 steps over the eight bytes but reads the low four as a `float` (`-2.75f` comes back as 0), so
+  the tests hold this reading to the text.
 - **What C99 refuses**, refused as clang refuses it: `%`, shifts, `~`, `&`, `|`, `^` and their
   assignments on a floating operand; a floating `switch` value, array index, case label, array size,
   enumerator or bit-field width (`the size of an array has the type 'double', which is not an integer
@@ -588,6 +597,23 @@ choice — the canonical NaN's bits and the saturating conversions — is held t
 default target the output of every `tests/c` program, `-S` and `-c` at `-O0` and `-O1` under every
 `int` and `char`, and every member the eight sysroots had, is byte for byte what it was before the
 floating types; the sysroots gain `float.h` and the runtime's six soft-float members.
+
+### The printf family's floating conversions
+
+The C library's `__format` reaches its floating formatter, `__b8_format_float`, only through a weak
+import (`libc.md` § Floating conversions), so a program links the formatter when one of its units
+imports it, and the generator writes `.global __b8_format_float` into a unit that may reach a floating
+conversion: a direct call of `printf`, `fprintf`, `sprintf` or `snprintf` whose format argument is not
+a string literal free of `a A e E f F g G` conversions (whatever their flags and length modifiers),
+any call of `vprintf`, `vfprintf`, `vsprintf` or `vsnprintf` (whose arguments were gathered by a call
+this unit cannot see), and any other use of one of the eight names — its address taken, in code or a
+static initializer — which may become such a call. The names are the library's, C99 §7.1.3 reserving
+them, so a unit's own function of one of them with internal linkage is not; and a call made inside
+the definition of one of the eight — the library's own `printf` passing its arguments to `vfprintf` —
+only forwards what its caller's unit already accounted for, and imports nothing. A program printing
+only integers so links none of the floating code (`pff_the_units_that_import_the_formatter`,
+`pff_a_program_printing_no_float_links_no_float_code`). A `-nostdlib` program that calls a function of
+one of these names in such a way, with no library, finds the import undefined.
 
 ## The peephole pass
 

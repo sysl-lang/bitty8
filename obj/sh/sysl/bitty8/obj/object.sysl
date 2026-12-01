@@ -67,12 +67,15 @@ val UNDEFINED: u8 = 0xFF
 val ABSOLUTE: u8 = 0xFE
 
 // One symbol. `section` is an index into the object's sections, `UNDEFINED` or `ABSOLUTE`; `value`
-// is the offset within the section (or the number, for an absolute one).
+// is the offset within the section (or the number, for an absolute one). A `weak_import` is a global
+// import that pulls no archive member and is 0 when nothing defines it (`object-format.md`
+// § Linking); only an undefined global is one.
 struct Symbol
     name: string
     section: u8
     global: bool
     value: u16
+    weak_import: bool
 
 // How a relocation patches its bytes (§ Relocation types). S is the symbol's final address, A the
 // addend, P the final address of the patched byte.

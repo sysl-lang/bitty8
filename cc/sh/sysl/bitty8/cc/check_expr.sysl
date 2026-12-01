@@ -759,6 +759,19 @@ impl Checker
             self.err(at, s"the second argument of 'va_arg' is the array type '${self.show(t)}', which no argument has")
             return bad()
 
+        // An argument of a type the default argument promotions widen arrived as its promotion
+        // (§6.5.2.2p7), so C99 leaves reading it as itself undefined: clang's -Wvarargs warning, in its
+        // words. The generator reads the promotion and converts it (`cc.md` § Variable arguments).
+        val passed = t.kind match
+            TFloat(Float) -> Some(t_double())
+            TInt(k) -> if self.tables.target.promote(k) != k then Some(t_int_of(self.tables.target.promote(k))) else None
+            _ -> None
+
+        passed match
+            Some(p) -> self.warn(tn.span, s"second argument to 'va_arg' is of promotable type '${self.show(t)}'; this va_arg has " +
+                s"undefined behavior because arguments will be promoted to '${self.show(p)}'")
+            None -> ()
+
         if ok then einfo(unqual(t)) else bad()
     end va_arg
 

@@ -471,3 +471,51 @@ lnk_example_jump_table_linked_at_its_final_address()
     assert_eq(bytes_at(l, 0x120A, 8), "03 14 B8 B9 A9 E2 F9 F4")
     assert_eq(bytes_at(l, 0x1212, 4), "0A 12 0A 12")
 end lnk_example_jump_table_linked_at_its_final_address
+
+// -- weak imports ---------------------------------------------------------------------------------
+
+// A pointer to `hook` that is 0 when nothing defines it, and an archive whose `hook.b8o` defines it.
+private val hook_user = """
+            .rodata
+            .weak hook
+    ref:    .word hook
+            .byte lo(hook), hi(hook)
+    """
+
+private hook_lib() -> Input = archive_file("lib.b8a", ["hook.b8o"], ["        .global hook\nhook:   RET\n"])
+
+// A weak import pulls no member, so with nothing else asking for `hook` it is 0 (every relocation
+// type writing it), the link succeeds, and `hook.b8o` stays in the archive.
+@test
+lnk_a_weak_import_pulls_nothing_and_is_zero_when_undefined()
+    val l = linked_with(map_of(ram_1200), [object_file("a.b8o", hook_user), hook_lib()])
+
+    assert_eq(l.units.len(), 1)
+    assert_eq(l.pulls.len(), 0)
+    assert_eq(bytes_at(l, 0x1200, 4), "00 00 00 00")
+
+// A strong import of the same name elsewhere pulls the member, and the weak import is its address.
+@test
+lnk_a_weak_import_takes_the_definition_a_strong_import_pulled()
+    val strong = "        CALL hook\n        RET\n"
+    val l = linked_with(map_of(ram_1200), [object_file("a.b8o", hook_user), object_file("b.b8o", strong), hook_lib()])
+
+    assert_eq(l.pulls.len(), 1)
+    assert_eq(l.pulls[0].symbol, "hook")
+    assert_eq(l.pulls[0].needed_by, "b.b8o")
+    // a.rodata follows the text of b (4 bytes) and of hook.b8o (1 byte at 0x1204).
+    assert_eq(sym_address(l, "hook"), 0x1204)
+    assert_eq(bytes_at(l, 0x1205, 4), "04 12 04 12")
+
+// A definition in an object named on the command line is taken as well, and so is a linker symbol.
+@test
+lnk_a_weak_import_takes_an_object_definition_or_a_linker_symbol()
+    val defining = "        NOP\n        .global hook\nhook:   NOP\n"
+    val l = linked_with(map_of(ram_1200), [object_file("a.b8o", hook_user), object_file("d.b8o", defining)])
+
+    // d.text is 0x1200–0x1201, hook the second byte; a.rodata follows at 0x1202.
+    assert_eq(bytes_at(l, 0x1202, 4), "01 12 01 12")
+
+    val top = linked_with(map_of(ram_1200 + "symbol hook = 0xBEEF\n"), [object_file("a.b8o", hook_user)])
+
+    assert_eq(bytes_at(top, 0x1200, 4), "EF BE EF BE")

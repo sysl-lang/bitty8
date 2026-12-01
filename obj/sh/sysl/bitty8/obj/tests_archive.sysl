@@ -12,9 +12,9 @@ private one_object(global: string, local: string, import_: string) -> Buf[u8]
 
     code.extend([0xE0, 0x00, 0x00])
     o.sections.push(Section(".text", Text, 3, code))
-    o.symbols.push(Symbol(global, 0, true, 0))
-    o.symbols.push(Symbol(local, 0, false, 1))
-    o.symbols.push(Symbol(import_, UNDEFINED, true, 0))
+    o.symbols.push(Symbol(global, 0, true, 0, false))
+    o.symbols.push(Symbol(local, 0, false, 1, false))
+    o.symbols.push(Symbol(import_, UNDEFINED, true, 0, false))
     o.relocs.push(Reloc(0, Abs16, 1, 2, 0))
     write(o)
 end one_object
@@ -41,8 +41,8 @@ obj_archive_index_lists_each_members_globals_and_not_its_locals_or_imports()
 obj_archive_index_includes_an_absolute_global()
     var o = object()
 
-    o.symbols.push(Symbol("LIMIT", ABSOLUTE, true, 7))
-    o.symbols.push(Symbol("hidden", ABSOLUTE, false, 8))
+    o.symbols.push(Symbol("LIMIT", ABSOLUTE, true, 7, false))
+    o.symbols.push(Symbol("hidden", ABSOLUTE, false, 8, false))
 
     var members: Buf[Member] = buf()
 
@@ -81,7 +81,7 @@ end obj_archive_round_trips_members_and_index
 obj_archive_layout_is_header_index_members_strings()
     var o = object()
 
-    o.symbols.push(Symbol("f", ABSOLUTE, true, 0))
+    o.symbols.push(Symbol("f", ABSOLUTE, true, 0, false))
 
     val member = write(o)
     var members: Buf[Member] = buf()

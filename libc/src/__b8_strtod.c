@@ -1,0 +1,334 @@
+/* __b8_strtod: the core of strtod, strtof and strtold (C99 §7.20.1.3, docs/libc.md § strtod). It
+   answers the bits of the double (single: of the float, in the low 32) that s spells, rounded once to
+   nearest with ties to even, and sets *end, when end is not null, past what it read.
+
+   A decimal is read as N · 10^d, N an integer of its first 768 significant digits; a digit past them
+   that is not zero becomes a final 1, which leaves every comparison with a double or a halfway point
+   between two as it was (each has at most 767 significant digits). With d >= 0 the value is the
+   integer N · 5^d · 2^d; with d < 0 it is N · 2^s / 5^-d · 2^(-s+d), the quotient Q of the first
+   factor found by long division with s chosen to give it 63 or 64 bits, and the remainder's being
+   nonzero added below Q's last bit. Either way __b8_pack rounds the exact value once. The two big
+   integers live in __b8_fpwork, 392 bytes each, and their inner loops are the __b8_big_* assembly members. A
+   hexadecimal is read into 60 bits, the rest jammed into the last, and packed as well. */
+#include <errno.h>
+#include "__fp.h"
+
+/* The most significant decimal digits kept, and the bytes of each big integer. */
+#define KEEP 768
+#define HALF (__B8_FPWORK / 2)
+
+/* The dividend, and the divisor (5^-d, shifted). */
+static struct __b8_big r, t;
+
+/* n's length without its leading zero bytes. */
+static void trim(struct __b8_big *n)
+{
+    while (n->len && !n->at[n->len - 1])
+        n->len--;
+}
+
+/* The bits of the trimmed n. */
+static int bits(const struct __b8_big *n)
+{
+    int b = 8 * n->len;
+    unsigned char top;
+
+    if (!n->len)
+        return 0;
+    for (top = n->at[n->len - 1]; !(top & 0x80); top <<= 1)
+        b--;
+    return b;
+}
+
+/* n · 5^k: 125 at a time, then 5 for what is left. */
+static void times5(struct __b8_big *n, long k)
+{
+    unsigned c, v;
+    int i;
+
+    for (; k >= 3; k -= 3)
+        __b8_big_mul125(n);
+    while (k-- > 0) {
+        c = 0;
+        for (i = 0; i < n->len; i++) {
+            v = n->at[i];
+            c += (v << 2) + v;
+            n->at[i] = (unsigned char)c;
+            c >>= 8;
+        }
+        if (c)
+            n->at[n->len++] = (unsigned char)c;
+    }
+}
+
+/* n shifted left by s bits. */
+static void shl(struct __b8_big *n, int s)
+{
+    unsigned char *a = n->at;
+    int by = s >> 3, i, len = n->len;
+    unsigned c = 0, v;
+
+    s &= 7;
+    if (by) {
+        for (i = len - 1; i >= 0; i--)
+            a[i + by] = a[i];
+        for (i = 0; i < by; i++)
+            a[i] = 0;
+        len += by;
+    }
+    if (s) {
+        for (i = by; i < len; i++) {
+            v = ((unsigned)a[i] << s) | c;
+            a[i] = (unsigned char)v;
+            c = v >> 8;
+        }
+        if (c)
+            a[len++] = (unsigned char)c;
+    }
+    n->len = (unsigned short)len;
+}
+
+/* n shifted right by s bits, the bits shifted out dropped. */
+static void shr(struct __b8_big *n, int s)
+{
+    unsigned char *a = n->at;
+    int by = s >> 3, i, len = n->len;
+
+    s &= 7;
+    if (by >= len) {
+        n->len = 0;
+        return;
+    }
+    for (i = 0; i + by < len; i++)
+        a[i] = a[i + by];
+    len -= by;
+    if (s)
+        for (i = 0; i < len; i++)
+            a[i] = (unsigned char)((a[i] >> s) | (i + 1 < len ? a[i + 1] << (8 - s) : 0));
+    n->len = (unsigned short)len;
+    trim(n);
+}
+
+/* Whether the trimmed a is at least the trimmed b. */
+static int at_least(const struct __b8_big *a, const struct __b8_big *b)
+{
+    int i = a->len;
+
+    if (a->len != b->len)
+        return a->len > b->len;
+    while (i--)
+        if (a->at[i] != b->at[i])
+            return a->at[i] > b->at[i];
+    return 1;
+}
+
+/* Whether p starts with the lowercase word w, in either case. */
+static int word(const char *p, const char *w)
+{
+    while (*w)
+        if ((*p++ | 32) != *w++)
+            return 0;
+    return 1;
+}
+
+static int digit(int c)
+{
+    return c >= '0' && c <= '9';
+}
+
+/* c's value as a hexadecimal digit, or -1. */
+static int hexit(int c)
+{
+    if (digit(c))
+        return c - '0';
+    c |= 32;
+    return c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+/* An exponent's digits at *pp, after an optional sign, into *k, held within ±100000; *pp moves past
+   them only when there is at least one digit. */
+static void exponent(const char **pp, long *k)
+{
+    const char *p = *pp + 1;
+    int neg = 0;
+    long v = 0;
+
+    if (*p == '+' || *p == '-')
+        neg = *p++ == '-';
+    if (!digit(*p))
+        return;
+    while (digit(*p)) {
+        if (v < 100000)
+            v = v * 10 + (*p - '0');
+        p++;
+    }
+    *k += neg ? -v : v;
+    *pp = p;
+}
+
+unsigned long long __b8_strtod(const char *s, char **end, int single)
+{
+    const char *p = s;
+    unsigned long long q = 0;
+    unsigned long long inf = single ? __B8_FEXP : __B8_DEXP;
+    unsigned long long nan = single ? __B8_FNAN : __B8_DNAN;
+    unsigned long long sign = single ? __B8_FSIGN : __B8_DSIGN;
+    long d = 0;
+    int neg = 0, any = 0, after = 0, nd = 0, sticky = 0, s2, i, v;
+
+    while (*p == ' ' || (*p >= '\t' && *p <= '\r'))
+        p++;
+    if (*p == '+' || *p == '-')
+        neg = *p++ == '-';
+    if (!neg)
+        sign = 0;
+
+    if (word(p, "inf")) {
+        p += word(p + 3, "inity") ? 8 : 3;
+        q = sign | inf;
+        goto done;
+    }
+    if (word(p, "nan")) {
+        const char *c = p + 3;
+
+        p = c;
+        if (*c == '(') {
+            while (digit(*++c) || ((*c | 32) >= 'a' && (*c | 32) <= 'z') || *c == '_')
+                ;
+            if (*c == ')')
+                p = c + 1;
+        }
+        q = sign | nan;
+        goto done;
+    }
+
+    if (p[0] == '0' && (p[1] | 32) == 'x' && (hexit(p[2]) >= 0 || (p[2] == '.' && hexit(p[3]) >= 0))) {
+        /* The first 15 significant hexadecimal digits, 60 bits; any digit past them that is not 0 is
+           jammed into the last bit, below at least 57 others. */
+        for (p += 2;; p++) {
+            if (*p == '.' && !after) {
+                after = 1;
+                continue;
+            }
+            v = hexit(*p);
+            if (v < 0)
+                break;
+            if (nd < 15 && (q || v)) {
+                q = (q << 4) | (unsigned)v;
+                nd++;
+                if (after)
+                    d -= 4;
+            } else if (nd == 15) {
+                sticky |= v;
+                if (!after)
+                    d += 4;
+            } else if (after)
+                d -= 4;
+        }
+        if ((*p | 32) == 'p')
+            exponent(&p, &d);
+        if (d > 4000)
+            d = 4000;
+        if (d < -4000)
+            d = -4000;
+        q = __b8_pack(q | (sticky != 0), (int)d, neg, single);
+        goto done;
+    }
+
+    /* Decimal: the significant digits into N, the point and the dropped digits moving d. */
+    r.at = __b8_fpwork;
+    r.len = 0;
+    for (;; p++) {
+        if (*p == '.' && !after) {
+            after = 1;
+            continue;
+        }
+        if (!digit(*p))
+            break;
+        any = 1;
+        v = *p - '0';
+        if (nd < KEEP && (nd || v)) {
+            __b8_big_mul10(&r, (unsigned)v);
+            nd++;
+            if (after)
+                d--;
+        } else if (nd == KEEP) {
+            sticky |= v;
+            if (!after)
+                d++;
+        } else if (after)
+            d--;
+    }
+    if (!any) {
+        p = s;
+        goto done;
+    }
+    if ((*p | 32) == 'e')
+        exponent(&p, &d);
+    if (!nd) {
+        q = sign;
+        goto done;
+    }
+    if (sticky) {
+        __b8_big_mul10(&r, 1);
+        nd++;
+        d--;
+    }
+    /* Past these the value is beyond the largest double, or below half the least subnormal. */
+    if (nd + d > 310) {
+        errno = ERANGE;
+        q = sign | inf;
+        goto done;
+    }
+    if (nd + d < -324) {
+        errno = ERANGE;
+        q = sign;
+        goto done;
+    }
+
+    if (d >= 0) {
+        /* N · 5^d · 2^d: its top 64 bits, the rest jammed into the last. */
+        times5(&r, d);
+        i = bits(&r) - 64;
+        sticky = 0;
+        if (i > 0) {
+            for (v = 0; v < i >> 3; v++)
+                sticky |= r.at[v];
+            sticky |= r.at[i >> 3] & ((1u << (i & 7)) - 1);
+            shr(&r, i);
+            d += i;
+        }
+        for (v = r.len; v > 0; v--)
+            q = q << 8 | r.at[v - 1];
+        q = __b8_pack(q | (sticky != 0), (int)d, neg, single);
+        goto done;
+    }
+
+    /* N · 2^s / 5^-d: the quotient's bits, from the 64th down, by long division. */
+    t.at = __b8_fpwork + HALF;
+    t.at[0] = 1;
+    t.len = 1;
+    times5(&t, -d);
+    s2 = 63 - (bits(&r) - bits(&t));
+    if (s2 >= 0)
+        shl(&r, s2);
+    else
+        shl(&t, -s2);
+    shl(&t, 63);
+    for (i = 0; i < 64; i++) {
+        q += q;
+        if (at_least(&r, &t)) {
+            __b8_big_sub(&r, &t);
+            trim(&r);
+            q++;
+        }
+        __b8_big_half(&t);
+        trim(&t);
+    }
+    q = __b8_pack(q | (r.len != 0), (int)(d - s2), neg, single);
+
+done:
+    if (end)
+        *end = (char *)p;
+    return q;
+}

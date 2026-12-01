@@ -1,0 +1,231 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+
+// `strtod`, `strtof`, `strtold` and `atof` (`docs/libc.md` § strtod). Each result is printed as its
+// bits, with whether errno became ERANGE and how far the end pointer moved, and held to host clang over
+// the host's C library — correctly rounded, and probed for it in `std_the_host_is_correctly_rounded`
+// — with the peephole pass on and off and with `-mint32` (`libc_same`). Where C99 and the host differ
+// (a NaN's n-char-sequence, a NaN's sign) the program is held to the text.
+
+private val std_prelude = raw"""
+    #include <errno.h>
+    static void hexn(uint64_t v, int n) { while (n-- > 0) putchar("0123456789abcdef"[(int)(v >> (4 * n)) & 15]); putchar(' '); }
+    static void sd(const char *s) {
+        char *e; union { double d; uint64_t u; } x;
+        errno = 0; x.d = strtod(s, &e);
+        if (x.d != x.d) ps("nan "); else hexn(x.u, 16);
+        pd(errno == ERANGE); pd((int16_t)(e - s)); nl();
+    }
+    static void sf(const char *s) {
+        char *e; union { float f; uint32_t u; } x;
+        errno = 0; x.f = strtof(s, &e);
+        if (x.f != x.f) ps("nan "); else hexn(x.u, 8);
+        pd(errno == ERANGE); pd((int16_t)(e - s)); nl();
+    }
+    """ + "\n"
+
+// A program calling `f` (`sd` or `sf`) on each of `inputs`, C string literals' contents.
+private calls(f: string, inputs: []const string) -> string
+    var b = std_prelude + "int main(void) {\n"
+
+    for i in 0..<inputs.len do b = b + s"    ${f}(\"${inputs[i]}\");\n"
+
+    b + "    return 0;\n}\n"
+end calls
+
+// `inputs` read by `f`, held to the host, in programs of at most `per` inputs.
+private std_same(f: string, inputs: []const string, per: usize)
+    var i: usize = 0
+
+    while i < inputs.len
+        val end = if i + per < inputs.len then i + per else inputs.len
+        val _ = libc_same(calls(f, inputs[i..<end]))
+
+        i = end
+end std_same
+
+// The exact decimal of n · 2^p, all its digits, as an independent check on the halfway strings.
+private exact_decimal(n: u8192, p: int) -> string
+    if p >= 0 then return s"${n << p}"
+
+    var m = n
+
+    for _ in 0..<-p do m *= 5
+
+    var d = s"${m}"
+
+    while d.len <= usize(-p) do d = "0" + d
+
+    val at = d.len - usize(-p)
+
+    d[0..<at] + "." + d[at..<d.len]
+end exact_decimal
+
+// `s` followed by `k` copies of `c`.
+private padded(s: string, c: string, k: int) -> string
+    var b = s
+
+    for _ in 0..<k do b = b + c
+
+    b
+end padded
+
+// -- the host -------------------------------------------------------------------------------------
+
+// The oracle: the host's strtod rounds the exact halfway point between 1 and its successor to even,
+// and a digit 800 places on decides it either way; the halfway point between 0 and the least subnormal
+// likewise; and the classic hard input 2.2250738585072011e-308 gives the greatest subnormal.
+@test
+std_the_host_is_correctly_rounded()
+    val tie = exact_decimal(u8192(0x20_0000_0000_0001), -53)
+    val out = host_run(prelude + calls("sd", [tie, padded(tie, "0", 800) + "1", "2.2250738585072011e-308",
+        exact_decimal(1, -1075), padded(exact_decimal(1, -1075), "0", 50) + "1"])).output
+
+    assert_eq(tie, "1.00000000000000011102230246251565404236316680908203125")
+    assert_eq(out, "3ff0000000000000 0 55 \n3ff0000000000001 0 856 \n000fffffffffffff 1 23 \n0000000000000000 1 1077 \n" +
+        "0000000000000001 1 1128 \n")
+
+// -- the design ----------------------------------------------------------------------------------
+
+// The subject sequence of C99 §7.20.1.3: leading white space, a sign, then a decimal with an optional
+// point and exponent, a hexadecimal one with an optional binary exponent, `inf` or `infinity`, or
+// `nan` with an optional n-char-sequence, each in either case; the end pointer just past the longest
+// such prefix, and at the start of the whole string when there is none.
+@test
+std_the_forms_and_the_end_pointer()
+    std_same("sd", ["0", "-0", "+1", " \\t\\n\\v\\f\\r3.25x", "1.", ".5", "-.5e-1", "00.00e0", "1e", "1e+", "1e-x", "1e+2x", ".e1", ".",
+        "+", "-", "", "x", "+-3", "- 3", "1.5e3", "1.5E+3", "15e-1", "0.000001e6", "123456789012345678901234567890", "1e5000000000",
+        "1e-5000000000", "0e5000000000", "inf", "-INF", "infinity", "Infinity", "iNfInItY", "infin", "infx", "in", "nan", "NAN", "-nan",
+        "nan(", "nan()", "nan(abc_123)", "nan(x", "nAn(Z)z", "na"], 50)
+
+@test
+std_hexadecimal_forms()
+    std_same("sd", ["0x1p-2", "0X.8P1", "0x1", "0x1.", "0x.8", "0xA.8p-3", "-0x1.fffffffffffffp1023", "0x1.fffffffffffff7ffp1023",
+        "0x1.fffffffffffff8p1023", "0x1p1024", "0x1p-1074", "0x1p-1075", "0x1.0000000000001p-1075", "0x0.0000000000001p-1022",
+        "0x1.fffffffffffff8p-1023", "0x1.fffffffffffff7p-1023", "0x1.00000000000008p0", "0x1.00000000000018p0",
+        "0x1.000000000000081p0", "0x1.0000000000000800000000000000000000001p0", "0x0p99999999999", "0x", "0x.p1", "0xp1", "0x1p",
+        "0x1p+", "0x1p-x", "0x00000000000000000000000001p0", "0x.00000000000000000000001p92", "0x1234567890abcdefABCDEFp-80"], 50)
+
+// Overflow is ±HUGE_VAL and ERANGE; a result that is subnormal or zero and not exact sets ERANGE too
+// (C99 leaves that to the implementation; this library and the host agree), an exact subnormal and an
+// exact zero do not, and a value just below DBL_MIN that rounds up to it does not either.
+@test
+std_range_errors()
+    std_same("sd", ["1.7976931348623157e308", "1.7976931348623158e308", "1.7976931348623159e308", "-1e309", "1e400",
+        "2.2250738585072014e-308", "2.2250738585072013e-308", "2.2250738585072012e-308", "2.22507385850720113605e-308", "1e-320",
+        "4.9406564584124654e-324", "2.4703282292062327e-324", "2.4703282292062328e-324", "1e-400", "-1e-400", "0e-400",
+        "0x1p-1074", "3e-324", "7e-324"], 20)
+
+// Rounding is once, to nearest with ties to even, whatever the number of digits: each halfway point
+// below — between 1 and its successor, at the edge of the subnormals, between the two greatest doubles,
+// and between DBL_MAX and the overflow threshold — exactly, then with a nonzero digit 800 places on,
+// then with its last digit lowered and 800 nines after it. These strings have 760 to 1600 digits; past
+// 768 significant ones a digit only says whether anything follows.
+@test
+std_long_halfway_strings()
+    val ties = [exact_decimal(u8192(0x20_0000_0000_0001), -53), exact_decimal(u8192(0x20_0000_0000_0003), -53),
+        exact_decimal(1, -1075), exact_decimal(3, -1075), exact_decimal(u8192(0x3F_FFFF_FFFF_FFFF), -1075),
+        exact_decimal(u8192(0x3F_FFFF_FFFF_FFFD), 970), exact_decimal(u8192(0x3F_FFFF_FFFF_FFFF), 970)]
+    var inputs: Buf[string] = buf()
+
+    for i in 0..<ties.len
+        val t = ties[i]
+        // A fraction ends in 5 and goes on after its point; an integer (2^970 times an odd number) ends
+        // in an even digit and takes a point first.
+        val point = if t.contains(".") then "" else "."
+        val last = t[t.len - 1..<t.len]
+
+        inputs.push(t)
+        inputs.push(padded(t + point, "0", 800) + "1")
+        inputs.push(padded(t[0..<t.len - 1] + (if point == "" then "4" else s"${u8(last.bytes[0]) - u8('1')}") + point, "9", 800))
+
+    std_same("sd", inputs.view(), 3)
+
+// Vern Paxson's hard inputs for double (A Program for Testing IEEE Decimal–Binary Conversion, 1991):
+// each lies very close to a halfway point, so it takes many digits to round, and the others close to the
+// edges of the exponent range.
+@test
+std_paxsons_hard_cases()
+    std_same("sd", ["9e-265", "85e-37", "623e+100", "3571e+263", "81661e+153", "920657e-23", "4603285e-24", "87575437e-309",
+        "245540327e+122", "6138508396e+185", "83356057653e+193", "619534293513e+124", "2335141086879e+218", "36167929443327e-159",
+        "609610927149051e-255", "3743626360493413e-165", "94080055902682397e-242", "899810892172646163e+283",
+        "7120190517612959703e+120", "25188282901709339043e-252", "308984926168550152811e-52", "6372891218502368041059e+64",
+        "5e-20", "67e+14", "985e+15", "7693e-42", "55895e-16", "996622e-44", "7038531e-32", "60419369e-46", "702990899e-20",
+        "6930161142e-48", "25933168707e+13", "596428896559e+20", "3.4e-310", "2.2250738585072012e-308", "0.1", "0.3",
+        "9007199254740993", "9007199254740995", "1e23", "8.98846567431158e307", "4.940656458412465441765687928682213723651e-324"], 15)
+
+// Round trips: a double printed with %.17g, %.20e or %a reads back as itself, for random doubles of
+// any exponent and of exponents near 1. Both libraries print and read, so the strings are compared too.
+@test
+std_round_trips_of_random_doubles()
+    for (seed, wide, count, format) in [(11, true, 6, "%.17g"), (12, false, 30, "%.17g"), (13, false, 20, "%.20e"), (14, true, 40, "%a")]
+        val text = std_prelude + s"""
+            static uint64_t state = ${seed}u;
+            int main(void) {
+                int i = 0;
+                while (i < ${count}) {
+                    union { double d; uint64_t u; } x, y;
+                    char b[64];
+                    state = state * 6364136223846793005ull + 1442695040888963407ull;
+                    x.u = state;
+                    if (!${if wide then 1 else 0}) x.u = (x.u & 0x800FFFFFFFFFFFFFull) | ((uint64_t)(1023 - 64 + (int)((state >> 40) % 129)) << 52);
+                    if ((x.u >> 52 & 0x7FF) == 0x7FF) continue;
+                    sprintf(b, "${format}", x.d);
+                    y.d = strtod(b, 0);
+                    ps(b); putchar(' '); pd(y.u == x.u); nl();
+                    i++;
+                }
+                return 0;
+            }
+            """
+        val r = libc_same(text)
+
+        assert(!r.outcome.output.contains(" 0 \n"))
+
+// strtof rounds the decimal once into binary32: through a double it would round twice, and
+// 1.00000005960464477539062500000000001 — just above a float halfway point, but rounding to a double
+// that lies exactly on it — would come out 1.0 rather than 1.0000001.
+@test
+std_strtof_rounds_once()
+    val tie = exact_decimal(u8192(0x100_0001), -24)
+
+    std_same("sf", ["1.00000005960464477539062500000000001", tie, padded(tie, "0", 800) + "1", padded(tie[0..<tie.len - 1] + "4", "9", 800),
+        "3.4028234663852886e38", "3.40282356e38", "3.40282357e38", "1e39", "1.17549435e-38", "1.17549421e-38", "1.1754942e-38",
+        "1.4e-45", "7e-46", "7.1e-46", "1e-46", "0x1.fffffep127", "0x1.ffffffp127", "0x1p-149", "0x1p-150", "0x1.000001p-150",
+        "0x1.fffffcp-127", "0.1", "16777217", "16777219", "-0", "inf", "nan", "1e", "0x"], 30)
+
+// strtold is strtod (long double is binary64), and atof is strtod without an end pointer.
+@test
+std_strtold_and_atof()
+    val _ = libc_same(std_prelude + raw"""
+        int main(void) {
+            char *e; const char *s = "  -0x1.8p-1074junk"; union { long double d; uint64_t u; } x; union { double d; uint64_t u; } y;
+            errno = 0; x.d = strtold(s, &e); hexn(x.u, 16); pd(errno == ERANGE); pd((int16_t)(e - s)); nl();
+            x.d = strtold("2.2250738585072011e-308", 0); hexn(x.u, 16);
+            y.d = atof("0.1"); hexn(y.u, 16); y.d = atof("1e400"); hexn(y.u, 16); y.d = atof("abc"); hexn(y.u, 16); nl();
+            return 0;
+        }
+        """)
+
+// C99 §7.20.1.3p3 and p5: an n-char-sequence is digits, letters and underscores, so `nan(a b)` reads as
+// `nan` and stops before `(`; the host reads to the parenthesis. The sign of a NaN read with `-` is
+// negative (the value is negated), with any NaN's bits the canonical one's.
+@test
+std_nan_sequences_and_signs()
+    var t = test_files()
+
+    t.add("t.c", prelude + std_prelude + raw"""
+        int main(void) {
+            char *e; const char *s = "nan(a b)"; union { double d; uint64_t u; } x; union { float f; uint32_t u; } f;
+            x.d = strtod(s, &e); hexn(x.u, 16); pd((int16_t)(e - s)); nl();
+            x.d = strtod("-nan", &e); hexn(x.u, 16); x.d = strtod("NaN(1_x)", &e); hexn(x.u, 16); f.f = strtof("-nan(7)", &e); hexn(f.u, 8); nl();
+            return 0;
+        }
+        """)
+
+    for target in [default_target(), int32_target()]
+        for optimize in [true, false]
+            assert_eq(b8_run_with(t, libc_members(optimize, target), "", optimize, target).outcome.output,
+                "7ff8000000000000 3 \nfff8000000000000 7ff8000000000000 ffc00000 \n")

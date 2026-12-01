@@ -1,0 +1,383 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// `math.h`'s exact functions and its macros (`docs/libc.md` § math.h). Each result is printed as its bits
+// (a NaN as `nan`, its payload being the library's own, and with its sign where C99 fixes it) and held
+// to host clang over the host's C library, whose functions here are exact or correctly rounded, with
+// the peephole pass on and off and with `-mint32` (`libc_same`). errno, which the host's library never
+// sets (its math_errhandling is MATH_ERREXCEPT), and the answers C99 leaves to the implementation are
+// held to the text (`mth_only`).
+
+private val mth_prelude = raw"""
+    #include <math.h>
+    #include <errno.h>
+    #include <limits.h>
+    static void hexb(const unsigned char *p, int n) { while (n-- > 0) { putchar("0123456789abcdef"[p[n] >> 4]); putchar("0123456789abcdef"[p[n] & 15]); } putchar(' '); }
+    static void pdb(double d) { union { double d; unsigned char b[8]; } x; x.d = d; if (d != d) ps(signbit(d) ? "-nan " : "nan "); else hexb(x.b, 8); }
+    static void pfb(float f) { union { float f; unsigned char b[4]; } x; x.f = f; if (f != f) ps(signbit(f) ? "-nan " : "nan "); else hexb(x.b, 4); }
+    static void pln(long long v) { union { long long v; unsigned char b[8]; } x; if (v < 0) { putchar('-'); v = -v; } x.v = v; hexb(x.b, 8); }
+    static double db(uint64_t u) { union { double d; uint64_t u; } x; x.u = u; return x.d; }
+    static float fb(uint32_t u) { union { float f; uint32_t u; } x; x.u = u; return x.f; }
+    static uint64_t state;
+    static uint64_t next(void) { state = state * 6364136223846793005ull + 1442695040888963407ull; return state; }
+    /* A random double: any finite bit pattern when wide, else an exponent within 2^±64. */
+    static double rnd(int wide) {
+        uint64_t u;
+        do {
+            u = next();
+            if (!wide) u = (u & 0x800FFFFFFFFFFFFFull) | ((uint64_t)(1023 - 64 + (int)((u >> 40) % 129)) << 52);
+        } while ((u >> 52 & 0x7FF) == 0x7FF);
+        return db(u);
+    }
+    /* The double edges: zeros, subnormals, DBL_MIN, DBL_MAX, ±1, halves, the integers' edge at 2^52,
+       infinities, a NaN, and a few ordinary values. */
+    static const uint64_t edge_bits[] = {
+        0, 0x8000000000000000ull, 1, 0x8000000000000001ull, 0x000FFFFFFFFFFFFFull, 0x0010000000000000ull,
+        0x7FEFFFFFFFFFFFFFull, 0xFFEFFFFFFFFFFFFFull, 0x3FF0000000000000ull, 0xBFF0000000000000ull,
+        0x3FE0000000000000ull, 0xBFE0000000000000ull, 0x3FF8000000000000ull, 0x4004000000000000ull,
+        0xC004000000000000ull, 0x3FDFFFFFFFFFFFFFull, 0x432FFFFFFFFFFFFFull, 0xC32FFFFFFFFFFFFFull,
+        0x4330000000000000ull, 0x4330000000000001ull, 0x4340000000000000ull, 0x7FF0000000000000ull,
+        0xFFF0000000000000ull, 0x7FF8000000000000ull, 0x4008000000000000ull, 0xC01D000000000000ull,
+        0x3FB999999999999Aull, 0x7E37E43C8800759Cull, 0x4016000000000000ull, 0xC00C000000000000ull };
+    #define EDGES ((int)(sizeof edge_bits / sizeof edge_bits[0]))
+    /* The float edges likewise. */
+    static const uint32_t fedge_bits[] = {
+        0, 0x80000000ul, 1, 0x80000001ul, 0x007FFFFFul, 0x00800000ul, 0x7F7FFFFFul, 0xFF7FFFFFul, 0x3F800000ul,
+        0xBF800000ul, 0x3F000000ul, 0xBF000000ul, 0x3FC00000ul, 0x40200000ul, 0xC0200000ul, 0x3EFFFFFFul,
+        0x4AFFFFFFul, 0xCAFFFFFFul, 0x4B000000ul, 0x4B000001ul, 0x4B800000ul, 0x7F800000ul, 0xFF800000ul,
+        0x7FC00000ul, 0x40400000ul, 0xC0E80000ul, 0x3DCCCCCDul, 0x40B00000ul };
+    #define FEDGES ((int)(sizeof fedge_bits / sizeof fedge_bits[0]))
+    """ + "\n"
+
+// `body` after the preludes, compiled by this compiler alone for both widths of `int`, with the
+// peephole pass on and off, over the whole C library built the same way: each must print `expected`.
+private mth_only(body: string, expected: string)
+    var t = test_files()
+
+    t.add("t.c", prelude + mth_prelude + body)
+
+    for target in [default_target(), int32_target()]
+        for optimize in [true, false]
+            val r = b8_run_with(t, libc_members(optimize, target), "", optimize, target)
+
+            if r.outcome.output != expected then
+                panic(s"int ${target.int_size * 8} bits, peephole pass ${optimize}:\n${r.outcome.output}\nwanted:\n${expected}")
+end mth_only
+
+private mth_same(body: string)
+    val _ = libc_same(mth_prelude + body)
+
+// -- rounding to integers ------------------------------------------------------------------------
+
+// floor, ceil, trunc, round, rint and nearbyint on every edge, the long double forms too: halfway
+// values go away from zero for round and to even for rint, a zero keeps its sign, and so does a
+// result of zero from a negative fraction; and the integer conversions of those in range.
+@test
+mth_rounding_to_integers()
+    mth_same(raw"""
+        int main(void) {
+            int i;
+            for (i = 0; i < EDGES; i++) {
+                double x = db(edge_bits[i]);
+                pdb(floor(x)); pdb(ceil(x)); pdb(trunc(x)); pdb(round(x)); pdb(rint(x)); pdb(nearbyint(x));
+                pdb(floorl(x)); pdb(roundl(x)); pdb(nearbyintl(x));
+                if (fabs(x) < 2147483647.0) { pln(lround(x)); pln(lrint(x)); pln(lroundl(x)); }
+                if (fabs(x) < 9.2e18) { pln(llround(x)); pln(llrint(x)); pln(llrintl(x)); }
+                nl();
+            }
+            return 0;
+        }
+        """)
+
+@test
+mth_rounding_floats_to_integers()
+    mth_same(raw"""
+        int main(void) {
+            int i;
+            for (i = 0; i < FEDGES; i++) {
+                float x = fb(fedge_bits[i]);
+                pfb(floorf(x)); pfb(ceilf(x)); pfb(truncf(x)); pfb(roundf(x)); pfb(rintf(x)); pfb(nearbyintf(x));
+                if (fabsf(x) < 2147483647.0f) { pln(lroundf(x)); pln(lrintf(x)); }
+                if (fabsf(x) < 9.2e18f) { pln(llroundf(x)); pln(llrintf(x)); }
+                nl();
+            }
+            return 0;
+        }
+        """)
+
+// -- remainders ---------------------------------------------------------------------------------------
+
+// fmod, remainder and remquo on every pair of a set of operands — zeros, subnormals, the largest, NaN,
+// the infinities, odd and even multiples and halfway cases — exact and with x's sign, remainder's ties
+// to the even quotient, and remquo's quotient bits modulo 8 with their sign. The largest exponent
+// differences take some 300 000 instructions a call, so the pairs are split over four programs.
+@test
+mth_remainders_of_every_pair()
+    for (from, to) in [(0, 4), (4, 8), (8, 12), (12, 16)]
+        mth_same(s"#define FROM ${from}\n#define TO ${to}\n" + raw"""
+        static const uint64_t ops[] = { 0, 0x8000000000000000ull, 1, 3, 0x000FFFFFFFFFFFFFull, 0x0010000000000000ull, 0x7FEFFFFFFFFFFFFFull,
+            0x3FF0000000000000ull, 0xC008000000000000ull, 0x4004000000000000ull, 0x3FF8000000000000ull, 0x3FB999999999999Aull,
+            0x7FF0000000000000ull, 0x7FF8000000000000ull, 0x4016000000000000ull, 0x7E37E43C8800759Cull };
+        int main(void) {
+            int i, j, q;
+            for (i = FROM; i < TO; i++) {
+                for (j = 0; j < 16; j++) {
+                    double x = db(ops[i]), y = db(ops[j]);
+                    pdb(fmod(x, y)); pdb(remainder(x, y)); pdb(remquo(x, y, &q));
+                    if (x == x && y == y && y != 0 && !isinf(x)) pd((int16_t)(q % 8));
+                }
+                nl();
+            }
+            return 0;
+        }
+        """)
+
+@test
+mth_remainders_of_floats_and_random_doubles()
+    mth_same(raw"""
+        int main(void) {
+            int i, j, q;
+            for (i = 0; i < FEDGES; i += 2) {
+                for (j = 1; j < FEDGES; j += 3) {
+                    float x = fb(fedge_bits[i]), y = fb(fedge_bits[j]);
+                    pfb(fmodf(x, y)); pfb(remainderf(x, y)); pfb(remquof(x, y, &q));
+                    if (x == x && y == y && y != 0 && !isinf(x)) pd((int16_t)(q % 8));
+                }
+                nl();
+            }
+            state = 5;
+            for (i = 0; i < 40; i++) {
+                double x = rnd(i & 1), y = rnd(0);
+                pdb(fmod(x, y)); pdb(remainder(x, y)); pdb(remquo(x, y, &q)); pd((int16_t)(q % 8)); nl();
+            }
+            return 0;
+        }
+        """)
+
+// -- square roots and fused multiply-add ------------------------------------------------------------
+
+// sqrt, correctly rounded, bit for bit with the host on the edges and on random doubles of any
+// exponent, the subnormals among them; sqrtf through the double, which a double's width makes exact.
+@test
+mth_square_roots()
+    mth_same(raw"""
+        int main(void) {
+            int i;
+            for (i = 0; i < EDGES; i++) { if (!signbit(db(edge_bits[i])) || db(edge_bits[i]) == 0) pdb(sqrt(db(edge_bits[i]))); }
+            nl();
+            for (i = 0; i < FEDGES; i++) { if (!signbit(fb(fedge_bits[i])) || fb(fedge_bits[i]) == 0) pfb(sqrtf(fb(fedge_bits[i]))); }
+            nl();
+            state = 7;
+            for (i = 0; i < 160; i++) { pdb(sqrt(fabs(rnd(i & 1)))); if (i % 8 == 7) nl(); }
+            for (i = 0; i < 64; i++) { pfb(sqrtf(fabsf((float)rnd(0)))); if (i % 8 == 7) nl(); }
+            pdb(sqrtl(2.0)); nl();
+            return 0;
+        }
+        """)
+
+// fma rounds x·y + z once: bit for bit with the host on random triples of near and far exponents, and
+// on the hard cases — the product's rounding error recovered exactly, cancellation to a few bits or to
+// zero (+0), a sum just past halfway that rounding the product first would get wrong, results in the
+// subnormals and beyond the largest, the zeros' signs, and infinities. fmaf likewise, where rounding
+// through a double would round twice.
+@test
+mth_fused_multiply_add()
+    mth_same(raw"""
+        int main(void) {
+            int i;
+            double a = 0.1, b = 10.0, h = 1.0 + 0x1p-52, t = 0x1p-1022;
+            pdb(fma(a, b, -a * b)); pdb(fma(h, h, -1.0)); pdb(fma(h, -h, h * h)); pdb(fma(1.0 + 0x1p-27, 1.0 - 0x1p-27, -1.0));
+            pdb(fma(0x1p-1074, 0.5, 0.0)); pdb(fma(t, 0.75, -t)); pdb(fma(t, t, 0x1p-1074)); pdb(fma(0x1p1023, 2.0, -0x1p1023));
+            pdb(fma(0x1p1023, 4.0, -0x1p1023)); pdb(fma(-0.0, 1.0, 0.0)); pdb(fma(0.0, -1.0, -0.0)); pdb(fma(1.0, -1.0, 1.0));
+            pdb(fma(db(0x7FF0000000000000ull), 2.0, 1.0)); pdb(fma(2.0, 3.0, db(0xFFF0000000000000ull))); pdb(fma(1.0 + 0x1p-52, 1.0 + 0x1p-53 * 0, 0x1p-106));
+            pdb(fma(0x1.fffffffffffffp0, 0x1.fffffffffffffp0, -0x1p2)); pdb(fma(3.0, 0x1p-1074, 0x1p-1074)); pdb(fmal(1.5, 2.5, 0.25));
+            nl();
+            pfb(fmaf(1.0f + 0x1p-23f, 1.0f + 0x1p-23f, -1.0f)); pfb(fmaf(0x1.000002p0f, 0x1.fffffep-1f, 0x1p-49f));
+            pfb(fmaf(1.0f + 0x1p-12f, 1.0f + 0x1p-12f, 0x1p-48f)); pfb(fmaf(0x1p-126f, 0.25f, 0x1p-149f)); pfb(fmaf(0x1p127f, 2.0f, 0.0f));
+            nl();
+            state = 9;
+            for (i = 0; i < 120; i++) {
+                double x = rnd(i & 1), y = rnd(i & 2), z = (i & 4) ? rnd(0) : -x * y * (1.0 + 0x1p-40);
+                pdb(fma(x, y, z));
+                if (i % 6 == 5) nl();
+            }
+            for (i = 0; i < 120; i++) {
+                float x = (float)rnd(0), y = (float)rnd(0), z = (i & 1) ? (float)rnd(0) : -x * y;
+                pfb(fmaf(x, y, z));
+                if (i % 8 == 7) nl();
+            }
+            return 0;
+        }
+        """)
+
+// -- exponents ----------------------------------------------------------------------------------------
+
+// frexp, ldexp, scalbn, scalbln, ilogb, logb and modf on every edge: subnormals normalized, scaling
+// rounding once into the subnormals and overflowing to infinity, modf's parts both with x's sign.
+// ilogb of zero, an infinity or a NaN is the implementation's (`mth_errno_and_the_implementations_answers`).
+@test
+mth_exponents()
+    mth_same(raw"""
+        static const int ns[] = { -2100, -1100, -1075, -1074, -60, -1, 0, 1, 52, 1000, 1023, 2100 };
+        int main(void) {
+            int i, j, e;
+            for (i = 0; i < EDGES; i++) {
+                double x = db(edge_bits[i]), ip;
+                pdb(frexp(x, &e)); if (isfinite(x)) pd((int16_t)e);
+                if (isfinite(x) && x != 0) pd((int16_t)ilogb(x));
+                pdb(logb(x)); pdb(modf(x, &ip)); pdb(ip); pdb(frexpl(x, &e));
+                for (j = 0; j < 12; j++) { pdb(ldexp(x, ns[j])); pdb(scalbn(x, ns[j])); pdb(scalbln(x, (long)ns[j])); }
+                nl();
+            }
+            return 0;
+        }
+        """)
+
+@test
+mth_float_exponents()
+    mth_same(raw"""
+        static const int ns[] = { -400, -160, -150, -149, -1, 0, 1, 23, 127, 300 };
+        int main(void) {
+            int i, j, e;
+            for (i = 0; i < FEDGES; i++) {
+                float x = fb(fedge_bits[i]), ip;
+                pfb(frexpf(x, &e)); if (isfinite(x)) pd((int16_t)e);
+                if (isfinite(x) && x != 0) pd((int16_t)ilogbf(x));
+                pfb(logbf(x)); pfb(modff(x, &ip)); pfb(ip);
+                for (j = 0; j < 10; j++) { pfb(ldexpf(x, ns[j])); pfb(scalbnf(x, ns[j])); pfb(scalblnf(x, (long)ns[j])); }
+                nl();
+            }
+            return 0;
+        }
+        """)
+
+// -- signs, neighbours, maximum and minimum --------------------------------------------------------------
+
+// copysign and fabs work on the sign bit, a NaN's included; nextafter and nexttoward step one unit
+// toward y, from zero to the least subnormal with y's sign, from the largest to infinity and back, and
+// answer y when the two are equal; fdim, fmax and fmin treat a NaN as missing data.
+@test
+mth_signs_neighbours_and_limits()
+    mth_same(raw"""
+        int main(void) {
+            int i, j;
+            for (i = 0; i < EDGES; i++) {
+                double x = db(edge_bits[i]);
+                pdb(fabs(x)); pdb(fabsl(x)); pdb(copysign(1.5, x)); pdb(copysign(x, -1.0)); pdb(copysign(x, 0.0));
+                for (j = 0; j < EDGES; j += 3) {
+                    double y = db(edge_bits[j]);
+                    pdb(nextafter(x, y)); pdb(nexttoward(x, (long double)y)); pdb(fdim(x, y)); pdb(fmax(x, y)); pdb(fmin(x, y));
+                }
+                nl();
+            }
+            for (i = 0; i < FEDGES; i++) {
+                float x = fb(fedge_bits[i]);
+                pfb(fabsf(x)); pfb(copysignf(2.0f, x)); pfb(copysignf(x, -0.0f));
+                for (j = 0; j < FEDGES; j += 3) {
+                    float y = fb(fedge_bits[j]);
+                    pfb(nextafterf(x, y)); pfb(nexttowardf(x, (long double)y)); pfb(fdimf(x, y)); pfb(fmaxf(x, y)); pfb(fminf(x, y));
+                }
+                pfb(nexttowardf(x, 1e300L)); pfb(nexttowardf(x, -0x1p-1074L));
+                nl();
+            }
+            return 0;
+        }
+        """)
+
+// -- the macros ---------------------------------------------------------------------------------------
+
+// fpclassify and its predicates, signbit, and the quiet comparisons on every edge of both types (a
+// subnormal float is subnormal, though its double is not), each argument evaluated once; the class
+// names are printed, since the FP_ values are the implementation's.
+@test
+mth_classification_and_comparison_macros()
+    mth_same(raw"""
+        static int n;
+        static double dn(double x) { n++; return x; }
+        static void cls(int c) { ps(c == FP_NAN ? "N" : c == FP_INFINITE ? "I" : c == FP_ZERO ? "Z" : c == FP_SUBNORMAL ? "S" : c == FP_NORMAL ? "R" : "?"); }
+        int main(void) {
+            int i, j;
+            for (i = 0; i < EDGES; i++) {
+                double x = db(edge_bits[i]);
+                cls(fpclassify(x)); pd(isfinite(x) != 0); pd(isinf(x) != 0); pd(isnan(x) != 0); pd(isnormal(x) != 0); pd(signbit(x) != 0);
+                cls(fpclassify((long double)x)); pd(signbit((long double)x) != 0);
+                for (j = 0; j < EDGES; j += 4) {
+                    double y = db(edge_bits[j]);
+                    pd(isgreater(x, y) != 0); pd(isgreaterequal(x, y) != 0); pd(isless(x, y) != 0); pd(islessequal(x, y) != 0);
+                    pd(islessgreater(x, y) != 0); pd(isunordered(x, y) != 0);
+                }
+                nl();
+            }
+            for (i = 0; i < FEDGES; i++) {
+                float x = fb(fedge_bits[i]);
+                cls(fpclassify(x)); pd(isfinite(x) != 0); pd(isinf(x) != 0); pd(isnan(x) != 0); pd(isnormal(x) != 0); pd(signbit(x) != 0);
+                pd(isless(x, 1.0f) != 0); pd(isunordered(x, 0.0f) != 0); nl();
+            }
+            n = 0;
+            i = fpclassify(dn(1.0)) + isnan(dn(2.0)) + signbit(dn(-1.0)) + isgreater(dn(1.0), dn(2.0)) + islessgreater(dn(1.0), dn(2.0)) + isunordered(dn(0.0), dn(1.0));
+            pd((int16_t)n); nl();
+            return 0;
+        }
+        """)
+
+// -- what the text fixes ------------------------------------------------------------------------------
+
+// errno under math_errhandling MATH_ERRNO (C99 §7.12.1, Annex F's exceptions as errors): EDOM for an
+// invalid operation, ERANGE for overflow, for an inexact result that is subnormal or zero, and for a
+// pole; untouched otherwise. And the answers C99 leaves to the implementation: ilogb's for zero, an
+// infinity and a NaN, a NaN for an out-of-domain operation, and the conversion's saturated result for
+// an integer rounding out of range.
+@test
+mth_errno_and_the_implementations_answers()
+    mth_only(raw"""
+        static void er(void) { ps(errno == EDOM ? "D " : errno == ERANGE ? "R " : errno == 0 ? "- " : "? "); errno = 0; }
+        int main(void) {
+            double inf = db(0x7FF0000000000000ull), nan_ = db(0x7FF8000000000000ull), m = db(0x7FEFFFFFFFFFFFFFull);
+            errno = 0;
+            pdb(sqrt(-1.0)); er(); pdb(sqrt(-0.0)); er(); pdb(sqrt(-inf)); er(); pdb(sqrt(nan_)); er(); pfb(sqrtf(-2.0f)); er(); nl();
+            pdb(fmod(1.0, 0.0)); er(); pdb(fmod(inf, 1.0)); er(); pdb(fmod(1.0, inf)); er(); pdb(remainder(inf, 2.0)); er(); pdb(remainder(1.0, -0.0)); er();
+            pdb(fmod(nan_, 0.0)); er(); nl();
+            pdb(ldexp(1.0, 1024)); er(); pdb(ldexp(-1.0, 5000)); er(); pdb(ldexp(1.0, -1074)); er(); pdb(ldexp(3.0, -1075)); er(); pdb(ldexp(1.0, -1076)); er();
+            pdb(scalbn(1.0, -1022)); er(); pfb(scalbnf(1.0f, 128)); er(); pfb(scalbnf(3.0f, -150)); er(); pfb(scalbnf(1.0f, -149)); er(); nl();
+            pd((int16_t)(ilogb(0.0) == FP_ILOGB0)); er(); pd((int16_t)(ilogb(inf) == INT_MAX)); er(); pd((int16_t)(ilogb(nan_) == FP_ILOGBNAN)); er();
+            pd((int16_t)(FP_ILOGB0 == INT_MIN)); pd((int16_t)(FP_ILOGBNAN == INT_MIN)); pd((int16_t)(ilogbf(-0.0f) == INT_MIN)); er();
+            pdb(logb(0.0)); er(); pdb(logb(-inf)); er(); pfb(logbf(-0.0f)); er(); nl();
+            pln(lround(1e10)); er(); pln(lround(-3e9)); er(); pln(lrint(nan_)); er(); pln(llround(1e19)); er(); pln(llrint(-inf)); er();
+            pln(lroundf(3e9f)); er(); pln(lround(2147483647.4)); er(); pln(lround(-2147483648.4)); er(); nl();
+            pdb(nextafter(m, inf)); er(); pdb(nextafter(0.0, 1.0)); er(); pdb(nextafter(db(0x0010000000000000ull), 0.0)); er();
+            pdb(nextafter(1.0, 2.0)); er(); pfb(nextafterf(0.0f, -1.0f)); er(); pfb(nexttowardf(fb(0x7F7FFFFFul), inf)); er(); nl();
+            pdb(fdim(m, -m)); er(); pdb(fdim(inf, 1.0)); er(); pfb(fdimf(fb(0x7F7FFFFFul), -fb(0x7F7FFFFFul))); er(); nl();
+            pdb(fma(inf, 0.0, 1.0)); er(); pdb(fma(inf, 1.0, -inf)); er(); pdb(fma(m, 2.0, 0.0)); er(); pdb(fma(0x1p-1022, 0x1p-30, 0.0)); er();
+            pdb(fma(0x1p-1022, 0x1p-52, 0.0)); er(); pdb(fma(nan_, 0.0, inf)); er(); pfb(fmaf(fb(0x7F7FFFFFul), 2.0f, 0.0f)); er(); nl();
+            pdb(fmax(-0.0, 0.0)); pdb(fmax(0.0, -0.0)); pdb(fmin(0.0, -0.0)); pdb(fmin(-0.0, 0.0)); pdb(fmax(nan_, nan_)); er(); nl();
+            pdb(nan("")); pdb(nan("123")); pfb(nanf("x")); pdb(nanl("")); pdb(NAN); pfb(NAN); pfb(-NAN); er(); nl();
+            pd((int16_t)(math_errhandling == MATH_ERRNO)); pd(MATH_ERRNO); pd(MATH_ERREXCEPT); pd((int16_t)sizeof(float_t)); pd((int16_t)sizeof(double_t)); nl();
+            return 0;
+        }
+        """, "nan D 8000000000000000 - nan D nan - nan D \n" +
+        "nan D nan D 3ff0000000000000 - nan D nan D nan - \n" +
+        "7ff0000000000000 R fff0000000000000 R 0000000000000001 - 0000000000000002 R 0000000000000000 R " +
+        "0010000000000000 - 7f800000 R 00000002 R 00000001 - \n" +
+        "1 D 1 D 1 D 1 1 1 D fff0000000000000 R 7ff0000000000000 - ff800000 R \n" +
+        "000000007fffffff R -0000000080000000 R 0000000000000000 D 7fffffffffffffff R -8000000000000000 R " +
+        "000000007fffffff R 000000007fffffff - -0000000080000000 - \n" +
+        "7ff0000000000000 R 0000000000000001 R 000fffffffffffff R 3ff0000000000001 - 80000001 R 7f800000 R \n" +
+        "7ff0000000000000 R 7ff0000000000000 - 7f800000 R \n" +
+        "nan D nan D 7ff0000000000000 R 0000000000400000 - 0000000000000001 - nan - 7f800000 R \n" +
+        "0000000000000000 0000000000000000 8000000000000000 8000000000000000 nan - \n" +
+        "nan nan nan nan nan nan -nan - \n" +
+        "1 1 2 4 8 \n")
+
+// HUGE_VAL, HUGE_VALF, HUGE_VALL, INFINITY and NAN are constant expressions of their types, usable in
+// a static initializer.
+@test
+mth_the_constants_are_constant_expressions()
+    mth_same(raw"""
+        static const double h = HUGE_VAL, n2 = NAN;
+        static const float hf = HUGE_VALF, i = INFINITY;
+        static const long double hl = HUGE_VALL;
+        int main(void) {
+            pdb(h); pfb(hf); pdb((double)hl); pfb(i); pd(isnan(n2) != 0); pd((int16_t)sizeof(INFINITY)); pd((int16_t)sizeof(NAN)); pd((int16_t)sizeof(HUGE_VAL)); nl();
+            return 0;
+        }
+        """)

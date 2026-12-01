@@ -68,6 +68,8 @@ enum Stmt
     Switch(name: string, kind: SectionKind)
     // `.global name`, one statement per name.
     Global(name: string)
+    // `.weak name`, one statement per name: `name` is a weak import (`object-format.md` § Linking).
+    Weak(name: string)
     // `.file n, "name"`: source file number `n` is `name`.
     File(n: long, name: string)
     // `.loc n, line`: a statement of line `line` of file `n` begins here.
@@ -281,8 +283,8 @@ end operand
 private directive_names() -> Buf[string]
     var names: Buf[string] = buf()
 
-    for d in ["text", "rodata", "data", "bss", "section", "global", "byte", "word", "ascii", "asciz", "space", "equ", "file",
-            "loc", "func", "endfunc"]
+    for d in ["text", "rodata", "data", "bss", "section", "global", "weak", "byte", "word", "ascii", "asciz", "space", "equ",
+            "file", "loc", "func", "endfunc"]
         names.push(d)
 
     names
@@ -443,14 +445,17 @@ private directive(p: *Parser, written: string, head: Span)
                 p.bump()
                 push(p, Stmt.Switch(section, k), head)
             None -> p.fail(error(kind_span, s"expected a section kind — text, rodata, data or bss — found ${describe(p.peek())}"))
-    elif name == "GLOBAL" || name == "GLOBL" then
+    elif name == "GLOBAL" || name == "GLOBL" || name == "WEAK" then
+        val importing = name == "WEAK"
+        val verb = if importing then "import" else "export"
+
         loop
             val span = p.here()
 
             p.peek() match
-                Ident(n) -> push(p, Stmt.Global(n), span)
-                Dot(n) -> p.fail(error(span, s"'.${n}' is a local label, and a local label cannot be exported"))
-                other -> p.fail(error(span, s"expected a name to export, found ${describe(other)}"))
+                Ident(n) -> push(p, if importing then Stmt.Weak(n) else Stmt.Global(n), span)
+                Dot(n) -> p.fail(error(span, s"'.${n}' is a local label, and a local label cannot be ${verb}ed"))
+                other -> p.fail(error(span, s"expected a name to ${verb}, found ${describe(other)}"))
 
             if p.bad then return
 

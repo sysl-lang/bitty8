@@ -194,7 +194,7 @@ dump(o: Object) -> string
 
     for i in 0..<o.symbols.len()
         val y = o.symbols[i]
-        val binding = if y.global then "global" else "local"
+        val binding = if y.weak_import then "weak" elif y.global then "global" else "local"
 
         if y.section == UNDEFINED then s.push(s"  [${i}] ${y.name}  ${binding}  undefined\n")
         else s.push(f"  [${i}] ${y.name}  ${binding}  ${section_text(o, y.section)}  0x${y.value}%04X\n")
