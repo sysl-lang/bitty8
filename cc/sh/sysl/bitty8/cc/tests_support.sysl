@@ -1,141 +1,15 @@
 module sh.sysl.bitty8.cc
 @tests
 
-import sysl.buf.{Buf, buf}
-import sysl.fs.{make_dir_all, remove_dir_all, temp_dir, write_text}
-import sysl.process.{Status, capture}
+import sysl.buf.Buf
 import sysl.text.str_builder
 
-// What the tests share: the host's clang as the oracle, asked live.
-//
-// **Every clang call writes its inputs into a fresh temporary directory and removes it after**, so
-// tests running at once never share a file. The commands are exactly these:
-//
-//     clang -E -P -std=c99 -I <dir>/inc <dir>/<main>        (the preprocessor's oracle)
-//     clang -fsyntax-only -std=c99 -pedantic-errors -w <dir>/t.c   (the printer's oracle)
-//     clang -std=c99 -w -Wno-parentheses -o <dir>/t <dir>/t.c   (what an expression means)
-//
-// `-P` drops the line markers, so what comes back is tokens and white space alone, and the test
-// tokenises it with this package's own lexer before comparing. `-pedantic-errors` holds the printed
-// C to the standard rather than to clang's extensions; `-w` silences the warnings that fully
-// parenthesised C draws (`if ((a == b))`), none of which is an error.
+// What the front end's tests share. No test runs a host compiler: what clang makes of a program — its
+// preprocessed tokens, whether it accepts the program, a diagnostic's words and place — was captured
+// once and is written in the test (`docs/cc.md` § Testing).
 
-// The directory part of a relative `name`, or `""`.
-private parent(name: string) -> string = dir_of(name)
-
-// Writes `files` into a fresh temporary directory and answers it, with a trailing `/`.
-private write_all(files: TestFiles) -> string
-    val dir = temp_dir("b8cc").unwrap() + "/"
-
-    for i in 0..<files.names.len()
-        val p = parent(files.names[i])
-
-        if p != "" then make_dir_all(dir + p).unwrap()
-
-        write_text(dir + files.names[i], files.texts[i]).unwrap()
-
-    dir
-end write_all
-
-// What `clang -E -P` makes of `main` among `files`, with `inc/` as the one search directory.
-clang_preprocess(files: TestFiles, main: string) -> string
-    val dir = write_all(files)
-    val out = capture("clang", ["-E", "-P", "-std=c99", "-I", dir + "inc", dir + main], stderr = true).unwrap()
-
-    remove_dir_all(dir).unwrap()
-
-    if out.status != Status.Exited(0) then panic(s"clang -E refused ${main}:\n${out.err.unwrap_or("")}")
-
-    out.text
-end clang_preprocess
-
-// `None` when `clang -fsyntax-only` accepts `text` as C99, or its complaint.
-clang_refusal(text: string) -> Option[string]
-    var files = test_files()
-
-    files.add("t.c", text)
-    clang_refusal_of(files, "t.c")
-end clang_refusal
-
-// The same for `main` among `files`, with `inc/` as the one search directory.
-clang_refusal_of(files: TestFiles, main: string) -> Option[string]
-    val dir = write_all(files)
-    val out = capture("clang", ["-fsyntax-only", "-std=c99", "-pedantic-errors", "-w", "-I", dir + "inc", dir + main],
-        stderr = true).unwrap()
-
-    remove_dir_all(dir).unwrap()
-
-    if out.status == Status.Exited(0) then None else Some(out.err.unwrap_or("") + out.text)
-end clang_refusal_of
-
-// `None` when clang accepts `text` at Bitty8's widths, or its complaint: the type checker's oracle.
-// `--target=msp430` has a 16-bit `int` and 16-bit pointers and `-funsigned-char` makes `char`
-// unsigned, as `docs/abi.md` has them; its layout aligns `int` to 2, so a probe of struct layout
-// opens with `#pragma pack(1)`, which gives the ABI's alignment 1. `-Werror=` holds clang to the
-// constraints of §6.5.16.1 that it only warns about by default. `std` is `c99`, or `c11` for a probe
-// that needs `_Static_assert` or `_Generic`.
-target_refusal(text: string, std: string) -> Option[string]
-    var files = test_files()
-
-    files.add("t.c", text)
-    target_refusal_of(files, "t.c", std)
-end target_refusal
-
-// The same for `main` among `files`.
-target_refusal_of(files: TestFiles, main: string, std: string) -> Option[string]
-    val dir = write_all(files)
-    val out = capture("clang", ["--target=msp430", "-funsigned-char", s"-std=${std}", "-fsyntax-only", "-pedantic-errors",
-        "-Werror=incompatible-pointer-types", "-Werror=int-conversion", "-Werror=incompatible-pointer-types-discards-qualifiers",
-        "-Werror=pointer-sign", "-I", dir + "inc", dir + main], stderr = true).unwrap()
-
-    remove_dir_all(dir).unwrap()
-
-    if out.status == Status.Exited(0) then None else Some(out.err.unwrap_or("") + out.text)
-end target_refusal_of
-
-// The same as `target_refusal` with clang's `-Wvarargs` warnings made errors: what clang flags in a use
-// of `stdarg.h` that C99 leaves undefined, such as a `va_start` naming a parameter that is not the
-// last one.
-target_varargs_refusal(text: string) -> Option[string]
-    val dir = write_all(test_files_of(text))
-    val out = capture("clang", ["--target=msp430", "-funsigned-char", "-std=c99", "-fsyntax-only", "-pedantic-errors",
-        "-Werror=varargs", dir + "t.c"], stderr = true).unwrap()
-
-    remove_dir_all(dir).unwrap()
-
-    if out.status == Status.Exited(0) then None else Some(out.err.unwrap_or("") + out.text)
-end target_varargs_refusal
-
-// `text` as the one file `t.c`.
-private test_files_of(text: string) -> TestFiles
-    var files = test_files()
-
-    files.add("t.c", text)
-    files
-end test_files_of
-
-// What the program `text` prints when clang compiles it as C99 and it runs; a refusal to compile
-// fails the test.
-clang_run(text: string) -> string
-    var files = test_files()
-
-    files.add("t.c", text)
-
-    val dir = write_all(files)
-    // `-Wno-parentheses`: `a < b < c` is an error by default in clang, and C99 says what it means.
-    val built = capture("clang", ["-std=c99", "-w", "-Wno-parentheses", "-o", dir + "t", dir + "t.c"], stderr = true).unwrap()
-
-    if built.status != Status.Exited(0) then
-        remove_dir_all(dir).unwrap()
-        panic(s"clang refused the program:\n${built.err.unwrap_or("")}")
-
-    val ran = capture(dir + "t", stderr = true).unwrap()
-
-    remove_dir_all(dir).unwrap()
-    ran.text
-end clang_run
-
-// The spellings of `toks` up to the end, one space apart.
+// The spellings of `toks` up to the end, one space apart: how a test compares preprocessed output
+// with what clang's `-E -P` made of it, captured as these spellings.
 spell(toks: Buf[Token]) -> string
     var b = str_builder()
 
@@ -150,7 +24,7 @@ spell(toks: Buf[Token]) -> string
 end spell
 
 @test
-sup_clang_is_reachable_and_refuses_what_is_not_c()
-    assert_eq(clang_refusal("int main(void) { return 0; }\n"), None)
-    assert(clang_refusal("int main(void) { return 0 }\n").is_some())
-end sup_clang_is_reachable_and_refuses_what_is_not_c
+sup_spell_joins_the_tokens_one_space_apart_whatever_the_white_space()
+    assert_eq(spell(lex_text("int  main(void){\n\treturn 0 ;}\n")), "int main ( void ) { return 0 ; }")
+    assert_eq(spell(lex_text("")), "")
+end sup_spell_joins_the_tokens_one_space_apart_whatever_the_white_space

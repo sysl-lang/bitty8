@@ -33,12 +33,12 @@ A sysl workspace of several projects:
 | `cc/` | the C compiler — lexer, preprocessor, parser to a syntax tree with spans and diagnostics, a printer back to C, the type checker and the code generator to Bitty8 assembly (`docs/cc.md`); `bin/b8cc.sysl` is its command, a driver like `cc` — `b8cc [-c\|-S\|-E] [-o out] file…` compiles `.c`, assembles `.s` and links them with `.b8o` and `.b8a` files against a sysroot that `b8cc --make-sysroot DIR` builds from the sources it carries |
 | `libccheck/` | the C library's tests: programs over `libc.b8a` run in the emulator through `cc`'s harness (`expect_run`), at both widths of `int` with the peephole pass on and off, each held to the output, status and files its test writes down — plainly right values, `docs/libc.md`'s, or host clang's captured once by a throwaway program and pasted in (`docs/libc.md` § Testing) |
 | `rt/` | the runtime in assembly: `crt0` and the compiler's helpers, built into `libb8rt.b8a` (`docs/runtime.md`) |
-| `rtcheck/` | builds `libb8rt.b8a` from `rt/` and `libb8host.b8a` from `sys/hosted/` in-process and runs every helper, `crt0` and `_sbrk` in the emulator against host arithmetic |
+| `rtcheck/` | builds `libb8rt.b8a` from `rt/` and `libb8host.b8a` from `sys/hosted/` in-process and runs every helper, `crt0` and `_sbrk` in the emulator, each result held to one captured once from host arithmetic — a sample written out case by case, the larger edge sets as digests (`docs/runtime.md` § Testing) |
 | `sys/hosted/` | the emulator's system stubs in assembly — `_read`, `_write`, `_open`, `_close`, `_lseek`, `_isatty`, `_unlink`, `_rename`, `_exit`, `_abort`, `_sbrk` and `__b8_errno` — built into `libb8host.b8a` (`docs/abi.md` § Stubs) |
 | `sys/none/` | the stubs of a machine with no system (`b8cc --make-sysroot --host none`): ENOSYS, a halting `_exit` and `_abort`, and `_sbrk` over a fixed heap (`docs/abi.md` § The none host) |
 | `libc/` | the C library, `libc.b8a` (`docs/libc.md`): `include/` with `stddef.h`, `stdint.h`, `inttypes.h`, `stdbool.h`, `limits.h`, `stdarg.h`, `string.h`, `ctype.h`, `stdio.h`, `stdlib.h`, `errno.h` and `sys/b8stubs.h`, and `src/` with their functions in C, one file each, reaching the system only through the stubs; a hosted program links `crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a` |
 | `docs/` | the ISA, the C ABI, the object format, the runtime helpers, the C library, the C compiler and the emulator's debugger |
-| `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; `tests/c/`, the C corpus, checked against clang's front end and run behind drivers held to host clang's output, captured once |
+| `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; `tests/c/`, the C corpus, parsed, checked and printed (its prints, which clang accepted, in `tests/c/printed/`) and run behind drivers held to host clang's output, captured once; no test runs host clang (`docs/cc.md` § Testing) |
 
 The parsers are written on [`parsing`](https://github.com/sysl-lang/parsing).
 
@@ -135,7 +135,7 @@ compiler reads C99 — preprocessor included — type-checks it at Bitty8's widt
 assembly for it: integers up to `long long` (64 bits, held on the stack, with its multiply, divide and
 shifts in `libb8rt.b8a`), `float`, `double` and `long double` (IEEE binary32 and binary64, every
 operation and conversion an IEEE soft-float helper in `libb8rt.b8a`, written in Bitty8 assembly and
-checked bit for bit against the host's arithmetic), pointers, arrays, structs, unions and bit-fields,
+checked bit for bit against results captured once from the host's arithmetic), pointers, arrays, structs, unions and bit-fields,
 static data, every statement and
 calls by value and through pointers, variadic definitions, every program held to host clang's output, captured once,
 and to itself compiled without the peephole pass, which makes the code a sixth smaller. The C

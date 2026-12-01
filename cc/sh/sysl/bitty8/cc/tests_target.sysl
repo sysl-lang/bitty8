@@ -3,7 +3,6 @@ module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
 import sysl.fs.{read_text, remove_dir_all}
-import sysl.process.{Status, capture}
 
 // The target description (`target.sysl`): the default is `docs/abi.md`'s ABI, a value the compiler
 // does not handle is refused by name, the predefined macros are clang's for the same ABI, and plain
@@ -195,41 +194,90 @@ end target_a_refused_target_compiles_nothing
 
 // -- the predefined macros ------------------------------------------------------------------------
 
-// What clang predefines for MSP430, which has the default's widths, with `-fsigned-char` or
-// `-funsigned-char`.
-private clang_msp430_macros(signed: bool) -> string
-    val out = capture("clang", ["--target=msp430", if signed then "-fsigned-char" else "-funsigned-char", "-dM", "-E", "-x", "c",
-        "/dev/null"], stderr = true).unwrap()
-
-    if out.status != Status.Exited(0) then panic(s"clang -dM refused:\n${out.err.unwrap_or("")}")
-
-    "\n" + out.text
-end clang_msp430_macros
+// The lines of `clang --target=msp430 -fsigned-char -dM -E -x c /dev/null` (MSP430 has the default's
+// widths) that the target predefines, in the target's order, captured once. With `-funsigned-char`
+// clang adds `#define __CHAR_UNSIGNED__ 1` and changes no other line. clang keeps
+// `__FLT_EVAL_METHOD__` as a built-in macro, which `-dM` does not list; `clang --target=msp430 -E`
+// expands it to 0, the line here.
+private val msp430_macros = raw"""
+    #define __CHAR_BIT__ 8
+    #define __SIZEOF_SHORT__ 2
+    #define __SIZEOF_INT__ 2
+    #define __SIZEOF_LONG__ 4
+    #define __SIZEOF_LONG_LONG__ 8
+    #define __SIZEOF_POINTER__ 2
+    #define __SIZEOF_SIZE_T__ 2
+    #define __SIZEOF_PTRDIFF_T__ 2
+    #define __SCHAR_MAX__ 127
+    #define __SHRT_MAX__ 32767
+    #define __INT_MAX__ 32767
+    #define __LONG_MAX__ 2147483647L
+    #define __LONG_LONG_MAX__ 9223372036854775807LL
+    #define __SIZE_MAX__ 65535U
+    #define __PTRDIFF_MAX__ 32767
+    #define __SIZE_TYPE__ unsigned int
+    #define __PTRDIFF_TYPE__ int
+    #define __SIZEOF_FLOAT__ 4
+    #define __SIZEOF_DOUBLE__ 8
+    #define __SIZEOF_LONG_DOUBLE__ 8
+    #define __FLT_EVAL_METHOD__ 0
+    #define __FLT_RADIX__ 2
+    #define __FLT_MANT_DIG__ 24
+    #define __FLT_DIG__ 6
+    #define __FLT_DECIMAL_DIG__ 9
+    #define __FLT_MIN_EXP__ (-125)
+    #define __FLT_MIN_10_EXP__ (-37)
+    #define __FLT_MAX_EXP__ 128
+    #define __FLT_MAX_10_EXP__ 38
+    #define __FLT_MAX__ 3.40282347e+38F
+    #define __FLT_NORM_MAX__ 3.40282347e+38F
+    #define __FLT_MIN__ 1.17549435e-38F
+    #define __FLT_EPSILON__ 1.19209290e-7F
+    #define __FLT_DENORM_MIN__ 1.40129846e-45F
+    #define __FLT_HAS_DENORM__ 1
+    #define __FLT_HAS_INFINITY__ 1
+    #define __FLT_HAS_QUIET_NAN__ 1
+    #define __DBL_MANT_DIG__ 53
+    #define __DBL_DIG__ 15
+    #define __DBL_DECIMAL_DIG__ 17
+    #define __DBL_MIN_EXP__ (-1021)
+    #define __DBL_MIN_10_EXP__ (-307)
+    #define __DBL_MAX_EXP__ 1024
+    #define __DBL_MAX_10_EXP__ 308
+    #define __DBL_MAX__ 1.7976931348623157e+308
+    #define __DBL_NORM_MAX__ 1.7976931348623157e+308
+    #define __DBL_MIN__ 2.2250738585072014e-308
+    #define __DBL_EPSILON__ 2.2204460492503131e-16
+    #define __DBL_DENORM_MIN__ 4.9406564584124654e-324
+    #define __DBL_HAS_DENORM__ 1
+    #define __DBL_HAS_INFINITY__ 1
+    #define __DBL_HAS_QUIET_NAN__ 1
+    #define __LDBL_MANT_DIG__ 53
+    #define __LDBL_DIG__ 15
+    #define __LDBL_DECIMAL_DIG__ 17
+    #define __LDBL_MIN_EXP__ (-1021)
+    #define __LDBL_MIN_10_EXP__ (-307)
+    #define __LDBL_MAX_EXP__ 1024
+    #define __LDBL_MAX_10_EXP__ 308
+    #define __LDBL_MAX__ 1.7976931348623157e+308L
+    #define __LDBL_NORM_MAX__ 1.7976931348623157e+308L
+    #define __LDBL_MIN__ 2.2250738585072014e-308L
+    #define __LDBL_EPSILON__ 2.2204460492503131e-16L
+    #define __LDBL_DENORM_MIN__ 4.9406564584124654e-324L
+    #define __LDBL_HAS_DENORM__ 1
+    #define __LDBL_HAS_INFINITY__ 1
+    #define __LDBL_HAS_QUIET_NAN__ 1
+    #define __DECIMAL_DIG__ __LDBL_DECIMAL_DIG__
+    """
 
 // Every macro the target predefines is one clang predefines, with the same value, either way plain
-// `char` goes; `__CHAR_UNSIGNED__` exactly when it is unsigned. clang keeps `__FLT_EVAL_METHOD__` as a
-// built-in macro, which `-dM` does not list; `clang --target=msp430 -E` expands it to 0, and
-// `tests_float.sysl` holds `<float.h>`'s `FLT_EVAL_METHOD` to the host's.
+// `char` goes, and no other; `__CHAR_UNSIGNED__` exactly when it is unsigned. `tests_float.sysl` holds
+// `<float.h>`'s `FLT_EVAL_METHOD` to 0.
 @test
 target_predefined_macros_are_clangs()
-    for signed in [false, true]
-        val ours = with_char(signed).predefined()
-        val clangs = clang_msp430_macros(signed)
-        val lines = ours.split("\n")
-        var n = 0
-
-        for i in 0..<lines.len
-            if lines[i] == "" then continue
-
-            val builtin = lines[i] == "#define __FLT_EVAL_METHOD__ 0"
-
-            if !builtin && !clangs.contains("\n" + lines[i] + "\n") then panic(s"clang does not predefine '${lines[i]}' (signed ${signed})")
-
-            n += 1
-
-        assert_eq(n, if signed then 68 else 69)
-        assert_eq(ours.contains("__CHAR_UNSIGNED__"), !signed)
-        assert_eq(clangs.contains("#define __CHAR_UNSIGNED__ "), !signed)
+    assert_eq(with_char(true).predefined(), msp430_macros)
+    assert_eq(with_char(false).predefined(), "#define __CHAR_UNSIGNED__ 1\n" + msp430_macros)
+    assert_eq(msp430_macros.split("\n").len, 69)
 end target_predefined_macros_are_clangs
 
 // The preprocessor reads them before the command line, which may undefine or redefine one, and

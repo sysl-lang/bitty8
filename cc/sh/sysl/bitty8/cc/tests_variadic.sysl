@@ -4,22 +4,15 @@ module sh.sysl.bitty8.cc
 import sysl.buf.{Buf, buf}
 
 // Variadic functions and `stdarg.h`'s builtins (C99 §7.15, `docs/abi.md` § Calls): what the checker
-// refuses, each refusal held to clang at Bitty8's widths, and what the generated code does, each
-// program held to host clang's output over the host's `stdarg.h`, captured once.
+// refuses, each refusal as clang at Bitty8's widths gave it once (`tests_types.sysl`), and what the
+// generated code does, each program held to host clang's output over the host's `stdarg.h`, captured
+// once.
 
 // -- the checker ----------------------------------------------------------------------------------
 
-// The checker reports `want`; clang accepts the program as C99 but flags it under `-Wvarargs`, as
-// behaviour C99 leaves undefined.
-private assert_varargs_error(text: string, want: string)
-    assert_reported(check_diagnostics(text), want)
-
-    target_refusal(text, "c99") match
-        Some(why) -> panic(s"clang refuses this outright, so it is not a -Wvarargs case:\n${why}")
-        None -> ()
-
-    if target_varargs_refusal(text).is_none() then panic(s"clang has no -Wvarargs complaint about:\n${text}")
-end assert_varargs_error
+// The checker reports `want`; clang (`--target=msp430 -funsigned-char -std=c99 -pedantic-errors`)
+// accepts the program as C99 but flags it under `-Wvarargs`, as behaviour C99 leaves undefined.
+private assert_varargs_error(text: string, want: string) = assert_reported(check_diagnostics(text), want)
 
 val va_decls = "typedef char *va_list;\n"
 
@@ -47,7 +40,11 @@ var_definitions_with_the_builtins_check()
 // An argument of a type the default argument promotions widen arrives as its promotion, so
 // `va_arg(ap, char)` or `va_arg(ap, float)` is undefined by C99: clang's -Wvarargs warning, in its
 // words and at its place, for every such type and only those, the promotion named as the target has
-// it. The program still compiles (`var_a_promotable_type_reads_its_promotion` runs one).
+// it. The program still compiles (`var_a_promotable_type_reads_its_promotion` runs one). What clang
+// said, once, under `--target=msp430 -funsigned-char -std=c99 -Werror=varargs`: these eight lines and
+// no other complaint, each `t.c:<line>:32: error: <message> [-Werror,-Wvarargs]` but the qualified
+// type's at column 38 — clang places it at the specifier, past `const `; this checker at the type
+// name's first token.
 @test
 var_va_arg_of_a_promotable_type_warns_as_clang_does()
     val reads = ["float", "char", "signed char", "unsigned char", "short", "unsigned short", "_Bool", "const float",
@@ -59,20 +56,11 @@ var_va_arg_of_a_promotable_type_warns_as_clang_does()
     body = body + "    return 0;\n}\n"
 
     val promoted = ["double", "int", "int", "int", "int", "unsigned int", "int", "double"]
-    val clang = target_varargs_refusal(body).unwrap()
     var want: Buf[string] = buf()
 
     for i in 0..<promoted.len
-        val message = s"second argument to 'va_arg' is of promotable type '${reads[i]}'; this va_arg has undefined behavior " +
-            s"because arguments will be promoted to '${promoted[i]}'"
-
-        want.push(s"t.c:${i + 5}:32: ${message}")
-
-        // clang places a qualified type's warning at its specifier, past `const `; this checker at the
-        // type name's first token.
-        val column = if reads[i].starts_with("const ") then 38 else 32
-
-        if !clang.contains(s"t.c:${i + 5}:${column}: error: ${message} [-Werror,-Wvarargs]") then panic(s"clang says otherwise:\n${clang}")
+        want.push(s"t.c:${i + 5}:32: second argument to 'va_arg' is of promotable type '${reads[i]}'; this va_arg has " +
+            s"undefined behavior because arguments will be promoted to '${promoted[i]}'")
 
     assert_eq(check_diagnostics(body).join("\n"), want.join("\n"))
 

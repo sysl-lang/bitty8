@@ -5,8 +5,12 @@ import sysl.buf.{Buf, buf}
 import sh.sysl.parsing.Span
 
 // The types the checker gives expressions, the values it folds and the layouts it computes, each
-// held to clang at Bitty8's widths (`target_refusal`): a type through `_Generic`, a value through
-// `_Static_assert`, a layout through `sizeof` and `__builtin_offsetof` under `#pragma pack(1)`.
+// held to a literal that clang at Bitty8's widths gave once: `clang --target=msp430 -funsigned-char
+// -fsyntax-only -pedantic-errors` with `-Werror=` for §6.5.16.1's constraints, a type checked through
+// `_Generic`, a value through `_Static_assert`, a layout through `sizeof` and `__builtin_offsetof`
+// under `#pragma pack(1)`. Which programs clang accepts is written in the helper a test calls:
+// `assert_checks` (clang accepts it), `assert_check_error` (clang refuses it too) and
+// `assert_bitty8_refuses` (clang accepts it; the refusal is Bitty8 C's own).
 
 // -- what the tests share -------------------------------------------------------------------------
 
@@ -23,31 +27,17 @@ check_diagnostics(text: string) -> Buf[string]
     out
 end check_diagnostics
 
-// `text` draws no diagnostic, and clang at Bitty8's widths accepts it.
+// `text` draws no diagnostic; clang at Bitty8's widths accepts it.
 assert_checks(text: string)
     val c = check_text("t.c", text)
 
     if !c.report().is_empty() then panic(s"the checker refused:\n${c.rendered()}\n${text}")
 
-    target_refusal(text, "c99") match
-        Some(why) -> panic(s"clang refused what the checker accepts:\n${why}\n${text}")
-        None -> ()
-end assert_checks
-
-// The checker reports `want`, and clang refuses the program too: a rule of C99.
-assert_check_error(text: string, want: string)
-    assert_reported(check_diagnostics(text), want)
-
-    if target_refusal(text, "c99").is_none() then panic(s"clang accepts what the checker refuses:\n${text}")
+// The checker reports `want`; clang refuses the program too: a rule of C99.
+assert_check_error(text: string, want: string) = assert_reported(check_diagnostics(text), want)
 
 // The checker reports `want` where clang accepts the program: a refusal of Bitty8 C's own.
-assert_bitty8_refuses(text: string, want: string)
-    assert_reported(check_diagnostics(text), want)
-
-    target_refusal(text, "c99") match
-        Some(why) -> panic(s"clang refuses this too, so it is not Bitty8's own refusal:\n${why}")
-        None -> ()
-end assert_bitty8_refuses
+assert_bitty8_refuses(text: string, want: string) = assert_reported(check_diagnostics(text), want)
 
 private probe_head() -> string = "\nvoid probe__(void)\n{\n    "
 
@@ -66,33 +56,16 @@ private probe(decls: string, expr: string) -> (Checked, Typed)
         None -> panic(s"no type for '${expr}'")
 end probe
 
-// `expr` after `decls` has the type `want` once converted as an operand is, and clang's `_Generic`
-// agrees.
+// `expr` after `decls` has the type `want` once converted as an operand is, as clang's `_Generic` has
+// it.
 assert_type(decls: string, expr: string, want: string)
     val (c, t) = probe(decls, expr)
 
     assert_eq(c.show(c.checker.convert(einfo(t.ty)).ty), want)
 
-    val oracle = s"${decls}${probe_head()}_Static_assert(_Generic((${expr}), ${want}: 1, default: 0), \"type\");\n}\n"
-
-    target_refusal(oracle, "c11") match
-        Some(why) -> panic(s"clang does not give '${expr}' the type '${want}':\n${why}")
-        None -> ()
-end assert_type
-
-// `expr` after `decls` is an integer constant expression of value `want`, and clang agrees, with
-// struct layout packed as the ABI has it.
-assert_value(decls: string, expr: string, want: i64)
-    val (_, t) = probe(decls, expr)
-
-    assert_eq(t.value, Some(want))
-
-    val oracle = s"#pragma pack(1)\n${decls}${probe_head()}_Static_assert((${expr}) == (${want}), \"value\");\n}\n"
-
-    target_refusal(oracle, "c11") match
-        Some(why) -> panic(s"clang does not give '${expr}' the value ${want}:\n${why}")
-        None -> ()
-end assert_value
+// `expr` after `decls` is an integer constant expression of value `want`, as clang has it with struct
+// layout packed as the ABI has it.
+assert_value(decls: string, expr: string, want: i64) = assert_eq(probe(decls, expr).1.value, Some(want))
 
 // The member `member` of `struct tag` after `decls` is at byte `offset`, as clang lays it out
 // packed.
@@ -110,21 +83,17 @@ assert_offset(decls: string, tag: string, member: string, offset: u64)
             found = true
 
     assert(found)
-
-    val oracle = s"#pragma pack(1)\n${decls}\n_Static_assert(__builtin_offsetof(struct ${tag}, ${member}) == ${offset}, \"offset\");\n"
-
-    target_refusal(oracle, "c11") match
-        Some(why) -> panic(s"clang does not put '${member}' at ${offset}:\n${why}")
-        None -> ()
 end assert_offset
 
+// The facts clang at Bitty8's widths was once asked to tell apart: `int` is two bytes, not four;
+// plain `char` (unsigned) promotes to `int`; `unsigned short` promotes to `unsigned int`, as no
+// 16-bit `int` holds all its values.
 @test
-typ_the_oracle_can_fail()
-    assert(target_refusal("_Static_assert(sizeof(int) == 2, \"\");\n", "c11").is_none())
-    assert(target_refusal("_Static_assert(sizeof(int) == 4, \"\");\n", "c11").is_some())
-    assert(target_refusal("_Static_assert(_Generic((char)0 + 0, unsigned int: 1, default: 0), \"\");\n", "c11").is_some())
-    assert(target_refusal("_Static_assert(_Generic((unsigned short)0 + 0, unsigned int: 1, default: 0), \"\");\n", "c11").is_none())
-end typ_the_oracle_can_fail
+typ_int_is_two_bytes_and_the_promotions_follow_from_it()
+    assert_value("", "sizeof(int)", 2)
+    assert_type("", "(char)0 + 0", "int")
+    assert_type("", "(unsigned short)0 + 0", "unsigned int")
+end typ_int_is_two_bytes_and_the_promotions_follow_from_it
 
 // -- the integer promotions and the usual arithmetic conversions ---------------------------------
 

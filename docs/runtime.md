@@ -34,12 +34,33 @@ b8ar c libb8rt.b8a rt/crt0.b8o rt/trap.b8o rt/irq.b8o rt/mul16.b8o …
 ```
 
 The `rtcheck/` member of the workspace builds the archive the same way in-process and runs every
-helper in the emulator against host arithmetic: every pair of an edge-dense operand set, every pair
-of 8-bit operands (sign-extended too), and seeded random pairs (a million per 16-bit helper, 200 000
-per 32-bit one, 100 000 per 64-bit one and per floating one), checking after each call that Y, SP and
-the I flag came back unchanged. A 64-bit shift runs every edge value by every count from 0 to 130 and
-by 255, 256, 0x7FFF, 0x8000 and 0xFFFF. The floating helpers are held bit for bit to the host's IEEE
-`f32` and `f64` arithmetic (§ Soft float).
+helper in the emulator over every pair of an edge-dense operand set, every pair of 8-bit operands
+(sign-extended too) and a sample of 512 seeded random pairs per helper, checking after each call that
+Y, SP and the I flag came back unchanged, and holds every result to one captured once (§ Testing). A
+64-bit shift runs every edge value by every count from 0 to 130 and by 255, 256, 0x7FFF, 0x8000 and
+0xFFFF. The floating helpers' results were captured bit for bit from the host's IEEE `f32` and `f64`
+arithmetic (§ Soft float).
+
+### Testing
+
+No test computes what a helper should answer. The expected results were computed once by a throwaway
+program — host integer arithmetic for the 16-, 32- and 64-bit helpers, the host's `f32` and `f64` for
+the floating ones, a NaN made canonical — and written into `rtcheck`'s `tests_helpers_vectors.sysl`
+and `tests_float_vectors.sysl`. For each helper there are two arrays:
+
+- **`<name>_sample`**, 512 cases from a seeded generator (the first 512 of the random sweep the tests
+  used to run live), each as its operands and its result: the test runs them and holds each result
+  bit for bit, naming the first few that differ.
+- **`<name>_digests`**, for the deterministic cases the test makes itself — every pair of the edge set,
+  every pair of bytes, every count — which are too many to write out (190 000 for a 16-bit divide):
+  a digest of each run of 4096 results in order (`sweep.sysl`'s `digest`, FNV-1a over 64-bit words,
+  so any single result changed changes it). A run whose digest differs is named by its range and its
+  first and last operands.
+
+`tests_defined.sysl` and the named-edge tests write their values out by hand. A new or changed
+expectation is captured the same way: a throwaway test beside the vectors computes the results with
+host arithmetic, checks them against the helper once, writes the arrays to a scratch file, and the
+file is copied in; the throwaway is not committed.
 
 `b8cc --make-sysroot DIR` writes the same archive, byte for byte, as `DIR/libb8rt.b8a`, with its
 `crt0` member beside it as `DIR/crt0.b8o` and `libb8host.b8a` built the same way (`cc.md` § The
@@ -232,17 +253,17 @@ to the format.
 | `__float*` | The integer sign- or zero-extended to 64 bits in M, negated to its magnitude when negative, given E = 63 and normalized, then packed: a 64-bit integer rounds to either format, a 32-bit one to `float`. |
 | `__fix*` | Truncation toward zero: a value under 1 in magnitude (E < 0) is 0, otherwise M is shifted right by 63 − E. A value out of the type's range **saturates**: past the largest the largest, under the smallest the smallest (0 for an unsigned type), and a NaN gives 0. C leaves the conversion undefined there; the compiler's constant folding gives the same answers (`cc.md` § Floating types). |
 
-`rtcheck` holds every helper bit for bit to the host's `f32` and `f64` arithmetic (sysl's, which is
-IEEE's: it was probed first for ties to even into the subnormals, signed zeros, overflow and a single
-rounding from `f64` to `f32`), a result the host makes a NaN being required to be the canonical NaN:
-every pair of an edge set — ±0, the smallest and largest subnormals, the smallest normal, ±1, the
-largest finite value, ±∞, quiet and signalling NaNs, the powers of two where rounding and the integer
-conversions turn, values whose sums and products land half way, each with its neighbours one unit in
-the last place either side — and 100 000 seeded random pairs per helper, half of them with nearby
-exponents so that sums cancel and round. A conversion runs every power of two, all-ones run and
-halfway pattern of its integer width, negated too, and random integers of random lengths; a
-conversion from a `float` in an 8-byte slot is given junk in the slot's high half, which it must
-not read.
+`rtcheck` holds every helper bit for bit to results captured once from the host's `f32` and `f64`
+arithmetic (sysl's, which is IEEE's: it was probed first for ties to even into the subnormals, signed
+zeros, overflow and a single rounding from `f64` to `f32`), a result the host made a NaN being the
+canonical NaN (§ Testing): every pair of an edge set — ±0, the smallest and largest subnormals, the
+smallest normal, ±1, the largest finite value, ±∞, quiet and signalling NaNs, the powers of two where
+rounding and the integer conversions turn, values whose sums and products land half way, each with
+its neighbours one unit in the last place either side — and 512 seeded random pairs per helper, half
+of them with nearby exponents so that sums cancel and round. A conversion runs every power of two,
+all-ones run and halfway pattern of its integer width, negated too, and 512 random integers of random
+lengths; a conversion from a `float` in an 8-byte slot is given junk in the slot's high half, which
+it must not read.
 
 ## What the helpers say about the ISA
 

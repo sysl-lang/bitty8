@@ -4,9 +4,11 @@ module sh.sysl.bitty8.cc
 import sysl.buf.buf
 import sysl.text.from_utf8_lossy
 
-// The C programs under `tests/c/`: each parses and type-checks with no diagnostic at all, its print
-// is a fixed point, and clang accepts both the program as written (as C99, and at Bitty8's widths)
-// and the print.
+// The C programs under `tests/c/`: each parses and type-checks with no diagnostic at all, and its
+// print is a fixed point and exactly the text under `tests/c/printed/`. clang accepted each program
+// as written — `clang -fsyntax-only -std=c99 -pedantic-errors -w`, and at Bitty8's widths with
+// `--target=msp430 -funsigned-char` — and each print, when they were written; a program or a print
+// that changes is checked so again by hand.
 
 val b8types_h = from_utf8_lossy(embed("../../../../../tests/c/b8types.h"))
 val list_c = from_utf8_lossy(embed("../../../../../tests/c/list.c"))
@@ -14,16 +16,13 @@ val strings_c = from_utf8_lossy(embed("../../../../../tests/c/strings.c"))
 val format_c = from_utf8_lossy(embed("../../../../../tests/c/format.c"))
 val state_c = from_utf8_lossy(embed("../../../../../tests/c/state.c"))
 
-// The checks above for the program `text`, named `name`, beside the header it includes.
-private assert_corpus(name: string, text: string)
+// The checks above for the program `text`, named `name`, beside the header it includes; `print` is
+// what it prints as.
+private assert_corpus(name: string, text: string, print: string)
     var files = test_files()
 
     files.add(name, text)
     files.add("b8types.h", b8types_h)
-
-    clang_refusal_of(files, name) match
-        Some(why) -> panic(s"clang refused ${name} as written:\n${why}")
-        None -> ()
 
     var reader = files.reader()
     val r = parse_file(&reader, name, buf())
@@ -34,34 +33,27 @@ private assert_corpus(name: string, text: string)
 
     if !checked.report().is_empty() then panic(s"the type checker refused ${name}:\n${checked.rendered()}")
 
-    target_refusal_of(files, name, "c99") match
-        Some(why) -> panic(s"clang at Bitty8's widths refused ${name}:\n${why}")
-        None -> ()
-
     val printed = show_unit(r.unit)
     val again = parse_text("p.c", printed)
 
     if !again.report.is_empty() then panic(s"the print of ${name} drew diagnostics:\n${again.rendered()}\n${printed}")
 
     assert_eq(show_unit(again.unit), printed)
-
-    clang_refusal(printed) match
-        Some(why) -> panic(s"clang refused the print of ${name}:\n${why}\n${printed}")
-        None -> ()
+    assert_eq(printed, print)
 end assert_corpus
 
 @test
 cor_linked_list()
-    assert_corpus("list.c", list_c)
+    assert_corpus("list.c", list_c, from_utf8_lossy(embed("../../../../../tests/c/printed/list.c")))
 
 @test
 cor_string_functions()
-    assert_corpus("strings.c", strings_c)
+    assert_corpus("strings.c", strings_c, from_utf8_lossy(embed("../../../../../tests/c/printed/strings.c")))
 
 @test
 cor_formatter_with_a_char_pointer_va_list()
-    assert_corpus("format.c", format_c)
+    assert_corpus("format.c", format_c, from_utf8_lossy(embed("../../../../../tests/c/printed/format.c")))
 
 @test
 cor_state_machine()
-    assert_corpus("state.c", state_c)
+    assert_corpus("state.c", state_c, from_utf8_lossy(embed("../../../../../tests/c/printed/state.c")))

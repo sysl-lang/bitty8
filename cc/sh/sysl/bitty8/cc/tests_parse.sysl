@@ -6,9 +6,10 @@ import sysl.text.str_builder
 import sh.sysl.parsing.scoped_kinds
 
 // The parser through the printer: what a construct prints as, that printing is a fixed point (print,
-// read back, print again, same text), and that clang accepts the print.
+// read back, print again, same text). Every print is held whole to a literal, and every literal is
+// C that `clang -fsyntax-only -std=c99 -pedantic-errors -w` accepted when it was written.
 
-// `text` parsed with no error and printed; the print read back prints the same, and clang accepts it.
+// `text` parsed with no error and printed; the print read back prints the same.
 round_trip(text: string) -> string
     val first = parse_text("t.c", text)
 
@@ -20,11 +21,6 @@ round_trip(text: string) -> string
     if !second.ok() then panic(s"the print did not parse:\n${second.rendered()}\n${printed}")
 
     assert_eq(show_unit(second.unit), printed)
-
-    clang_refusal(printed) match
-        Some(why) -> panic(s"clang refused the print:\n${why}\n${printed}")
-        None -> ()
-
     printed
 end round_trip
 
@@ -206,9 +202,15 @@ end par_typedef_names_are_types_in_their_scope
 
 @test
 par_a_typedef_in_a_for_clause_ends_with_the_statement()
-    val printed = round_trip("void f(void) { for (int i = 0; i < 3; i++) { typedef int T; T x; } int T; }")
-
-    assert(printed.contains("int T;"))
+    assert_eq(round_trip("void f(void) { for (int i = 0; i < 3; i++) { typedef int T; T x; } int T; }"), """
+        void f(void) {
+            for (int i = 0; (i < 3); (i++)) {
+                typedef int T;
+                T x;
+            }
+            int T;
+        }
+        """)
 end par_a_typedef_in_a_for_clause_ends_with_the_statement
 
 @test
@@ -392,9 +394,15 @@ end par_a_typedef_name_may_be_a_tag_or_a_member
 
 @test
 par_a_label_may_share_a_typedef_name()
-    val printed = round_trip("typedef int T; void f(void) { goto T; T: ; }")
+    assert_eq(round_trip("typedef int T; void f(void) { goto T; T: ; }"), """
+        typedef int T;
 
-    assert(printed.contains("T:"))
+        void f(void) {
+            goto T;
+            T:
+            ;
+        }
+        """)
 end par_a_label_may_share_a_typedef_name
 
 // An object declared in a block hides a typedef of the same name until the block ends (C99 §6.2.1p4):

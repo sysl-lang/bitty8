@@ -1,33 +1,30 @@
 module sh.sysl.bitty8.rtcheck
 @tests
 
-// The 32-bit helpers, called with the C convention, over every pair of the edge set, every pair of
-// 8-bit operands (unsigned, and sign-extended to 32 bits) and 200 000 seeded random pairs each,
-// compared with host arithmetic. The driver also checks every call left Y, SP and the I flag as
+// The 32-bit helpers, called with the C convention, over every pair of the edge set and every pair
+// of 8-bit operands (unsigned, and sign-extended to 32 bits), held to the digests of the captured
+// results, and over a captured sample of 512 seeded random pairs each, held case by case
+// (`tests_helpers_vectors.sysl`). The driver also checks every call left Y, SP and the I flag as
 // they were.
 
-import sysl.buf.{Buf, buf}
-
-val RANDOM_32: usize = 200_000
-
-// The full sweep for a two-`long` helper; answers the number of cases.
-sweep32(helper: string, seed: u64) -> usize
+// The sweep for a two-`long` helper, held to `digests` and `sample`; answers the number of cases.
+sweep32(helper: string, digests: []const u64, sample: []const u64) -> usize
     val e = edges(32)
     var cases = pairs(e.view(), e.view())
 
     cases.extend(bytes_exhaustive(32, true).view())
-    cases.extend(random_pairs(32, RANDOM_32, seed).view())
-    check(helper, Kind.Long2, cases.view())
+    check_sample(helper, Kind.Long2, sample)
+    check(helper, Kind.Long2, cases.view(), digests)
 
-// The full sweep for a 32-bit shift: every edge value by every count to 64 and the large counts,
-// every 8-bit value by every 8-bit count, and random values by random counts.
-sweep_shift32(helper: string, seed: u64) -> usize
+// The sweep for a 32-bit shift: every edge value by every count to 64 and the large counts, and
+// every 8-bit value by every 8-bit count.
+sweep_shift32(helper: string, digests: []const u64, sample: []const u64) -> usize
     val e = edges(32)
     var cases = shift_cases(e.view(), 32)
 
     cases.extend(bytes_exhaustive(32, false).view())
-    cases.extend(random_shifts(32, RANDOM_32, seed).view())
-    check(helper, Kind.LongShift, cases.view())
+    check_sample(helper, Kind.LongShift, sample)
+    check(helper, Kind.LongShift, cases.view(), digests)
 
 @test
 rt_the_32_bit_edge_set_holds_the_boundaries()
@@ -36,40 +33,36 @@ rt_the_32_bit_edge_set_holds_the_boundaries()
     assert(e.len() >= 300)
 
     for v in [0u32, 1, 0xFF, 0xFFFF, 0x1_0000, 0x7FFF_FFFF, 0x8000_0000, 0x8000_0001, 0xFFFF_FFFE, 0xFFFF_FFFF]
-        var found = false
-
-        for x in e do found = found || x == v
-
-        assert(found)
+        assert(e.contains(v))
 
 @test
 rt_mul32_matches_host_multiplication()
-    sweep32("__mul32", 0x6D756C33)
+    sweep32("__mul32", mul32_digests, mul32_sample)
 
 @test
 rt_udiv32_matches_host_quotient()
-    sweep32("__udiv32", 0x75647633)
+    sweep32("__udiv32", udiv32_digests, udiv32_sample)
 
 @test
 rt_umod32_matches_host_remainder()
-    sweep32("__umod32", 0x756D6F33)
+    sweep32("__umod32", umod32_digests, umod32_sample)
 
 @test
 rt_div32_matches_c_signed_quotient()
-    sweep32("__div32", 0x64697633)
+    sweep32("__div32", div32_digests, div32_sample)
 
 @test
 rt_mod32_matches_c_signed_remainder()
-    sweep32("__mod32", 0x6D6F6433)
+    sweep32("__mod32", mod32_digests, mod32_sample)
 
 @test
 rt_shl32_matches_host_left_shift()
-    sweep_shift32("__shl32", 0x73686C33)
+    sweep_shift32("__shl32", shl32_digests, shl32_sample)
 
 @test
 rt_shr32_matches_host_logical_right_shift()
-    sweep_shift32("__shr32", 0x73687233)
+    sweep_shift32("__shr32", shr32_digests, shr32_sample)
 
 @test
 rt_sar32_matches_host_arithmetic_right_shift()
-    sweep_shift32("__sar32", 0x73617233)
+    sweep_shift32("__sar32", sar32_digests, sar32_sample)

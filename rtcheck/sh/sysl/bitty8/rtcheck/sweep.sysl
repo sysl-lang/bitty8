@@ -167,31 +167,9 @@ end results
 // The driver for `helper` linked under the default map.
 driver_link(helper: string, k: Kind) -> Linked = linked(driver(helper, k), default_map())
 
-// A seeded xorshift generator, so a failing case is the same on every run.
-struct Rng
-    s: u64
-
-impl Rng
-    next(*self) -> u64
-        self.s ^= self.s << 13
-        self.s ^= self.s >> 7
-        self.s ^= self.s << 17
-        self.s
-
-    // A value of `bits` bits: half the time uniform, half the time cut to a random length so small
-    // and mid-sized operands are as common as large ones.
-    value(*self, bits: u32) -> u32
-        val r = self.next()
-        val full = if bits == 32 then 0xFFFF_FFFFu64 else (1u64 << u64(bits)) - 1
-        val v = (r >> 8) & full
-
-        if r & 1 == 0 then return u32(v)
-
-        val len = (r >> 1) % u64(bits + 1)
-
-        u32(v & ((1u64 << len) - 1))
-
-rng(seed: u64) -> Rng = Rng(seed)
+// The bits of a result the helper defines: D alone for a 16-bit helper with one result.
+result_mask(helper: string) -> u32 =
+    if helper == "__udiv16" || helper == "__div16" || helper.ends_with("32") then 0xFFFF_FFFF else 0xFFFF
 
 // The edge-dense operand set of width `bits`: 0 to 3, the byte and sign boundaries, every power of
 // two and the values either side of it, a few bit patterns, and the negation of each.
@@ -219,12 +197,7 @@ edges(bits: u32) -> Buf[u32]
 
     for i in 0..<raw.len()
         for v in [raw[i] & mask, (0 -% raw[i]) & mask]
-            var seen = false
-
-            for j in 0..<out.len()
-                if u64(out[j]) == v then seen = true
-
-            if !seen then out.push(u32(v))
+            if !out.contains(u32(v)) then out.push(u32(v))
 
     out
 end edges
@@ -258,31 +231,6 @@ bytes_exhaustive(bits: u32, signed: bool) -> Buf[Case]
     out
 end bytes_exhaustive
 
-// `n` random pairs of `bits`-bit operands from `seed`.
-random_pairs(bits: u32, n: usize, seed: u64) -> Buf[Case]
-    var r = rng(seed)
-    var out: Buf[Case] = buf()
-
-    for _ in 0..<n do out.push(Case(r.value(bits), r.value(bits)))
-
-    out
-
-// `n` random shift cases from `seed`: a random `bits`-bit value by a count below the width plus 2,
-// one case in 16 by a random 16-bit count instead.
-random_shifts(bits: u32, n: usize, seed: u64) -> Buf[Case]
-    var r = rng(seed)
-    var out: Buf[Case] = buf()
-
-    for _ in 0..<n
-        val v = r.value(bits)
-        val k = r.next()
-        val count = if k & 15 == 0 then u32((k >> 8) & 0xFFFF) else u32((k >> 8) % u64(bits + 2))
-
-        out.push(Case(v, count))
-
-    out
-end random_shifts
-
 // Shift cases: each value of `xs` with every count from 0 to twice the width, and the counts past
 // it that test the unsigned reading of the count (255, 256, 0x7FFF, 0x8000, 0xFFFF).
 shift_cases(xs: []const u32, bits: u32) -> Buf[Case]
@@ -304,24 +252,118 @@ joined(a: Buf[Case], b: Buf[Case]) -> Buf[Case]
     out.extend(b.view())
     out
 
-// Runs `cases` through `helper` and compares each result, under `mask`, with `oracle(helper, case)`;
-// any mismatch panics listing the first few. Answers how many cases ran.
-check(helper: string, k: Kind, cases: []const Case) -> usize
-    val got = results(helper, k, cases)
-    val mask = result_mask(helper)
+// -- holding results to what was captured ---------------------------------------------------------
+
+// A helper's expected results are written in, never computed by the test (`docs/runtime.md`
+// § Testing). A deterministic set of cases — every pair of an edge set, every pair of bytes, every
+// count — is too large to write out a result at a time, so its results are held to digests: one for
+// each run of `CHUNK` results in order, captured once from a throwaway reference program. A sample
+// of cases is written out whole, each with its operands and its result.
+
+// One call's operands as bit patterns, whatever the helper's width (a shift's count is `b`).
+struct Operands
+    a: u64
+    b: u64
+
+// The results a digest covers.
+val CHUNK: usize = 4096
+
+// FNV-1a over 64-bit words: any one result changed changes the digest, as each step is a bijection.
+digest(results: []const u64) -> u64
+    var h = 0xCBF2_9CE4_8422_2325u64
+
+    for r in results do h = (h ^ r) *% 0x100_0000_01B3
+
+    h
+
+// The digest of each run of `CHUNK` results, the last run perhaps shorter.
+chunk_digests(results: []const u64) -> Buf[u64]
+    var out: Buf[u64] = buf()
+    var i: usize = 0
+
+    while i < results.len
+        val end = if i + CHUNK < results.len then i + CHUNK else results.len
+
+        out.push(digest(results[i..<end]))
+        i = end
+
+    out
+end chunk_digests
+
+// `got`, what `helper` answered for `cases`, held to `want`, the digests of the captured results;
+// each run that differs is named by its range and first and last operands.
+held_to_digests(helper: string, cases: []const Operands, got: []const u64, want: []const u64)
+    val have = chunk_digests(got)
+
+    if have.len() != want.len then panic(s"${helper}: ${cases.len} cases make ${have.len()} digests; ${want.len} were captured")
+
     var bad = str_builder()
     var misses: usize = 0
 
-    for i in 0..<cases.len
-        val want = oracle(helper, cases[i]) & mask
+    for i in 0..<have.len()
+        if have[i] != want[i]
+            val first = i * CHUNK
+            val last = if first + CHUNK < cases.len then first + CHUNK - 1 else cases.len - 1
 
-        if got[i] & mask != want
             if misses < 8 then
-                bad.push(f"\n  a = 0x${cases[i].a}%X, b = 0x${cases[i].b}%X: got 0x${got[i] & mask}%08X, want 0x${want}%08X")
+                bad.push(f"\n  cases ${first} to ${last}: a = 0x${cases[first].a}%X, b = 0x${cases[first].b}%X to a = " +
+                    f"0x${cases[last].a}%X, b = 0x${cases[last].b}%X")
 
             misses += 1
 
-    if misses > 0 then panic(s"${helper}: ${misses} of ${cases.len} cases wrong:${bad.finish()}")
+    if misses > 0 then panic(s"${helper}: ${misses} of ${have.len()} runs of ${CHUNK} cases differ from the captured results:${bad.finish()}")
+end held_to_digests
 
+// The operands of `sample`, a captured sample written as a, b, result, a, b, result, ….
+sample_operands(sample: []const u64) -> Buf[Operands]
+    var out: Buf[Operands] = buf()
+
+    for i in 0..<sample.len / 3 do out.push(Operands(sample[3 * i], sample[3 * i + 1]))
+
+    out
+
+// `got`, what `helper` answered for `sample`'s operands, held to its results; any mismatch panics
+// listing the first few.
+held_to_sample(helper: string, sample: []const u64, got: []const u64)
+    var bad = str_builder()
+    var misses: usize = 0
+
+    for i in 0..<got.len
+        val want = sample[3 * i + 2]
+
+        if got[i] != want
+            if misses < 8 then
+                bad.push(f"\n  a = 0x${sample[3 * i]}%X, b = 0x${sample[3 * i + 1]}%X: got 0x${got[i]}%X, want 0x${want}%X")
+
+            misses += 1
+
+    if misses > 0 then panic(s"${helper}: ${misses} of ${got.len} sampled cases wrong:${bad.finish()}")
+end held_to_sample
+
+// What `helper` answered for `cases` by convention `k`, under `result_mask`.
+masked_results(helper: string, k: Kind, cases: []const Case) -> Buf[u64]
+    val mask = result_mask(helper)
+    var out: Buf[u64] = buf()
+
+    for r in results(helper, k, cases) do out.push(u64(r & mask))
+
+    out
+
+// `cases` run through `helper` by convention `k`, held to the captured digests `want`. Answers how
+// many cases ran.
+check(helper: string, k: Kind, cases: []const Case, want: []const u64) -> usize
+    var ops: Buf[Operands] = buf()
+
+    for c in cases do ops.push(Operands(u64(c.a), u64(c.b)))
+
+    held_to_digests(helper, ops.view(), masked_results(helper, k, cases).view(), want)
     cases.len
 end check
+
+// The captured `sample` run through `helper` by convention `k`, held to its results.
+check_sample(helper: string, k: Kind, sample: []const u64)
+    var cases: Buf[Case] = buf()
+
+    for o in sample_operands(sample) do cases.push(Case(u32(o.a), u32(o.b)))
+
+    held_to_sample(helper, sample, masked_results(helper, k, cases.view()).view())

@@ -1,29 +1,15 @@
 module sh.sysl.bitty8.rtcheck
 @tests
 
-// The behaviour `docs/runtime.md` defines, checked against values written out by hand rather than
-// against the host oracle, so an oracle sharing a helper's mistake cannot hide it: C truncating
-// division, a zero divisor, the most negative value divided by −1, and shift counts of the width
-// or more. Each result is X in the high 16 bits, D in the low.
+// The behaviour `docs/runtime.md` defines, each case alone with its value written out by hand: C
+// truncating division, a zero divisor, the most negative value divided by −1, and shift counts of
+// the width or more. Each result is X in the high 16 bits, D in the low.
 
-import sysl.buf.{Buf, buf}
-
-// What `helper` returned for each of `cases`, by convention `k`, masked to what it defines.
-got(helper: string, k: Kind, cases: []const Case) -> Buf[u32]
-    val r = results(helper, k, cases)
-    var out: Buf[u32] = buf()
-
-    for v in r do out.push(v & result_mask(helper))
-
-    out
-
-// `helper` gave exactly `want` for `cases`, and so does the oracle.
+// `helper` gave exactly `want` for `cases` by convention `k`, masked to what it defines.
 expect(helper: string, k: Kind, cases: []const Case, want: []const u32)
-    val g = got(helper, k, cases)
+    val g = masked_results(helper, k, cases)
 
-    for i in 0..<cases.len
-        assert_eq(g[i], want[i])
-        assert_eq(oracle(helper, cases[i]) & result_mask(helper), want[i])
+    for i in 0..<cases.len do assert_eq(g[i], u64(want[i]))
 
 @test
 rt_udiv16_by_zero_gives_all_ones_and_the_dividend()

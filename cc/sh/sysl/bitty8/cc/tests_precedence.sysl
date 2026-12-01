@@ -5,8 +5,8 @@ import sysl.buf.{Buf, buf}
 import sysl.text.str_builder
 
 // Every pair of binary operators, `a op1 b op2 c`, printed with the parser's grouping — checked
-// against C99 §6.5's grammar written out here as its own table, and checked again by clang, which
-// compiles the original and the print side by side and compares their values.
+// against C99 §6.5's grammar written out here as its own table, and checked again by value: the print
+// compiled by this compiler and run must give what clang gave the original.
 
 // C's binary operators, tightest first, one row per level of §6.5.
 private val levels: [12][]string = [["*", "/", "%"], ["+", "-"], ["<<", ">>"], ["<", ">", "<=", ">="], ["==", "!="],
@@ -55,25 +55,51 @@ pre_every_operator_pair_groups_as_the_standard_says()
             assert_eq(s"${text} => ${expr_text(text)}", s"${text} => ${expected(ops[i], ops[k])}")
 end pre_every_operator_pair_groups_as_the_standard_says
 
+// The value of `a op1 b op2 c` with `long a = 7, b = 5, c = 3`, for every pair but the assignments, in
+// the order of `all_ops`: a row for each `op1`, a column for each `op2`. Captured once from host clang
+// (`clang -std=c99 -w -Wno-parentheses`) printing each original expression with `%ld`.
+private val clang_values = [
+    "105 11 2 38 32 280 4 0 1 0 1 0 1 3 32 35 1 1 3 ",
+    "3 0 1 4 -2 8 0 1 0 1 0 0 1 1 2 3 1 1 3 ",
+    "6 0 2 5 -1 16 0 1 0 1 0 0 1 2 1 3 1 1 3 ",
+    "22 8 9 15 9 96 1 0 1 0 1 0 1 0 15 15 1 1 3 ",
+    "-8 6 5 5 -1 16 0 1 0 1 0 0 1 2 1 3 1 1 3 ",
+    "229376 14 28 1792 28 1792 28 0 1 0 1 0 1 0 227 227 1 1 3 ",
+    "0 3 1 0 1 0 0 1 0 1 0 0 1 0 3 3 0 1 3 ",
+    "1 0 0 1 0 1 0 1 0 1 0 0 1 0 3 3 0 1 3 ",
+    "0 1 1 0 1 0 1 1 0 1 0 0 1 1 2 3 1 1 3 ",
+    "1 0 0 1 0 1 0 1 0 1 0 0 1 0 3 3 0 1 3 ",
+    "0 1 1 0 1 0 1 1 0 1 0 0 1 1 2 3 1 1 3 ",
+    "0 0 0 0 0 0 0 0 0 0 0 0 1 0 3 3 0 1 3 ",
+    "1 1 1 1 1 1 1 1 1 1 1 0 1 1 2 3 1 1 3 ",
+    "7 1 2 0 2 0 0 0 1 0 1 0 1 1 6 7 1 1 3 ",
+    "8 6 5 15 5 47 7 7 6 7 6 7 6 6 1 3 1 1 3 ",
+    "15 7 7 15 7 47 7 7 7 7 7 7 7 7 7 7 1 1 3 ",
+    "1 1 1 1 1 1 0 0 1 0 1 0 1 1 1 1 1 1 3 ",
+    "1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 3 ",
+    "15 1 2 8 2 40 0 0 1 0 1 0 1 1 6 7 1 1 3 ",
+]
+
 @test
 pre_every_operator_pair_means_what_clang_means()
     val ops = all_ops()
     var b = str_builder()
 
-    b.push("int printf(const char *, ...);\n")
-    b.push("static void check(long x, long y, const char *what) { if (x != y) printf(\"%s\\n\", what); }\n")
+    b.push("static void pl(long v) { if (v >= 10) pl(v / 10); putchar('0' + (int)(v % 10)); }\n")
+    b.push("static void pv(long v) { if (v < 0) { putchar('-'); v = -v; } pl(v); putchar(' '); }\n")
     b.push("int main(void) {\n    long a = 7, b = 5, c = 3;\n")
 
     for i in 0..<ops.len()
+        if rank(ops[i]) == assignment_row then continue
+
         for k in 0..<ops.len()
-            if rank(ops[i]) == assignment_row || rank(ops[k]) == assignment_row then continue
+            if rank(ops[k]) != assignment_row then b.push(s"    pv(${expr_text(s"a ${ops[i]} b ${ops[k]} c")});\n")
 
-            val text = s"a ${ops[i]} b ${ops[k]} c"
+        b.push("    nl();\n")
 
-            b.push(s"    check((${text}), ${expr_text(text)}, \"${text}\");\n")
+    b.push("    return 0;\n}\n")
 
-    b.push("    printf(\"done\\n\");\n    return 0;\n}\n")
-    assert_eq(clang_run(b.finish()), "done\n")
+    val _ = runs(b.finish(), lines_text(clang_values))
 end pre_every_operator_pair_means_what_clang_means
 
 @test

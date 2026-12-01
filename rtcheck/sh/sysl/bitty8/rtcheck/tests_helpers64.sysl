@@ -3,9 +3,10 @@ module sh.sysl.bitty8.rtcheck
 
 // The 64-bit helpers, called as compiled code calls them (`docs/runtime.md` § Helper conventions: the
 // left operand pushed, then the right one or a shift's count, the result left over the left operand),
-// over every pair of an edge set, every edge value by every count to 130 and the large counts for the
-// shifts, and seeded random pairs, compared with host `u64` and `i64` arithmetic. The driver also
-// checks every call left Y, SP and the I flag as they were.
+// over every pair of an edge set, and every edge value by every count to 130 and the large counts for
+// the shifts, held to the digests of the captured results, and over a captured sample of 512 seeded
+// random pairs each, held case by case (`tests_helpers_vectors.sysl`). The driver also checks every
+// call left Y, SP and the I flag as they were. A shift's count is `b`'s low 16 bits.
 
 import sysl.buf.{Buf, buf}
 import sysl.text.str_builder
@@ -13,15 +14,8 @@ import ld.sh.sysl.bitty8.ld.default_map
 import emu.sh.sysl.bitty8.emu.{Event, machine}
 import sysl.io.{bytes_reader, bytes_writer}
 
-val RANDOM_64: usize = 100_000
-
 // Entries per batch: 24 bytes each (a, b, the result), most of the 64 KB.
 val BATCH_64: usize = 2000
-
-// One call's operands; a shift's count is `b`'s low 16 bits.
-struct Case64
-    a: u64
-    b: u64
 
 // The driver calling `helper`: it pushes `a`, then `b` (or the count's word when `shift`), calls, drops
 // what it pushed last, checks I, SP (back to where it was with `a` pushed) and Y, and pops the result
@@ -62,7 +56,7 @@ private driver64(helper: string, shift: bool) -> string
 end driver64
 
 // What each case gave when passed to `helper`.
-private results64(helper: string, shift: bool, cases: []const Case64) -> Buf[u64]
+private results64(helper: string, shift: bool, cases: []const Operands) -> Buf[u64]
     val l = linked(driver64(helper, shift), default_map())
     val table = address_of(l, "table")
     val tend = address_of(l, "tend")
@@ -112,53 +106,20 @@ private results64(helper: string, shift: bool, cases: []const Case64) -> Buf[u64
     got
 end results64
 
-// What `helper` must answer for `c` (`docs/runtime.md`): C division, a zero divisor giving all ones
-// (-1) and the dividend, `LLONG_MIN / -1` itself with remainder 0, and a count of 64 or more 0 or the
-// sign.
-private oracle64(helper: string, c: Case64) -> u64
-    val (a, b) = (c.a, c.b)
-    val (sa, sb) = (i64.wrap(a), i64.wrap(b))
-    val n = b & 0xFFFF
-    val min = u64(1) << 63
-
-    helper match
-        "__mul64" -> a *% b
-        "__udiv64" -> if b == 0 then 0xFFFF_FFFF_FFFF_FFFF else a / b
-        "__umod64" -> if b == 0 then a else a % b
-        "__div64" ->
-            if b == 0 then 0xFFFF_FFFF_FFFF_FFFF elif a == min && sb == -1 then min else u64.wrap(sa / sb)
-        "__mod64" -> if b == 0 then a elif a == min && sb == -1 then 0 else u64.wrap(sa % sb)
-        "__shl64" -> if n >= 64 then 0 else a << n
-        "__shr64" -> if n >= 64 then 0 else a >> n
-        "__sar64" -> u64.wrap(sa >> (if n >= 64 then 63 else i64(n)))
-        _ -> panic(s"no oracle for ${helper}")
-end oracle64
-
-// Runs `cases` through `helper` and compares each result with `oracle64`; any mismatch panics listing
-// the first few. Answers how many cases ran.
-private check64(helper: string, shift: bool, cases: []const Case64) -> usize
-    val got = results64(helper, shift, cases)
-    var bad = str_builder()
-    var misses: usize = 0
-
-    for i in 0..<cases.len
-        val want = oracle64(helper, cases[i])
-
-        if got[i] != want
-            if misses < 8 then
-                bad.push(f"\n  a = 0x${cases[i].a}%X, b = 0x${cases[i].b}%X: got 0x${got[i]}%016X, want 0x${want}%016X")
-
-            misses += 1
-
-    if misses > 0 then panic(s"${helper}: ${misses} of ${cases.len} cases wrong:${bad.finish()}")
-
+// Runs the captured `sample` through `helper`, held case by case, and then `cases`, held to the
+// captured `digests`. Answers how many cases ran. What each must answer is `docs/runtime.md`'s: C
+// division, a zero divisor giving all ones (-1) and the dividend, `LLONG_MIN / -1` itself with
+// remainder 0, and a count of 64 or more 0 or the sign.
+private check64(helper: string, shift: bool, cases: []const Operands, digests: []const u64, sample: []const u64) -> usize
+    held_to_sample(helper, sample, results64(helper, shift, sample_operands(sample).view()).view())
+    held_to_digests(helper, cases, results64(helper, shift, cases).view(), digests)
     cases.len
 end check64
 
 // The edge-dense 64-bit set: 0 to 3, the byte and word boundaries, 2^k - 1, 2^k and 2^k + 1 at the
 // bit positions where the helpers change how they work (`wide` takes every k from 0 to 63), a few bit
 // patterns, and the negation of each.
-private edges64(wide: bool) -> Buf[u64]
+edges64(wide: bool) -> Buf[u64]
     var raw: Buf[u64] = buf()
 
     for v in [0u64, 1, 2, 3, 0x7F, 0x80, 0xFF, 0x100, 0x7FFF, 0x8000, 0xFFFF, 0x1_0000, 10, 100, 1000_0000_0000]
@@ -178,67 +139,31 @@ private edges64(wide: bool) -> Buf[u64]
 
     for i in 0..<raw.len()
         for v in [raw[i], 0 -% raw[i]]
-            var seen = false
-
-            for j in 0..<out.len() do seen = seen || out[j] == v
-
-            if !seen then out.push(v)
+            if !out.contains(v) then out.push(v)
 
     out
 end edges64
 
-// A seeded xorshift value: half the time uniform, half the time cut to a random length so small and
-// mid-sized operands are as common as large ones, and a quarter of those negated.
-private struct Rng64
-    s: u64
-
-impl Rng64
-    next(*self) -> u64
-        self.s ^= self.s << 13
-        self.s ^= self.s >> 7
-        self.s ^= self.s << 17
-        self.s
-
-    value(*self) -> u64
-        val r = self.next()
-        val v = self.next()
-
-        if r & 1 == 0 then return v
-
-        val len = (r >> 1) % 65
-        val cut = if len == 64 then v else v & ((u64(1) << len) - 1)
-
-        if (r >> 8) & 3 == 0 then 0 -% cut else cut
-
-// Every pair of the edge set and `RANDOM_64` random pairs from `seed`.
-private binary_cases(seed: u64) -> Buf[Case64]
+// Every pair of the edge set.
+binary_cases() -> Buf[Operands]
     val e = edges64(false)
-    var cases: Buf[Case64] = buf()
+    var cases: Buf[Operands] = buf()
 
     for i in 0..<e.len()
-        for j in 0..<e.len() do cases.push(Case64(e[i], e[j]))
-
-    var r = Rng64(seed)
-
-    for _ in 0..<RANDOM_64 do cases.push(Case64(r.value(), r.value()))
+        for j in 0..<e.len() do cases.push(Operands(e[i], e[j]))
 
     cases
-end binary_cases
 
 // Every value of the wide edge set by every count from 0 to 130 and by the counts that test the
-// unsigned reading of the count, and random values by random counts below 70.
-private shift_cases64(seed: u64) -> Buf[Case64]
+// unsigned reading of the count.
+shift_cases64() -> Buf[Operands]
     val e = edges64(true)
-    var cases: Buf[Case64] = buf()
+    var cases: Buf[Operands] = buf()
 
     for i in 0..<e.len()
-        for n in 0u64..<131 do cases.push(Case64(e[i], n))
+        for n in 0u64..<131 do cases.push(Operands(e[i], n))
 
-        for n in [255u64, 256, 0x7FFF, 0x8000, 0xFFFF] do cases.push(Case64(e[i], n))
-
-    var r = Rng64(seed)
-
-    for _ in 0..<RANDOM_64 do cases.push(Case64(r.value(), r.next() % 70))
+        for n in [255u64, 256, 0x7FFF, 0x8000, 0xFFFF] do cases.push(Operands(e[i], n))
 
     cases
 end shift_cases64
@@ -248,45 +173,41 @@ rt_the_64_bit_edge_set_holds_the_boundaries()
     val e = edges64(false)
 
     for v in [0u64, 1, 0xFFFF_FFFF, 0x1_0000_0000, 0x7FFF_FFFF_FFFF_FFFF, 0x8000_0000_0000_0000, 0xFFFF_FFFF_FFFF_FFFF]
-        var found = false
-
-        for x in e do found = found || x == v
-
-        assert(found)
+        assert(e.contains(v))
 
     assert(edges64(true).len() > e.len())
 
 @test
 rt_mul64_matches_host_multiplication()
-    check64("__mul64", false, binary_cases(0x6D756C36).view())
+    check64("__mul64", false, binary_cases().view(), mul64_digests, mul64_sample)
 
 @test
 rt_udiv64_matches_host_quotient()
-    check64("__udiv64", false, binary_cases(0x75647636).view())
+    check64("__udiv64", false, binary_cases().view(), udiv64_digests, udiv64_sample)
 
 @test
 rt_umod64_matches_host_remainder()
-    check64("__umod64", false, binary_cases(0x756D6F36).view())
+    check64("__umod64", false, binary_cases().view(), umod64_digests, umod64_sample)
 
 @test
 rt_div64_matches_c_signed_quotient()
-    check64("__div64", false, binary_cases(0x64697636).view())
+    check64("__div64", false, binary_cases().view(), div64_digests, div64_sample)
 
 @test
 rt_mod64_matches_c_signed_remainder()
-    check64("__mod64", false, binary_cases(0x6D6F6436).view())
+    check64("__mod64", false, binary_cases().view(), mod64_digests, mod64_sample)
 
 @test
 rt_shl64_matches_host_left_shift()
-    check64("__shl64", true, shift_cases64(0x73686C36).view())
+    check64("__shl64", true, shift_cases64().view(), shl64_digests, shl64_sample)
 
 @test
 rt_shr64_matches_host_logical_right_shift()
-    check64("__shr64", true, shift_cases64(0x73687236).view())
+    check64("__shr64", true, shift_cases64().view(), shr64_digests, shr64_sample)
 
 @test
 rt_sar64_matches_host_arithmetic_right_shift()
-    check64("__sar64", true, shift_cases64(0x73617236).view())
+    check64("__sar64", true, shift_cases64().view(), sar64_digests, sar64_sample)
 
 // The edge cases the convention names, each alone: a zero divisor, the most negative value by -1,
 // operands either side of the 32-bit fast path, and a multiplier of one bit.
@@ -295,18 +216,18 @@ rt_64_bit_helpers_at_the_named_edges()
     val min = u64(1) << 63
     val ones = 0xFFFF_FFFF_FFFF_FFFFu64
 
-    assert_eq(results64("__div64", false, [Case64(min, ones)])[0], min)
-    assert_eq(results64("__mod64", false, [Case64(min, ones)])[0], 0)
-    assert_eq(results64("__div64", false, [Case64(12345, 0)])[0], ones)
-    assert_eq(results64("__mod64", false, [Case64(0 -% 12345, 0)])[0], 0 -% 12345)
-    assert_eq(results64("__udiv64", false, [Case64(ones, 0)])[0], ones)
-    assert_eq(results64("__umod64", false, [Case64(ones, 0)])[0], ones)
-    assert_eq(results64("__udiv64", false, [Case64(0xFFFF_FFFF, 0xFFFF_FFFF)])[0], 1)
-    assert_eq(results64("__udiv64", false, [Case64(0x1_0000_0000, 0xFFFF_FFFF)])[0], 1)
-    assert_eq(results64("__umod64", false, [Case64(0x1_0000_0000, 0xFFFF_FFFF)])[0], 1)
-    assert_eq(results64("__udiv64", false, [Case64(ones, 0x1_0000_0001)])[0], 0xFFFF_FFFF)
-    assert_eq(results64("__mul64", false, [Case64(0x0123_4567_89AB_CDEF, min)])[0], min)
-    assert_eq(results64("__mul64", false, [Case64(ones, ones)])[0], 1)
-    assert_eq(results64("__sar64", true, [Case64(min, 0x8000)])[0], ones)
-    assert_eq(results64("__shl64", true, [Case64(1, 63)])[0], min)
+    assert_eq(results64("__div64", false, [Operands(min, ones)])[0], min)
+    assert_eq(results64("__mod64", false, [Operands(min, ones)])[0], 0)
+    assert_eq(results64("__div64", false, [Operands(12345, 0)])[0], ones)
+    assert_eq(results64("__mod64", false, [Operands(0 -% 12345, 0)])[0], 0 -% 12345)
+    assert_eq(results64("__udiv64", false, [Operands(ones, 0)])[0], ones)
+    assert_eq(results64("__umod64", false, [Operands(ones, 0)])[0], ones)
+    assert_eq(results64("__udiv64", false, [Operands(0xFFFF_FFFF, 0xFFFF_FFFF)])[0], 1)
+    assert_eq(results64("__udiv64", false, [Operands(0x1_0000_0000, 0xFFFF_FFFF)])[0], 1)
+    assert_eq(results64("__umod64", false, [Operands(0x1_0000_0000, 0xFFFF_FFFF)])[0], 1)
+    assert_eq(results64("__udiv64", false, [Operands(ones, 0x1_0000_0001)])[0], 0xFFFF_FFFF)
+    assert_eq(results64("__mul64", false, [Operands(0x0123_4567_89AB_CDEF, min)])[0], min)
+    assert_eq(results64("__mul64", false, [Operands(ones, ones)])[0], 1)
+    assert_eq(results64("__sar64", true, [Operands(min, 0x8000)])[0], ones)
+    assert_eq(results64("__shl64", true, [Operands(1, 63)])[0], min)
 end rt_64_bit_helpers_at_the_named_edges

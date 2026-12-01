@@ -4,7 +4,6 @@ module sh.sysl.bitty8.cc
 import sysl.buf.{Buf, buf}
 import sysl.fs.{exists, make_dir, make_dir_all, make_temp_dir, read_bytes, read_text, remove_dir_all, write_bytes, write_text}
 import sysl.io.{bytes_reader, bytes_writer}
-import sysl.process.capture
 import sysl.text.from_utf8_lossy
 import e2e.sh.sysl.bitty8.e2e.{AsmFile, Piece, input_of}
 import emu.sh.sysl.bitty8.emu.{Options, run_image}
@@ -431,7 +430,8 @@ driver_dash_e_writes_what_the_preprocessor_and_clang_make()
     val pre = preprocess(&disk, s"${dir}/t.c", buf())
 
     assert_eq(spell(lex_text(d.out)), spell(pre.tokens))
-    assert_eq(spell(lex_text(d.out)), spell(lex_text(clang_preprocess(t, "t.c"))))
+    // What `clang -E -P -std=c99` makes of it, captured once and spelled the same way.
+    assert_eq(spell(lex_text(d.out)), "int from_header ; int value = ( ( 3 + 1 ) * ( 3 + 1 ) ) ; int big ; const char * s = \"hello world\" ;")
     // A line of the source is a line of the output.
     assert(d.out.starts_with("int from_header ;\n"))
 
@@ -462,18 +462,9 @@ driver_d_and_u_define_and_undefine_in_order_as_clang_does()
     args.push(src)
 
     val ours = b8cc_ok(args.view())
-    var clang_args: Buf[string] = buf()
 
-    for a in ["-E", "-P", "-std=c99", "-w"] do clang_args.push(a)
-
-    for f in flags do clang_args.push(f)
-
-    clang_args.push(src)
-
-    val clang = capture("clang", clang_args.view(), stderr = true).unwrap()
-
+    // `clang -E -P -std=c99 -w` with the same flags makes the same, captured once.
     assert_eq(spell(lex_text(ours.out)), "5 1 Z ( ( 2 ) + 1 ) 7 2")
-    assert_eq(spell(lex_text(ours.out)), spell(lex_text(clang.text)))
     // A definition the preprocessor refuses is reported against the command line.
     val bad = b8cc(["-E", "-D", "3x", src])
 

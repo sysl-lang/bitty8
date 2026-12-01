@@ -9,7 +9,7 @@ import e2e.sh.sysl.bitty8.e2e.{linked_program, run_program}
 // answer C99 fixes is held, with the peephole pass on and off and with `-mint32` (`libc_expect`), to
 // what host clang's printf printed for it, captured once into `tests_libc_printf_float_vectors.sysl`:
 // that printf is correctly rounded (`pff_correctly_rounded_against_exact_digits` holds this one to
-// digits computed here), so there is one right answer. Where the host departs from C99 — it prints a
+// exact digits written in), so there is one right answer. Where the host departs from C99 — it prints a
 // NaN without its sign or the `+` and space flags, and rounds `%a`'s halfway cases toward zero — the
 // program is held to the text (`pff_only`). Values are written as bit patterns, so no constant of the
 // program can differ.
@@ -77,17 +77,25 @@ private val tens = ["1e15", "1e16", "1e17", "1e21", "1e22", "1e23", "1e300", "1e
 
 // -- digits known independently -------------------------------------------------------------------
 
+// The 751 digits of 5^1074, so that 2^-1074 is 4.940…625e-324: computed once with exact integer
+// arithmetic and written here.
+private val five_to_the_1074 =
+    "4940656458412465441765687928682213723650598026143247644255856825006755072702087518652998363616359923" +
+    "7979656469544571773092665671035593979639877479601078187812630071319031140452784581716784898210368871" +
+    "8636056998730723050006387409153564984387312473397273169615140031715385398074126238565591171026658556" +
+    "6867681870395603106249319452715914924553293054565444011274801297099995419319894090804165633245247571" +
+    "4786901472678015935523861155013480352649347201937902681071074917033322268447533357208324319360923828" +
+    "9345836806010601150616980975307834227731832924790498252473077637592724787465608477820373446969953364" +
+    "7017972677717585125660551199131504891101451037862738167250955837389733598993664809941164205702637090" +
+    "279242767544565229087538682506419718265533447265625"
+
 // This printf against values whose digits are known independently — 2^-1074 is 5^1074 / 10^1074,
-// whose 751 digits a 2560-bit integer gives here; 0.1 is 3602879701896397 / 2^55; 1e23's double is the
-// one below it — and halfway cases rounding to even. Host clang's printf printed the same when the
-// vectors were captured, which is what makes its captured answers right ones.
+// whose 751 digits are above; 0.1 is 3602879701896397 / 2^55; 1e23's double is the one below it — and
+// halfway cases rounding to even. Host clang's printf printed the same when the vectors were captured,
+// which is what makes its captured answers right ones.
 @test
 pff_correctly_rounded_against_exact_digits()
-    var p: u2560 = 1
-
-    for _ in 0..<1074 do p *= 5
-
-    val d = s"${p}"
+    val d = five_to_the_1074
     var want = d[0..<1] + "." + d[1..<d.len]
 
     for _ in d.len..<1075 do want = want + "0"

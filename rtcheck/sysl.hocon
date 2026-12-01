@@ -1,6 +1,7 @@
 // The runtime library checked by running it: the sources under the repository's `rt/` assembled,
 // all but `crt0.s` stored in `libb8rt.b8a` by the archiver, linked behind `crt0` with small driver
-// programs and run hosted by the emulator, every result compared with host arithmetic; and the
+// programs and run hosted by the emulator, every result held to one captured once from host
+// arithmetic (`docs/runtime.md` § Testing); and the
 // emulator's system stubs under `sys/hosted/`, stored in `libb8host.b8a`. Module
 // `sh.sysl.bitty8.rtcheck`.
 

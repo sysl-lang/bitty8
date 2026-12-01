@@ -151,7 +151,8 @@ generate code.
 
 The printed C is fully parenthesised — `a + b * c` prints as `(a + (b * c))` — so it shows how the
 parser grouped every expression. Printing, reading the print back and printing again gives the same
-text, and the tests hold clang to accepting it (`clang -fsyntax-only -std=c99 -pedantic-errors`).
+text, and the tests hold each print whole to a literal that clang accepted when it was captured
+(`clang -fsyntax-only -std=c99 -pedantic-errors`; § Testing).
 
 ## The preprocessor
 
@@ -232,7 +233,8 @@ from hand-written assembly, and a 16-bit unit linked with a 32-bit library links
 and `-mint32` alike; a sysroot holds one library, so each target gets its own sysroot.
 
 **The predefined macros** are gcc's and clang's names with the values clang gives `--target=msp430`,
-which has the default's widths (the tests hold each one to it, both ways): `__CHAR_UNSIGNED__` (only
+which has the default's widths (the tests hold the whole list, either way plain `char` goes, to
+clang's `-dM -E` lines, captured once): `__CHAR_UNSIGNED__` (only
 when plain `char` is unsigned), `__CHAR_BIT__`, `__SIZEOF_SHORT__`, `__SIZEOF_INT__`,
 `__SIZEOF_LONG__`, `__SIZEOF_LONG_LONG__`, `__SIZEOF_POINTER__`, `__SIZEOF_SIZE_T__`,
 `__SIZEOF_PTRDIFF_T__`, `__SCHAR_MAX__`, `__SHRT_MAX__`, `__INT_MAX__`, `__LONG_MAX__`,
@@ -788,8 +790,33 @@ comparison, operator and shift tables — are arrays of lines in `tests_gen_vect
 with `lines_text`. A new one is captured the same way: write the program, build it with host clang
 with those options, run it, paste what it printed and its status.
 
-What still runs host clang live is the front end's oracles in `tests_support.sysl`, called from the
-preprocessor's, the parser's, the type checker's, the corpus's, the driver's and the variadic tests:
-`clang_preprocess` (`-E -P`), `clang_refusal` and `clang_refusal_of` (`-fsyntax-only`), `target_refusal`
-and `target_varargs_refusal` (`--target=msp430`), `clang_run` (`tests_precedence.sysl`), the driver's
-`-E` comparison, and `tests_target.sysl`'s `clang -dM -E` for the predefined macros.
+**No test runs host clang, or any program but this toolchain's.** The front end's tests hold it to
+what clang said, captured once and written in:
+
+- **Preprocessing** (`tests_pp.sysl`, the driver's `-E` and `-D`/`-U` tests): what
+  `clang -E -P -std=c99 -I inc` made of the program, read back with this package's lexer and spelled
+  one space apart (`spell`), as a string beside the program.
+- **Acceptance** (`tests_types.sysl`, `tests_variadic.sysl`): clang at Bitty8's widths —
+  `clang --target=msp430 -funsigned-char -std=c99 -fsyntax-only -pedantic-errors` with
+  `-Werror=incompatible-pointer-types`, `-Werror=int-conversion`,
+  `-Werror=incompatible-pointer-types-discards-qualifiers` and `-Werror=pointer-sign`, `-std=c11` for a
+  `_Static_assert` or `_Generic` probe — is recorded by the helper a test calls: `assert_checks` (clang
+  accepts it), `assert_check_error` (clang refuses it too), `assert_bitty8_refuses` (clang accepts it;
+  the refusal is Bitty8 C's own) and `assert_varargs_error` (accepted, but flagged under
+  `-Werror=varargs`). `assert_type`, `assert_value` and `assert_offset` hold the checker to the type,
+  value and packed offset clang's `_Generic`, `_Static_assert` and `__builtin_offsetof` confirmed. A
+  diagnostic clang also gives is held to its words and place as clang gave them (`-Wvarargs`'s eight
+  lines, the qualified type's at the type name's first token where clang's is past `const `).
+- **Prints** (`tests_parse.sysl`, `tests_corpus.sysl`): every print is a literal, and every literal was
+  accepted by `clang -fsyntax-only -std=c99 -pedantic-errors -w`; the corpus's prints are the files
+  under `tests/c/printed/`, and the corpus programs themselves were accepted as C99 and at Bitty8's
+  widths.
+- **Meaning** (`tests_precedence.sysl`): the value of `a op1 b op2 c` for every pair of operators, from
+  `clang -std=c99 -w -Wno-parentheses`, as a table the parser's fully parenthesised print, compiled
+  here and run, must reproduce.
+- **The predefined macros** (`tests_target.sysl`): the lines of `clang --target=msp430 -dM -E` the
+  target predefines, in its order.
+
+A new expectation is captured the same way: run the clang command above once on the test's program,
+by hand or from a throwaway test that prints what it gets, check it says what the design says, and
+paste it in. A changed program or print is checked against clang so again before its literal changes.
