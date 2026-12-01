@@ -32,7 +32,8 @@ val libc_prelude = raw"""
     """ + "\n"
 
 // `body` after the preludes, run by host clang over the host's C library and by this compiler over
-// `libc.b8a`; the outcomes must match, and the host's output must be `expected` when it is given.
+// `libc.b8a` (without the transcendental functions, which no such program calls); the outcomes must
+// match, and the host's output must be `expected` when it is given.
 libc_same(body: string, expected: string = "") -> B8Run
     val text = prelude + libc_prelude + body
     val host = host_run(text)
@@ -40,13 +41,13 @@ libc_same(body: string, expected: string = "") -> B8Run
 
     t.add("t.c", text)
 
-    val b8 = b8_run_with(t, libc_members())
+    val b8 = b8_run_with(t, libc_members(transcendental = false))
 
     if expected != "" then assert_eq(host.output, expected)
 
     if host != b8.outcome then panic(s"host: ${host}\nb8:   ${b8.outcome}")
 
-    unoptimized_same(t, libc_members(false), b8)
+    unoptimized_same(t, libc_members(false, transcendental = false), b8)
     int32_same(t, host, "", false)
     b8
 end libc_same

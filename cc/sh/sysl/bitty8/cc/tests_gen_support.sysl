@@ -143,13 +143,13 @@ b8_run(text: string, input: string = "") -> B8Run
 b8_run_files(t: TestFiles, input: string = "") -> B8Run = b8_run_with(t, libc_console(), input)
 
 // The same with `libc` as the members of `libc.b8a`, the program compiled with the peephole pass when
-// `optimize`, for `target`, its warnings let pass when `warned`.
+// `optimize`, for `target`, its warnings let pass when `warned`, run for at most `steps` instructions.
 b8_run_with(t: TestFiles, libc: Buf[AsmFile], input: string = "", optimize: bool = true,
-        target: Target = default_target(), warned: bool = false) -> B8Run
+        target: Target = default_target(), warned: bool = false, steps: u64 = STEPS) -> B8Run
     val g = b8_compile_named(t, "t.c", optimize, target, default_tunables(), warned)
     val size = text_size(g.text, g.text_bytes)
 
-    run_program(pieces_with(g.text, libc, target).view(), STEPS, input.bytes) match
+    run_program(pieces_with(g.text, libc, target).view(), steps, input.bytes) match
         Ok(r) -> B8Run(Outcome(r.text(), r.status & 0xFF), size, r.steps)
         Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}\n${g.text}")
 end b8_run_with
@@ -220,7 +220,7 @@ int32_same(t: TestFiles, host: Outcome, input: string, console: bool)
     val target = int32_target()
 
     for optimize in [true, false]
-        val libc = if console then libc_console(optimize, target) else libc_members(optimize, target)
+        val libc = if console then libc_console(optimize, target) else libc_members(optimize, target, transcendental = false)
         val r = b8_run_with(t, libc, input, optimize, target)
 
         if r.outcome != host then

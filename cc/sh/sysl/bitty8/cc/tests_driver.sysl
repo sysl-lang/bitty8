@@ -308,7 +308,7 @@ driver_make_sysroot_writes_crt0_the_archives_and_the_headers()
     assert_eq(libc.members.len(), sources.len() + libc_asm_members().len())
     assert_eq(libc.members[0].name, "putchar.b8o")
     assert_eq(libc.members[sources.len() + 1].name, "longjmp.b8o")
-    assert_eq(libc.members[libc.members.len() - 1].name, "strtold.b8o")
+    assert_eq(libc.members[libc.members.len() - 1].name, "tgammal.b8o")
     assert(same_bytes(bytes_of(s"${root}/${LIBC}"), archive_bytes(libc_members())))
 
     // The runtime archive is the one `b8ar c` builds from `rt/` (`rtcheck.library`), `crt0` its first

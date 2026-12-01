@@ -587,16 +587,15 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by the floating conversions and `math.h`: 115 members
-// joined (the formatter, strtod and its kin, the math functions, their assembly loops, the hook and
-// the aliases), and `__format` reads the `L` modifier and hands a floating conversion to the formatter
-// through `__b8_float_hook`; every other member, crt0 and the host and runtime archives were checked
-// byte for byte against the previous compiler's, in all eight sysroots of `-O0`/`-O1`,
-// `-mint16`/`-mint32` and either `char`.
+// numbers, made on purpose. Each was last moved by `math.h`'s transcendental functions: 106 members
+// joined (79 of C — the cores, the double and the float functions — and 27 aliases); every other
+// member, crt0 and the host and runtime archives were checked byte for byte against the previous
+// compiler's, in all eight sysroots of `-O0`/`-O1`, `-mint16`/`-mint32` and either `char`, and so was
+// `-S` of every program under `tests/c`.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 15668443598812920808)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 8982021154303129704)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 5133494440940287548)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 3798665935271386038)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain

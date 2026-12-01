@@ -143,7 +143,10 @@ and the floating conversions `%f %e %g %a` among them, exact to the last digit a
 program that may print a floating value), `errno.h`, `stdlib.h` (`strtoll` and the other `long long`
 functions, and `strtod` and `strtof`, correctly rounded from any number of digits), `math.h` (the exact
 and correctly rounded functions — rounding, remainders, `sqrt`, `fma`, the exponent and sign functions —
-in double, float and long double forms, and its macros), `stdint.h`, `inttypes.h`, `limits.h`,
+and the transcendental ones — exponentials, logarithms, `pow`, `cbrt`, `hypot`, the trigonometric and
+hyperbolic functions and their inverses, `erf`, `erfc`, `lgamma`, `tgamma`, each within 1 ulp with
+every argument reduced exactly — in double, float and long double forms, and its macros), `stdint.h`,
+`inttypes.h`, `limits.h`,
 `float.h`, `setjmp.h` and `assert.h`, all portable C over the system stubs but `setjmp`, `longjmp` and
 the decimal conversions' inner loops, compiled by `cc` and checked against the host's C library.
 

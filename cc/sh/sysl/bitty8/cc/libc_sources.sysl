@@ -187,6 +187,86 @@ private[cc] val fdimf_c = from_utf8_lossy(embed("../../../../../libc/src/fdimf.c
 private[cc] val fmaxf_c = from_utf8_lossy(embed("../../../../../libc/src/fmaxf.c"))
 private[cc] val fminf_c = from_utf8_lossy(embed("../../../../../libc/src/fminf.c"))
 private[cc] val fmaf_c = from_utf8_lossy(embed("../../../../../libc/src/fmaf.c"))
+private[cc] val math_internal_h = from_utf8_lossy(embed("../../../../../libc/src/__math.h"))
+private[cc] val mul_dd_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_mul_dd.c"))
+private[cc] val div_dd_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_div_dd.c"))
+private[cc] val poly_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_poly.c"))
+private[cc] val scale2_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_scale2.c"))
+private[cc] val scaled_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_scaled.c"))
+private[cc] val tiny_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_tiny.c"))
+private[cc] val narrow_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_narrow.c"))
+private[cc] val expk_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_expk.c"))
+private[cc] val logk_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_logk.c"))
+private[cc] val log_dd_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_log_dd.c"))
+private[cc] val rem_pio2_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_rem_pio2.c"))
+private[cc] val sin_k_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_sin_k.c"))
+private[cc] val cos_k_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_cos_k.c"))
+private[cc] val atan_k_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_atan_k.c"))
+private[cc] val asin_k_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_asin_k.c"))
+private[cc] val sqrt_dd_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_sqrt_dd.c"))
+private[cc] val ehalf_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_ehalf.c"))
+private[cc] val log_root_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_log_root.c"))
+private[cc] val erf_small_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_erf_small.c"))
+private[cc] val erfc_core_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_erfc_core.c"))
+private[cc] val rgam_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_rgam.c"))
+private[cc] val gamma_small_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_gamma_small.c"))
+private[cc] val lgamma_big_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_lgamma_big.c"))
+private[cc] val sinpi_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_sinpi.c"))
+private[cc] val lgamma_neg_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_lgamma_neg.c"))
+private[cc] val exp_c = from_utf8_lossy(embed("../../../../../libc/src/exp.c"))
+private[cc] val exp2_c = from_utf8_lossy(embed("../../../../../libc/src/exp2.c"))
+private[cc] val expm1_c = from_utf8_lossy(embed("../../../../../libc/src/expm1.c"))
+private[cc] val log_c = from_utf8_lossy(embed("../../../../../libc/src/log.c"))
+private[cc] val log2_c = from_utf8_lossy(embed("../../../../../libc/src/log2.c"))
+private[cc] val log10_c = from_utf8_lossy(embed("../../../../../libc/src/log10.c"))
+private[cc] val log1p_c = from_utf8_lossy(embed("../../../../../libc/src/log1p.c"))
+private[cc] val pow_c = from_utf8_lossy(embed("../../../../../libc/src/pow.c"))
+private[cc] val cbrt_c = from_utf8_lossy(embed("../../../../../libc/src/cbrt.c"))
+private[cc] val hypot_c = from_utf8_lossy(embed("../../../../../libc/src/hypot.c"))
+private[cc] val sin_c = from_utf8_lossy(embed("../../../../../libc/src/sin.c"))
+private[cc] val cos_c = from_utf8_lossy(embed("../../../../../libc/src/cos.c"))
+private[cc] val tan_c = from_utf8_lossy(embed("../../../../../libc/src/tan.c"))
+private[cc] val asin_c = from_utf8_lossy(embed("../../../../../libc/src/asin.c"))
+private[cc] val acos_c = from_utf8_lossy(embed("../../../../../libc/src/acos.c"))
+private[cc] val atan_c = from_utf8_lossy(embed("../../../../../libc/src/atan.c"))
+private[cc] val atan2_c = from_utf8_lossy(embed("../../../../../libc/src/atan2.c"))
+private[cc] val sinh_c = from_utf8_lossy(embed("../../../../../libc/src/sinh.c"))
+private[cc] val cosh_c = from_utf8_lossy(embed("../../../../../libc/src/cosh.c"))
+private[cc] val tanh_c = from_utf8_lossy(embed("../../../../../libc/src/tanh.c"))
+private[cc] val asinh_c = from_utf8_lossy(embed("../../../../../libc/src/asinh.c"))
+private[cc] val acosh_c = from_utf8_lossy(embed("../../../../../libc/src/acosh.c"))
+private[cc] val atanh_c = from_utf8_lossy(embed("../../../../../libc/src/atanh.c"))
+private[cc] val erf_c = from_utf8_lossy(embed("../../../../../libc/src/erf.c"))
+private[cc] val erfc_c = from_utf8_lossy(embed("../../../../../libc/src/erfc.c"))
+private[cc] val lgamma_c = from_utf8_lossy(embed("../../../../../libc/src/lgamma.c"))
+private[cc] val tgamma_c = from_utf8_lossy(embed("../../../../../libc/src/tgamma.c"))
+private[cc] val expf_c = from_utf8_lossy(embed("../../../../../libc/src/expf.c"))
+private[cc] val exp2f_c = from_utf8_lossy(embed("../../../../../libc/src/exp2f.c"))
+private[cc] val expm1f_c = from_utf8_lossy(embed("../../../../../libc/src/expm1f.c"))
+private[cc] val logf_c = from_utf8_lossy(embed("../../../../../libc/src/logf.c"))
+private[cc] val log2f_c = from_utf8_lossy(embed("../../../../../libc/src/log2f.c"))
+private[cc] val log10f_c = from_utf8_lossy(embed("../../../../../libc/src/log10f.c"))
+private[cc] val log1pf_c = from_utf8_lossy(embed("../../../../../libc/src/log1pf.c"))
+private[cc] val powf_c = from_utf8_lossy(embed("../../../../../libc/src/powf.c"))
+private[cc] val cbrtf_c = from_utf8_lossy(embed("../../../../../libc/src/cbrtf.c"))
+private[cc] val hypotf_c = from_utf8_lossy(embed("../../../../../libc/src/hypotf.c"))
+private[cc] val sinf_c = from_utf8_lossy(embed("../../../../../libc/src/sinf.c"))
+private[cc] val cosf_c = from_utf8_lossy(embed("../../../../../libc/src/cosf.c"))
+private[cc] val tanf_c = from_utf8_lossy(embed("../../../../../libc/src/tanf.c"))
+private[cc] val asinf_c = from_utf8_lossy(embed("../../../../../libc/src/asinf.c"))
+private[cc] val acosf_c = from_utf8_lossy(embed("../../../../../libc/src/acosf.c"))
+private[cc] val atanf_c = from_utf8_lossy(embed("../../../../../libc/src/atanf.c"))
+private[cc] val atan2f_c = from_utf8_lossy(embed("../../../../../libc/src/atan2f.c"))
+private[cc] val sinhf_c = from_utf8_lossy(embed("../../../../../libc/src/sinhf.c"))
+private[cc] val coshf_c = from_utf8_lossy(embed("../../../../../libc/src/coshf.c"))
+private[cc] val tanhf_c = from_utf8_lossy(embed("../../../../../libc/src/tanhf.c"))
+private[cc] val asinhf_c = from_utf8_lossy(embed("../../../../../libc/src/asinhf.c"))
+private[cc] val acoshf_c = from_utf8_lossy(embed("../../../../../libc/src/acoshf.c"))
+private[cc] val atanhf_c = from_utf8_lossy(embed("../../../../../libc/src/atanhf.c"))
+private[cc] val erff_c = from_utf8_lossy(embed("../../../../../libc/src/erff.c"))
+private[cc] val erfcf_c = from_utf8_lossy(embed("../../../../../libc/src/erfcf.c"))
+private[cc] val lgammaf_c = from_utf8_lossy(embed("../../../../../libc/src/lgammaf.c"))
+private[cc] val tgammaf_c = from_utf8_lossy(embed("../../../../../libc/src/tgammaf.c"))
 private[cc] val setjmp_s = from_utf8_lossy(embed("../../../../../libc/src/setjmp.s"))
 private[cc] val longjmp_s = from_utf8_lossy(embed("../../../../../libc/src/longjmp.s"))
 private[cc] val setjmp32_s = from_utf8_lossy(embed("../../../../../libc/src/int32/setjmp.s"))
@@ -338,8 +418,10 @@ end libc_console_sources
 
 // The C sources of `libc.b8a`: the console members, then `string.h`'s functions, then `ctype.h`'s,
 // then `stdlib.h`'s, then `stdio.h`'s, the formatting core among them, then the floating conversions
-// (`libc_float_sources`) and `math.h`'s (`libc_math_sources`).
-libc_c_sources() -> Buf[CSource]
+// (`libc_float_sources`) and `math.h`'s (`libc_math_sources`, and `libc_transcendental_sources` when
+// `transcendental`: a test of a program that calls none of them leaves them out, the library's
+// costliest members to compile, and links the same).
+libc_c_sources(transcendental: bool = true) -> Buf[CSource]
     var b = libc_console_sources()
 
     b.push(CSource("memcpy.c", memcpy_c))
@@ -430,6 +512,9 @@ libc_c_sources() -> Buf[CSource]
     for s in libc_float_sources() do b.push(s)
 
     for s in libc_math_sources() do b.push(s)
+
+    if transcendental then
+        for s in libc_transcendental_sources() do b.push(s)
 
     b
 end libc_c_sources
@@ -523,6 +608,95 @@ libc_math_sources() -> Buf[CSource]
     b
 end libc_math_sources
 
+// `math.h`'s transcendental functions (`docs/libc.md` § Transcendental functions): the internal members
+// they share first — the arithmetic of pairs, the scalings, the exponential and logarithm cores, the
+// reductions and kernels — then the double functions, then the float ones (the long double ones are
+// `ALIASES`).
+libc_transcendental_sources() -> Buf[CSource]
+    var b: Buf[CSource] = buf()
+
+    b.push(CSource("__b8_mul_dd.c", mul_dd_c))
+    b.push(CSource("__b8_div_dd.c", div_dd_c))
+    b.push(CSource("__b8_poly.c", poly_c))
+    b.push(CSource("__b8_scale2.c", scale2_c))
+    b.push(CSource("__b8_scaled.c", scaled_c))
+    b.push(CSource("__b8_tiny.c", tiny_c))
+    b.push(CSource("__b8_narrow.c", narrow_c))
+    b.push(CSource("__b8_expk.c", expk_c))
+    b.push(CSource("__b8_logk.c", logk_c))
+    b.push(CSource("__b8_log_dd.c", log_dd_c))
+    b.push(CSource("__b8_rem_pio2.c", rem_pio2_c))
+    b.push(CSource("__b8_sin_k.c", sin_k_c))
+    b.push(CSource("__b8_cos_k.c", cos_k_c))
+    b.push(CSource("__b8_atan_k.c", atan_k_c))
+    b.push(CSource("__b8_asin_k.c", asin_k_c))
+    b.push(CSource("__b8_sqrt_dd.c", sqrt_dd_c))
+    b.push(CSource("__b8_ehalf.c", ehalf_c))
+    b.push(CSource("__b8_log_root.c", log_root_c))
+    b.push(CSource("__b8_erf_small.c", erf_small_c))
+    b.push(CSource("__b8_erfc_core.c", erfc_core_c))
+    b.push(CSource("__b8_rgam.c", rgam_c))
+    b.push(CSource("__b8_gamma_small.c", gamma_small_c))
+    b.push(CSource("__b8_lgamma_big.c", lgamma_big_c))
+    b.push(CSource("__b8_sinpi.c", sinpi_c))
+    b.push(CSource("__b8_lgamma_neg.c", lgamma_neg_c))
+    b.push(CSource("exp.c", exp_c))
+    b.push(CSource("exp2.c", exp2_c))
+    b.push(CSource("expm1.c", expm1_c))
+    b.push(CSource("log.c", log_c))
+    b.push(CSource("log2.c", log2_c))
+    b.push(CSource("log10.c", log10_c))
+    b.push(CSource("log1p.c", log1p_c))
+    b.push(CSource("pow.c", pow_c))
+    b.push(CSource("cbrt.c", cbrt_c))
+    b.push(CSource("hypot.c", hypot_c))
+    b.push(CSource("sin.c", sin_c))
+    b.push(CSource("cos.c", cos_c))
+    b.push(CSource("tan.c", tan_c))
+    b.push(CSource("asin.c", asin_c))
+    b.push(CSource("acos.c", acos_c))
+    b.push(CSource("atan.c", atan_c))
+    b.push(CSource("atan2.c", atan2_c))
+    b.push(CSource("sinh.c", sinh_c))
+    b.push(CSource("cosh.c", cosh_c))
+    b.push(CSource("tanh.c", tanh_c))
+    b.push(CSource("asinh.c", asinh_c))
+    b.push(CSource("acosh.c", acosh_c))
+    b.push(CSource("atanh.c", atanh_c))
+    b.push(CSource("erf.c", erf_c))
+    b.push(CSource("erfc.c", erfc_c))
+    b.push(CSource("lgamma.c", lgamma_c))
+    b.push(CSource("tgamma.c", tgamma_c))
+    b.push(CSource("expf.c", expf_c))
+    b.push(CSource("exp2f.c", exp2f_c))
+    b.push(CSource("expm1f.c", expm1f_c))
+    b.push(CSource("logf.c", logf_c))
+    b.push(CSource("log2f.c", log2f_c))
+    b.push(CSource("log10f.c", log10f_c))
+    b.push(CSource("log1pf.c", log1pf_c))
+    b.push(CSource("powf.c", powf_c))
+    b.push(CSource("cbrtf.c", cbrtf_c))
+    b.push(CSource("hypotf.c", hypotf_c))
+    b.push(CSource("sinf.c", sinf_c))
+    b.push(CSource("cosf.c", cosf_c))
+    b.push(CSource("tanf.c", tanf_c))
+    b.push(CSource("asinf.c", asinf_c))
+    b.push(CSource("acosf.c", acosf_c))
+    b.push(CSource("atanf.c", atanf_c))
+    b.push(CSource("atan2f.c", atan2f_c))
+    b.push(CSource("sinhf.c", sinhf_c))
+    b.push(CSource("coshf.c", coshf_c))
+    b.push(CSource("tanhf.c", tanhf_c))
+    b.push(CSource("asinhf.c", asinhf_c))
+    b.push(CSource("acoshf.c", acoshf_c))
+    b.push(CSource("atanhf.c", atanhf_c))
+    b.push(CSource("erff.c", erff_c))
+    b.push(CSource("erfcf.c", erfcf_c))
+    b.push(CSource("lgammaf.c", lgammaf_c))
+    b.push(CSource("tgammaf.c", tgammaf_c))
+    b
+end libc_transcendental_sources
+
 // The library's assembly members: `setjmp.h`'s two functions, which no C can write — they read and set
 // SP and the return address (`docs/libc.md` § Non-local jumps); `__b8_float_hook`, the word through
 // which `__format` reaches the floating formatter by a weak import, and `__b8_halve12` and
@@ -567,7 +741,12 @@ val ALIASES = [
     ("ldexpf", "scalbnf"), ("ldexpl", "scalbn"), ("scalbnl", "scalbn"), ("scalblnl", "scalbln"), ("ilogbl", "ilogb"),
     ("logbl", "logb"), ("modfl", "modf"), ("copysignl", "copysign"), ("nanl", "nan"), ("nextafterl", "nextafter"),
     ("nexttoward", "nextafter"), ("nexttowardl", "nextafter"), ("fdiml", "fdim"), ("fmaxl", "fmax"), ("fminl", "fmin"),
-    ("fmal", "fma"), ("strtold", "strtod")]
+    ("fmal", "fma"), ("strtold", "strtod"), ("expl", "exp"), ("exp2l", "exp2"), ("expm1l", "expm1"),
+    ("logl", "log"), ("log2l", "log2"), ("log10l", "log10"), ("log1pl", "log1p"), ("powl", "pow"),
+    ("cbrtl", "cbrt"), ("hypotl", "hypot"), ("sinl", "sin"), ("cosl", "cos"), ("tanl", "tan"),
+    ("asinl", "asin"), ("acosl", "acos"), ("atanl", "atan"), ("atan2l", "atan2"), ("sinhl", "sinh"),
+    ("coshl", "cosh"), ("tanhl", "tanh"), ("asinhl", "asinh"), ("acoshl", "acosh"), ("atanhl", "atanh"),
+    ("erfl", "erf"), ("erfcl", "erfc"), ("lgammal", "lgamma"), ("tgammal", "tgamma")]
 
 // The member defining `name` as a jump to `target`, which leaves the stack, the arguments and the
 // return address as the caller made them.
@@ -591,6 +770,7 @@ libc_compiled(s: CSource, optimize: bool = true, debug: bool = false, target: Ta
     files.add("__stdio.h", stdio_internal_h)
     files.add("__heap.h", heap_internal_h)
     files.add("__fp.h", fp_internal_h)
+    files.add("__math.h", math_internal_h)
 
     for i in 0..<h.len() do files.add(s"include/${h[i].name}", h[i].text)
 
@@ -608,9 +788,12 @@ end libc_compiled
 // `memcpy.c` is assembled as `memcpy.s`.
 asm_name_of(c_name: string) -> string = s"${c_name[0..<c_name.len - 2]}.s"
 
-// The members of `libc.b8a`: every C source compiled, then the assembly members.
-libc_members(optimize: bool = true, target: Target = default_target(), tunables: Tunables = default_tunables()) -> Buf[AsmFile]
-    var m = compiled_members(libc_c_sources(), optimize, target, tunables)
+// The members of `libc.b8a`: every C source compiled, then the assembly members — without the
+// transcendental functions' C when not `transcendental` (`libc_c_sources`; their `long double` aliases
+// stay, members nothing pulls).
+libc_members(optimize: bool = true, target: Target = default_target(), tunables: Tunables = default_tunables(),
+        transcendental: bool = true) -> Buf[AsmFile]
+    var m = compiled_members(libc_c_sources(transcendental), optimize, target, tunables)
     val a = libc_asm_members(target)
 
     for i in 0..<a.len() do m.push(a[i])

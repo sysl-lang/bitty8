@@ -56,7 +56,7 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr`, `strerror` |
 | `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
 | `stdlib.h` | `abs`, `labs`, `llabs`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `exit`, `abort` |
-| `math.h` | the functions whose results are exact or correctly rounded by definition, in double, `f` and `l` forms; the classification and comparison macros; `HUGE_VAL`, `INFINITY`, `NAN`, `FP_` and `MATH_` macros, `float_t`, `double_t` (§ math.h) |
+| `math.h` | the functions whose results are exact or correctly rounded by definition, and the transcendental functions within 1 ulp (§ Transcendental functions), in double, `f` and `l` forms; the classification and comparison macros; `HUGE_VAL`, `INFINITY`, `NAN`, `FP_` and `MATH_` macros, `float_t`, `double_t` (§ math.h) |
 | `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf` (§ Streams) |
 | `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
 | `sys/b8stubs.h` | the system stubs of `abi.md` § Stubs and `_open`'s `O_` flags (Bitty8's own header) |
@@ -142,8 +142,9 @@ any order; `bsearch` passes the key as the first argument of every comparison (C
 
 The tests build `libc.b8a` from every source, link each test program as `crt0.b8o prog.b8o libc.b8a
 libb8host.b8a libb8rt.b8a`, and hold it to the same program built by host clang over the host's C
-library. Not provided: `math.h`'s transcendental functions (`exp`, `log`, `pow`, `sin` and the rest)
-and `fenv.h`, `scanf`, `freopen`, `tmpfile` and `tmpnam`, locales, wide characters, time, signals.
+library — but the transcendental functions, whose results are not exact and whose tests hold them to
+fixed vectors instead (§ Transcendental functions). Not provided: `fenv.h`, `scanf`, `freopen`,
+`tmpfile` and `tmpnam`, locales, wide characters, time, signals.
 
 ## Errors
 
@@ -501,7 +502,108 @@ normal double) and the argument is evaluated once; `isfinite`, `isinf`, `isnan` 
 `fpclassify`'s. `isgreater`, `isgreaterequal`, `isless` and `islessequal` are the relational
 operators themselves, which are already false and quiet for a NaN; `islessgreater` and `isunordered`
 are functions over `long double`, which every real floating type converts to exactly. `float_t` is
-`float` and `double_t` `double` (`FLT_EVAL_METHOD` 0). The transcendental functions are not declared.
+`float` and `double_t` `double` (`FLT_EVAL_METHOD` 0). The transcendental functions follow.
+
+### Transcendental functions
+
+C99 §7.12's remaining functions, each in its double, `f` and `l` forms (the `l` ones aliases, as
+above):
+
+| Group | Functions |
+| --- | --- |
+| exponentials | `exp`, `exp2`, `expm1` |
+| logarithms | `log`, `log2`, `log10`, `log1p` |
+| powers | `pow`, `cbrt`, `hypot` |
+| trigonometric | `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2` |
+| hyperbolic | `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh` |
+| error and gamma | `erf`, `erfc`, `lgamma`, `tgamma` |
+
+**The accuracy contract.** A double function's result is within 1 ulp of the exact value — faithfully
+rounded: one of the two doubles around it, and the value itself whenever that is a double (so
+`log2(2^k)`, `exp2(k)`, `pow(2, k)`, `cbrt(n^3)`, `hypot(3t, 4t)` and `tgamma(n)` to `n = 23` are
+exact). The one exception is `lgamma` near its zeros below -2, where the value is far smaller than
+the argument: there the error is absolute, under 2^-56. A float function computes its double
+function at the argument's exact double and rounds that once, so its result is within 1 ulp too, and
+correctly rounded unless the exact value lies within the double's error — some 2^-29 of a float ulp —
+of a halfway point between floats. Why not correctly rounded doubles: the hard cases need
+intermediate precision far beyond the 2^-60 to 2^-70 the functions carry, at many times the cost, on
+a machine where a double multiplication already costs some 4300 instructions; faithful rounding is
+what the classic libraries (fdlibm and its descendants) give for most functions, here for every one.
+Measured over each function's edges, hard cases and a few thousand random samples against a
+correctly rounded reference, the largest error found was 0.72 ulp (`erfc` near 0.58; `tan` 0.68,
+`expm1` 0.61, every other under 0.6), and `lgamma` near its zeros 2^-57 absolutely; the suite holds
+fixed vectors of these to the contract (`tests_libc_transcend.sysl`).
+
+**How.** Every function reduces its argument exactly or far beyond a double's precision,
+approximates on a small interval with a polynomial or rational function whose coefficients were
+fitted for this library by the Remez algorithm (minimax, relative or absolute as the use needs; each
+member states its error), and carries the leading terms as pairs hi + lo, so the one rounding at the
+end is the only large one. A product is made exact without fma by splitting each factor into its top
+21 bits and the rest (`__b8_mul_dd`); a quotient is a pair after one correction (`__b8_div_dd`).
+
+- **exp, exp2, expm1** — Tang's table method: x = k · log 2/32 + r, log 2/32 split Cody–Waite style
+  so k times its high part is exact, e^r - 1 a minimax polynomial of degree 6 on |r| <= 0.0112, and
+  2^(j/32) from a table of 32 pairs (`__b8_expk`). exp2 multiplies by log 2 as a pair; an integer x is
+  exact. expm1 sums y · 2^n - 1 exactly, so near 0 the result is the polynomial itself.
+- **log, log2, log10, log1p** — Tang's method for logarithms: z = x · 2^-m in [0.75, 1.5), c a 13-bit
+  reciprocal of z's nearest point 1 + i/64 (49 entries, c = 1 for z near 1), u = z c - 1 exact as a
+  pair, log(1 + u) = u - u^2/2 + u^3 P(u) with u^2/2's top exact, and -log c from the table as a
+  multiple of 2^-42 plus the rest; the sum keeps 2^-66 of the value (`__b8_logk`). log2 and log10
+  multiply by 1/log 2 and 1/log 10 as pairs and add m (m · log10 2) last, so log2 of a power of two is
+  exact. log1p takes 1 + x as an exact pair.
+- **pow** — e^(y · log |x|) with log |x| a pair to 2^-66 and the product a pair, so an error 745 times
+  the logarithm's stays below the last bit. Annex F's special cases come first.
+- **cbrt** — a polynomial estimate to 2^-19 of the cube root of the significand, cut to 17 bits so its
+  cube is exact, and one step of the binomial series on the exact remainder.
+- **hypot** — both scaled by a power of two, a^2 + b^2 as a pair, its square root corrected once.
+- **sin, cos, tan** — reduction to [-π/4, π/4]: below 2^16 Cody and Waite's, π/2 in four parts (no
+  double there lies nearer a multiple of π/2 than 2^-60.5, at 45.553093477052); beyond, Payne and
+  Hanek's in integers — a 192-bit window of 2/π's bits (146 bytes of them) times the 53-bit
+  significand, exact, with the fraction to 2^-130 — for every finite argument up to `DBL_MAX`. Then
+  minimax kernels for sin and cos in r^2 (`__b8_sin_k`, `__b8_cos_k`), each a pair, and tan their
+  quotient as a pair.
+- **asin, acos** — x + x^3 P(x^2) to 1/2; beyond, from s = sqrt((1 - |x|)/2) as a pair, π/2 - 2 asin s
+  or 2 asin s, the differences from π/2 and π summed exactly.
+- **atan, atan2** — atan(c) + atan((t - c)/(1 + t c)) with c the nearest sixteenth (a table of 17
+  pairs), the quotient a pair, |u| <= 1/32; past 1, π/2 - atan(1/x) with u formed without 1/x. atan2
+  divides the smaller magnitude by the larger as a pair, both scaled first.
+- **sinh, cosh, tanh** — minimax polynomials below 0.5 (tanh 0.55); to 22, from e^|x| as a pair with
+  e^-|x| a pair too, so sinh's cancellation near 0.5 costs nothing; beyond, e^|x|/2 or ±1.
+- **asinh, acosh, atanh** — log(|x| + sqrt(x^2 ± 1)) and log((1 + x)/(1 - x))/2 with every step a pair,
+  so the argument of the logarithm near 1 keeps its small part whole.
+- **erf, erfc** — below 0.5, (2/√π) x plus a minimax polynomial; beyond, erfc = e^-x^2 f(x)/(x √π) with
+  f a degree-16 polynomial about 0.875 to 1.25 and 1 + s F(s) beyond, s = 1/x^2 and F a minimax
+  rational function of degrees 7/7 (fitted by the linearized Remez algorithm) on [1.25, 2.5] and
+  [2.5, 28], e^-x^2 from the exact pair x^2; erf = 1 - erfc past 0.5, summed exactly.
+- **lgamma, tgamma** — between -8 and 8, Γ(x) = Γ(1 + t) times exact factors, with 1/Γ(1 + t) = 1 +
+  γ t + c2 t^2 + t^3 Q(t) on |t| <= 1/2 (γ and c2 as pairs: 1/Γ is entire), all as pairs, so lgamma near
+  1 and 2 keeps its relative precision; from 8, Stirling's series with its remainder a minimax
+  polynomial in 1/x^2, and tgamma = e^lgamma as pairs; below -8, the reflection formula with
+  |sin π x| to the last bit (`__b8_sinpi`).
+
+**Special values and errors** are Annex F's, through errno (§ Range errors): **EDOM** and a NaN for
+log of a negative, log1p below -1, pow of a negative finite x to a finite non-integer, sin, cos and tan
+of an infinity, asin and acos past 1, acosh below 1, atanh past 1, and tgamma of a negative integer
+or -∞; **ERANGE** for the poles — log, log2 and log10 of ±0, log1p(-1), pow of ±0 to a negative power,
+atanh(±1), lgamma of a non-positive integer and tgamma(±0) — for overflow, and for underflow. atan2
+of two zeros is Annex F's value with no error (C99 allows a domain error). A NaN operand is no error;
+pow(1, y) and pow(x, ±0) are 1 even for a NaN, and hypot(±∞, NaN) is +∞.
+
+**The float forms** pass the double result to `__b8_narrow`, which rounds it and adds the errors the
+narrower type makes: ERANGE when it overflows to an infinity, and when it is subnormal or zero from a
+nonzero value — always, the value being inexact, but for exp2f, powf and hypotf, whose double result
+is exact whenever the value is: those set it only when the rounding to float loses bits.
+
+**Cost**, in instructions for one call of the double function at an ordinary argument, at either
+width of `int` (within 1%): exp 61 000, exp2 85 000, expm1 66 000, log 86 000, log2 101 000, log10
+118 000, log1p 112 000, pow 189 000, cbrt 61 000, hypot 102 000, sin 97 000 (47 000 below π/4, 132 000 at
+10^300), cos 82 000, tan 185 000, asin 74 000, acos 143 000, atan 98 000, atan2 146 000, sinh 110 000,
+cosh 110 000, tanh 112 000, asinh 217 000, acosh 220 000, atanh 171 000, erf 249 000 (77 000 below
+0.5), erfc 258 000, lgamma 367 000 (162 000 from 8), tgamma 249 000 (223 000 from 8). The float forms
+cost a few hundred more. Nearly all of it is the soft-float helpers — a double multiplication some
+4300 instructions, a division 6800, an addition 600 — which are assembly already; the one integer
+loop, Payne–Hanek's 168 byte products, is some 35 000 of sin(10^300)'s instructions, so no member is
+written in assembly. A program calling all 27 functions does not fit the 64 KB machine (some 85 KB).
 
 ### Range errors
 
@@ -512,7 +614,12 @@ zero or of infinities cancelling, `ilogb` of zero, an infinity or a NaN, and an 
 NaN. **ERANGE** for overflow to an infinity (`ldexp`, `scalbn`, `fma`, `fdim`, `nextafter`, strtod and
 the integer roundings out of range), for a pole (`logb` of zero), and for underflow: a result that is
 subnormal or zero and not exact (`ldexp(3.0, -1075)` but not `ldexp(1.0, -1074)`; `nextafter` to or
-toward a subnormal or zero). A NaN operand is no error, and errno is otherwise left alone. The host's
+toward a subnormal or zero). For the transcendental functions, whose values are inexact but at the
+points C99 names, a tiny result counts as exact only for exp2 of an integer, pow of a power of two
+to a power making the result's exponent an integer, and hypot when the remainder of its square root
+is 0; any other tiny result sets ERANGE — the rare exact ones too (`pow(9 · 2^-716, 1.5)` is
+27 · 2^-1074), C99 §7.12.1 leaving underflow's errno to the implementation. A NaN operand is no error,
+and errno is otherwise left alone. The host's
 library sets no errno (its `math_errhandling` is `MATH_ERREXCEPT`), so the tests hold errno to this
 text.
 
@@ -704,8 +811,9 @@ default target, `-mint32` and `-fsigned-char`, and `sysroot.conf` rebuilding its
 
 Target sizes: `crt0` under 64 bytes, `string.h` complete under 832 bytes, `printf` under 2176
 bytes, `printf` with its floating conversions under 8128, strtod under 8064, the stream core under
-1024 bytes, the allocator under 768. Each budget is the measurement below with about a tenth more,
-room for a fix.
+1024 bytes, the allocator under 768; of the transcendental functions' C, exp under 2752, sin under
+7680, pow under 11008, and all of them under 73728. Each budget is the measurement below with about
+a tenth more, room for a fix.
 
 Measured, as bytes of `.text` with the peephole pass (`cc.md` § The peephole pass), and in brackets
 without it, `b8cc -O0` (the test `lib_function_sizes_and_the_budgets` holds `string.h` under its
@@ -714,8 +822,8 @@ links — under its 2176, `printf` with floating conversions — those, `__b8_fo
 `__b8_unpack`, `__b8_halve12` and `__b8_quadruple` — under its 8128, strtod — `strtod`,
 `__b8_strtod`, `__b8_pack` and the four `__b8_big_` loops — under its 8064, the stream core — the
 members every program can reach through `putchar`, `getchar` and `exit` — under its 1024, and the
-allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768;
-`lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
+allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, and the transcendental budgets
+below their table; `lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
 pass):
 
 | `string.h` | bytes | `ctype.h` | bytes | `stdlib.h`, `inttypes.h` | bytes |
@@ -803,7 +911,33 @@ pass):
 | | | `fma` | 115 (118) | `fmaf` | 78 (83) |
 | **total** | | | | | **21353 (21837)** |
 
-The library's C comes to 44623 bytes, 48053 without the pass, and its assembly to 569 more, which the
+The transcendental functions, with the pass (`lib_the_peephole_pass_shrinks_the_library` prints each
+without it; together 67923 bytes, so the pass takes some 1.4%), `.text` only — their tables, in
+`.rodata`, are `__b8_expk`'s 512 bytes, `__b8_logk`'s 980, `__b8_rem_pio2`'s 146, `__b8_atan_k`'s 400
+and the polynomials' coefficients, 8 bytes each:
+
+| cores | bytes | double | bytes | float, long double | bytes |
+| --- | --- | --- | --- | --- | --- |
+| `__b8_mul_dd`, `__b8_div_dd` | 560, 647 | `exp`, `exp2`, `expm1` | 536, 857, 803 | each `…f` | 40; `powf`, `hypotf` 53, `atan2f` 54, `exp2f` 97 |
+| `__b8_poly`, `__b8_scale2` | 198, 234 | `log`, `log2`, `log10`, `log1p` | 386, 929, 1298, 756 | each `…l` (aliases) | 3 |
+| `__b8_scaled`, `__b8_tiny`, `__b8_narrow` | 459, 133, 349 | `pow`, `cbrt`, `hypot` | 3825, 1096, 2738 | | |
+| `__b8_expk`, `__b8_logk`, `__b8_log_dd` | 1066, 3014, 630 | `sin`, `cos`, `tan` | 668, 669, 1040 | | |
+| `__b8_rem_pio2` | 4296 | `asin`, `acos`, `atan`, `atan2` | 1171, 1639, 663, 4585 | | |
+| `__b8_sin_k`, `__b8_cos_k` | 392, 745 | `sinh`, `cosh`, `tanh` | 923, 1365, 2051 | | |
+| `__b8_atan_k`, `__b8_asin_k` | 3339, 95 | `asinh`, `acosh`, `atanh` | 951, 858, 1337 | | |
+| `__b8_sqrt_dd`, `__b8_ehalf`, `__b8_log_root` | 338, 963, 1261 | `erf`, `erfc` | 1039, 1785 | | |
+| `__b8_erf_small`, `__b8_erfc_core` | 435, 1844 | `lgamma`, `tgamma` | 1636, 1687 | | |
+| `__b8_rgam`, `__b8_gamma_small` | 1747, 1311 | | | | |
+| `__b8_lgamma_big`, `__b8_sinpi`, `__b8_lgamma_neg` | 1860, 757, 1839 | | | | |
+| **total** | | | | | **66980 (67923)** |
+
+A program calling `exp` links 2493 bytes of their C (its budget 2752), `sin` 6992 (7680), `pow` 9986
+(11008), and every one of them, which no single program can — it would not fit the 64 KB machine —
+66980 (73728). Each also links `__b8_pack` and `__b8_unpack` for its scalings and `sqrt` or `floor`
+where it uses them.
+
+The library's C comes to 111603 bytes, 115976 without the pass (before the transcendental functions
+44623 and 48053), and its assembly to 650 more, which the
 pass does not touch (`jmp_setjmp_and_longjmp_sizes` holds `setjmp.h`'s). The C but the floating
 members comes to 10976 bytes (12744), which the pass shrinks by more than a tenth; the floating
 members, nearly all 64-bit arithmetic in helper calls and memory, shrink by under a twentieth. A
@@ -816,8 +950,10 @@ position, and `fopen` carries the marking of an appending stream. Positioning is
 core. `__b8_files` is data: the table, 8 slots of 14 bytes in `.data`, and the console buffers, 257
 bytes of `.bss`.
 
-**Built with `-mint32`** the library's C comes to 71345 bytes with the pass, against 44623, and the
-C but the floating members to 23036, against 10976: every
+**Built with `-mint32`** the library's C comes to 145577 bytes with the pass, against 111603, and the
+C but the floating members to 23036, against 10976 (the transcendental functions change least, being
+double arithmetic in helper calls: `exp` 540 against 536, `__b8_rem_pio2`'s integer loops 7503
+against 4296): every
 `int` local, argument and result is four bytes, held in X:D and computed in memory a byte at a time,
 and multiplication, division and variable shifts of an `int` call the 32-bit helpers. `__format` is
 4311 bytes (1803), `__b8_format_float` 10686 (4690), `__b8_strtod` 8972 (4847), `__b8_strto` 1205 (554), `__b8_strtoll` 1488 (834), `malloc` 1124 (459), `qsort` 823 (322), `fopen` 914

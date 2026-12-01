@@ -197,13 +197,27 @@ lib_putchar_of_a_negative_c_answers_its_low_byte()
 // `__b8_format_float`, `__b8_unpack`, `__b8_halve12` and `__b8_quadruple` — within its 8128, strtod —
 // `strtod`, `__b8_strtod`, `__b8_pack` and the four `__b8_big_` loops — within its 8064, the stream core
 // every program links — the console members — within its 1024, and the allocator — `malloc`, `free`,
-// `calloc` and `realloc` — within its 768 (`docs/libc.md` § Size budget). `math.h`'s total is printed.
+// `calloc` and `realloc` — within its 768, and of the transcendental functions' C, exp — `exp`,
+// `__b8_expk`, `__b8_poly`, `__b8_scaled` and `__b8_scale2` — within its 2752, sin — `sin`,
+// `__b8_rem_pio2`, the two kernels, `__b8_mul_dd`, `__b8_poly` and `__b8_tiny` — within its 7680, pow —
+// `pow`, `__b8_log_dd`, `__b8_logk`, `__b8_expk`, `__b8_mul_dd`, `__b8_poly`, `__b8_scaled` and `__b8_scale2`
+// — within its 11008, and all of them within 73728 (`docs/libc.md` § Size budget; their tables, in
+// `.rodata`, are apart). `math.h`'s exact functions' total is printed.
 @test
 lib_function_sizes_and_the_budgets()
     val sources = libc_c_sources()
     val console = libc_console_sources()
     val float_count = libc_float_sources().len()
     val math_count = libc_math_sources().len()
+    val trans_count = libc_transcendental_sources().len()
+    val exp_set = ["exp.c", "__b8_expk.c", "__b8_poly.c", "__b8_scaled.c", "__b8_scale2.c"]
+    val sin_set = ["sin.c", "__b8_rem_pio2.c", "__b8_sin_k.c", "__b8_cos_k.c", "__b8_mul_dd.c", "__b8_poly.c", "__b8_tiny.c"]
+    val pow_set = ["pow.c", "__b8_log_dd.c", "__b8_logk.c", "__b8_expk.c", "__b8_mul_dd.c", "__b8_poly.c", "__b8_scaled.c",
+        "__b8_scale2.c"]
+    var trans_total: i64 = 0
+    var exp_total: i64 = 0
+    var sin_total: i64 = 0
+    var pow_total: i64 = 0
     var string_total: i64 = 0
     var ctype_total: i64 = 0
     var stdlib_total: i64 = 0
@@ -232,9 +246,17 @@ lib_function_sizes_and_the_budgets()
 
         if name == "malloc.c" || name == "free.c" || name == "calloc.c" || name == "realloc.c" then heap_total += n
 
-        if i >= sources.len() - math_count then
+        if is_one_of(name, exp_set) then exp_total += n
+
+        if is_one_of(name, sin_set) then sin_total += n
+
+        if is_one_of(name, pow_set) then pow_total += n
+
+        if i >= sources.len() - trans_count then
+            trans_total += n
+        elif i >= sources.len() - trans_count - math_count then
             math_total += n
-        elif i >= sources.len() - math_count - float_count then
+        elif i >= sources.len() - trans_count - math_count - float_count then
             if name.starts_with("strto") || name == "atof.c" || name == "__b8_strtod.c" then stdlib_total += n else stdio_total += n
         elif is_stdlib_source(name) then
             stdlib_total += n
@@ -262,6 +284,11 @@ lib_function_sizes_and_the_budgets()
 
     print(s"libc size: string.h ${string_total} bytes, ctype.h ${ctype_total} bytes, stdlib.h ${stdlib_total} bytes, stdio.h ${stdio_total} bytes, printf ${printf_total} bytes, the stream core ${core_total} bytes, the allocator ${heap_total} bytes")
     print(s"libc size: math.h ${math_total} bytes, printf with floating conversions ${float_printf} bytes, strtod ${float_strtod} bytes")
+    print(s"libc size: the transcendental functions ${trans_total} bytes, exp ${exp_total} bytes, sin ${sin_total} bytes, pow ${pow_total} bytes")
+    assert(exp_total < 2752)
+    assert(sin_total < 7680)
+    assert(pow_total < 11008)
+    assert(trans_total < 73728)
     assert(string_total < 832)
     assert(printf_total < 2176)
     assert(float_printf < 8128)
@@ -272,13 +299,13 @@ end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
 // library's C but its floating members comes out at least a tenth smaller than the generator writes it
-// (12744 bytes of 48053; `docs/libc.md` § Size budget). The floating members, mostly 64-bit arithmetic in
+// (12744 bytes of 115976; `docs/libc.md` § Size budget). The floating members, mostly 64-bit arithmetic in
 // helper calls, shrink less, and the whole is pinned. Each member's sizes with and without the pass,
 // and each rule's count and savings, are printed for the tables of `docs/libc.md` and `docs/cc.md`.
 @test
 lib_the_peephole_pass_shrinks_the_library()
     val sources = libc_c_sources()
-    val floating = libc_float_sources().len() + libc_math_sources().len()
+    val floating = libc_float_sources().len() + libc_math_sources().len() + libc_transcendental_sources().len()
     var p = new_peephole()
     var off: i64 = 0
     var on: i64 = 0
@@ -304,13 +331,19 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do print(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     print(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
-    assert_eq(off, 48053)
+    assert_eq(off, 115976)
     assert_eq(off_int, 12744)
     assert(on_int * 10 <= off_int * 9)
 
     for r in 0..<RULES.len
         if p.fired[r] == 0 then panic(s"the rule ${RULES[r]} never fires on the library")
 end lib_the_peephole_pass_shrinks_the_library
+
+private is_one_of(name: string, names: []const string) -> bool
+    for s in names
+        if s == name then return true
+
+    false
 
 private is_stdlib_source(name: string) -> bool
     val stdlib = ["abs.c", "atoi.c", "labs.c", "ldiv.c", "atol.c", "__b8_strto.c", "strtol.c", "strtoul.c", "llabs.c", "lldiv.c",
@@ -322,9 +355,10 @@ private is_stdlib_source(name: string) -> bool
 
     false
 
-// Each function is its own member, named after it: the 167 C sources, then the 45 assembly members —
-// setjmp and longjmp, the float hook, the six inner loops of the decimal conversions, and the 36
-// functions that are another under a second name.
+// Each function is its own member, named after it: the 246 C sources, then the 72 assembly members —
+// setjmp and longjmp, the float hook, the six inner loops of the decimal conversions, and the 63
+// functions that are another under a second name. (`__b8_atan_k` also defines `__b8_atan_big`, which
+// shares its table.)
 @test
 lib_archive_has_one_member_per_function()
     val m = libc_members()
@@ -339,12 +373,22 @@ lib_archive_has_one_member_per_function()
         "remquo.s sqrt.s frexp.s scalbln.s scalbn.s ilogb.s logb.s modf.s copysign.s nan.s nextafter.s fdim.s fmax.s fmin.s fma.s " +
         "fabsf.s floorf.s ceilf.s truncf.s roundf.s lroundf.s llroundf.s rintf.s lrintf.s llrintf.s fmodf.s remainderf.s remquof.s " +
         "sqrtf.s frexpf.s scalblnf.s scalbnf.s ilogbf.s logbf.s modff.s copysignf.s nanf.s nextafterf.s nexttowardf.s fdimf.s " +
-        "fmaxf.s fminf.s fmaf.s setjmp.s longjmp.s __b8_float_hook.s __b8_halve12.s __b8_quadruple.s __b8_big_mul10.s " +
+        "fmaxf.s fminf.s fmaf.s __b8_mul_dd.s __b8_div_dd.s __b8_poly.s __b8_scale2.s __b8_scaled.s __b8_tiny.s " +
+        "__b8_narrow.s __b8_expk.s __b8_logk.s __b8_log_dd.s __b8_rem_pio2.s __b8_sin_k.s __b8_cos_k.s __b8_atan_k.s " +
+        "__b8_asin_k.s __b8_sqrt_dd.s __b8_ehalf.s __b8_log_root.s __b8_erf_small.s __b8_erfc_core.s __b8_rgam.s " +
+        "__b8_gamma_small.s __b8_lgamma_big.s __b8_sinpi.s __b8_lgamma_neg.s exp.s exp2.s expm1.s log.s log2.s log10.s " +
+        "log1p.s pow.s cbrt.s hypot.s sin.s cos.s tan.s asin.s acos.s atan.s atan2.s sinh.s cosh.s tanh.s asinh.s acosh.s " +
+        "atanh.s erf.s erfc.s lgamma.s tgamma.s expf.s exp2f.s expm1f.s logf.s log2f.s log10f.s log1pf.s powf.s cbrtf.s " +
+        "hypotf.s sinf.s cosf.s tanf.s asinf.s acosf.s atanf.s atan2f.s sinhf.s coshf.s tanhf.s asinhf.s acoshf.s atanhf.s " +
+        "erff.s erfcf.s lgammaf.s tgammaf.s " +
+        "setjmp.s longjmp.s __b8_float_hook.s __b8_halve12.s __b8_quadruple.s __b8_big_mul10.s " +
         "__b8_big_mul125.s __b8_big_sub.s __b8_big_half.s fabsl.s floorl.s ceill.s truncl.s roundl.s lroundl.s llroundl.s rintl.s " +
         "lrintl.s llrintl.s nearbyint.s nearbyintf.s nearbyintl.s fmodl.s remainderl.s remquol.s sqrtl.s frexpl.s ldexp.s ldexpf.s " +
         "ldexpl.s scalbnl.s scalblnl.s ilogbl.s logbl.s modfl.s copysignl.s nanl.s nextafterl.s nexttoward.s nexttowardl.s fdiml.s " +
-        "fmaxl.s fminl.s fmal.s strtold.s ")
-    assert_eq(m.len(), 212)
+        "fmaxl.s fminl.s fmal.s strtold.s expl.s exp2l.s expm1l.s logl.s log2l.s log10l.s log1pl.s powl.s cbrtl.s " +
+        "hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s coshl.s tanhl.s asinhl.s acoshl.s atanhl.s " +
+        "erfl.s erfcl.s lgammal.s tgammal.s ")
+    assert_eq(m.len(), 318)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]
