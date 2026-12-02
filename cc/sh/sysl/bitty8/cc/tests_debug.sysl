@@ -247,6 +247,17 @@ dbg_cc_included_code_and_macros()
         assert_eq(line_table(d), if optimize then common else s"$common main.c:13")
 end dbg_cc_included_code_and_macros
 
+// A line entry after `#line` names the file and line it says, as clang's do (C99 §6.10.4).
+@test
+dbg_cc_line_entries_follow_line_directives()
+    val text = "int main(void) {\n    int a = 1;\n#line 40 \"gen.y\"\n    a = a + 2;\n#line 7\n    return a;\n}\n"
+
+    for optimize in [false, true]
+        val d = debug_records(one_file(text), optimize)
+
+        assert_eq(line_table(d), if optimize then "main.c:1 main.c:2 gen.y:40 gen.y:8" else "main.c:1 main.c:2 gen.y:40 gen.y:7 gen.y:8 gen.y:8")
+end dbg_cc_line_entries_follow_line_directives
+
 // `goto`, a label, `break`, `switch` and an empty statement; a `static` function.
 private val jumps_c = """
 static int pick(int k) {

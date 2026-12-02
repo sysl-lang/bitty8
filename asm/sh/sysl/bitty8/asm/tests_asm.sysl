@@ -332,6 +332,21 @@ asm_a_global_constant_is_an_absolute_symbol()
     assert_refused("    .global k\nk .equ k2\n", "an exported .equ must be a constant")
 end asm_a_global_constant_is_an_absolute_symbol
 
+// A name may hold bytes past ASCII, first or later, as a C name in UTF-8 does (`café`); a local label
+// too. A stray ASCII byte is still refused.
+@test
+asm_a_name_may_hold_utf8()
+    val o = assembled("        .global café\ncafé:\n.ü:    JMP .ü\n        CALL ωmega\n")
+
+    assert_eq(o.symbols.len(), 3)
+    assert_eq(o.symbols[0].name, "café")
+    assert(o.symbols[0].global)
+    assert_eq(o.symbols[1].name, "café.ü")
+    assert_eq(o.symbols[2].name, "ωmega")
+    assert_eq(o.symbols[2].section, UNDEFINED)
+    assert_refused("café$:\n", "'$' is not part of the assembly syntax")
+end asm_a_name_may_hold_utf8
+
 // `.weak` makes each name a weak import, whether or not a relocation reaches it, once however often it
 // is named; the relocation names the weak symbol. A plain import stays strong.
 @test

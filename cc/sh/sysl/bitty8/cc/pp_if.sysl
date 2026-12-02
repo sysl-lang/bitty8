@@ -1,7 +1,7 @@
 module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
-import sh.sysl.parsing.{Power, Report, Span, TokenStream, error, left_assoc, pratt, right_assoc}
+import sh.sysl.parsing.{Diagnostic, Power, Report, Span, TokenStream, error, left_assoc, pratt, right_assoc, warning}
 
 // The integer constant expression of an `#if` (C99 §6.10.1), evaluated in the widest integers, as
 // the standard says: `intmax_t` and `uintmax_t`, sixty-four bits.
@@ -28,6 +28,10 @@ struct IfCursor
     // Whether plain `char` is signed, which makes a character constant from a byte of 0x80 up negative,
     // as it is in the program.
     char_signed: bool
+    // The bytes of `int`, which a multi-character constant is packed into.
+    int_size: u64
+    // The warnings the operands earn, reported whatever the condition's value.
+    warnings: Buf[Diagnostic]
 
     fail(*self, at: Span, message: string)
         if self.bad then return
@@ -67,10 +71,10 @@ impl TokenStream for IfCursor
     end take
 
 // Whether the expression `toks` is true; `at` is the directive, where an empty one is reported. An
-// error goes to `report`, and the condition is then false. A character constant's value follows
-// `char_signed`, the target's plain `char`.
-eval_condition(toks: Buf[Token], at: Span, report: *Report, char_signed: bool) -> bool
-    var c = IfCursor(toks, 0, 0, false, at, "", char_signed)
+// error goes to `report`, and the condition is then false. A character constant's value follows the
+// target's plain `char`, and a multi-character one its `int` as well.
+eval_condition(toks: Buf[Token], at: Span, report: *Report, target: Target) -> bool
+    var c = IfCursor(toks, 0, 0, false, at, "", target.char_signed, target.int_size, buf())
 
     if toks.is_empty() then
         report.add(error(at, "the condition has no expression once its macros are expanded"))
@@ -81,6 +85,8 @@ eval_condition(toks: Buf[Token], at: Span, report: *Report, char_signed: bool) -
     c.peek() match
         Some(t) -> c.fail(t.span, s"expected an operator in the condition, found '${t.text}'")
         None -> ()
+
+    for w in c.warnings do report.add(w)
 
     if c.bad then
         report.add(error(c.bad_at, c.bad_message))
@@ -136,11 +142,21 @@ private if_operand(t: Token, c: *IfCursor) -> PpValue
                 c.fail(t.span, "wide character constants are not supported")
                 return PpValue(0, false)
 
-            decode_quoted(t.text) match
+            decode_quoted(t.text, one_char = true) match
                 Ok(b) ->
-                    if b.len() != 1 then
-                        c.fail(t.span, "a character constant holds exactly one character")
+                    char_warning(b.len(), c.int_size) match
+                        Some(w) -> c.warnings.push(warning(t.span, w))
+                        None -> ()
+
+                    if b.is_empty() then
+                        c.fail(t.span, "a character constant cannot be empty")
                         PpValue(0, false)
+                    elif b.len() > 1 then
+                        // clang's: the `int` the constant is, widened as plain `char` would be.
+                        val v = pack_chars(b, c.int_size)
+                        val top = u64(1) << (c.int_size * 8 - 1)
+
+                        PpValue(if c.char_signed && (v & top) != 0 then v | ~((top << 1) - 1) else v, false)
                     elif c.char_signed && b[0] >= 0x80 then
                         PpValue(bits(i64(b[0]) - 256), false)
                     else

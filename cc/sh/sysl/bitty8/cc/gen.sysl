@@ -559,19 +559,17 @@ impl Gen
         n
     end file_number
 
-    // The line entry for the place `at` begins: the file it is in (a macro's expansion is where the
-    // macro was used) and its line, or `None` past line 65535, which a line entry cannot hold.
+    // The line entry for the place `at` begins: the file and line it is presumed to be at — where it
+    // is, unless a `#line` said otherwise — a macro's expansion being where the macro was used, or
+    // `None` past line 65535, which a line entry cannot hold.
     loc_of(*self, at: Span) -> Option[i64]
-        val sources = self.c.parsed.sources
-        val line = sources.set.locate(at.start) match
-            Some(l) -> i64(l.line)
+        val (name, line) = self.c.parsed.sources.presumed(at.start) match
+            Some((name, line)) -> (name, i64(line))
             None -> return None
 
         if line < 1 || line > 65535 then return None
 
-        sources.set.index_of(at.start) match
-            Some(i) -> Some(loc_tag(self.file_number(sources.name(i)), line))
-            None -> None
+        Some(loc_tag(self.file_number(name), line))
     end loc_of
 
     // Under `-g`, a statement beginning at `at`: its line is recorded before the next line the

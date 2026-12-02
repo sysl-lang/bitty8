@@ -57,6 +57,13 @@ end describe
 
 private val marks: string = ",:#[]()+-*/%&|^~"
 
+// Whether `c` may begin a name, and continue one: an ASCII letter or `_` (and a digit, after the
+// first), or any byte of a UTF-8 character beyond ASCII — so a C name such as `café` is a symbol
+// spelled as it is, the way clang writes it.
+private name_start(c: u8) -> bool = is_ident_start(c) || c >= 0x80
+
+private name_cont(c: u8) -> bool = is_ident_cont(c) || c >= 0x80
+
 // The offset where the line holding `at` ends: its `\n`, or the end of the input.
 private line_end(bytes: []const u8, at: usize) -> usize
     var i = at
@@ -88,13 +95,13 @@ lex(src: Source, report: *Report) -> Buf[Spanned[Tok]]
             s.bump()
         elif c == u8(';') then
             s.skip_to_line_end()
-        elif is_ident_start(c) then
-            s.read_ident(is_ident_start, is_ident_cont)
+        elif name_start(c) then
+            s.read_ident(name_start, name_cont)
             out.push(Spanned(Ident(from_utf8_lossy(s.text_from(m))), s.span_from(m)))
         elif c == u8('.') then
             s.bump()
 
-            s.read_ident(is_ident_start, is_ident_cont) match
+            s.read_ident(name_start, name_cont) match
                 Some(name) -> out.push(Spanned(Dot(from_utf8_lossy(src.text(name))), s.span_from(m)))
                 None ->
                     report.add(error(s.span_from(m), "a '.' begins a directive or a local label, and no name follows it"))

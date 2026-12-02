@@ -143,7 +143,7 @@ parse_file(reader: *FileReader, path: string, dirs: Buf[string], predefined: str
         target: Target = default_target()) -> Parsed
     val pre = preprocess(reader, path, dirs, predefined, target)
     var report = pre.report
-    val toks = convert(pre.tokens, &report)
+    val toks = convert(pre.tokens, &report, target)
     val p = parse_tokens(toks, report)
 
     Parsed(p.0, pre.sources, p.1, pre.target)

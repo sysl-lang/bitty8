@@ -195,9 +195,9 @@ impl Checker
                 None -> ()
 
             float_value(t_float_of(k), v)
-        // An `int` holding the `char` the byte is (§6.4.4.4p10): `'\xff'` is 255, or -1 where plain
-        // `char` is signed.
-        CharLit(_, value) -> int_value(t_int(), self.tables.target.wrap(Char, i64(value & 0xFF)))
+        // An `int` (§6.4.4.4p10), its value worked out by `convert` for the target: `'\xff'` is 255, or
+        // -1 where plain `char` is signed, and a multi-character constant is clang's.
+        CharLit(_, value) -> int_value(t_int(), self.tables.target.wrap(IInt, i64.wrap(value)))
         StrLit(bytes) ->
             val t = ctype(TArray(t_char(), Some(u64(bytes.len() + 1))))
 

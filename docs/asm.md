@@ -19,7 +19,7 @@ label:  MNEMONIC operand, operand   ; comment
 | Comment | `;` to the end of the line |
 | Label | `name:` — any number on a line, before the statement |
 | Local label | `.name:` — scoped to the last global label; `.loop` after `copy:` is the symbol `copy.loop` |
-| Names | `[A-Za-z_][A-Za-z0-9_]*`; symbols are case-sensitive |
+| Names | `[A-Za-z_][A-Za-z0-9_]*`, and any byte past ASCII anywhere in one, so a C name in UTF-8 (`café`) is a symbol as it is; symbols are case-sensitive |
 | Mnemonics, registers, directives | case-insensitive |
 
 ## Numbers and expressions

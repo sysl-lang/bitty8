@@ -44,7 +44,7 @@ diagnostics_of(files: TestFiles, main: string) -> Buf[string]
     var out: Buf[string] = buf()
 
     for i in 0..<r.report.len()
-        out.push(s"${r.sources.set.where(r.report.at(i).span.start)}: ${r.report.at(i).message}")
+        out.push(s"${r.sources.where(r.report.at(i).span.start)}: ${r.report.at(i).message}")
 
     out
 end diagnostics_of
@@ -384,9 +384,9 @@ end ppd_an_unterminated_conditional_in_a_header_is_reported_in_the_header
 ppd_define()
     assert_pp_error("#define\n", "t.c:1:2: '#define' needs a macro name")
     assert_pp_error("#define 3 x\n", "t.c:1:9: '#define' needs a macro name")
-    assert_pp_error("#define f(a, ...) a\n", "t.c:1:14: variadic macros are not supported")
-    assert_pp_error("#define f(...) x\n", "t.c:1:11: variadic macros are not supported")
-    assert_pp_error("#define f(a) __VA_ARGS__\n", "t.c:1:14: variadic macros are not supported")
+    assert_pp_error("#define f(a) __VA_ARGS__\n", "t.c:1:14: '__VA_ARGS__' can appear only in the body of a variadic macro")
+    assert_pp_error("#define f(..., a) a\n", "t.c:1:11: '...' must end the parameter list of 'f'")
+    assert_pp_error("#define f(a, __VA_ARGS__) a\n", "t.c:1:14: '__VA_ARGS__' can appear only in the body of a variadic macro")
     assert_pp_error("#define f(a, a) a\n", "t.c:1:14: duplicate macro parameter 'a'")
     assert_pp_error("#define f(a) # b\n", "t.c:1:14: '#' is not followed by a macro parameter")
     assert_pp_error("#define f(a) a ##\n", "t.c:1:16: '##' cannot be at either end of a macro body")
@@ -438,7 +438,7 @@ end ppd_an_include_cycle_is_named
 @test
 ppd_other_directives()
     assert_pp_error("#error stop  here\n", "t.c:1:2: #error stop here")
-    assert_pp_error("#line 10\n", "t.c:1:2: '#line' is not supported")
+    assert_pp_error("#line 0\n", "t.c:1:7: the line number of '#line' must be from 1 to 2147483647, not 0")
     assert_pp_error("#warning hi\n", "t.c:1:2: unknown preprocessing directive '#warning'")
     assert_pp_error("# 33 \"x.c\"\n", "t.c:1:3: unknown preprocessing directive '#33'")
     assert_eq(expanded("#if 0\n#warning hi\n#line 3\n#endif\nok\n"), "ok")
@@ -459,7 +459,7 @@ end ppd_calls
 ppd_quotes_and_trigraphs()
     assert_pp_error("x 'ab\n", "t.c:1:3: missing terminating ' character")
     assert_pp_error("x \"ab\n", "t.c:1:3: missing terminating \" character")
-    assert_pp_error("a ??= b\n", "t.c:1:3: trigraphs are not supported: '??='")
+    assert_pp_error("a ??= b\n", "t.c:1:3: trigraph converted to '#' character")
 end ppd_quotes_and_trigraphs
 
 @test
@@ -477,7 +477,7 @@ ppd_conditions()
     assert_pp_error("#if defined(X\n#endif\n", "t.c:1:5: 'defined(' needs a ')' after the macro name")
     assert_pp_error("#if 12abc\n#endif\n", "t.c:1:5: invalid suffix 'abc' on the integer constant '12abc'")
     assert_pp_error("#if 09\n#endif\n", "t.c:1:5: invalid digit '9' in the octal constant '09'")
-    assert_pp_error("#if 'ab'\n#endif\n", "t.c:1:5: a character constant holds exactly one character")
+    assert_pp_error("#if ''\n#endif\n", "t.c:1:5: a character constant cannot be empty")
     assert_pp_error("#if 1 ? 2\n#endif\n", "t.c:1:9: expected ':' in the conditional")
 end ppd_conditions
 

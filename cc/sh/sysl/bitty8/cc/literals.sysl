@@ -156,7 +156,9 @@ end float_ok
 
 // The bytes between the quotes of a character constant or string literal spelled `text` (`L` and
 // quotes included), escapes applied, or the message and the offset into `text` of the escape at fault.
-decode_quoted(text: string) -> Result[Buf[u8], (string, usize)]
+// A universal character name is its character in UTF-8 (C99 §6.4.3, §6.4.5p5); in a character
+// constant (`one_char`) a character UTF-8 needs more than one byte for is refused, as clang refuses it.
+decode_quoted(text: string, one_char: bool = false) -> Result[Buf[u8], (string, usize)]
     val b = text.bytes
     var out: Buf[u8] = buf()
     var i: usize = if b[0] == u8('L') then 2 else 1
@@ -212,11 +214,103 @@ decode_quoted(text: string) -> Result[Buf[u8], (string, usize)]
             if n == 0 then return Err(("'\\x' has no hex digits after it", at))
 
             out.push(u8(v))
+        elif e == u8('u') || e == u8('U') then
+            val cp = read_ucn(b, at, end) match
+                Ok((cp, next)) ->
+                    i = next
+                    cp
+                Err(m) -> return Err((m, at))
+            var enc: [4]u8
+            val n = encode_utf8(char(cp), enc[0..<4])
+
+            if one_char && n > 1 then
+                return Err((s"'${ucn_spelling(b, at)}' is ${n} bytes in UTF-8, too many for a character constant", at))
+
+            out.extend(enc[0..<n])
         else
             return Err((s"unknown escape '\\${from_utf8_lossy(b[i - 1..<i])}'", at))
 
     Ok(out)
 end decode_quoted
+
+// -- universal character names (C99 §6.4.3) -------------------------------------------------------
+
+// Whether `b[i]` begins a universal character name's introducer, `\u` or `\U`.
+is_ucn_start(b: []const u8, i: usize) -> bool =
+    i + 1 < b.len && b[i] == u8('\\') && (b[i + 1] == u8('u') || b[i + 1] == u8('U'))
+
+// The spelling of the universal character name whose backslash is `b[at]`, as far as it goes: the
+// introducer and the hex digits after it, at most as many as it takes.
+ucn_spelling(b: []const u8, at: usize) -> string
+    val want: usize = if b[at + 1] == u8('u') then 4 else 8
+    var k = at + 2
+
+    while k < b.len && k < at + 2 + want && digit(b[k], 16).is_some()
+        k += 1
+
+    from_utf8_lossy(b[at..<k])
+end ucn_spelling
+
+// The code point the universal character name whose backslash is `b[at]` names, and the index just
+// past it, or the message saying why it names none. `\u` takes four hex digits and `\U` eight, all
+// before `end`. The character is checked against §6.4.3p2 by `ucn_problem`.
+read_ucn(b: []const u8, at: usize, end: usize) -> Result[(u32, usize), string]
+    val want: usize = if b[at + 1] == u8('u') then 4 else 8
+    var v: u64 = 0
+
+    for k in 0..<want
+        val d = if at + 2 + k < end then digit(b[at + 2 + k], 16) else None
+
+        d match
+            Some(d) -> v = v * 16 + d
+            None ->
+                return Err(s"the universal character name '${ucn_spelling(b, at)}' needs ${want} hex digits after its '\\${from_utf8_lossy(b[at + 1..<at + 2])}'")
+
+    val cp = u32(v)
+
+    ucn_problem(cp) match
+        Some(m) -> Err(s"the universal character name '${from_utf8_lossy(b[at..<at + 2 + want])}' ${m}")
+        None -> Ok((cp, at + 2 + want))
+end read_ucn
+
+// Why code point `cp` may not be named by a universal character name (C99 §6.4.3p2), or `None`: below
+// U+00A0 only `$`, `@` and `` ` `` may be, and a surrogate or a value past U+10FFFF names no character.
+ucn_problem(cp: u32) -> Option[string]
+    if cp == 0x24 || cp == 0x40 || cp == 0x60 then return None
+
+    if cp < 0x20 || (cp >= 0x7F && cp < 0xA0) then return Some("names a control character, which C99 §6.4.3 forbids")
+
+    if cp < 0x7F then
+        val one: [1]u8 = [u8(cp)]
+
+        return Some(s"names '${from_utf8_lossy(one[0..<1])}', which C99 §6.4.3 requires to be written as itself")
+
+    if cp >= 0xD800 && cp <= 0xDFFF then return Some("names a surrogate, which is not a character")
+
+    if cp > 0x10FFFF then return Some("is past U+10FFFF, the last character")
+
+    None
+end ucn_problem
+
+// -- character constants (C99 §6.4.4.4p10) --------------------------------------------------------
+
+// The bytes `b` of a character constant packed into an integer the first byte highest, keeping the low
+// `size` bytes: `'ab'` is `('a' << 8) | 'b'`, and `'abc'` in two bytes is `('b' << 8) | 'c'`.
+pack_chars(b: Buf[u8], size: u64) -> u64
+    var v: u64 = 0
+
+    for i in 0..<b.len()
+        v = (v << 8) | u64(b[i])
+
+    if size >= 8 then v else v & ((1 << (size * 8)) - 1)
+end pack_chars
+
+// The warning a character constant of `n` bytes is given where `int` is `int_size` bytes, or `None`
+// for one byte: clang's two, one of them.
+char_warning(n: usize, int_size: u64) -> Option[string] =
+    if n <= 1 then None
+    elif u64(n) > int_size then Some("character constant too long for its type")
+    else Some("multi-character character constant")
 
 // `bytes` as a C string literal, quotes included, that reads back as exactly these bytes. A byte
 // outside printable ASCII is a three-digit octal escape, which can never run into the next character

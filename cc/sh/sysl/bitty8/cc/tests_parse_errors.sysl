@@ -37,7 +37,7 @@ end ped_numbers
 ped_character_constants_and_strings()
     assert_parse_error("int c = L'a';", "t.c:1:9: wide character constants are not supported")
     assert_parse_error("int c = '';", "t.c:1:9: a character constant cannot be empty")
-    assert_parse_error("int c = 'ab';", "t.c:1:9: a character constant holds exactly one character")
+    assert_parse_error("int c = 'ab';", "t.c:1:9: multi-character character constant")
     assert_parse_error("int c = '\\q';", "t.c:1:10: unknown escape '\\q'")
     assert_parse_error("char *s = \"a\\x\";", "t.c:1:13: '\\x' has no hex digits after it")
     assert_parse_error("char *s = \"\\x100\";", "t.c:1:12: a hex escape above \\xff does not fit a byte")

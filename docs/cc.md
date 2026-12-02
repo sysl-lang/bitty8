@@ -142,8 +142,9 @@ one is given. `-nostdlib` needs none.
 
 | File | What it does |
 | --- | --- |
-| `files.sysl` | `FileReader` (how `#include` reads a file; `MemoryFiles` for tests) and `Sources`: `parsing`'s `SourceSet`, one offset space over every file read (rendered by `Report.render_in` against the file each diagnostic is in), beside each file's text with its line splices taken out, which the lexer reads |
-| `lex.sysl` | source text to preprocessing tokens; comments, line splices (undone before lexing, with every offset mapped back to the written text) |
+| `files.sysl` | `FileReader` (how `#include` reads a file; `MemoryFiles` for tests) and `Sources`: `parsing`'s `SourceSet`, one offset space over every file read (rendered by `Report.render_in` against the file each diagnostic is in), beside each file's text with its trigraphs replaced and its line splices taken out, which the lexer reads, and the `#line` marks (`presumed`, `where`) |
+| `lex.sysl` | source text to preprocessing tokens; comments, trigraphs and line splices (undone before lexing, with every offset mapped back to the written text), identifiers with universal character names |
+| `annex_d.sysl` | the characters C99's Annex D lets an identifier hold, and its digits |
 | `pp.sysl`, `pp_if.sysl` | the preprocessor, and the `#if` expression evaluator |
 | `literals.sysl`, `ctoken.sysl` | the values of constants, C's escapes, and preprocessing tokens to the parser's tokens |
 | `ast.sysl` | the syntax tree |
@@ -185,6 +186,24 @@ text, and the tests hold each print whole to a literal that clang accepted when 
 - `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`; `defined X` and `defined(X)`; integer
   constant expressions in 64 bits, signed and unsigned as C99 says, with no complaint about an
   operand that is never evaluated.
+- **Variadic macros** (§6.10.3): `#define f(a, ...)` and `#define g(...)`, `__VA_ARGS__` in the body
+  standing for the arguments the `...` gathered, commas and all, with `#__VA_ARGS__` and `##` as for
+  any parameter; §6.10.3.5's example 7 gives what `clang -E` gives. A call with no argument for the
+  `...` (`f(1)`) is taken as clang takes it, with `__VA_ARGS__` empty, and warned of — `no argument
+  was given for the '...' of macro 'f'` — since C99 asks for one; fewer than the named parameters is
+  an error (`macro 'f' takes at least 1 argument, but 0 were given`). `__VA_ARGS__` anywhere but a
+  variadic macro's body — another body, the text, a parameter's or a macro's name — is an error
+  (`'__VA_ARGS__' can appear only in the body of a variadic macro`, §6.10.3p5), and so is a `...`
+  that does not end the parameter list.
+- **`#line digits` and `#line digits "name"`** (§6.10.4), the tokens macro-expanded first: the line
+  after it is presumed to be line `digits` of `name`, or of the name in force. `__LINE__`,
+  `__FILE__`, a `-g` line entry and the place `Sources.where` names follow it, as clang's do; a
+  header's `#line` ends with the header. The digits are decimal even with a leading 0, which is
+  warned of (`'#line' reads '010' as decimal, not octal`); 0 and past 2147483647 are errors (`the
+  line number of '#line' must be from 1 to 2147483647, not 0`), and so are a number that is not
+  plain digits, a file name that is not a narrow string literal, and anything after it. **A
+  rendered diagnostic still quotes and names the file as it is**: `Report.render_in` is
+  `parsing`'s and has no presumed place to draw.
 - `#error`; `#pragma` and `_Pragma("…")` are dropped; `__FILE__` and `__LINE__`.
 - `preprocess(reader, path, dirs, predefined, target)` reads the target's predefined macros first,
   as the file `<built-in>` (§ The target), then `predefined`, as the file `<command line>`: the
@@ -335,6 +354,40 @@ enum definitions and forward declarations, bit-fields, initializer lists nested 
 `...`, array parameters with `static` and qualifiers, every statement, every operator, the floating
 types and constants (§ Floating types). One builtin is read beside C99: `__builtin_offsetof`,
 which `stddef.h`'s `offsetof` is (§ The type checker).
+
+### Characters and constants
+
+- **Trigraphs** (§5.2.1.1) are replaced before anything else reads the text, so `??/` at the end of
+  a line splices it. Each is warned of, as clang warns: `trigraph converted to '#' character`, at
+  the place it was written — but in a comment, where clang does not either. One in a group `#if 0`
+  skips is warned of too (clang is silent there): the text is read whole before any directive runs.
+  A place after a trigraph is its column as written.
+- **Multi-character constants** (§6.4.4.4p10, implementation-defined) have clang's value: the bytes
+  packed the first highest, the low `int`'s width of them kept, read as `int`. `'ab'` is 0x6162 =
+  24930 and `'\0a'` 97 at either width; with a 16-bit `int` `'abc'` is 0x6263 and `'\xff\xff'` -1,
+  with a 32-bit one `'abc'` is 0x616263 and `'\xff\xff'` 65535 (captured from clang for avr and
+  x86-64). Plain `char`'s sign does not reach them, only a one-byte constant: `'\xff'` is -1 where
+  it is signed. In `#if` the `int` is widened as plain `char` would be, as clang does (`'\xff\xff'`
+  is -1 there with a signed `char` and a 16-bit `int`). Each is warned of with one of clang's two:
+  `multi-character character constant`, or `character constant too long for its type` past the
+  `int`'s bytes (a four-byte constant at 32 bits is warned of too, where clang keeps that warning
+  off by default).
+- **Universal character names** (§6.4.3): `\uXXXX` and `\UXXXXXXXX`. In a string literal the
+  character is its UTF-8, as clang writes it (`"é"` is the two bytes C3 A9); in a character
+  constant a character of one UTF-8 byte is that byte (`'$'` is 36) and a longer one is refused
+  as clang refuses it (`'é' is 2 bytes in UTF-8, too many for a character constant`). A name
+  below U+00A0 but `$`, `@` and `` ` ``, a surrogate, a value past U+10FFFF and one short of its hex
+  digits are errors (`the universal character name 'A' names 'A', which C99 §6.4.3 requires to
+  be written as itself`). Decoding yields the code point before it is encoded (`read_ucn`), for the
+  wide literals to come.
+- **An identifier may hold universal character names and, in UTF-8, the characters Annex D lists**
+  (§6.4.2.1; `annex_d.sysl`), none of Annex D's digits first. The two spellings are one identifier:
+  a token's name has its universal character names in UTF-8, so `café` and `café` are the same
+  macro and the same object, and `b8cc -E` writes `café`, as clang's does. A universal character name
+  for a character Annex D does not list, or for a digit at the start, is an error (`'͸' names a
+  character C99 does not allow in an identifier (Annex D)`); a UTF-8 character it does not list is a
+  stray character. The symbol is the name in UTF-8, which `b8as` reads as any name: a name may hold
+  any byte past ASCII (`asm.md`), as clang's ELF assembly spells it.
 
 ### Translation limits
 
@@ -811,16 +864,12 @@ Each of these is a diagnostic, never a misreading.
 
 | Construct | Diagnostic |
 | --- | --- |
-| a variadic macro, `...` or `__VA_ARGS__` | `variadic macros are not supported` |
-| `#line` | `'#line' is not supported` |
-| any other unknown directive (`#warning`, `# 33 "x.c"`) | `unknown preprocessing directive '#warning'` |
-| a trigraph | `trigraphs are not supported: '??='` |
+| an unknown directive (`#warning`, `# 33 "x.c"`) | `unknown preprocessing directive '#warning'` |
 | a variable-length array parameter `[*]` | `variable-length array declarators '[*]' are not supported` |
 | an old-style parameter list, `int f(a, b)` | `old-style parameter lists are not supported: give each parameter a type` |
 | an old-style definition, `int f() int a; { … }` | `old-style function definitions are not supported: declare the parameters in the parentheses` |
 | `_Complex`, `_Imaginary` | `'_Complex' types are not supported` |
 | a wide character constant or string, `L'a'`, `L"s"` | `wide character constants are not supported`, `wide string literals are not supported` |
-| a multi-character constant, `'ab'` | `a character constant holds exactly one character` |
 | the GNU designator range `[a ... b] =` | `designator ranges '[a ... b]' are not supported` |
 | the GNU case range `case a ... b:` | `case ranges 'case a ... b:' are not supported` |
 | an empty struct, enum or initializer list (C99 has none) | `a struct needs at least one member`, `an enum needs at least one enumerator`, `an initializer list needs at least one item` |

@@ -1,7 +1,7 @@
 module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
-import sh.sysl.parsing.{Report, Span, error}
+import sh.sysl.parsing.{Report, Span, error, warning}
 
 // The parser's tokens, made from the preprocessor's (C99 translation phases 5 to 7).
 //
@@ -29,7 +29,7 @@ struct CTok
     // number's or character constant's spelling as written. Empty for a string.
     text: string
     span: Span
-    // An integer constant's value, or a character constant's.
+    // An integer constant's value, or a character constant's: the bits of the `int` it is.
     value: u64
     // A string literal's bytes, after concatenation and escapes; no terminating NUL.
     bytes: Buf[u8]
@@ -62,8 +62,12 @@ private digraph(p: string) -> string = p match
 
 private plain(kind: CKind, text: string, span: Span) -> CTok = CTok(kind, text, span, 0, buf())
 
-// The parser's tokens for preprocessed `toks`, ending in an `End`. What cannot be one is reported.
-convert(toks: Buf[Token], report: *Report) -> Buf[CTok]
+// The parser's tokens for preprocessed `toks`, ending in an `End`. What cannot be one is reported. A
+// character constant's value is the `int` it is on `target` (C99 §6.4.4.4p10): one byte is the plain
+// `char` it is, so `'\xff'` is 255, or -1 where plain `char` is signed; more are packed the first
+// highest and the low `int`'s width of them kept, read as `int` — `'ab'` is 0x6162, and with a 16-bit
+// `int` `'abc'` is 0x6263 — each with clang's warning.
+convert(toks: Buf[Token], report: *Report, target: Target = default_target()) -> Buf[CTok]
     var out: Buf[CTok] = buf()
     var i = 0
 
@@ -89,14 +93,18 @@ convert(toks: Buf[Token], report: *Report) -> Buf[CTok]
                 if t.text.starts_with("L") then
                     report.add(error(t.span, "wide character constants are not supported"))
                 else
-                    decode_quoted(t.text) match
+                    decode_quoted(t.text, one_char = true) match
                         Ok(b) ->
                             if b.len() == 1 then
-                                v = u64(b[0])
+                                v = u64.wrap(target.wrap(IntKind.Char, i64(b[0])))
                             elif b.is_empty() then
                                 report.add(error(t.span, "a character constant cannot be empty"))
                             else
-                                report.add(error(t.span, "a character constant holds exactly one character"))
+                                v = u64.wrap(target.wrap(IntKind.IInt,i64.wrap(pack_chars(b, target.int_size))))
+
+                            char_warning(b.len(), target.int_size) match
+                                Some(w) -> report.add(warning(t.span, w))
+                                None -> ()
                         Err((m, at)) -> report.add(error(Span(t.span.start + at, t.span.start + at + 2), m))
 
                 out.push(CTok(CKind.Char, t.text, t.span, v, buf()))
