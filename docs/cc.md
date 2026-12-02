@@ -75,13 +75,13 @@ program passes `B8_SYSROOT`'s value.
 DIR/crt0.b8o
 DIR/libb8rt.b8a      every source of rt/, crt0 among them (runtime.md)
 DIR/libb8host.b8a    the system stubs: sys/hosted/ (the emulator's, --host emu) or sys/none/ (abi.md § Stubs)
-DIR/libc.b8a         libc/src/ compiled by this compiler at the given -O (libc.md)
-DIR/include/         libc/include/: the C library's headers, written in for the configuration, and b8config.h
+DIR/libc.b8a         mica: libc/src/ compiled by this compiler at the given -O, with libc/arch/bitty8/ (libc.md)
+DIR/include/         libc/include/ and libc/arch/bitty8/include/: the C library's headers, written in for the configuration, and b8config.h
 DIR/sysroot.conf     the configuration it was built with, which builds it again
 ```
 
 `b8cc --make-sysroot DIR` builds it. Every source it is built from — `rt/`, `sys/hosted/`,
-`sys/none/`, `libc/src/` and `libc/include/` — is carried in the binary (`embed`), so the compiler
+`sys/none/`, `libc/src/`, `libc/include/` and `libc/arch/bitty8/` — is carried in the binary (`embed`), so the compiler
 alone makes a sysroot, with no checkout. The archives are built by the code the tests link with
 (`crt0_source`, `hosted_archives` and `libc_members` in the library), so a test's program and a
 `b8cc` program link the same bytes; the runtime and stub archives are byte for byte the ones
@@ -93,19 +93,21 @@ and `-D key=value` settings in the order given, so an option beats the file wher
 of two options the later wins. A refused setting is an error naming the file and line, or the
 option, and writes nothing; `-v` names the options and every setting that is not the default
 (`(-O1 --host none bufsiz=64)`). With `-mint32`, `libc.b8a` takes its `setjmp`, `longjmp` and
-`__b8_int32` members from `libc/src/int32/` and `libb8host.b8a` its `__b8_errno` and `_sbrk` from
+`__b8_int32` members from `libc/arch/bitty8/src/int32/` and `libb8host.b8a` its `__b8_errno` and `_sbrk` from
 `sys/hosted/int32/` (`abi.md` § The 32-bit int); `crt0.b8o` and `libb8rt.b8a` are the same for every
 configuration. `libb8host.b8a`'s `_sbrk` is written with the configuration's `sbrk_margin` (emu) or
 `heap_top` (none) in its `.equ` line.
 
 **The headers are written in, not switched.** `limits.h`, `stdint.h`, `stddef.h`, `stdio.h`,
-`stdlib.h`, `string.h` and `sys/b8stubs.h` are templates under `libc/include/` whose `@NAME@`s
-`libc_include(config)` replaces with the configuration's values (`header_values`): the `int`'s width,
+`stdlib.h`, `string.h` and `sys/b8stubs.h` are templates under `libc/include/` (the last under
+`libc/arch/bitty8/include/`) whose `@NAME@`s `libc_include(config)` replaces with the configuration's
+values (`header_values`): the configuration header's name, `b8config.h`, the `int`'s width,
 `int16_t`'s, `intptr_t`'s, `size_t`'s and `ptrdiff_t`'s types, the limits whose type goes with the
 `int`, and `BUFSIZ`, `FOPEN_MAX` and `FILENAME_MAX`. No header tests `__SIZEOF_INT__` to choose a
 value; `limits.h` still tests `__CHAR_UNSIGNED__` for `CHAR_MIN` and `CHAR_MAX`, since plain `char`
 is the unit's choice and the library works with either (§ The target). `b8config.h` holds every
-setting as a `__B8_CONFIG_` macro, which `libc/src/__stdio.h` reads its buffer sizes from, and
+setting as a `__B8_CONFIG_` macro, which the port's `libc/arch/bitty8/src/__port.h` hands the library
+its buffer sizes from (`libc.md` § Porting), and
 refuses with `#error` a unit compiled for the other `int` than the sysroot's. The library is compiled
 over the same generated headers it is installed with, in the suite as in `--make-sysroot`.
 
@@ -603,9 +605,9 @@ floating types; the sysroots gain `float.h` and the runtime's six soft-float mem
 
 ### The printf family's floating conversions
 
-The C library's `__format` reaches its floating formatter, `__b8_format_float`, only through a weak
+The C library's `__format` reaches its floating formatter, `__mica_format_float`, only through a weak
 import (`libc.md` § Floating conversions), so a program links the formatter when one of its units
-imports it, and the generator writes `.global __b8_format_float` into a unit that may reach a floating
+imports it, and the generator writes `.global __mica_format_float` into a unit that may reach a floating
 conversion: a direct call of `printf`, `fprintf`, `sprintf` or `snprintf` whose format argument is not
 a string literal free of `a A e E f F g G` conversions (whatever their flags and length modifiers),
 any call of `vprintf`, `vfprintf`, `vsprintf` or `vsnprintf` (whose arguments were gathered by a call

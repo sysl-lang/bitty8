@@ -371,8 +371,8 @@ config_the_default_headers_pinned()
 
         #include <b8config.h>
 
-        #ifndef __B8_SIZE_T
-        #define __B8_SIZE_T
+        #ifndef __MICA_SIZE_T
+        #define __MICA_SIZE_T
         typedef unsigned int size_t;
         #endif
 
@@ -493,7 +493,7 @@ config_the_library_differs_where_it_reads_a_tunable()
 
         if plain != libc_compiled(sources[i], true, false, default_target(), small).text then differ.push(sources[i].name)
 
-    assert_eq(differ.join(" "), "__b8_files.c exit.c __format.c vfprintf.c fopen.c fflush.c setbuf.c")
+    assert_eq(differ.join(" "), "__mica_files.c exit.c __format.c vfprintf.c fopen.c fflush.c setbuf.c")
 
     // Each tunable alone, and the one that is only the header's.
     var each: Buf[string] = buf()
@@ -507,8 +507,8 @@ config_the_library_differs_where_it_reads_a_tunable()
 
         each.push(s"${setting}: ${names.join(" ")}")
 
-    assert_eq(each.join("\n"), "fopen_max=3: __b8_files.c exit.c fopen.c fflush.c\nbufsiz=16: setbuf.c\nfilename_max=64: \n" +
-        "stream_buffer=8: __b8_files.c fopen.c\nsink_buffer=4: __format.c vfprintf.c\nsbrk_margin=0: \nheap_top=0: ")
+    assert_eq(each.join("\n"), "fopen_max=3: __mica_files.c exit.c fopen.c fflush.c\nbufsiz=16: setbuf.c\nfilename_max=64: \n" +
+        "stream_buffer=8: __mica_files.c fopen.c\nsink_buffer=4: __format.c vfprintf.c\nsbrk_margin=0: \nheap_top=0: ")
 end config_the_library_differs_where_it_reads_a_tunable
 
 // -- programs -------------------------------------------------------------------------------------

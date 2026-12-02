@@ -56,7 +56,7 @@ lib_headers_have_the_values_and_types_of_bitty8s_widths()
         SAME(INT32_MIN, -2147483647L - 1); SAME(INT32_MAX, 2147483647L); SAME(UINT32_MAX, 4294967295ul);
         LONG(INT32_MIN); LONG(INT32_MAX); ULONG(UINT32_MAX);
         void types(void) {
-            TYPE(va_list, __b8_va_list) TYPE(int8_t, signed char) TYPE(uint8_t, unsigned char) TYPE(int16_t, int)
+            TYPE(va_list, __mica_va_list) TYPE(int8_t, signed char) TYPE(uint8_t, unsigned char) TYPE(int16_t, int)
             TYPE(uint16_t, unsigned int) TYPE(intptr_t, int) TYPE(uintptr_t, unsigned int) TYPE(size_t, unsigned int)
             TYPE(ptrdiff_t, int) TYPE(bool, _Bool) TYPE(int32_t, long) TYPE(uint32_t, unsigned long)
         }
@@ -218,13 +218,13 @@ lib_putchar_of_a_negative_c_answers_its_low_byte()
 // The bytes of `.text` each function of `libc.b8a` compiles to, the peephole pass on; `string.h` must
 // stay within its budget of 832 bytes, `printf` — the C of its own a program calling it links:
 // `printf`, `vfprintf` and `__format` — within its 2176, `printf` with floating conversions — those and
-// `__b8_format_float`, `__b8_unpack`, `__b8_halve12` and `__b8_quadruple` — within its 8128, strtod —
-// `strtod`, `__b8_strtod`, `__b8_pack` and the four `__b8_big_` loops — within its 8064, the stream core
+// `__mica_format_float`, `__mica_unpack`, `__mica_halve12` and `__mica_quadruple` — within its 8128, strtod —
+// `strtod`, `__mica_strtod`, `__mica_pack` and the four `__mica_big_` loops — within its 8064, the stream core
 // every program links — the console members — within its 1024, and the allocator — `malloc`, `free`,
 // `calloc` and `realloc` — within its 768, and of the transcendental functions' C, exp — `exp`,
-// `__b8_expk`, `__b8_poly`, `__b8_scaled` and `__b8_scale2` — within its 2752, sin — `sin`,
-// `__b8_rem_pio2`, the two kernels, `__b8_mul_dd`, `__b8_poly` and `__b8_tiny` — within its 7680, pow —
-// `pow`, `__b8_log_dd`, `__b8_logk`, `__b8_expk`, `__b8_mul_dd`, `__b8_poly`, `__b8_scaled` and `__b8_scale2`
+// `__mica_expk`, `__mica_poly`, `__mica_scaled` and `__mica_scale2` — within its 2752, sin — `sin`,
+// `__mica_rem_pio2`, the two kernels, `__mica_mul_dd`, `__mica_poly` and `__mica_tiny` — within its 7680, pow —
+// `pow`, `__mica_log_dd`, `__mica_logk`, `__mica_expk`, `__mica_mul_dd`, `__mica_poly`, `__mica_scaled` and `__mica_scale2`
 // — within its 11008, and all of them within 73728 (`docs/libc.md` § Size budget; their tables, in
 // `.rodata`, are apart). `math.h`'s exact functions' total is printed.
 @test
@@ -234,10 +234,10 @@ lib_function_sizes_and_the_budgets()
     val float_count = libc_float_sources().len()
     val math_count = libc_math_sources().len()
     val trans_count = libc_transcendental_sources().len()
-    val exp_set = ["exp.c", "__b8_expk.c", "__b8_poly.c", "__b8_scaled.c", "__b8_scale2.c"]
-    val sin_set = ["sin.c", "__b8_rem_pio2.c", "__b8_sin_k.c", "__b8_cos_k.c", "__b8_mul_dd.c", "__b8_poly.c", "__b8_tiny.c"]
-    val pow_set = ["pow.c", "__b8_log_dd.c", "__b8_logk.c", "__b8_expk.c", "__b8_mul_dd.c", "__b8_poly.c", "__b8_scaled.c",
-        "__b8_scale2.c"]
+    val exp_set = ["exp.c", "__mica_expk.c", "__mica_poly.c", "__mica_scaled.c", "__mica_scale2.c"]
+    val sin_set = ["sin.c", "__mica_rem_pio2.c", "__mica_sin_k.c", "__mica_cos_k.c", "__mica_mul_dd.c", "__mica_poly.c", "__mica_tiny.c"]
+    val pow_set = ["pow.c", "__mica_log_dd.c", "__mica_logk.c", "__mica_expk.c", "__mica_mul_dd.c", "__mica_poly.c", "__mica_scaled.c",
+        "__mica_scale2.c"]
     var trans_total: i64 = 0
     var exp_total: i64 = 0
     var sin_total: i64 = 0
@@ -262,9 +262,9 @@ lib_function_sizes_and_the_budgets()
 
         if name == "printf.c" || name == "vfprintf.c" || name == "__format.c" then printf_total += n
 
-        if name == "__b8_format_float.c" || name == "__b8_unpack.c" then float_printf += n
+        if name == "__mica_format_float.c" || name == "__mica_unpack.c" then float_printf += n
 
-        if name == "strtod.c" || name == "__b8_strtod.c" || name == "__b8_pack.c" then float_strtod += n
+        if name == "strtod.c" || name == "__mica_strtod.c" || name == "__mica_pack.c" then float_strtod += n
 
         if i < console.len() then core_total += n
 
@@ -281,10 +281,10 @@ lib_function_sizes_and_the_budgets()
         elif i >= sources.len() - trans_count - math_count then
             math_total += n
         elif i >= sources.len() - trans_count - math_count - float_count then
-            if name.starts_with("strto") || name == "atof.c" || name == "__b8_strtod.c" then stdlib_total += n else stdio_total += n
+            if name.starts_with("strto") || name == "atof.c" || name == "__mica_strtod.c" then stdlib_total += n else stdio_total += n
         elif stdlib_sources.contains(name) then
             stdlib_total += n
-        elif name == "__b8_assert.c" then
+        elif name == "__mica_assert.c" then
             ()
         elif name.starts_with("mem") || name.starts_with("str") then
             string_total += n
@@ -300,9 +300,9 @@ lib_function_sizes_and_the_budgets()
 
         print(s"libc size: ${asm[i].name} ${n} bytes")
 
-        if asm[i].name == "__b8_halve12.s" || asm[i].name == "__b8_quadruple.s" then float_printf += n
+        if asm[i].name == "__mica_halve12.s" || asm[i].name == "__mica_quadruple.s" then float_printf += n
 
-        if asm[i].name.starts_with("__b8_big_") then float_strtod += n
+        if asm[i].name.starts_with("__mica_big_") then float_strtod += n
 
     float_printf += printf_total
 
@@ -363,13 +363,13 @@ lib_the_peephole_pass_shrinks_the_library()
         if p.fired[r] == 0 then panic(s"the rule ${RULES[r]} never fires on the library")
 end lib_the_peephole_pass_shrinks_the_library
 
-private val stdlib_sources = ["abs.c", "atoi.c", "labs.c", "ldiv.c", "atol.c", "__b8_strto.c", "strtol.c", "strtoul.c", "llabs.c",
-    "lldiv.c", "atoll.c", "__b8_strtoll.c", "strtoll.c", "strtoull.c", "imaxabs.c", "imaxdiv.c", "strtoimax.c", "strtoumax.c",
+private val stdlib_sources = ["abs.c", "atoi.c", "labs.c", "ldiv.c", "atol.c", "__mica_strto.c", "strtol.c", "strtoul.c", "llabs.c",
+    "lldiv.c", "atoll.c", "__mica_strtoll.c", "strtoll.c", "strtoull.c", "imaxabs.c", "imaxdiv.c", "strtoimax.c", "strtoumax.c",
     "rand.c", "srand.c", "qsort.c", "bsearch.c", "malloc.c", "free.c", "calloc.c", "realloc.c", "exit.c", "abort.c"]
 
 // Each function is its own member, named after it: the 246 C sources, then the 72 assembly members —
 // setjmp and longjmp, the float hook, the six inner loops of the decimal conversions, and the 63
-// functions that are another under a second name. (`__b8_atan_k` also defines `__b8_atan_big`, which
+// functions that are another under a second name. (`__mica_atan_k` also defines `__mica_atan_big`, which
 // shares its table.)
 @test
 lib_archive_has_one_member_per_function()
@@ -378,23 +378,23 @@ lib_archive_has_one_member_per_function()
 
     for i in 0..<m.len() do names = names + m[i].name + " "
 
-    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __b8_files.s __b8_flush.s __b8_put.s __b8_in.s __b8_get.s exit.s abort.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s strerror.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __b8_strto.s strtol.s strtoul.s llabs.s lldiv.s atoll.s __b8_strtoll.s strtoll.s strtoull.s imaxabs.s imaxdiv.s strtoimax.s strtoumax.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s rewind.s fgetpos.s fsetpos.s __b8_assert.s " +
-        "__b8_format_float.s __b8_fpwork.s __b8_unpack.s __b8_pack.s __b8_strtod.s strtod.s strtof.s atof.s __b8_integral.s " +
-        "__b8_remainder.s __b8_fma.s __b8_fpclassify.s __b8_fpclassifyf.s __b8_signbit.s __b8_signbitf.s __b8_islessgreater.s " +
-        "__b8_isunordered.s fabs.s floor.s ceil.s trunc.s round.s lround.s llround.s rint.s lrint.s llrint.s fmod.s remainder.s " +
+    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __mica_files.s __mica_flush.s __mica_put.s __mica_in.s __mica_get.s exit.s abort.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s strerror.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __mica_strto.s strtol.s strtoul.s llabs.s lldiv.s atoll.s __mica_strtoll.s strtoll.s strtoull.s imaxabs.s imaxdiv.s strtoimax.s strtoumax.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s rewind.s fgetpos.s fsetpos.s __mica_assert.s " +
+        "__mica_format_float.s __mica_fpwork.s __mica_unpack.s __mica_pack.s __mica_strtod.s strtod.s strtof.s atof.s __mica_integral.s " +
+        "__mica_remainder.s __mica_fma.s __mica_fpclassify.s __mica_fpclassifyf.s __mica_signbit.s __mica_signbitf.s __mica_islessgreater.s " +
+        "__mica_isunordered.s fabs.s floor.s ceil.s trunc.s round.s lround.s llround.s rint.s lrint.s llrint.s fmod.s remainder.s " +
         "remquo.s sqrt.s frexp.s scalbln.s scalbn.s ilogb.s logb.s modf.s copysign.s nan.s nextafter.s fdim.s fmax.s fmin.s fma.s " +
         "fabsf.s floorf.s ceilf.s truncf.s roundf.s lroundf.s llroundf.s rintf.s lrintf.s llrintf.s fmodf.s remainderf.s remquof.s " +
         "sqrtf.s frexpf.s scalblnf.s scalbnf.s ilogbf.s logbf.s modff.s copysignf.s nanf.s nextafterf.s nexttowardf.s fdimf.s " +
-        "fmaxf.s fminf.s fmaf.s __b8_mul_dd.s __b8_div_dd.s __b8_poly.s __b8_scale2.s __b8_scaled.s __b8_tiny.s " +
-        "__b8_narrow.s __b8_expk.s __b8_logk.s __b8_log_dd.s __b8_rem_pio2.s __b8_sin_k.s __b8_cos_k.s __b8_atan_k.s " +
-        "__b8_asin_k.s __b8_sqrt_dd.s __b8_ehalf.s __b8_log_root.s __b8_erf_small.s __b8_erfc_core.s __b8_rgam.s " +
-        "__b8_gamma_small.s __b8_lgamma_big.s __b8_sinpi.s __b8_lgamma_neg.s exp.s exp2.s expm1.s log.s log2.s log10.s " +
+        "fmaxf.s fminf.s fmaf.s __mica_mul_dd.s __mica_div_dd.s __mica_poly.s __mica_scale2.s __mica_scaled.s __mica_tiny.s " +
+        "__mica_narrow.s __mica_expk.s __mica_logk.s __mica_log_dd.s __mica_rem_pio2.s __mica_sin_k.s __mica_cos_k.s __mica_atan_k.s " +
+        "__mica_asin_k.s __mica_sqrt_dd.s __mica_ehalf.s __mica_log_root.s __mica_erf_small.s __mica_erfc_core.s __mica_rgam.s " +
+        "__mica_gamma_small.s __mica_lgamma_big.s __mica_sinpi.s __mica_lgamma_neg.s exp.s exp2.s expm1.s log.s log2.s log10.s " +
         "log1p.s pow.s cbrt.s hypot.s sin.s cos.s tan.s asin.s acos.s atan.s atan2.s sinh.s cosh.s tanh.s asinh.s acosh.s " +
         "atanh.s erf.s erfc.s lgamma.s tgamma.s expf.s exp2f.s expm1f.s logf.s log2f.s log10f.s log1pf.s powf.s cbrtf.s " +
         "hypotf.s sinf.s cosf.s tanf.s asinf.s acosf.s atanf.s atan2f.s sinhf.s coshf.s tanhf.s asinhf.s acoshf.s atanhf.s " +
         "erff.s erfcf.s lgammaf.s tgammaf.s " +
-        "setjmp.s longjmp.s __b8_float_hook.s __b8_halve12.s __b8_quadruple.s __b8_big_mul10.s " +
-        "__b8_big_mul125.s __b8_big_sub.s __b8_big_half.s fabsl.s floorl.s ceill.s truncl.s roundl.s lroundl.s llroundl.s rintl.s " +
+        "setjmp.s longjmp.s __mica_float_hook.s __mica_halve12.s __mica_quadruple.s __mica_big_mul10.s " +
+        "__mica_big_mul125.s __mica_big_sub.s __mica_big_half.s fabsl.s floorl.s ceill.s truncl.s roundl.s lroundl.s llroundl.s rintl.s " +
         "lrintl.s llrintl.s nearbyint.s nearbyintf.s nearbyintl.s fmodl.s remainderl.s remquol.s sqrtl.s frexpl.s ldexp.s ldexpf.s " +
         "ldexpl.s scalbnl.s scalblnl.s ilogbl.s logbl.s modfl.s copysignl.s nanl.s nextafterl.s nexttoward.s nexttowardl.s fdiml.s " +
         "fmaxl.s fminl.s fmal.s strtold.s expl.s exp2l.s expm1l.s logl.s log2l.s log10l.s log1pl.s powl.s cbrtl.s " +

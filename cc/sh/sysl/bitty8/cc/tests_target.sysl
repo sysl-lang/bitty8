@@ -606,15 +606,16 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by `math.h`'s transcendental functions: 106 members
-// joined (79 of C — the cores, the double and the float functions — and 27 aliases); every other
-// member, crt0 and the host and runtime archives were checked byte for byte against the previous
-// compiler's, in all eight sysroots of `-O0`/`-O1`, `-mint16`/`-mint32` and either `char`, and so was
-// `-S` of every program under `tests/c`.
+// numbers, made on purpose. Each was last moved by mica's split into a portable core and the Bitty8
+// port (`docs/libc.md` § Porting), which renamed the core's internal names from `__b8_` to `__mica_`:
+// every member's assembly, compiled at `-O0` and `-O1`, `-mint16` and `-mint32` and with either
+// `char`, was checked against the previous compiler's with the names mapped back, and is the same
+// text in the same order; the members whose bytes moved are only those naming a renamed symbol or
+// renamed themselves.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 5133494440940287548)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 3798665935271386038)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 10320860449742387684)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 2894759130387485349)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain
@@ -634,9 +635,9 @@ target_the_library_differs_only_where_it_loads_plain_char()
     for i in 0..<sources.len()
         if libc_compiled(sources[i]).text != libc_compiled(sources[i], true, false, with_char(true)).text then differ.push(sources[i].name)
 
-    assert_eq(differ.join(" "), "__b8_put.c __b8_get.c strlen.c strcpy.c strncpy.c strcat.c strchr.c strrchr.c strstr.c atoi.c atol.c " +
-        "__b8_strto.c atoll.c __b8_strtoll.c __format.c vsprintf.c vsnprintf.c fgets.c fopen.c perror.c __b8_assert.c " +
-        "__b8_format_float.c __b8_strtod.c")
+    assert_eq(differ.join(" "), "__mica_put.c __mica_get.c strlen.c strcpy.c strncpy.c strcat.c strchr.c strrchr.c strstr.c atoi.c atol.c " +
+        "__mica_strto.c atoll.c __mica_strtoll.c __format.c vsprintf.c vsnprintf.c fgets.c fopen.c perror.c __mica_assert.c " +
+        "__mica_format_float.c __mica_strtod.c")
 end target_the_library_differs_only_where_it_loads_plain_char
 
 // The floating members that differ, with bytes from 0x80 up where they read a plain `char`: strtod and
@@ -660,7 +661,7 @@ target_char_in_the_floating_members()
 
 // The members that differ, each with bytes from 0x80 up where it reads a plain `char`: copying,
 // concatenating and searching, `atoi`, `atol` and `strtol` stopping at one, the printf family's
-// format text, `%s` and `%c`, `fgets`, and a mode `fopen` refuses. (`perror` and `__b8_assert` write
+// format text, `%s` and `%c`, `fgets`, and a mode `fopen` refuses. (`perror` and `__mica_assert` write
 // to stderr, which the comparison does not see; they test their strings against zero and copy them.)
 @test
 target_char_in_the_library_members_that_differ()

@@ -3,8 +3,10 @@ module sh.sysl.bitty8.libccheck
 import cc.sh.sysl.bitty8.cc.{B8Run, Library, STEPS, expect_run, prelude}
 import e2e.sh.sysl.bitty8.e2e.{AsmFile, assembled}
 
-// `libc.b8a` as the toolchain builds it (`libc_members`, `cc/…/libc_sources.sysl`): every C source under
-// `libc/src/` compiled by the compiler, assembled and stored as one member each. A test program is
+// `libc.b8a` as the toolchain builds it (`libc_members`, `cc/…/libc_sources.sysl`): every C source of
+// mica's core under `libc/src/` compiled by the compiler, assembled and stored as one member each, and
+// the Bitty8 port's members under `libc/arch/bitty8/` in place of the core's of the same name. A test
+// program is
 // linked as `crt0.b8o t.b8o libc.b8a libb8host.b8a libb8rt.b8a` and run hosted by `cc`'s harness
 // (`expect_run`), held to the output and exit status the test writes down: a value plainly right, the
 // text's where `docs/libc.md` says what Bitty8 answers, or host clang's captured once by a throwaway
@@ -33,9 +35,15 @@ val libc_prelude = raw"""
     static void pm(const void *p, uint16_t n) { const unsigned char *b = p; uint16_t i; for (i = 0; i < n; i++) pu(b[i]); nl(); }
     """ + "\n"
 
+// The instruction budget of a run over the portable library (`Library.Portable`): the core's C for
+// the decimal conversions' inner loops does every step in `int` arithmetic, several times the port's
+// assembly at a 32-bit `int`.
+val PORTABLE_STEPS: u64 = 200_000_000
+
 // `body` after the preludes, run by `expect_run` over `libc.b8a` without the transcendental functions
-// (which no such program calls): with the peephole pass on and off and `int` 16 and 32 bits, each run
-// must print `out` and exit with `exit` (at a 32-bit `int`, `out32` and `exit32` where given).
+// (which no such program calls), or over the other members `library` names: with the peephole pass on
+// and off and `int` 16 and 32 bits, each run must print `out` and exit with `exit` (at a 32-bit `int`,
+// `out32` and `exit32` where given).
 libc_expect(body: string, out: string, exit: u16 = 0, out32: Option[string] = None, exit32: Option[u16] = None,
-        input: string = "", steps: u64 = STEPS) -> B8Run =
-    expect_run(prelude + libc_prelude + body, out, exit, out32, exit32, input, Library.Core, steps = steps)
+        input: string = "", steps: u64 = STEPS, library: Library = Library.Core) -> B8Run =
+    expect_run(prelude + libc_prelude + body, out, exit, out32, exit32, input, library, steps = steps)

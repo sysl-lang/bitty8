@@ -1,0 +1,107 @@
+module sh.sysl.bitty8.libccheck
+@tests
+
+import sysl.buf.{Buf, buf}
+import cc.sh.sysl.bitty8.cc.*
+import e2e.sh.sysl.bitty8.e2e.AsmFile
+
+// mica's split into a portable core and the Bitty8 port (`docs/libc.md` § Porting, `libc/README.md`):
+// a member the port supplies takes the place of the core's of the same name, and the core's own C for
+// each such member answers as the port's assembly does. The printf and strtod tests run their hardest
+// programs over the core alone as well (`pff_the_portable_core_prints_the_same`,
+// `std_the_portable_core_reads_the_same`).
+
+// The names of `members`, one space apart.
+private names_of(members: Buf[AsmFile]) -> string
+    var b: Buf[string] = buf()
+
+    for m in members do b.push(m.name)
+
+    b.join(" ")
+
+// The library with the port's members and the portable library differ in exactly the members the port
+// supplies: the core's C for each is compiled only when the port's is left out, every one the port
+// supplies is one the core has C for, and the two libraries hold the same members by name.
+@test
+port_a_port_member_takes_the_place_of_the_cores()
+    var ported: Buf[string] = buf()
+    var portable: Buf[string] = buf()
+
+    for s in libc_c_sources() do ported.push(s.name)
+    for s in libc_c_sources(overrides = false) do portable.push(s.name)
+
+    var extra: Buf[string] = buf()
+
+    for n in portable
+        if !ported.contains(n) then extra.push(n)
+
+    assert_eq(extra.join(" "), "__mica_float_hook.c __mica_halve12.c __mica_quadruple.c __mica_big_mul10.c __mica_big_mul125.c " +
+        "__mica_big_sub.c __mica_big_half.c")
+    assert_eq(portable.len(), ported.len() + 7)
+    assert_eq(names_of(libc_port_overrides()), "__mica_float_hook.s __mica_halve12.s __mica_quadruple.s __mica_big_mul10.s " +
+        "__mica_big_mul125.s __mica_big_sub.s __mica_big_half.s")
+
+    for s in libc_replaceable_sources() do assert(names_of(libc_port_overrides()).contains(asm_name_of(s.name)))
+
+    // The port's own members are there either way; only the ones in the core's place go.
+    assert_eq(names_of(libc_port_required()), "setjmp.s longjmp.s")
+    assert_eq(names_of(libc_port_required(int32_target())), "setjmp.s longjmp.s __b8_int32.s")
+    assert_eq(libc_asm_members().len(), libc_asm_members(overrides = false).len() + 7)
+
+    // Without the transcendental functions the two libraries hold the same members by name.
+    val with_port = libc_members(transcendental = false)
+    val alone = libc_members(transcendental = false, overrides = false)
+    var alone_names: Buf[string] = buf()
+
+    for m in alone do alone_names.push(m.name)
+
+    assert_eq(with_port.len(), alone.len())
+
+    for m in with_port do assert(alone_names.contains(m.name))
+end port_a_port_member_takes_the_place_of_the_cores
+
+// Each inner loop the port supplies in assembly answers as the core's C does, the edges of each
+// held: `__mica_big_mul10` with a carry out of the top making a new byte and without; `__mica_big_mul125`
+// likewise; `__mica_big_sub` borrowing through three bytes of zeros, and borrowing from one byte to
+// the next; `__mica_big_half` moving a bit down into the byte below; `__mica_halve12` dividing 0.5 by
+// 4096, which drops three leading zeros, to 0.1220703125 × 10^-3; and `__mica_quadruple` with a carry
+// making a new limb, and without one, leaving the limb past the top alone. The struct layouts are
+// `internal/__fp.h`'s, the same at either width of `int`. Every value is worked by hand.
+@test
+port_the_inner_loops_answer_alike_in_c_and_assembly()
+    val text = prelude + libc_prelude + raw"""
+        struct big { unsigned char *at; unsigned short len; };
+        struct dec { unsigned char *at; unsigned short n; short point; unsigned short *limb; unsigned short limbs; };
+        void __mica_big_mul10(struct big *n, unsigned d);
+        void __mica_big_mul125(struct big *n);
+        void __mica_big_sub(struct big *a, const struct big *b);
+        void __mica_big_half(struct big *n);
+        void __mica_halve12(struct dec *s);
+        void __mica_quadruple(struct dec *s);
+        static void show(const struct big *n) { pu(n->len); pm(n->at, n->len); }
+        int main(void) {
+            unsigned char a[8] = {255, 255}, b[8] = {7}, c[8] = {0, 2}, d[8] = {255}, e[8] = {0, 0, 0, 1}, f[8] = {1};
+            unsigned char g[8] = {16, 2}, h[8] = {32, 1}, k[8] = {1, 3}, digits[16] = {5};
+            unsigned short limbs[4] = {9999, 9999}, one[4] = {1234};
+            struct big n, m;
+            struct dec s;
+            int i;
+            n.at = a; n.len = 2; __mica_big_mul10(&n, 9); show(&n);
+            n.at = b; n.len = 1; __mica_big_mul10(&n, 3); show(&n);
+            n.at = c; n.len = 2; __mica_big_mul125(&n); show(&n);
+            n.at = d; n.len = 1; __mica_big_mul125(&n); show(&n);
+            n.at = e; n.len = 4; m.at = f; m.len = 1; __mica_big_sub(&n, &m); show(&n);
+            n.at = g; n.len = 2; m.at = h; m.len = 2; __mica_big_sub(&n, &m); show(&n);
+            n.at = k; n.len = 2; __mica_big_half(&n); show(&n);
+            s.at = digits; s.n = 1; s.point = 0; __mica_halve12(&s); pu(s.n); pd(s.point); pm(digits, s.n);
+            s.limb = limbs; s.limbs = 2; __mica_quadruple(&s); pu(s.limbs); for (i = 0; i < s.limbs; i++) pu(limbs[i]); nl();
+            s.limb = one; s.limbs = 1; __mica_quadruple(&s); pu(s.limbs); pu(one[0]); pu(one[1]); nl();
+            return 0;
+        }
+        """ + "\n"
+    val out = "3 255 255 9 \n1 73 \n2 0 250 \n2 131 124 \n4 255 255 255 0 \n2 240 0 \n2 128 1 \n" +
+        "10 -3 1 2 2 0 7 0 3 1 2 5 \n3 9996 9999 3 \n1 4936 0 \n"
+
+    val _ = expect_run(text, out)
+    val _ = expect_run(text, out, library = Library.Portable)
+end port_the_inner_loops_answer_alike_in_c_and_assembly

@@ -7,7 +7,7 @@
 #ifndef _STDINT_H
 #define _STDINT_H
 
-#include <b8config.h>
+#include <@CONFIG_HEADER@>
 
 typedef signed char int8_t;
 typedef unsigned char uint8_t;

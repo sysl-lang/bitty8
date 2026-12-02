@@ -1,0 +1,53 @@
+# mica
+
+**mica** is a small C99 library — `string.h`, `ctype.h`, `stdlib.h`, `inttypes.h`, `stdio.h` (streams,
+files and the `printf` family with exact floating conversions), `math.h` (the exact functions and
+the transcendental ones, each within 1 ulp), `setjmp.h`, `assert.h` and the freestanding headers —
+written as a portable core and a port for each target. It is the C library of the Bitty8 toolchain,
+which builds it as `libc.b8a`; `docs/libc.md` describes it as Bitty8 builds it, and its § Porting is
+the full account of what follows.
+
+## Layout
+
+| Directory | What is in it |
+| --- | --- |
+| `include/` | the public headers, portable templates: a `@NAME@` is written in by the port's sysroot builder — `int`'s width, the types of `size_t`, `intptr_t` and `int16_t` and the limits that go with them, `BUFSIZ`, `FOPEN_MAX`, `FILENAME_MAX`, and `@CONFIG_HEADER@`, the port's configuration header |
+| `src/ctype/`, `src/string/`, `src/stdlib/`, `src/stdio/`, `src/assert/`, `src/inttypes/`, `src/math/` | each header's functions, one to a file, with the internals only that header uses |
+| `src/internal/` | what several headers share: `__fp.h`, `__stdio.h`, `__mica_pack.c`, `__mica_unpack.c`, `__mica_fpwork.c` |
+| `arch/bitty8/` | the Bitty8 port: `include/` (`errno.h`, `setjmp.h`, `sys/b8stubs.h`), `src/__port.h`, `src/*.s` and `src/int32/` |
+
+The core is plain C99. Every internal name of it begins `__mica_` (`__MICA_` for a macro); a port's
+own names keep its target's prefix. It assumes an 8-bit `char`, two's complement, a 64-bit `long
+long`, IEEE binary64 `double` and binary32 `float` with their bytes least significant first, and works
+with `int` 16 or 32 bits and plain `char` either way.
+
+## Porting
+
+A port supplies, as newlib's syscall layer does:
+
+1. **`__port.h`**, the one header of the port's the core includes: the system stubs' declarations and
+   `_open`'s `O_` flags, and `__MICA_CONFIG_STREAM_BUFFER` and `__MICA_CONFIG_SINK_BUFFER`, the bytes
+   of the streams' buffers and of printf's sink.
+2. **The system stubs** `_read`, `_write`, `_open`, `_close`, `_lseek`, `_isatty`, `_unlink`, `_rename`,
+   `_exit`, `_abort` and `_sbrk`: a failing one answers −1 with `errno` set (`_isatty` answers 0).
+3. **`errno.h`**: `errno`, which the stubs store into, and the `E` numbers, `EBADF`, `EDOM`, `EINVAL`,
+   `EMFILE`, `ENOMEM`, `ERANGE` and `ESPIPE` among them.
+4. **`setjmp.h`, `setjmp` and `longjmp`.**
+5. **The header templates' values** and the configuration header.
+6. **The second names**: the `long double` forms of `math.h`'s functions and `strtold`, `nearbyint`,
+   `ldexp` and `nexttoward` in each form — where `long double` is `double`, each the function it equals.
+
+A port **may** supply its own member of the same name as one of these, which then takes the core's
+place:
+
+- **`__mica_float_hook`**: the core's refers to the floating formatter, so any program using printf
+  links it; with weak imports, and a compiler that imports `__mica_format_float` into a unit that may
+  print a floating value, a program printing only integers links none of it.
+- **The inner loops** `__mica_halve12`, `__mica_quadruple` (printf's) and `__mica_big_mul10`,
+  `__mica_big_mul125`, `__mica_big_sub`, `__mica_big_half` (strtod's), over the structs of
+  `src/internal/__fp.h`.
+
+Bitty8's port supplies all of these, the hook through a weak import and the loops in assembly. The
+Bitty8 suite also builds the library with none of the optional ones — the core's own C in their place
+— and holds printf's and strtod's hardest programs over it to the same output (`docs/libc.md`
+§ Testing).

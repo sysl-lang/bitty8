@@ -32,29 +32,29 @@ typedef double double_t;
 #define MATH_ERREXCEPT 2
 #define math_errhandling MATH_ERRNO
 
-int __b8_fpclassify(double x);
-int __b8_fpclassifyf(float x);
-int __b8_signbit(double x);
-int __b8_signbitf(float x);
-int __b8_islessgreater(long double x, long double y);
-int __b8_isunordered(long double x, long double y);
+int __mica_fpclassify(double x);
+int __mica_fpclassifyf(float x);
+int __mica_signbit(double x);
+int __mica_signbitf(float x);
+int __mica_islessgreater(long double x, long double y);
+int __mica_isunordered(long double x, long double y);
 
 /* A float is classified by its own bits; a double or a long double by a double's. Only one arm of the
    conditional is evaluated, so x is evaluated once. */
-#define fpclassify(x) (sizeof(x) == sizeof(float) ? __b8_fpclassifyf(x) : __b8_fpclassify(x))
+#define fpclassify(x) (sizeof(x) == sizeof(float) ? __mica_fpclassifyf(x) : __mica_fpclassify(x))
 #define isfinite(x) (fpclassify(x) >= FP_ZERO)
 #define isinf(x) (fpclassify(x) == FP_INFINITE)
 #define isnan(x) (fpclassify(x) == FP_NAN)
 #define isnormal(x) (fpclassify(x) == FP_NORMAL)
-#define signbit(x) (sizeof(x) == sizeof(float) ? __b8_signbitf(x) : __b8_signbit(x))
+#define signbit(x) (sizeof(x) == sizeof(float) ? __mica_signbitf(x) : __mica_signbit(x))
 
 /* Comparisons that are false, and quiet, for a NaN: the relational operators already are. */
 #define isgreater(x, y) ((x) > (y))
 #define isgreaterequal(x, y) ((x) >= (y))
 #define isless(x, y) ((x) < (y))
 #define islessequal(x, y) ((x) <= (y))
-#define islessgreater(x, y) __b8_islessgreater((x), (y))
-#define isunordered(x, y) __b8_isunordered((x), (y))
+#define islessgreater(x, y) __mica_islessgreater((x), (y))
+#define isunordered(x, y) __mica_isunordered((x), (y))
 
 double fabs(double x);
 float fabsf(float x);

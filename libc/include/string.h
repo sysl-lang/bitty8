@@ -3,10 +3,10 @@
 #ifndef _STRING_H
 #define _STRING_H
 
-#include <b8config.h>
+#include <@CONFIG_HEADER@>
 
-#ifndef __B8_SIZE_T
-#define __B8_SIZE_T
+#ifndef __MICA_SIZE_T
+#define __MICA_SIZE_T
 typedef @SIZE_TYPE@ size_t;
 #endif
 

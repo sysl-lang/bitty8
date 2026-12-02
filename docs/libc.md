@@ -1,7 +1,8 @@
-# Bitty8 C library
+# mica, the Bitty8 C library
 
-A small freestanding-plus C library: enough for the test corpus, small programs and games. It
-follows `abi.md`. Three archives ship:
+**mica** is a small freestanding-plus C library: enough for the test corpus, small programs and
+games. It is a portable core of plain C99 with a port for each target (§ Porting); Bitty8's port
+follows `abi.md`, and this document describes the library as Bitty8 builds it. Three archives ship:
 
 | Archive | Contents | Written in |
 | --- | --- | --- |
@@ -12,7 +13,7 @@ follows `abi.md`. Three archives ship:
 Every function is its own archive member, so unused functions cost nothing.
 
 `libc.b8a` is portable C, as newlib is: it reaches the system only through the stubs `sys/b8stubs.h`
-declares, and no member of it holds a TRAP (the test `libc_archive_holds_no_trap` decodes every one).
+declares (the port's `__port.h` is the one door, § Porting), and no member of it holds a TRAP (the test `libc_archive_holds_no_trap` decodes every one).
 A target supplies the stubs: `libb8host.b8a`, from `sys/hosted/`, is the emulator's set, and a board
 brings its own `sys/<board>/`. A hosted program links
 
@@ -105,8 +106,8 @@ written so. The sources are the same for both widths; where one must differ it t
 converts an `h` argument to `short`; `rand`'s state is an `unsigned short`, so its sequence is the
 same at either width. `stdlib.h` keeps `RAND_MAX` 32767 and `div` is not provided at either width.
 
-`string.h`, `ctype.h` and `stdlib.h` are written in C, one function to a file under `libc/src/`, and
-compiled by `cc`. `string.h` compares bytes as `unsigned char`; `strchr` and `strrchr` look for `(char)c`,
+`string.h`, `ctype.h` and `stdlib.h` are written in C, one function to a file under `libc/src/`'s
+directory for the header, and compiled by `cc`. `string.h` compares bytes as `unsigned char`; `strchr` and `strrchr` look for `(char)c`,
 the terminating NUL included. `ctype.h` is the "C" locale, which is ASCII: an argument is `EOF` or an
 `unsigned char` value, every byte from 128 up is in no class, and `toupper` and `tolower` leave
 anything but a letter, `EOF` included, unchanged.
@@ -125,10 +126,10 @@ without the `unsigned char` cast C asks for) is in no class, as the byte is.
 `atol` and `atoll` skip `isspace` bytes, take one `+` or `-`, and read decimal digits up to the first byte that
 is not one; no digits give 0, and a value outside `int` (`long`, `long long`) is undefined (C99 §7.20.1).
 `strtoll` and `strtoull` read as `strtol` and `strtoul` do, in 64 bits, through their own core,
-`__b8_strtoll`, so a program converting to `long` links no 64-bit code; out of range they answer
+`__mica_strtoll`, so a program converting to `long` links no 64-bit code; out of range they answer
 `LLONG_MAX` or `LLONG_MIN` and `ULLONG_MAX`. `inttypes.h`'s `strtoimax` and `strtoumax` are calls of
 them, and `imaxabs` and `imaxdiv` are `llabs` and `lldiv` over `intmax_t`, each its own member.
-`strtol` and `strtoul` share one internal member, `__b8_strto`, which reads C99 §7.20.1.4's subject
+`strtol` and `strtoul` share one internal member, `__mica_strto`, which reads C99 §7.20.1.4's subject
 sequence: white space, a sign, then digits of the base — base 0 reads `0x` or `0X` as 16, a leading
 `0` as 8, else 10, and base 16 may begin with `0x` — where a `0x` with no hexadecimal digit after it
 is the subject `0`. The end pointer, when given, is left past the subject, or at the string itself
@@ -172,11 +173,84 @@ is one of three things:
 
 The transcendental functions are held to fixed vectors of their own (§ Transcendental functions).
 
+The portable core is tested alone as well (§ Porting): `Library.Portable` is the library with the
+core's own C in place of every member the Bitty8 port supplies its own way, and
+`pff_the_portable_core_prints_the_same` and `std_the_portable_core_reads_the_same` run the hardest
+printf and strtod programs over it, held to the same expected output; `tests_libc_port.sysl` holds
+which members the port replaces and runs each inner loop, C and assembly, against values worked by
+hand.
+
+## Porting
+
+mica is a portable core and a port for each target. The core is plain C99 and reads nothing of its
+target but the headers and the compiler's predefined macros; every port-specific fact reaches it
+through one internal header, `__port.h`, and the public header templates' `@NAME@`s.
+
+| Directory | What is in it |
+| --- | --- |
+| `libc/include/` | the public headers, as templates: a `@NAME@` is written in by the port's sysroot builder (`b8cc --make-sysroot`, `header_values`) — `int`'s width, the types of `size_t`, `intptr_t` and `int16_t`, the limits that go with them, `BUFSIZ`, `FOPEN_MAX`, `FILENAME_MAX`, and `@CONFIG_HEADER@`, the port's configuration header that each written-in header includes |
+| `libc/src/<header>/` | `ctype/`, `string/`, `stdlib/`, `stdio/`, `assert/`, `inttypes/`, `math/`: the functions of that header, one to a file, with the internals only it uses (`stdlib/__heap.h` and strtod's core and loops, `stdio/`'s stream core, formatter and its loops, `math/__math.h` and the transcendental kernels) |
+| `libc/src/internal/` | what several headers share: `__fp.h` (a double's and a float's bits, the work area, the structs of the inner loops), `__stdio.h` (the stream flags, the sink, the formatter's hook), `__mica_pack.c`, `__mica_unpack.c` and `__mica_fpwork.c` |
+| `libc/arch/bitty8/` | the Bitty8 port: `include/` (`errno.h`, `setjmp.h`, `sys/b8stubs.h`), `src/__port.h`, the assembly members in `src/`, and `src/int32/`, the members a 32-bit `int` needs instead |
+
+A core source includes the public headers as `<…>` and the internal ones by name (`"__fp.h"`,
+`"__stdio.h"`, `"__heap.h"`, `"__math.h"`, `"__port.h"`), found beside it or on the include path, so
+a build compiles each source with `libc/src/internal/`, the header's own directory and the port's
+`src/` on that path. Every internal name of the core begins `__mica_` (`__MICA_` for a macro); a
+port's own names keep its prefix — Bitty8's are `__b8_` (`__b8_errno`, `__b8_word`, `__b8_abi_int32`).
+
+The core assumes what C99 lets it vary: `char` is 8 bits, an integer is two's complement, `long long`
+is 64 bits, `double` is IEEE binary64 and `float` binary32, and a `double`'s bytes lie least
+significant first (`__fp.h`'s unions read the sign and exponent from `b[7]`). Plain `char` may be
+either (§ Configuration), and `int` 16 or 32 bits.
+
+**What a port supplies.** Newlib's syscall layer is the model:
+
+1. **`__port.h`**, which the core includes and no other header of the port's: the system stubs'
+   declarations and `_open`'s `O_` flags, and two macros, `__MICA_CONFIG_STREAM_BUFFER` (the bytes of
+   stdin's and stdout's static buffers and of a buffer `fopen` takes from `malloc`) and
+   `__MICA_CONFIG_SINK_BUFFER` (the bytes printf gathers before putting them on the stream). Bitty8's
+   includes `sys/b8stubs.h` and maps the two onto `b8config.h`'s tunables.
+2. **The system stubs**: `_read`, `_write`, `_open`, `_close`, `_lseek`, `_isatty`, `_unlink`,
+   `_rename`, `_exit`, `_abort` and `_sbrk`, as `abi.md` § Stubs describes them — a failing stub
+   answers −1 with `errno` set, except `_isatty`, which answers 0. Bitty8 supplies them in an archive of
+   their own (`libb8host.b8a`, from `sys/hosted/`, or `sys/none/`'s for a sysroot with no host).
+3. **`errno.h`**: `errno` as a modifiable `int` lvalue the stubs store into, and the `E` numbers the
+   stubs answer, among them those the core sets itself: `EBADF`, `EDOM`, `EINVAL`, `EMFILE`,
+   `ENOMEM`, `ERANGE` and `ESPIPE`.
+4. **`setjmp.h`, `setjmp` and `longjmp`**, which no C can write.
+5. **The header templates' values** and the configuration header `@CONFIG_HEADER@` names (Bitty8's is
+   `b8config.h`, § Configuration).
+6. **The second names**: the core defines each `math.h` function in its `double` and `float` forms
+   and `strtod`; the `long double` forms, `strtold`, `nearbyint`, `nearbyintf` and `nearbyintl`,
+   `ldexp`, `ldexpf` and `ldexpl`, and `nexttoward` and `nexttowardl` are the port's, each the function
+   it equals where `long double` is `double` (Bitty8 writes each as a member of one jump, `ALIASES`).
+
+**What a port may supply.** A port's member of the same name as one of the core's takes its place:
+the build leaves the core's source out (`libc_c_sources`, `libc_port_overrides`). The core's own C
+for each is in `libc_replaceable_sources`:
+
+- **`__mica_float_hook`**, the pointer through which `__format` reaches the floating formatter. The
+  core's is an ordinary reference, so a program that links `__format` links the formatter too. A port
+  whose linker has weak imports defines it as a weak reference instead, and has its compiler import
+  `__mica_format_float` into a unit that may print a floating value; a program printing only integers
+  then links none of the formatter (Bitty8's `__mica_float_hook.s`, § Floating conversions).
+- **The inner loops** `__mica_halve12` and `__mica_quadruple` (the formatter's) and
+  `__mica_big_mul10`, `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half` (strtod's), each
+  with the contract its C states, over the structs of `__fp.h`. Bitty8's are assembly, because at a
+  32-bit `int` the C does every step in 32-bit arithmetic, some five times slower.
+
+**Showing a port works.** The suite builds the portable library — the core's C for every member a port
+may supply, the port giving only what the core cannot (`libc_members(overrides = false)`,
+`Library.Portable`) — and runs the printf and strtod programs over it (§ Testing). A new port runs the
+same programs over its own members.
+
 ## Errors
 
 `errno.h`'s `errno` is `__b8_errno`, the word a failing stub stores its error number in (`abi.md`
 § Stubs), so it is a modifiable `int` lvalue, as C99 §7.5 asks, and a stub that succeeds leaves it
-alone. Its `E` macros are exactly the table of `abi.md` § System calls, Bitty8's own numbers: a
+alone. `errno.h` is the port's header (§ Porting), since the word and the numbers are the stubs'. Its
+`E` macros are exactly the table of `abi.md` § System calls, Bitty8's own numbers: a
 host's differ (macOS's `ENOTEMPTY` is 66), so the test holds `errno.h` to that table, read from the
 document itself, not to host clang.
 
@@ -193,7 +267,7 @@ on `stderr`.
 
 ## Streams
 
-`stdio.h`'s streams are C over the stubs: a `FILE` is a slot of one static table, `__b8_files`, of
+`stdio.h`'s streams are C over the stubs: a `FILE` is a slot of one static table, `__mica_files`, of
 `FOPEN_MAX` (8 by default) slots, the emulator's number of descriptors (`abi.md` § System calls),
 since every stream holds one. `stdin`, `stdout` and `stderr` are its first three slots, open on fds
 0, 1 and 2 from the start; no `FILE` is ever allocated. `BUFSIZ` is 256 by default, C99's least
@@ -330,14 +404,14 @@ stream's error indicator while it runs, so only its own call's failure counts, t
 it was set. `sprintf`, `snprintf` and their `v` forms answer the bytes produced — for `snprintf` and
 `vsnprintf`, the number that would have been with room enough.
 
-`stdio.h` declares the `v` forms over `__b8_va_list`, a `char *` like `stdarg.h`'s `va_list`,
+`stdio.h` declares the `v` forms over `__mica_va_list`, a `char *` like `stdarg.h`'s `va_list`,
 because C99 §7.19.1 forbids `stdio.h` to define `va_list` itself. The family is written in C under
-`libc/src/` — one function to a file, all over one formatting core, `__format.c`, which writes into a
+`libc/src/stdio/` — one function to a file, all over one formatting core, `__format.c`, which writes into a
 *sink* (`__stdio.h`): a buffer and the room left in it, and for a stream the stream to put a full
 buffer on.
 
-The streams sit on five internal members, `__b8_files` (the table and the console buffers),
-`__b8_flush`, `__b8_put` (every write, and the buffering modes), `__b8_in` and `__b8_get` (every
+The streams sit on five internal members, `__mica_files` (the table and the console buffers),
+`__mica_flush`, `__mica_put` (every write, and the buffering modes), `__mica_in` and `__mica_get` (every
 read). The tests hold what is portable — every mode, missing files, reading back, append, truncation,
 the counts at the end of a file, `fgets` across the buffer's edge, `ungetc`, the indicators,
 `fflush(NULL)`, `exit`'s flush, `remove`, `rename`, `perror` and `strerror` — to what host clang over
@@ -391,8 +465,8 @@ Every floating member works on bits: a double is binary64 and a float binary32 (
 types), and `long double` is binary64 too, so each `l` function and `strtold` is its double function
 under a second name, an assembly member of one `JMP` (`libc_sources.sysl`'s `ALIASES`), passed and
 returned exactly as a double is. Two internal members carry what the exact computations share:
-`__b8_unpack` writes a finite nonzero double as m · 2^e with m's bit 52 set, a subnormal normalized,
-and `__b8_pack` rounds an exact value q · 2^e — q a 64-bit integer with any bits below it jammed into
+`__mica_unpack` writes a finite nonzero double as m · 2^e with m's bit 52 set, a subnormal normalized,
+and `__mica_pack` rounds an exact value q · 2^e — q a 64-bit integer with any bits below it jammed into
 its last — once, to nearest with ties to even, into binary64 or binary32, the subnormals included,
 and sets errno by § Range errors. strtod, strtof, fma, fmaf, sqrt, scalbn and scalbnf end in it, so
 each rounds once.
@@ -428,12 +502,13 @@ digit its top four bits and the remainder its low twelve, all within 16 bits; th
 exactly twelve more digits, which the same loop writes after twelve zero digits put after the
 number. A quotient digit is never written after the digit it came from, so the work is in place,
 and leading zeros move the point. A final division by what is left of 2^-e (1 to 11 bits) finishes it.
-The two inner loops — `__b8_halve12` and `__b8_quadruple` — are assembly members taking a pointer to
-a struct of pointers and shorts (`libc/src/__fp.h`), so they run alike at either width of `int`; in
-C, a 32-bit `int` makes every step 32-bit arithmetic, some five times slower.
+The two inner loops — `__mica_halve12` and `__mica_quadruple` — take a pointer to a struct of
+pointers and shorts (`libc/src/internal/__fp.h`). The core has them in C (`libc/src/stdio/`), and the
+Bitty8 port supplies them in assembly (§ Porting), so they run alike at either width of `int`; in C, a
+32-bit `int` makes every step 32-bit arithmetic, some five times slower.
 
 **Memory.** A double's expansion has at most 767 significant digits (the subnormal just below
-`DBL_MIN`), and an integer part at most 309, so the digits fit `__b8_fpwork`, a 784-byte array in
+`DBL_MIN`), and an integer part at most 309, so the digits fit `__mica_fpwork`, a 784-byte array in
 `.bss` (a member of its own, shared with strtod and linked only with one of them), with a division's
 twelve digits in hand; the limbs lie in its upper half. The formatter's own frame is 88 bytes and its
 deepest call, through a division, about 120 bytes of stack below `__format`'s. Its static state is
@@ -443,11 +518,12 @@ ten bytes.
 of `int`; `DBL_MAX`, the extreme integer, about 700 000; the largest subnormal, the longest
 expansion, about 1.2 million.
 
-**What a program pays.** `__format` reaches the formatter only through `__b8_float_hook`, a 2-byte
-assembly member holding `.word __b8_format_float` behind a weak import (`object-format.md`
-§ Linking): the import pulls nothing, and is 0 when no unit of the program imports the formatter. b8cc
-writes `.global __b8_format_float` into a unit that may reach a floating conversion (`cc.md` § The
-printf family's floating conversions), and that import pulls the formatter, `__b8_unpack`, the two
+**What a program pays.** `__format` reaches the formatter only through `__mica_float_hook`, which
+the Bitty8 port supplies as a 2-byte assembly member holding `.word __mica_format_float` behind a
+weak import (`object-format.md` § Linking; the core's own definition, for a port without weak
+imports, is an ordinary reference, § Porting): the import pulls nothing, and is 0 when no unit of the program imports the formatter. b8cc
+writes `.global __mica_format_float` into a unit that may reach a floating conversion (`cc.md` § The
+printf family's floating conversions), and that import pulls the formatter, `__mica_unpack`, the two
 loops and the work area. A program printing only integers links none of them — `__format` and the
 2-byte word, nothing more — and a floating conversion in such a program, possible only through a call
 the compiler did not see (an assembly caller), is written as it stands, as a sequence outside the set
@@ -470,14 +546,14 @@ point between two as it was, since each of those has at most 767 significant dig
 value is the integer N · 5^d · 2^d, whose top 64 bits, the rest jammed into the last, are packed. With
 d < 0 it is (N · 2^s / 5^-d) · 2^(d-s): s is chosen so the quotient has 63 or 64 bits, the quotient is
 found by long division one bit at a time, and the remainder's being nonzero is jammed below it.
-`__b8_pack` rounds the result once, so strtof rounds the decimal itself, not a double
+`__mica_pack` rounds the result once, so strtof rounds the decimal itself, not a double
 (`1.00000005960464477539062500000000001` is 1.0000001f, where through a double it would be 1.0f).
 Past `10^310` the value overflows and below `10^-325` it is zero, decided before any arithmetic. A
 hexadecimal keeps its first 15 significant digits, 60 bits, jamming the rest.
 
-The two big integers live in `__b8_fpwork`, 392 bytes each; their inner loops — times 10 plus a digit,
-times 125, subtraction and halving — are the assembly members `__b8_big_mul10`, `__b8_big_mul125`,
-`__b8_big_sub` and `__b8_big_half`. strtod's frame is 56 bytes, about 80 at its deepest. An ordinary
+The two big integers live in `__mica_fpwork`, 392 bytes each; their inner loops — times 10 plus a digit,
+times 125, subtraction and halving — are the assembly members `__mica_big_mul10`, `__mica_big_mul125`,
+`__mica_big_sub` and `__mica_big_half`. strtod's frame is 56 bytes, about 80 at its deepest. An ordinary
 decimal takes 150 000 to 350 000 instructions; one of 800 digits about 4 million.
 
 Overflow answers ±`HUGE_VAL` (±`HUGE_VALF` for strtof) and sets ERANGE; underflow sets ERANGE when the
@@ -498,18 +574,18 @@ The functions whose results C99 defines exactly or as correctly rounded, each in
 | exponents | `frexp`, `ldexp`, `scalbn`, `scalbln`, `ilogb`, `logb`, `modf` |
 | signs and neighbours | `copysign`, `nan`, `nextafter`, `nexttoward`, `fdim`, `fmax`, `fmin` |
 
-- **Rounding to integers** works on the bits (`__b8_integral`), so it is exact and keeps a zero's
+- **Rounding to integers** works on the bits (`__mica_integral`), so it is exact and keeps a zero's
   sign; `rint` and `nearbyint` round to nearest with ties to even, the one mode there is, and are one
   function (neither can raise anything, there being no floating-point environment). The integer
   forms convert the rounded value: out of the type's range the answer is the compiler's conversion's,
   saturated, with ERANGE, and a NaN gives 0 with EDOM.
 - **Remainders** find the quotient bit by bit over the exponents' difference on the 53-bit
-  significands (`__b8_remainder`), so they are exact at any distance; `remainder`'s quotient rounds to
+  significands (`__mica_remainder`), so they are exact at any distance; `remainder`'s quotient rounds to
   even, and `remquo` stores the low 15 bits of its magnitude with its sign.
 - **sqrt** finds the 55-bit integer root of m · 2^56 two radicand bits at a time with its remainder,
   jams the remainder's being nonzero, and packs. **fma** places the 106-bit product and the addend in
   128 bits with their tops at bit 125, shifts the smaller right with its lost bits jammed, adds or
-  subtracts, and packs the top 64 bits once (`__b8_fma`); `fmaf` packs into binary32 from the same
+  subtracts, and packs the top 64 bits once (`__mica_fma`); `fmaf` packs into binary32 from the same
   exact sum, where rounding through a double would round twice. An exact zero sum is +0.
 - **The float forms** that are exact work through the double their arguments convert to exactly
   (`floorf`, `fmodf`, `frexpf`, …), and `sqrtf` rounds the double root to a float, which the double's
@@ -566,16 +642,16 @@ approximates on a small interval with a polynomial or rational function whose co
 fitted for this library by the Remez algorithm (minimax, relative or absolute as the use needs; each
 member states its error), and carries the leading terms as pairs hi + lo, so the one rounding at the
 end is the only large one. A product is made exact without fma by splitting each factor into its top
-21 bits and the rest (`__b8_mul_dd`); a quotient is a pair after one correction (`__b8_div_dd`).
+21 bits and the rest (`__mica_mul_dd`); a quotient is a pair after one correction (`__mica_div_dd`).
 
 - **exp, exp2, expm1** — Tang's table method: x = k · log 2/32 + r, log 2/32 split Cody–Waite style
   so k times its high part is exact, e^r - 1 a minimax polynomial of degree 6 on |r| <= 0.0112, and
-  2^(j/32) from a table of 32 pairs (`__b8_expk`). exp2 multiplies by log 2 as a pair; an integer x is
+  2^(j/32) from a table of 32 pairs (`__mica_expk`). exp2 multiplies by log 2 as a pair; an integer x is
   exact. expm1 sums y · 2^n - 1 exactly, so near 0 the result is the polynomial itself.
 - **log, log2, log10, log1p** — Tang's method for logarithms: z = x · 2^-m in [0.75, 1.5), c a 13-bit
   reciprocal of z's nearest point 1 + i/64 (49 entries, c = 1 for z near 1), u = z c - 1 exact as a
   pair, log(1 + u) = u - u^2/2 + u^3 P(u) with u^2/2's top exact, and -log c from the table as a
-  multiple of 2^-42 plus the rest; the sum keeps 2^-66 of the value (`__b8_logk`). log2 and log10
+  multiple of 2^-42 plus the rest; the sum keeps 2^-66 of the value (`__mica_logk`). log2 and log10
   multiply by 1/log 2 and 1/log 10 as pairs and add m (m · log10 2) last, so log2 of a power of two is
   exact. log1p takes 1 + x as an exact pair.
 - **pow** — e^(y · log |x|) with log |x| a pair to 2^-66 and the product a pair, so an error 745 times
@@ -587,7 +663,7 @@ end is the only large one. A product is made exact without fma by splitting each
   double there lies nearer a multiple of π/2 than 2^-60.5, at 45.553093477052); beyond, Payne and
   Hanek's in integers — a 192-bit window of 2/π's bits (146 bytes of them) times the 53-bit
   significand, exact, with the fraction to 2^-130 — for every finite argument up to `DBL_MAX`. Then
-  minimax kernels for sin and cos in r^2 (`__b8_sin_k`, `__b8_cos_k`), each a pair, and tan their
+  minimax kernels for sin and cos in r^2 (`__mica_sin_k`, `__mica_cos_k`), each a pair, and tan their
   quotient as a pair.
 - **asin, acos** — x + x^3 P(x^2) to 1/2; beyond, from s = sqrt((1 - |x|)/2) as a pair, π/2 - 2 asin s
   or 2 asin s, the differences from π/2 and π summed exactly.
@@ -606,7 +682,7 @@ end is the only large one. A product is made exact without fma by splitting each
   γ t + c2 t^2 + t^3 Q(t) on |t| <= 1/2 (γ and c2 as pairs: 1/Γ is entire), all as pairs, so lgamma near
   1 and 2 keeps its relative precision; from 8, Stirling's series with its remainder a minimax
   polynomial in 1/x^2, and tgamma = e^lgamma as pairs; below -8, the reflection formula with
-  |sin π x| to the last bit (`__b8_sinpi`).
+  |sin π x| to the last bit (`__mica_sinpi`).
 
 **Special values and errors** are Annex F's, through errno (§ Range errors): **EDOM** and a NaN for
 log of a negative, log1p below -1, pow of a negative finite x to a finite non-integer, sin, cos and tan
@@ -616,7 +692,7 @@ atanh(±1), lgamma of a non-positive integer and tgamma(±0) — for overflow, a
 of two zeros is Annex F's value with no error (C99 allows a domain error). A NaN operand is no error;
 pow(1, y) and pow(x, ±0) are 1 even for a NaN, and hypot(±∞, NaN) is +∞.
 
-**The float forms** pass the double result to `__b8_narrow`, which rounds it and adds the errors the
+**The float forms** pass the double result to `__mica_narrow`, which rounds it and adds the errors the
 narrower type makes: ERANGE when it overflows to an infinity, and when it is subnormal or zero from a
 nonzero value — always, the value being inexact, but for exp2f, powf and hypotf, whose double result
 is exact whenever the value is: those set it only when the rounding to float loses bits.
@@ -655,14 +731,14 @@ text.
 `setjmp.h`'s `jmp_buf` is `int[3]`, six bytes: SP on entry to `setjmp`, which points at its return
 address; Y, the one register a function preserves besides SP (`abi.md` § Registers); and the return
 address itself, kept because the caller's later calls may write over the stack word that held it.
-`setjmp` and `longjmp` are the library's two assembly members, `libc/src/setjmp.s` and `longjmp.s`,
-since no C can read or set SP. `setjmp` is a function, not a macro, so it may also be called through
+`setjmp` and `longjmp` are the port's assembly members, `libc/arch/bitty8/src/setjmp.s` and
+`longjmp.s`, since no C can read or set SP (§ Porting). `setjmp` is a function, not a macro, so it may also be called through
 a pointer. It stores the three words and answers 0. `longjmp(env, val)` sets SP from `env`, writes
 the return address back into the word SP points at, restores Y and returns there with `val` in D —
 1 when `val` is 0 (C99 §7.13.2.1) — so the `setjmp` call returns a second time, from any depth, to a
 frame that is still active.
 
-With a 32-bit `int` the two are `libc/src/int32/`'s: a `jmp_buf` is then twelve bytes, `setjmp`
+With a 32-bit `int` the two are `libc/arch/bitty8/src/int32/`'s: a `jmp_buf` is then twelve bytes, `setjmp`
 answers its 0 in X:D, and `longjmp` reads all four bytes of `val`, answering 1 only when all of them
 are 0 (`0x10000` answers itself), its high word kept in the buffer's fourth word while X moves SP.
 
@@ -679,13 +755,13 @@ calls down and a hundred in a row leaving SP where it was, several buffers at on
 
 `assert.h` has no include guard: each inclusion undefines `assert` and defines it again by whether
 `NDEBUG` is defined at that point (C99 §7.2p1). With `NDEBUG` it is `((void)0)` and its argument is
-never evaluated. Without, `assert(e)` is `((e) ? (void)0 : __b8_assert(#e, __FILE__, __LINE__,
+never evaluated. Without, `assert(e)` is `((e) ? (void)0 : __mica_assert(#e, __FILE__, __LINE__,
 __func__))`, one test and one call where it is written: 26 bytes for `assert(x)`, of which the four
 pushed arguments, the call and the test make most, plus whatever evaluating `e` takes. The
 expression's text is the preprocessor's `#e`, with white space between tokens made one space and
 macros in it unexpanded.
 
-`__b8_assert(expr, file, line, func)`, its own member of 168 bytes, writes on `stderr`
+`__mica_assert(expr, file, line, func)`, its own member of 168 bytes, writes on `stderr`
 
 ```
 t.c:5: main: assertion failed: x == 1
@@ -843,9 +919,9 @@ a tenth more, room for a fix.
 Measured, as bytes of `.text` with the peephole pass (`cc.md` § The peephole pass), and in brackets
 without it, `b8cc -O0` (the test `lib_function_sizes_and_the_budgets` holds `string.h` under its
 832, `printf` — `printf`, `vfprintf` and `__format`, the C of its own a program calling `printf`
-links — under its 2176, `printf` with floating conversions — those, `__b8_format_float`,
-`__b8_unpack`, `__b8_halve12` and `__b8_quadruple` — under its 8128, strtod — `strtod`,
-`__b8_strtod`, `__b8_pack` and the four `__b8_big_` loops — under its 8064, the stream core — the
+links — under its 2176, `printf` with floating conversions — those, `__mica_format_float`,
+`__mica_unpack`, `__mica_halve12` and `__mica_quadruple` — under its 8128, strtod — `strtod`,
+`__mica_strtod`, `__mica_pack` and the four `__mica_big_` loops — under its 8064, the stream core — the
 members every program can reach through `putchar`, `getchar` and `exit` — under its 1024, and the
 allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, and the transcendental budgets
 below their table; `lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
@@ -858,13 +934,13 @@ pass):
 | `memset` | 32 (47) | `isalnum` | 56 (59) | `ldiv` | 79 (81) |
 | `memcmp` | 68 (93) | `isspace` | 32 (35) | `atoi` | 133 (163) |
 | `strlen` | 25 (43) | `isupper` | 24 (27) | `atol` | 232 (256) |
-| `strcpy` | 31 (47) | `islower` | 24 (27) | `__b8_strto` | 554 (612) |
+| `strcpy` | 31 (47) | `islower` | 24 (27) | `__mica_strto` | 554 (612) |
 | `strncpy` | 65 (102) | `isxdigit` | 56 (59) | `strtol` | 163 (174) |
 | `strcat` | 43 (67) | `ispunct` | 72 (75) | `strtoul` | 104 (110) |
 | `strcmp` | 60 (81) | `toupper` | 26 (29) | `llabs`, `imaxabs` | 109 (111) each |
 | `strncmp` | 73 (101) | `tolower` | 26 (29) | `lldiv`, `imaxdiv` | 126 (128) each |
 | `strchr` | 44 (57) | | | `atoll` | 400 (424) |
-| `strrchr` | 49 (61) | | | `__b8_strtoll` | 834 (892) |
+| `strrchr` | 49 (61) | | | `__mica_strtoll` | 834 (892) |
 | `strstr` | 71 (100) | | | `strtoll` | 304 (315) |
 | `strerror` | 46 (66) | | | `strtoull` | 210 (216) |
 | | | | | `strtoimax`, `strtoumax` | 48 (50) each |
@@ -882,11 +958,11 @@ pass):
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__b8_files` | 0 (0) | `__format` | 1803 (2064) | `fopen` | 335 (392) |
-| `__b8_flush` | 118 (168) | `printf` | 28 (36) | `fclose` | 59 (80) |
-| `__b8_put` | 239 (287) | `vprintf` | 17 (19) | `fflush` | 76 (94) |
-| `__b8_in` | 88 (121) | `fprintf` | 27 (35) | `setvbuf` | 135 (157) |
-| `__b8_get` | 283 (367) | `vfprintf` | 126 (156) | `setbuf` | 29 (31) |
+| `__mica_files` | 0 (0) | `__format` | 1803 (2064) | `fopen` | 335 (392) |
+| `__mica_flush` | 118 (168) | `printf` | 28 (36) | `fclose` | 59 (80) |
+| `__mica_put` | 239 (287) | `vprintf` | 17 (19) | `fflush` | 76 (94) |
+| `__mica_in` | 88 (121) | `fprintf` | 27 (35) | `setvbuf` | 135 (157) |
+| `__mica_get` | 283 (367) | `vfprintf` | 126 (156) | `setbuf` | 29 (31) |
 | `fputc` | 39 (44) | `sprintf` | 27 (35) | `fgets` | 92 (125) |
 | `fgetc` | 35 (39) | `vsprintf` | 55 (66) | `fputs` | 42 (51) |
 | `putchar` | 13 (15) | `snprintf` | 30 (38) | `puts` | 41 (45) |
@@ -905,30 +981,30 @@ pass):
 
 | `assert.h` | bytes | `setjmp.h` (assembly) | bytes |
 | --- | --- | --- | --- |
-| `__b8_assert` | 168 (175) | `setjmp` | 15 |
+| `__mica_assert` | 168 (175) | `setjmp` | 15 |
 | | | `longjmp` | 17 |
 
 | floating conversions | bytes | assembly | bytes |
 | --- | --- | --- | --- |
-| `__b8_format_float` | 4690 (5273) | `__b8_halve12` | 123 |
-| `__b8_unpack` | 489 (495) | `__b8_quadruple` | 77 |
-| `__b8_pack` | 2096 (2149) | `__b8_big_mul10` | 70 |
-| `__b8_strtod` | 4847 (5372) | `__b8_big_mul125` | 78 |
-| `strtod`, `strtof`, `atof` | 85 (88), 42 (47), 45 (48) | `__b8_big_sub` | 60 |
-| `__b8_fpwork` | 0 (784 bytes of `.bss`) | `__b8_big_half` | 21 |
-| | | `__b8_float_hook` | 0 (2 bytes of `.rodata`) |
+| `__mica_format_float` | 4690 (5273) | `__mica_halve12` | 123 |
+| `__mica_unpack` | 489 (495) | `__mica_quadruple` | 77 |
+| `__mica_pack` | 2096 (2149) | `__mica_big_mul10` | 70 |
+| `__mica_strtod` | 4847 (5372) | `__mica_big_mul125` | 78 |
+| `strtod`, `strtof`, `atof` | 85 (88), 42 (47), 45 (48) | `__mica_big_sub` | 60 |
+| `__mica_fpwork` | 0 (784 bytes of `.bss`) | `__mica_big_half` | 21 |
+| | | `__mica_float_hook` | 0 (2 bytes of `.rodata`) |
 | | | each alias (`fabsl`, …) | 3 |
 | **total** | **12294 (13472)** | **total** | **429, and 108 of aliases** |
 
 | `math.h`: cores | bytes | `math.h`: double | bytes | `math.h`: float | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__b8_integral` | 1573 (1600) | `fabs`, `copysign` | 79 (84), 119 (127) | `fabsf`, `copysignf` | 24 (30), 42 (50) |
-| `__b8_remainder` | 2037 (2098) | `floor` … `rint` | 54–55 (57) each | `floorf` … `rintf` | 39–40 (42) each |
-| `__b8_fma` | 6532 (6631) | `lround`, `lrint` | 181 (185) each | `lroundf`, `lrintf` | 21 (23) each |
-| `__b8_fpclassify`, `…f` | 233 (239), 208 (215) | `llround`, `llrint` | 201 (205) each | `llroundf`, `llrintf` | 53 (55) each |
-| `__b8_signbit`, `…f` | 55 (57), 30 (34) | `fmod`, `remainder`, `remquo` | 74 (81), 75 (81), 70 (72) | `fmodf`, `remainderf`, `remquof` | 50 (52), 50 (52), 53 (55) |
-| `__b8_islessgreater` | 76 (79) | `sqrt` | 2026 (2060) | `sqrtf` | 36 (38) |
-| `__b8_isunordered` | 76 (79) | `frexp`, `modf` | 531 (536), 353 (356) | `frexpf`, `modff` | 39 (41), 88 (96) |
+| `__mica_integral` | 1573 (1600) | `fabs`, `copysign` | 79 (84), 119 (127) | `fabsf`, `copysignf` | 24 (30), 42 (50) |
+| `__mica_remainder` | 2037 (2098) | `floor` … `rint` | 54–55 (57) each | `floorf` … `rintf` | 39–40 (42) each |
+| `__mica_fma` | 6532 (6631) | `lround`, `lrint` | 181 (185) each | `lroundf`, `lrintf` | 21 (23) each |
+| `__mica_fpclassify`, `…f` | 233 (239), 208 (215) | `llround`, `llrint` | 201 (205) each | `llroundf`, `llrintf` | 53 (55) each |
+| `__mica_signbit`, `…f` | 55 (57), 30 (34) | `fmod`, `remainder`, `remquo` | 74 (81), 75 (81), 70 (72) | `fmodf`, `remainderf`, `remquof` | 50 (52), 50 (52), 53 (55) |
+| `__mica_islessgreater` | 76 (79) | `sqrt` | 2026 (2060) | `sqrtf` | 36 (38) |
+| `__mica_isunordered` | 76 (79) | `frexp`, `modf` | 531 (536), 353 (356) | `frexpf`, `modff` | 39 (41), 88 (96) |
 | | | `scalbln`, `scalbn` | 420 (429), 63 (65) | `scalblnf`, `scalbnf` | 349 (359), 25 (27) |
 | | | `ilogb`, `logb` | 249 (251), 341 (345) | `ilogbf`, `logbf` | 21 (23), 36 (38) |
 | | | `nan`, `nextafter` | 70 (75), 854 (862) | `nanf`, `nextafterf`, `nexttowardf` | 17 (25), 552 (564), 632 (644) |
@@ -938,27 +1014,27 @@ pass):
 
 The transcendental functions, with the pass (`lib_the_peephole_pass_shrinks_the_library` prints each
 without it; together 67923 bytes, so the pass takes some 1.4%), `.text` only — their tables, in
-`.rodata`, are `__b8_expk`'s 512 bytes, `__b8_logk`'s 980, `__b8_rem_pio2`'s 146, `__b8_atan_k`'s 400
+`.rodata`, are `__mica_expk`'s 512 bytes, `__mica_logk`'s 980, `__mica_rem_pio2`'s 146, `__mica_atan_k`'s 400
 and the polynomials' coefficients, 8 bytes each:
 
 | cores | bytes | double | bytes | float, long double | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__b8_mul_dd`, `__b8_div_dd` | 560, 647 | `exp`, `exp2`, `expm1` | 536, 857, 803 | each `…f` | 40; `powf`, `hypotf` 53, `atan2f` 54, `exp2f` 97 |
-| `__b8_poly`, `__b8_scale2` | 198, 234 | `log`, `log2`, `log10`, `log1p` | 386, 929, 1298, 756 | each `…l` (aliases) | 3 |
-| `__b8_scaled`, `__b8_tiny`, `__b8_narrow` | 459, 133, 349 | `pow`, `cbrt`, `hypot` | 3825, 1096, 2738 | | |
-| `__b8_expk`, `__b8_logk`, `__b8_log_dd` | 1066, 3014, 630 | `sin`, `cos`, `tan` | 668, 669, 1040 | | |
-| `__b8_rem_pio2` | 4296 | `asin`, `acos`, `atan`, `atan2` | 1171, 1639, 663, 4585 | | |
-| `__b8_sin_k`, `__b8_cos_k` | 392, 745 | `sinh`, `cosh`, `tanh` | 923, 1365, 2051 | | |
-| `__b8_atan_k`, `__b8_asin_k` | 3339, 95 | `asinh`, `acosh`, `atanh` | 951, 858, 1337 | | |
-| `__b8_sqrt_dd`, `__b8_ehalf`, `__b8_log_root` | 338, 963, 1261 | `erf`, `erfc` | 1039, 1785 | | |
-| `__b8_erf_small`, `__b8_erfc_core` | 435, 1844 | `lgamma`, `tgamma` | 1636, 1687 | | |
-| `__b8_rgam`, `__b8_gamma_small` | 1747, 1311 | | | | |
-| `__b8_lgamma_big`, `__b8_sinpi`, `__b8_lgamma_neg` | 1860, 757, 1839 | | | | |
+| `__mica_mul_dd`, `__mica_div_dd` | 560, 647 | `exp`, `exp2`, `expm1` | 536, 857, 803 | each `…f` | 40; `powf`, `hypotf` 53, `atan2f` 54, `exp2f` 97 |
+| `__mica_poly`, `__mica_scale2` | 198, 234 | `log`, `log2`, `log10`, `log1p` | 386, 929, 1298, 756 | each `…l` (aliases) | 3 |
+| `__mica_scaled`, `__mica_tiny`, `__mica_narrow` | 459, 133, 349 | `pow`, `cbrt`, `hypot` | 3825, 1096, 2738 | | |
+| `__mica_expk`, `__mica_logk`, `__mica_log_dd` | 1066, 3014, 630 | `sin`, `cos`, `tan` | 668, 669, 1040 | | |
+| `__mica_rem_pio2` | 4296 | `asin`, `acos`, `atan`, `atan2` | 1171, 1639, 663, 4585 | | |
+| `__mica_sin_k`, `__mica_cos_k` | 392, 745 | `sinh`, `cosh`, `tanh` | 923, 1365, 2051 | | |
+| `__mica_atan_k`, `__mica_asin_k` | 3339, 95 | `asinh`, `acosh`, `atanh` | 951, 858, 1337 | | |
+| `__mica_sqrt_dd`, `__mica_ehalf`, `__mica_log_root` | 338, 963, 1261 | `erf`, `erfc` | 1039, 1785 | | |
+| `__mica_erf_small`, `__mica_erfc_core` | 435, 1844 | `lgamma`, `tgamma` | 1636, 1687 | | |
+| `__mica_rgam`, `__mica_gamma_small` | 1747, 1311 | | | | |
+| `__mica_lgamma_big`, `__mica_sinpi`, `__mica_lgamma_neg` | 1860, 757, 1839 | | | | |
 | **total** | | | | | **66980 (67923)** |
 
 A program calling `exp` links 2493 bytes of their C (its budget 2752), `sin` 6992 (7680), `pow` 9986
 (11008), and every one of them, which no single program can — it would not fit the 64 KB machine —
-66980 (73728). Each also links `__b8_pack` and `__b8_unpack` for its scalings and `sqrt` or `floor`
+66980 (73728). Each also links `__mica_pack` and `__mica_unpack` for its scalings and `sqrt` or `floor`
 where it uses them.
 
 The library's C comes to 111603 bytes, 115976 without the pass (before the transcendental functions
@@ -972,17 +1048,17 @@ bytes (5716).
 Positioning — `fseek`, `ftell`, `rewind`, `fgetpos` and `fsetpos` — is 695 of them (802), linked only
 by a program that positions; `ftell` is the largest, its corrections being 32-bit arithmetic on the
 position, and `fopen` carries the marking of an appending stream. Positioning is outside the stream
-core. `__b8_files` is data: the table, 8 slots of 14 bytes in `.data`, and the console buffers, 257
+core. `__mica_files` is data: the table, 8 slots of 14 bytes in `.data`, and the console buffers, 257
 bytes of `.bss`.
 
 **Built with `-mint32`** the library's C comes to 145577 bytes with the pass, against 111603, and the
 C but the floating members to 23036, against 10976 (the transcendental functions change least, being
-double arithmetic in helper calls: `exp` 540 against 536, `__b8_rem_pio2`'s integer loops 7503
+double arithmetic in helper calls: `exp` 540 against 536, `__mica_rem_pio2`'s integer loops 7503
 against 4296): every
 `int` local, argument and result is four bytes, held in X:D and computed in memory a byte at a time,
 and multiplication, division and variable shifts of an `int` call the 32-bit helpers. `__format` is
-4311 bytes (1803), `__b8_format_float` 10686 (4690), `__b8_strtod` 8972 (4847), `__b8_strto` 1205 (554), `__b8_strtoll` 1488 (834), `malloc` 1124 (459), `qsort` 823 (322), `fopen` 914
-(335), the stream core's `__b8_put` 759 (239); the ctype functions grow most for their size
+4311 bytes (1803), `__mica_format_float` 10686 (4690), `__mica_strtod` 8972 (4847), `__mica_strto` 1205 (554), `__mica_strtoll` 1488 (834), `malloc` 1124 (459), `qsort` 823 (322), `fopen` 914
+(335), the stream core's `__mica_put` 759 (239); the ctype functions grow most for their size
 (`isalpha` 151 against 40), each now comparing a 32-bit argument. No budget holds them
 (`int32_library_sizes` prints every member both ways).
 
@@ -991,15 +1067,15 @@ The stubs these call are `libb8host.b8a`'s, not counted here (`rt_host_library_m
 `_lseek` 21 (its answer read back from its arguments, and −1 in X as well on failure, before the
 same tail), `_isatty` 20, `_exit` 6 and `_abort` 2.
 
-**The stream core** — `putchar`, `getchar`, `fputc`, `fgetc`, the five `__b8_` members, `exit` and
+**The stream core** — `putchar`, `getchar`, `fputc`, `fgetc`, the five `__mica_` members, `exit` and
 `abort` — comes to 893 bytes of its 1024 (1140 without the pass). Every program carries part of it,
-since `exit` flushes the streams: a program that only writes links `putchar`, `fputc`, `__b8_put`,
-`__b8_flush` and `exit`, 474 bytes (598), and reading adds `fgetc`, `__b8_in` and `__b8_get`, 406
+since `exit` flushes the streams: a program that only writes links `putchar`, `fputc`, `__mica_put`,
+`__mica_flush` and `exit`, 474 bytes (598), and reading adds `fgetc`, `__mica_in` and `__mica_get`, 406
 more (527).
 
 **`printf`** comes to 1957 bytes of its 2176 (2256 without the pass), plus the stream core's writing
 half; 120 of them are `__format`'s reading of `L` and its call of a floating conversion through
-`__b8_float_hook`, which every program printing anything carries. `vfprintf` is 126 of them: besides setting up the sink it saves, clears and restores the
+`__mica_float_hook`, which every program printing anything carries. `vfprintf` is 126 of them: besides setting up the sink it saves, clears and restores the
 stream's error indicator so that a failed write answers `EOF`, as C99 asks, and `__format` puts each
 full chunk on the stream. The digits are a large part of `__format`: every value is widened to an
 `unsigned long long`, so every digit is a call to `__umod64` and one to `__udiv64` with both
@@ -1016,11 +1092,11 @@ functions are 710 and `strerror`, whose messages are `.rodata` and not counted, 
 `atoi` calls `isspace` and `isdigit`, and `rand`, `atoi`, `qsort` and `bsearch` call the runtime's multiply,
 so a program using them links those members too; `srand` links `rand`'s, which holds the state.
 The `long` functions are 32-bit code over the runtime's 32-bit helpers: `atol` calls `__mul32`,
-`ldiv` `__div32` and `__mod32`, and `__b8_strto` — 554 bytes, the bulk of `strtol` and `strtoul` —
+`ldiv` `__div32` and `__mod32`, and `__mica_strto` — 554 bytes, the bulk of `strtol` and `strtoul` —
 `__udiv32` and `__umod32` once for its overflow bound and `__mul32` per digit, with `isspace`,
 `isdigit`, `isalpha`, `isxdigit` and `tolower`. The `long long` functions are the same over the
 64-bit helpers: `atoll` calls `__mul64`, `lldiv` and `imaxdiv` `__div64` and `__mod64`, and
-`__b8_strtoll` — 834 bytes, the bulk of `strtoll`, `strtoull`, `strtoimax` and `strtoumax` —
+`__mica_strtoll` — 834 bytes, the bulk of `strtoll`, `strtoull`, `strtoimax` and `strtoumax` —
 `__udiv64` and `__umod64` once for its overflow bound and `__mul64` per digit; a program converting
 to `long` links none of them.
 

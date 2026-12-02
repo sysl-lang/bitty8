@@ -381,7 +381,7 @@ from the archive.
 - **Bit-fields** of `int` and `unsigned int` are up to 32 bits wide; one of 31 bits or fewer promotes
   to `int`, an `unsigned : 32` to `unsigned int`.
 - **The library** is built for it as a whole (`b8cc --make-sysroot <dir> -mint32`): its C members
-  compiled so, `setjmp` and `longjmp` from `libc/src/int32/` (they answer in X:D, and a `jmp_buf` of
+  compiled so, `setjmp` and `longjmp` from `libc/arch/bitty8/src/int32/` (they answer in X:D, and a `jmp_buf` of
   three `int`s is 12 bytes, the fourth word `longjmp`'s scratch), and `libb8host.b8a`'s `errno` four
   bytes wide. `libb8rt.b8a` and `crt0.b8o` are the same: the helpers work on words and `long`s.
 - **Mixing is refused one way.** Every unit compiled with `-mint32` imports `__b8_abi_int32`,

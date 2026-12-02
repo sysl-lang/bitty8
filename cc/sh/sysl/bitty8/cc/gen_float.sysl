@@ -382,8 +382,9 @@ impl Gen
     end float_operand
 end Gen
 
-// The formatter of the printf family's floating conversions, which a unit that may reach one imports.
-val FLOAT_FORMAT = "__b8_format_float"
+// The formatter of the printf family's floating conversions in mica, the C library (`docs/libc.md`
+// § Floating conversions), which a unit that may reach one imports.
+val FLOAT_FORMAT = "__mica_format_float"
 
 // The index of the format argument of the printf-family function `name`, and whether it takes a
 // `va_list` rather than the values themselves; none for any other name.

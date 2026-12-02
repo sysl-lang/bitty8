@@ -15,7 +15,7 @@ import obj.sh.sysl.bitty8.obj.Archive
 import rtcheck.sh.sysl.bitty8.rtcheck.{Source, archive_named, host_library, traps_in}
 
 val abi_md = from_utf8_lossy(embed("../../../../../docs/abi.md"))
-val errno_h = from_utf8_lossy(embed("../../../../../libc/include/errno.h"))
+val errno_h = from_utf8_lossy(embed("../../../../../libc/arch/bitty8/include/errno.h"))
 
 // `body` after the prelude, linked with the console members alone and run by `expect_run`: it must
 // print `out` and exit with `exit`, reading `input`.

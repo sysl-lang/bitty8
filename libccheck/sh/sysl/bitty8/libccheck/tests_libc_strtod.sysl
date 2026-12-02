@@ -38,15 +38,17 @@ private calls(f: string, inputs: []const string) -> string
     b + "    return 0;\n}\n"
 end calls
 
-// `inputs` read by `f`, held to `want`, a line for each input, in programs of at most `per` inputs.
-private std_expect(f: string, inputs: []const string, per: usize, want: []const string)
+// `inputs` read by `f` over `library`, held to `want`, a line for each input, in programs of at most
+// `per` inputs.
+private std_expect(f: string, inputs: []const string, per: usize, want: []const string, library: Library = Library.Core,
+        steps: u64 = STEPS)
     assert_eq(want.len, inputs.len)
 
     var i: usize = 0
 
     while i < inputs.len
         val end = if i + per < inputs.len then i + per else inputs.len
-        val _ = libc_expect(calls(f, inputs[i..<end]), lines_text(want[i..<end]))
+        val _ = libc_expect(calls(f, inputs[i..<end]), lines_text(want[i..<end]), steps = steps, library = library)
 
         i = end
 end std_expect
@@ -85,6 +87,10 @@ end padded
 // read the same when the vectors were captured, which is what makes its captured answers right ones.
 @test
 std_correctly_rounded_against_exact_decimals()
+    exact_decimals(Library.Core)
+
+// The program of `std_correctly_rounded_against_exact_decimals`, over `library`.
+private exact_decimals(library: Library, steps: u64 = STEPS)
     val tie = exact_decimal(u8192(0x20_0000_0000_0001), -53)
 
     assert_eq(tie, "1.00000000000000011102230246251565404236316680908203125")
@@ -92,7 +98,18 @@ std_correctly_rounded_against_exact_decimals()
     val _ = libc_expect(calls("sd", [tie, padded(tie, "0", 800) + "1", "2.2250738585072011e-308",
         exact_decimal(1, -1075), padded(exact_decimal(1, -1075), "0", 50) + "1"]),
         "3ff0000000000000 0 55 \n3ff0000000000001 0 856 \n000fffffffffffff 1 23 \n0000000000000000 1 1077 \n" +
-        "0000000000000001 1 1128 \n")
+        "0000000000000001 1 1128 \n", steps = steps, library = library)
+
+// Over the core's own C for the members the Bitty8 port supplies in assembly (`Library.Portable`,
+// `docs/libc.md` § Porting), strtod reads what it reads over the port's: the exact decimals above, the
+// first two halfway points below with a digit 800 places on either way — the longest long divisions,
+// through `__mica_big_sub` and `__mica_big_half` — and Paxson's hard cases, whose large exponents run
+// `__mica_big_mul125` and every digit `__mica_big_mul10`, at both widths of `int`.
+@test
+std_the_portable_core_reads_the_same()
+    exact_decimals(Library.Portable, PORTABLE_STEPS)
+    std_expect("sd", long_halfway_inputs()[0..<6], 3, std_long_halfway_strings_out[0..<6], Library.Portable, PORTABLE_STEPS)
+    std_expect("sd", paxsons_hard_cases, 15, std_paxsons_hard_cases_out, Library.Portable, PORTABLE_STEPS)
 
 // -- the design ----------------------------------------------------------------------------------
 
@@ -132,6 +149,10 @@ std_range_errors()
 // 768 significant ones a digit only says whether anything follows.
 @test
 std_long_halfway_strings()
+    std_expect("sd", long_halfway_inputs().view(), 3, std_long_halfway_strings_out)
+
+// The inputs of `std_long_halfway_strings`, three for each halfway point.
+private long_halfway_inputs() -> Buf[string]
     val ties = [exact_decimal(u8192(0x20_0000_0000_0001), -53), exact_decimal(u8192(0x20_0000_0000_0003), -53),
         exact_decimal(1, -1075), exact_decimal(3, -1075), exact_decimal(u8192(0x3F_FFFF_FFFF_FFFF), -1075),
         exact_decimal(u8192(0x3F_FFFF_FFFF_FFFD), 970), exact_decimal(u8192(0x3F_FFFF_FFFF_FFFF), 970)]
@@ -148,20 +169,23 @@ std_long_halfway_strings()
         inputs.push(padded(t + point, "0", 800) + "1")
         inputs.push(padded(t[0..<t.len - 1] + (if point == "" then "4" else s"${u8(last.bytes[0]) - u8('1')}") + point, "9", 800))
 
-    std_expect("sd", inputs.view(), 3, std_long_halfway_strings_out)
+    inputs
+end long_halfway_inputs
 
 // Vern Paxson's hard inputs for double (A Program for Testing IEEE Decimal–Binary Conversion, 1991):
 // each lies very close to a halfway point, so it takes many digits to round, and the others close to the
 // edges of the exponent range.
 @test
 std_paxsons_hard_cases()
-    std_expect("sd", ["9e-265", "85e-37", "623e+100", "3571e+263", "81661e+153", "920657e-23", "4603285e-24", "87575437e-309",
-        "245540327e+122", "6138508396e+185", "83356057653e+193", "619534293513e+124", "2335141086879e+218", "36167929443327e-159",
-        "609610927149051e-255", "3743626360493413e-165", "94080055902682397e-242", "899810892172646163e+283",
-        "7120190517612959703e+120", "25188282901709339043e-252", "308984926168550152811e-52", "6372891218502368041059e+64",
-        "5e-20", "67e+14", "985e+15", "7693e-42", "55895e-16", "996622e-44", "7038531e-32", "60419369e-46", "702990899e-20",
-        "6930161142e-48", "25933168707e+13", "596428896559e+20", "3.4e-310", "2.2250738585072012e-308", "0.1", "0.3",
-        "9007199254740993", "9007199254740995", "1e23", "8.98846567431158e307", "4.940656458412465441765687928682213723651e-324"], 15, std_paxsons_hard_cases_out)
+    std_expect("sd", paxsons_hard_cases, 15, std_paxsons_hard_cases_out)
+
+private val paxsons_hard_cases = ["9e-265", "85e-37", "623e+100", "3571e+263", "81661e+153", "920657e-23", "4603285e-24",
+    "87575437e-309", "245540327e+122", "6138508396e+185", "83356057653e+193", "619534293513e+124", "2335141086879e+218",
+    "36167929443327e-159", "609610927149051e-255", "3743626360493413e-165", "94080055902682397e-242", "899810892172646163e+283",
+    "7120190517612959703e+120", "25188282901709339043e-252", "308984926168550152811e-52", "6372891218502368041059e+64",
+    "5e-20", "67e+14", "985e+15", "7693e-42", "55895e-16", "996622e-44", "7038531e-32", "60419369e-46", "702990899e-20",
+    "6930161142e-48", "25933168707e+13", "596428896559e+20", "3.4e-310", "2.2250738585072012e-308", "0.1", "0.3",
+    "9007199254740993", "9007199254740995", "1e23", "8.98846567431158e307", "4.940656458412465441765687928682213723651e-324"]
 
 // Round trips: a double printed with %.17g, %.20e or %a reads back as itself, for random doubles of
 // any exponent and of exponents near 1. Both libraries print and read, so the strings are compared too.

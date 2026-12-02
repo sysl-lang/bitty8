@@ -192,12 +192,16 @@ enum Library
     Core
     // Every member.
     Whole
+    // Every member but the transcendental functions, with the core's own C for each member the
+    // port supplies in its own way (`libc_replaceable_sources`): the portable library.
+    Portable
 
 // The members `library` names, compiled with the peephole pass when `optimize`, for `target`.
 library_members(library: Library, optimize: bool, target: Target) -> Buf[AsmFile] = library match
     Console -> libc_console(optimize, target)
     Core -> libc_members(optimize, target, transcendental = false)
     Whole -> libc_members(optimize, target)
+    Portable -> libc_members(optimize, target, transcendental = false, overrides = false)
 
 // `text` as `t.c`, as `expect_run_files` runs it.
 expect_run(text: string, out: string, exit: u16 = 0, out32: Option[string] = None, exit32: Option[u16] = None,

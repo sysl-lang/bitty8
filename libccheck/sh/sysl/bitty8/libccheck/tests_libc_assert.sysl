@@ -187,13 +187,13 @@ assert_func_is_the_function_name()
         }
         """, "checker8 main5 109 \n")
 
-// `__b8_assert` writes the line number in decimal with no leading zeros, a single digit, a 0 and a
+// `__mica_assert` writes the line number in decimal with no leading zeros, a single digit, a 0 and a
 // number past `INT_MAX` read as unsigned alike.
 @test
-assert_b8_assert_writes_any_line_number()
+assert_mica_assert_writes_any_line_number()
     for (line, shown) in [("7", "7"), ("10", "10"), ("40000u", "40000")]
-        val text = prelude + "void __b8_assert(const char *, const char *, int, const char *);\n" +
-            s"int main(void) { __b8_assert(\"e\", \"f.c\", ${line}, \"g\"); return 0; }\n"
+        val text = prelude + "void __mica_assert(const char *, const char *, int, const char *);\n" +
+            s"int main(void) { __mica_assert(\"e\", \"f.c\", ${line}, \"g\"); return 0; }\n"
         val r = b8_abort_run(text, true)
 
         assert_eq(r.status, 134)
@@ -201,7 +201,7 @@ assert_b8_assert_writes_any_line_number()
 
 // What an assertion costs where it is written: the bytes of `.text` a function grows by for each
 // `assert(x)` it holds — the test and branch, the four arguments, the call and giving the arguments
-// back — and what `__b8_assert` costs once, with the peephole pass and without (`docs/libc.md`
+// back — and what `__mica_assert` costs once, with the peephole pass and without (`docs/libc.md`
 // § Diagnostics).
 @test
 assert_cost_per_assertion()
@@ -213,7 +213,7 @@ assert_cost_per_assertion()
     assert_eq(one - none, 26)
     assert_eq(two - one, 30)
 
-    val member = CSource("__b8_assert.c", from_utf8_lossy(embed("../../../../../libc/src/__b8_assert.c")))
+    val member = CSource("__mica_assert.c", from_utf8_lossy(embed("../../../../../libc/src/assert/__mica_assert.c")))
     val on = libc_compiled(member)
     val off = libc_compiled(member, false)
 

@@ -4,322 +4,54 @@ import sysl.buf.{Buf, buf}
 import sysl.text.{from_utf8_lossy, str_builder}
 import e2e.sh.sysl.bitty8.e2e.AsmFile
 
-// The C library as this compiler carries it: every source under `libc/src/` and every header under
-// `libc/include/`, read into the binary while it is compiled, so `b8cc --make-sysroot` needs no
-// checkout. `libc.b8a` is every C source compiled by this compiler, assembled and stored as one member
-// each, then the assembly members; `libc_members` is that list, and both the tests and the sysroot
-// build the archive from it.
-
-private[cc] val putchar_c = from_utf8_lossy(embed("../../../../../libc/src/putchar.c"))
-private[cc] val getchar_c = from_utf8_lossy(embed("../../../../../libc/src/getchar.c"))
-private[cc] val exit_c = from_utf8_lossy(embed("../../../../../libc/src/exit.c"))
-private[cc] val abort_c = from_utf8_lossy(embed("../../../../../libc/src/abort.c"))
-private[cc] val files_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_files.c"))
-private[cc] val flush_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_flush.c"))
-private[cc] val put_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_put.c"))
-private[cc] val in_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_in.c"))
-private[cc] val get_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_get.c"))
-private[cc] val fputc_c = from_utf8_lossy(embed("../../../../../libc/src/fputc.c"))
-private[cc] val fgetc_c = from_utf8_lossy(embed("../../../../../libc/src/fgetc.c"))
-private[cc] val putc_c = from_utf8_lossy(embed("../../../../../libc/src/putc.c"))
-private[cc] val getc_c = from_utf8_lossy(embed("../../../../../libc/src/getc.c"))
-private[cc] val fputs_c = from_utf8_lossy(embed("../../../../../libc/src/fputs.c"))
-private[cc] val fgets_c = from_utf8_lossy(embed("../../../../../libc/src/fgets.c"))
-private[cc] val fread_c = from_utf8_lossy(embed("../../../../../libc/src/fread.c"))
-private[cc] val fwrite_c = from_utf8_lossy(embed("../../../../../libc/src/fwrite.c"))
-private[cc] val ungetc_c = from_utf8_lossy(embed("../../../../../libc/src/ungetc.c"))
-private[cc] val fopen_c = from_utf8_lossy(embed("../../../../../libc/src/fopen.c"))
-private[cc] val fclose_c = from_utf8_lossy(embed("../../../../../libc/src/fclose.c"))
-private[cc] val fflush_c = from_utf8_lossy(embed("../../../../../libc/src/fflush.c"))
-private[cc] val setvbuf_c = from_utf8_lossy(embed("../../../../../libc/src/setvbuf.c"))
-private[cc] val setbuf_c = from_utf8_lossy(embed("../../../../../libc/src/setbuf.c"))
-private[cc] val feof_c = from_utf8_lossy(embed("../../../../../libc/src/feof.c"))
-private[cc] val ferror_c = from_utf8_lossy(embed("../../../../../libc/src/ferror.c"))
-private[cc] val clearerr_c = from_utf8_lossy(embed("../../../../../libc/src/clearerr.c"))
-private[cc] val remove_c = from_utf8_lossy(embed("../../../../../libc/src/remove.c"))
-private[cc] val rename_c = from_utf8_lossy(embed("../../../../../libc/src/rename.c"))
-private[cc] val perror_c = from_utf8_lossy(embed("../../../../../libc/src/perror.c"))
-private[cc] val fseek_c = from_utf8_lossy(embed("../../../../../libc/src/fseek.c"))
-private[cc] val ftell_c = from_utf8_lossy(embed("../../../../../libc/src/ftell.c"))
-private[cc] val rewind_c = from_utf8_lossy(embed("../../../../../libc/src/rewind.c"))
-private[cc] val fgetpos_c = from_utf8_lossy(embed("../../../../../libc/src/fgetpos.c"))
-private[cc] val fsetpos_c = from_utf8_lossy(embed("../../../../../libc/src/fsetpos.c"))
-private[cc] val strerror_c = from_utf8_lossy(embed("../../../../../libc/src/strerror.c"))
-private[cc] val fprintf_c = from_utf8_lossy(embed("../../../../../libc/src/fprintf.c"))
-private[cc] val vfprintf_c = from_utf8_lossy(embed("../../../../../libc/src/vfprintf.c"))
-private[cc] val memcpy_c = from_utf8_lossy(embed("../../../../../libc/src/memcpy.c"))
-private[cc] val memmove_c = from_utf8_lossy(embed("../../../../../libc/src/memmove.c"))
-private[cc] val memset_c = from_utf8_lossy(embed("../../../../../libc/src/memset.c"))
-private[cc] val memcmp_c = from_utf8_lossy(embed("../../../../../libc/src/memcmp.c"))
-private[cc] val strlen_c = from_utf8_lossy(embed("../../../../../libc/src/strlen.c"))
-private[cc] val strcpy_c = from_utf8_lossy(embed("../../../../../libc/src/strcpy.c"))
-private[cc] val strncpy_c = from_utf8_lossy(embed("../../../../../libc/src/strncpy.c"))
-private[cc] val strcat_c = from_utf8_lossy(embed("../../../../../libc/src/strcat.c"))
-private[cc] val strcmp_c = from_utf8_lossy(embed("../../../../../libc/src/strcmp.c"))
-private[cc] val strncmp_c = from_utf8_lossy(embed("../../../../../libc/src/strncmp.c"))
-private[cc] val strchr_c = from_utf8_lossy(embed("../../../../../libc/src/strchr.c"))
-private[cc] val strrchr_c = from_utf8_lossy(embed("../../../../../libc/src/strrchr.c"))
-private[cc] val strstr_c = from_utf8_lossy(embed("../../../../../libc/src/strstr.c"))
-private[cc] val isalpha_c = from_utf8_lossy(embed("../../../../../libc/src/isalpha.c"))
-private[cc] val isdigit_c = from_utf8_lossy(embed("../../../../../libc/src/isdigit.c"))
-private[cc] val isalnum_c = from_utf8_lossy(embed("../../../../../libc/src/isalnum.c"))
-private[cc] val isspace_c = from_utf8_lossy(embed("../../../../../libc/src/isspace.c"))
-private[cc] val isupper_c = from_utf8_lossy(embed("../../../../../libc/src/isupper.c"))
-private[cc] val islower_c = from_utf8_lossy(embed("../../../../../libc/src/islower.c"))
-private[cc] val isxdigit_c = from_utf8_lossy(embed("../../../../../libc/src/isxdigit.c"))
-private[cc] val ispunct_c = from_utf8_lossy(embed("../../../../../libc/src/ispunct.c"))
-private[cc] val toupper_c = from_utf8_lossy(embed("../../../../../libc/src/toupper.c"))
-private[cc] val tolower_c = from_utf8_lossy(embed("../../../../../libc/src/tolower.c"))
-private[cc] val abs_c = from_utf8_lossy(embed("../../../../../libc/src/abs.c"))
-private[cc] val atoi_c = from_utf8_lossy(embed("../../../../../libc/src/atoi.c"))
-private[cc] val labs_c = from_utf8_lossy(embed("../../../../../libc/src/labs.c"))
-private[cc] val ldiv_c = from_utf8_lossy(embed("../../../../../libc/src/ldiv.c"))
-private[cc] val atol_c = from_utf8_lossy(embed("../../../../../libc/src/atol.c"))
-private[cc] val strto_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_strto.c"))
-private[cc] val strtol_c = from_utf8_lossy(embed("../../../../../libc/src/strtol.c"))
-private[cc] val strtoul_c = from_utf8_lossy(embed("../../../../../libc/src/strtoul.c"))
-private[cc] val strtoll_core_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_strtoll.c"))
-private[cc] val strtoll_c = from_utf8_lossy(embed("../../../../../libc/src/strtoll.c"))
-private[cc] val strtoull_c = from_utf8_lossy(embed("../../../../../libc/src/strtoull.c"))
-private[cc] val atoll_c = from_utf8_lossy(embed("../../../../../libc/src/atoll.c"))
-private[cc] val llabs_c = from_utf8_lossy(embed("../../../../../libc/src/llabs.c"))
-private[cc] val lldiv_c = from_utf8_lossy(embed("../../../../../libc/src/lldiv.c"))
-private[cc] val imaxabs_c = from_utf8_lossy(embed("../../../../../libc/src/imaxabs.c"))
-private[cc] val imaxdiv_c = from_utf8_lossy(embed("../../../../../libc/src/imaxdiv.c"))
-private[cc] val strtoimax_c = from_utf8_lossy(embed("../../../../../libc/src/strtoimax.c"))
-private[cc] val strtoumax_c = from_utf8_lossy(embed("../../../../../libc/src/strtoumax.c"))
-private[cc] val rand_c = from_utf8_lossy(embed("../../../../../libc/src/rand.c"))
-private[cc] val srand_c = from_utf8_lossy(embed("../../../../../libc/src/srand.c"))
-private[cc] val qsort_c = from_utf8_lossy(embed("../../../../../libc/src/qsort.c"))
-private[cc] val bsearch_c = from_utf8_lossy(embed("../../../../../libc/src/bsearch.c"))
-private[cc] val heap_internal_h = from_utf8_lossy(embed("../../../../../libc/src/__heap.h"))
-private[cc] val malloc_c = from_utf8_lossy(embed("../../../../../libc/src/malloc.c"))
-private[cc] val free_c = from_utf8_lossy(embed("../../../../../libc/src/free.c"))
-private[cc] val calloc_c = from_utf8_lossy(embed("../../../../../libc/src/calloc.c"))
-private[cc] val realloc_c = from_utf8_lossy(embed("../../../../../libc/src/realloc.c"))
-private[cc] val stdio_internal_h = from_utf8_lossy(embed("../../../../../libc/src/__stdio.h"))
-private[cc] val format_core_c = from_utf8_lossy(embed("../../../../../libc/src/__format.c"))
-private[cc] val puts_c = from_utf8_lossy(embed("../../../../../libc/src/puts.c"))
-private[cc] val printf_c = from_utf8_lossy(embed("../../../../../libc/src/printf.c"))
-private[cc] val vprintf_c = from_utf8_lossy(embed("../../../../../libc/src/vprintf.c"))
-private[cc] val sprintf_c = from_utf8_lossy(embed("../../../../../libc/src/sprintf.c"))
-private[cc] val vsprintf_c = from_utf8_lossy(embed("../../../../../libc/src/vsprintf.c"))
-private[cc] val snprintf_c = from_utf8_lossy(embed("../../../../../libc/src/snprintf.c"))
-private[cc] val vsnprintf_c = from_utf8_lossy(embed("../../../../../libc/src/vsnprintf.c"))
-private[cc] val assert_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_assert.c"))
-private[cc] val fp_internal_h = from_utf8_lossy(embed("../../../../../libc/src/__fp.h"))
-private[cc] val format_float_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_format_float.c"))
-private[cc] val fpwork_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_fpwork.c"))
-private[cc] val pack_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_pack.c"))
-private[cc] val unpack_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_unpack.c"))
-private[cc] val float_hook_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_float_hook.s"))
-private[cc] val halve12_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_halve12.s"))
-private[cc] val quadruple_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_quadruple.s"))
-private[cc] val big_mul10_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_big_mul10.s"))
-private[cc] val big_mul125_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_big_mul125.s"))
-private[cc] val big_sub_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_big_sub.s"))
-private[cc] val big_half_s = from_utf8_lossy(embed("../../../../../libc/src/__b8_big_half.s"))
-private[cc] val strtod_core_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_strtod.c"))
-private[cc] val strtod_c = from_utf8_lossy(embed("../../../../../libc/src/strtod.c"))
-private[cc] val strtof_c = from_utf8_lossy(embed("../../../../../libc/src/strtof.c"))
-private[cc] val atof_c = from_utf8_lossy(embed("../../../../../libc/src/atof.c"))
-private[cc] val integral_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_integral.c"))
-private[cc] val remainder_core_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_remainder.c"))
-private[cc] val fma_core_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_fma.c"))
-private[cc] val fpclassify_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_fpclassify.c"))
-private[cc] val fpclassifyf_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_fpclassifyf.c"))
-private[cc] val signbit_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_signbit.c"))
-private[cc] val signbitf_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_signbitf.c"))
-private[cc] val islessgreater_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_islessgreater.c"))
-private[cc] val isunordered_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_isunordered.c"))
-private[cc] val fabs_c = from_utf8_lossy(embed("../../../../../libc/src/fabs.c"))
-private[cc] val floor_c = from_utf8_lossy(embed("../../../../../libc/src/floor.c"))
-private[cc] val ceil_c = from_utf8_lossy(embed("../../../../../libc/src/ceil.c"))
-private[cc] val trunc_c = from_utf8_lossy(embed("../../../../../libc/src/trunc.c"))
-private[cc] val round_c = from_utf8_lossy(embed("../../../../../libc/src/round.c"))
-private[cc] val lround_c = from_utf8_lossy(embed("../../../../../libc/src/lround.c"))
-private[cc] val llround_c = from_utf8_lossy(embed("../../../../../libc/src/llround.c"))
-private[cc] val rint_c = from_utf8_lossy(embed("../../../../../libc/src/rint.c"))
-private[cc] val lrint_c = from_utf8_lossy(embed("../../../../../libc/src/lrint.c"))
-private[cc] val llrint_c = from_utf8_lossy(embed("../../../../../libc/src/llrint.c"))
-private[cc] val fmod_c = from_utf8_lossy(embed("../../../../../libc/src/fmod.c"))
-private[cc] val remainder_c = from_utf8_lossy(embed("../../../../../libc/src/remainder.c"))
-private[cc] val remquo_c = from_utf8_lossy(embed("../../../../../libc/src/remquo.c"))
-private[cc] val sqrt_c = from_utf8_lossy(embed("../../../../../libc/src/sqrt.c"))
-private[cc] val frexp_c = from_utf8_lossy(embed("../../../../../libc/src/frexp.c"))
-private[cc] val scalbln_c = from_utf8_lossy(embed("../../../../../libc/src/scalbln.c"))
-private[cc] val scalbn_c = from_utf8_lossy(embed("../../../../../libc/src/scalbn.c"))
-private[cc] val ilogb_c = from_utf8_lossy(embed("../../../../../libc/src/ilogb.c"))
-private[cc] val logb_c = from_utf8_lossy(embed("../../../../../libc/src/logb.c"))
-private[cc] val modf_c = from_utf8_lossy(embed("../../../../../libc/src/modf.c"))
-private[cc] val copysign_c = from_utf8_lossy(embed("../../../../../libc/src/copysign.c"))
-private[cc] val nan_c = from_utf8_lossy(embed("../../../../../libc/src/nan.c"))
-private[cc] val nextafter_c = from_utf8_lossy(embed("../../../../../libc/src/nextafter.c"))
-private[cc] val fdim_c = from_utf8_lossy(embed("../../../../../libc/src/fdim.c"))
-private[cc] val fmax_c = from_utf8_lossy(embed("../../../../../libc/src/fmax.c"))
-private[cc] val fmin_c = from_utf8_lossy(embed("../../../../../libc/src/fmin.c"))
-private[cc] val fma_c = from_utf8_lossy(embed("../../../../../libc/src/fma.c"))
-private[cc] val fabsf_c = from_utf8_lossy(embed("../../../../../libc/src/fabsf.c"))
-private[cc] val floorf_c = from_utf8_lossy(embed("../../../../../libc/src/floorf.c"))
-private[cc] val ceilf_c = from_utf8_lossy(embed("../../../../../libc/src/ceilf.c"))
-private[cc] val truncf_c = from_utf8_lossy(embed("../../../../../libc/src/truncf.c"))
-private[cc] val roundf_c = from_utf8_lossy(embed("../../../../../libc/src/roundf.c"))
-private[cc] val lroundf_c = from_utf8_lossy(embed("../../../../../libc/src/lroundf.c"))
-private[cc] val llroundf_c = from_utf8_lossy(embed("../../../../../libc/src/llroundf.c"))
-private[cc] val rintf_c = from_utf8_lossy(embed("../../../../../libc/src/rintf.c"))
-private[cc] val lrintf_c = from_utf8_lossy(embed("../../../../../libc/src/lrintf.c"))
-private[cc] val llrintf_c = from_utf8_lossy(embed("../../../../../libc/src/llrintf.c"))
-private[cc] val fmodf_c = from_utf8_lossy(embed("../../../../../libc/src/fmodf.c"))
-private[cc] val remainderf_c = from_utf8_lossy(embed("../../../../../libc/src/remainderf.c"))
-private[cc] val remquof_c = from_utf8_lossy(embed("../../../../../libc/src/remquof.c"))
-private[cc] val sqrtf_c = from_utf8_lossy(embed("../../../../../libc/src/sqrtf.c"))
-private[cc] val frexpf_c = from_utf8_lossy(embed("../../../../../libc/src/frexpf.c"))
-private[cc] val scalblnf_c = from_utf8_lossy(embed("../../../../../libc/src/scalblnf.c"))
-private[cc] val scalbnf_c = from_utf8_lossy(embed("../../../../../libc/src/scalbnf.c"))
-private[cc] val ilogbf_c = from_utf8_lossy(embed("../../../../../libc/src/ilogbf.c"))
-private[cc] val logbf_c = from_utf8_lossy(embed("../../../../../libc/src/logbf.c"))
-private[cc] val modff_c = from_utf8_lossy(embed("../../../../../libc/src/modff.c"))
-private[cc] val copysignf_c = from_utf8_lossy(embed("../../../../../libc/src/copysignf.c"))
-private[cc] val nanf_c = from_utf8_lossy(embed("../../../../../libc/src/nanf.c"))
-private[cc] val nextafterf_c = from_utf8_lossy(embed("../../../../../libc/src/nextafterf.c"))
-private[cc] val nexttowardf_c = from_utf8_lossy(embed("../../../../../libc/src/nexttowardf.c"))
-private[cc] val fdimf_c = from_utf8_lossy(embed("../../../../../libc/src/fdimf.c"))
-private[cc] val fmaxf_c = from_utf8_lossy(embed("../../../../../libc/src/fmaxf.c"))
-private[cc] val fminf_c = from_utf8_lossy(embed("../../../../../libc/src/fminf.c"))
-private[cc] val fmaf_c = from_utf8_lossy(embed("../../../../../libc/src/fmaf.c"))
-private[cc] val math_internal_h = from_utf8_lossy(embed("../../../../../libc/src/__math.h"))
-private[cc] val mul_dd_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_mul_dd.c"))
-private[cc] val div_dd_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_div_dd.c"))
-private[cc] val poly_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_poly.c"))
-private[cc] val scale2_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_scale2.c"))
-private[cc] val scaled_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_scaled.c"))
-private[cc] val tiny_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_tiny.c"))
-private[cc] val narrow_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_narrow.c"))
-private[cc] val expk_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_expk.c"))
-private[cc] val logk_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_logk.c"))
-private[cc] val log_dd_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_log_dd.c"))
-private[cc] val rem_pio2_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_rem_pio2.c"))
-private[cc] val sin_k_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_sin_k.c"))
-private[cc] val cos_k_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_cos_k.c"))
-private[cc] val atan_k_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_atan_k.c"))
-private[cc] val asin_k_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_asin_k.c"))
-private[cc] val sqrt_dd_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_sqrt_dd.c"))
-private[cc] val ehalf_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_ehalf.c"))
-private[cc] val log_root_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_log_root.c"))
-private[cc] val erf_small_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_erf_small.c"))
-private[cc] val erfc_core_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_erfc_core.c"))
-private[cc] val rgam_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_rgam.c"))
-private[cc] val gamma_small_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_gamma_small.c"))
-private[cc] val lgamma_big_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_lgamma_big.c"))
-private[cc] val sinpi_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_sinpi.c"))
-private[cc] val lgamma_neg_c = from_utf8_lossy(embed("../../../../../libc/src/__b8_lgamma_neg.c"))
-private[cc] val exp_c = from_utf8_lossy(embed("../../../../../libc/src/exp.c"))
-private[cc] val exp2_c = from_utf8_lossy(embed("../../../../../libc/src/exp2.c"))
-private[cc] val expm1_c = from_utf8_lossy(embed("../../../../../libc/src/expm1.c"))
-private[cc] val log_c = from_utf8_lossy(embed("../../../../../libc/src/log.c"))
-private[cc] val log2_c = from_utf8_lossy(embed("../../../../../libc/src/log2.c"))
-private[cc] val log10_c = from_utf8_lossy(embed("../../../../../libc/src/log10.c"))
-private[cc] val log1p_c = from_utf8_lossy(embed("../../../../../libc/src/log1p.c"))
-private[cc] val pow_c = from_utf8_lossy(embed("../../../../../libc/src/pow.c"))
-private[cc] val cbrt_c = from_utf8_lossy(embed("../../../../../libc/src/cbrt.c"))
-private[cc] val hypot_c = from_utf8_lossy(embed("../../../../../libc/src/hypot.c"))
-private[cc] val sin_c = from_utf8_lossy(embed("../../../../../libc/src/sin.c"))
-private[cc] val cos_c = from_utf8_lossy(embed("../../../../../libc/src/cos.c"))
-private[cc] val tan_c = from_utf8_lossy(embed("../../../../../libc/src/tan.c"))
-private[cc] val asin_c = from_utf8_lossy(embed("../../../../../libc/src/asin.c"))
-private[cc] val acos_c = from_utf8_lossy(embed("../../../../../libc/src/acos.c"))
-private[cc] val atan_c = from_utf8_lossy(embed("../../../../../libc/src/atan.c"))
-private[cc] val atan2_c = from_utf8_lossy(embed("../../../../../libc/src/atan2.c"))
-private[cc] val sinh_c = from_utf8_lossy(embed("../../../../../libc/src/sinh.c"))
-private[cc] val cosh_c = from_utf8_lossy(embed("../../../../../libc/src/cosh.c"))
-private[cc] val tanh_c = from_utf8_lossy(embed("../../../../../libc/src/tanh.c"))
-private[cc] val asinh_c = from_utf8_lossy(embed("../../../../../libc/src/asinh.c"))
-private[cc] val acosh_c = from_utf8_lossy(embed("../../../../../libc/src/acosh.c"))
-private[cc] val atanh_c = from_utf8_lossy(embed("../../../../../libc/src/atanh.c"))
-private[cc] val erf_c = from_utf8_lossy(embed("../../../../../libc/src/erf.c"))
-private[cc] val erfc_c = from_utf8_lossy(embed("../../../../../libc/src/erfc.c"))
-private[cc] val lgamma_c = from_utf8_lossy(embed("../../../../../libc/src/lgamma.c"))
-private[cc] val tgamma_c = from_utf8_lossy(embed("../../../../../libc/src/tgamma.c"))
-private[cc] val expf_c = from_utf8_lossy(embed("../../../../../libc/src/expf.c"))
-private[cc] val exp2f_c = from_utf8_lossy(embed("../../../../../libc/src/exp2f.c"))
-private[cc] val expm1f_c = from_utf8_lossy(embed("../../../../../libc/src/expm1f.c"))
-private[cc] val logf_c = from_utf8_lossy(embed("../../../../../libc/src/logf.c"))
-private[cc] val log2f_c = from_utf8_lossy(embed("../../../../../libc/src/log2f.c"))
-private[cc] val log10f_c = from_utf8_lossy(embed("../../../../../libc/src/log10f.c"))
-private[cc] val log1pf_c = from_utf8_lossy(embed("../../../../../libc/src/log1pf.c"))
-private[cc] val powf_c = from_utf8_lossy(embed("../../../../../libc/src/powf.c"))
-private[cc] val cbrtf_c = from_utf8_lossy(embed("../../../../../libc/src/cbrtf.c"))
-private[cc] val hypotf_c = from_utf8_lossy(embed("../../../../../libc/src/hypotf.c"))
-private[cc] val sinf_c = from_utf8_lossy(embed("../../../../../libc/src/sinf.c"))
-private[cc] val cosf_c = from_utf8_lossy(embed("../../../../../libc/src/cosf.c"))
-private[cc] val tanf_c = from_utf8_lossy(embed("../../../../../libc/src/tanf.c"))
-private[cc] val asinf_c = from_utf8_lossy(embed("../../../../../libc/src/asinf.c"))
-private[cc] val acosf_c = from_utf8_lossy(embed("../../../../../libc/src/acosf.c"))
-private[cc] val atanf_c = from_utf8_lossy(embed("../../../../../libc/src/atanf.c"))
-private[cc] val atan2f_c = from_utf8_lossy(embed("../../../../../libc/src/atan2f.c"))
-private[cc] val sinhf_c = from_utf8_lossy(embed("../../../../../libc/src/sinhf.c"))
-private[cc] val coshf_c = from_utf8_lossy(embed("../../../../../libc/src/coshf.c"))
-private[cc] val tanhf_c = from_utf8_lossy(embed("../../../../../libc/src/tanhf.c"))
-private[cc] val asinhf_c = from_utf8_lossy(embed("../../../../../libc/src/asinhf.c"))
-private[cc] val acoshf_c = from_utf8_lossy(embed("../../../../../libc/src/acoshf.c"))
-private[cc] val atanhf_c = from_utf8_lossy(embed("../../../../../libc/src/atanhf.c"))
-private[cc] val erff_c = from_utf8_lossy(embed("../../../../../libc/src/erff.c"))
-private[cc] val erfcf_c = from_utf8_lossy(embed("../../../../../libc/src/erfcf.c"))
-private[cc] val lgammaf_c = from_utf8_lossy(embed("../../../../../libc/src/lgammaf.c"))
-private[cc] val tgammaf_c = from_utf8_lossy(embed("../../../../../libc/src/tgammaf.c"))
-private[cc] val setjmp_s = from_utf8_lossy(embed("../../../../../libc/src/setjmp.s"))
-private[cc] val longjmp_s = from_utf8_lossy(embed("../../../../../libc/src/longjmp.s"))
-private[cc] val setjmp32_s = from_utf8_lossy(embed("../../../../../libc/src/int32/setjmp.s"))
-private[cc] val longjmp32_s = from_utf8_lossy(embed("../../../../../libc/src/int32/longjmp.s"))
-private[cc] val int32_mark_s = from_utf8_lossy(embed("../../../../../libc/src/int32/__b8_int32.s"))
-
-private[cc] val stdint_h = from_utf8_lossy(embed("../../../../../libc/include/stdint.h"))
-private[cc] val inttypes_h = from_utf8_lossy(embed("../../../../../libc/include/inttypes.h"))
-private[cc] val stdio_h = from_utf8_lossy(embed("../../../../../libc/include/stdio.h"))
-private[cc] val stdlib_h = from_utf8_lossy(embed("../../../../../libc/include/stdlib.h"))
-private[cc] val stddef_h = from_utf8_lossy(embed("../../../../../libc/include/stddef.h"))
-private[cc] val stdbool_h = from_utf8_lossy(embed("../../../../../libc/include/stdbool.h"))
-private[cc] val limits_h = from_utf8_lossy(embed("../../../../../libc/include/limits.h"))
-private[cc] val float_h = from_utf8_lossy(embed("../../../../../libc/include/float.h"))
-private[cc] val string_h = from_utf8_lossy(embed("../../../../../libc/include/string.h"))
-private[cc] val ctype_h = from_utf8_lossy(embed("../../../../../libc/include/ctype.h"))
-private[cc] val stdarg_h = from_utf8_lossy(embed("../../../../../libc/include/stdarg.h"))
-private[cc] val errno_h = from_utf8_lossy(embed("../../../../../libc/include/errno.h"))
-private[cc] val b8stubs_h = from_utf8_lossy(embed("../../../../../libc/include/sys/b8stubs.h"))
-private[cc] val setjmp_h = from_utf8_lossy(embed("../../../../../libc/include/setjmp.h"))
-private[cc] val assert_h = from_utf8_lossy(embed("../../../../../libc/include/assert.h"))
-private[cc] val math_h = from_utf8_lossy(embed("../../../../../libc/include/math.h"))
+// The C library this compiler carries, mica (`libc/README.md`, `docs/libc.md`), read into the binary
+// while it is compiled, so `b8cc --make-sysroot` needs no checkout. mica is a portable core — the
+// sources under `libc/src/`, a directory for each header and `internal/` for what several share, and
+// the header templates under `libc/include/` — and a port, Bitty8's under `libc/arch/bitty8/`: the
+// headers whose values are the target's, the internal `__port.h` through which the core reaches the
+// system stubs, and the assembly members. `libc.b8a` is every core source compiled by this compiler,
+// assembled and stored as one member each, then the port's members, a port's member taking the place
+// of the core's of the same name (`libc_members`); both the tests and the sysroot build the archive
+// from that list.
 
 // One source of the library: its file name (a header's relative to `include/`) and its text.
 struct CSource
     name: string
     text: string
 
-// The library's public headers for a sysroot configured by `c`, by their names under `include/`.
-// `limits.h`, `stdint.h`, `stddef.h`, `stdio.h`, `stdlib.h`, `string.h` and `sys/b8stubs.h` are
-// templates whose `@NAME@`s are written in from `c` (`header_values`), and `b8config.h` is `c` itself
-// (`config_header`); the rest are as they are under `libc/include/`. The library is compiled over
-// the same headers it is installed with (`libc_compiled`).
+// The core source `name`, whose bytes are `text`.
+private core(name: string, text: []const u8) -> CSource = CSource(name, from_utf8_lossy(text))
+
+// The port's assembly member `name`, whose bytes are `text`.
+private port(name: string, text: []const u8) -> AsmFile = AsmFile(name, from_utf8_lossy(text))
+
+// The library's public headers for a sysroot configured by `c`, by their names under `include/`: the
+// core's (`libc/include/`) and the port's (`libc/arch/bitty8/include/`: `errno.h`, `setjmp.h` and
+// `sys/b8stubs.h`, whose values are Bitty8's). `limits.h`, `stdint.h`, `stddef.h`, `stdio.h`,
+// `stdlib.h`, `string.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
+// (`header_values`), and `b8config.h` is `c` itself (`config_header`); the rest are as they are in the
+// tree. The library is compiled over the same headers it is installed with (`libc_compiled`).
 libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     var h: Buf[CSource] = buf()
     val v = header_values(c)
+    val template = (name: string, text: []const u8) -> CSource(name, filled(name, from_utf8_lossy(text), v))
 
-    h.push(CSource("stdint.h", filled("stdint.h", stdint_h, v)))
-    h.push(CSource("inttypes.h", inttypes_h))
-    h.push(CSource("stdio.h", filled("stdio.h", stdio_h, v)))
-    h.push(CSource("stdlib.h", filled("stdlib.h", stdlib_h, v)))
-    h.push(CSource("stddef.h", filled("stddef.h", stddef_h, v)))
-    h.push(CSource("stdbool.h", stdbool_h))
-    h.push(CSource("limits.h", filled("limits.h", limits_h, v)))
-    h.push(CSource("float.h", float_h))
-    h.push(CSource("string.h", filled("string.h", string_h, v)))
-    h.push(CSource("ctype.h", ctype_h))
-    h.push(CSource("stdarg.h", stdarg_h))
-    h.push(CSource("errno.h", errno_h))
-    h.push(CSource("sys/b8stubs.h", filled("sys/b8stubs.h", b8stubs_h, v)))
-    h.push(CSource("setjmp.h", setjmp_h))
-    h.push(CSource("assert.h", assert_h))
-    h.push(CSource("math.h", math_h))
+    h.push(template("stdint.h", embed("../../../../../libc/include/stdint.h")))
+    h.push(core("inttypes.h", embed("../../../../../libc/include/inttypes.h")))
+    h.push(template("stdio.h", embed("../../../../../libc/include/stdio.h")))
+    h.push(template("stdlib.h", embed("../../../../../libc/include/stdlib.h")))
+    h.push(template("stddef.h", embed("../../../../../libc/include/stddef.h")))
+    h.push(core("stdbool.h", embed("../../../../../libc/include/stdbool.h")))
+    h.push(template("limits.h", embed("../../../../../libc/include/limits.h")))
+    h.push(core("float.h", embed("../../../../../libc/include/float.h")))
+    h.push(template("string.h", embed("../../../../../libc/include/string.h")))
+    h.push(core("ctype.h", embed("../../../../../libc/include/ctype.h")))
+    h.push(core("stdarg.h", embed("../../../../../libc/include/stdarg.h")))
+    h.push(core("errno.h", embed("../../../../../libc/arch/bitty8/include/errno.h")))
+    h.push(template("sys/b8stubs.h", embed("../../../../../libc/arch/bitty8/include/sys/b8stubs.h")))
+    h.push(core("setjmp.h", embed("../../../../../libc/arch/bitty8/include/setjmp.h")))
+    h.push(core("assert.h", embed("../../../../../libc/include/assert.h")))
+    h.push(core("math.h", embed("../../../../../libc/include/math.h")))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -329,14 +61,15 @@ struct HeaderValue
     name: string
     text: string
 
-// What the header templates' `@NAME@`s are for the sysroot `c`: its `int`'s width, the types of
-// `int16_t`, `intptr_t`, `size_t` and the rest, the limits whose type and spelling go with the `int`
-// (`limit_text`), and the tunables `stdio.h` defines.
+// What the header templates' `@NAME@`s are for the sysroot `c`: the configuration header the
+// templates include, its `int`'s width, the types of `int16_t`, `intptr_t`, `size_t` and the rest, the
+// limits whose type and spelling go with the `int` (`limit_text`), and the tunables `stdio.h` defines.
 header_values(c: SysrootConfig) -> Buf[HeaderValue]
     val t = c.target
     val word = if t.size(IInt) == 2 then IInt else Short
     var v: Buf[HeaderValue] = buf()
 
+    v.push(HeaderValue("CONFIG_HEADER", "b8config.h"))
     v.push(HeaderValue("INT_BITS", s"${t.bits(IInt)}"))
     v.push(HeaderValue("INT16_TYPE", int_name(word)))
     v.push(HeaderValue("UINT16_TYPE", int_name(unsigned_of(word))))
@@ -397,124 +130,139 @@ filled(name: string, template: string, values: Buf[HeaderValue]) -> string
 end filled
 
 // The members every program may reach through the prelude and `crt0`: `putchar` and `getchar`, the
-// stream core under them — the table, `__b8_flush`, `__b8_put`, `__b8_in` and `__b8_get` — with `fputc`
-// and `fgetc`, `exit`, which flushes the streams, and `abort`.
+// stream core under them — the table, `__mica_flush`, `__mica_put`, `__mica_in` and `__mica_get` — with
+// `fputc` and `fgetc`, `exit`, which flushes the streams, and `abort`.
 libc_console_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(CSource("putchar.c", putchar_c))
-    b.push(CSource("getchar.c", getchar_c))
-    b.push(CSource("fputc.c", fputc_c))
-    b.push(CSource("fgetc.c", fgetc_c))
-    b.push(CSource("__b8_files.c", files_c))
-    b.push(CSource("__b8_flush.c", flush_c))
-    b.push(CSource("__b8_put.c", put_c))
-    b.push(CSource("__b8_in.c", in_c))
-    b.push(CSource("__b8_get.c", get_c))
-    b.push(CSource("exit.c", exit_c))
-    b.push(CSource("abort.c", abort_c))
+    b.push(core("putchar.c", embed("../../../../../libc/src/stdio/putchar.c")))
+    b.push(core("getchar.c", embed("../../../../../libc/src/stdio/getchar.c")))
+    b.push(core("fputc.c", embed("../../../../../libc/src/stdio/fputc.c")))
+    b.push(core("fgetc.c", embed("../../../../../libc/src/stdio/fgetc.c")))
+    b.push(core("__mica_files.c", embed("../../../../../libc/src/stdio/__mica_files.c")))
+    b.push(core("__mica_flush.c", embed("../../../../../libc/src/stdio/__mica_flush.c")))
+    b.push(core("__mica_put.c", embed("../../../../../libc/src/stdio/__mica_put.c")))
+    b.push(core("__mica_in.c", embed("../../../../../libc/src/stdio/__mica_in.c")))
+    b.push(core("__mica_get.c", embed("../../../../../libc/src/stdio/__mica_get.c")))
+    b.push(core("exit.c", embed("../../../../../libc/src/stdlib/exit.c")))
+    b.push(core("abort.c", embed("../../../../../libc/src/stdlib/abort.c")))
     b
 end libc_console_sources
 
 // The C sources of `libc.b8a`: the console members, then `string.h`'s functions, then `ctype.h`'s,
-// then `stdlib.h`'s, then `stdio.h`'s, the formatting core among them, then the floating conversions
-// (`libc_float_sources`) and `math.h`'s (`libc_math_sources`, and `libc_transcendental_sources` when
-// `transcendental`: a test of a program that calls none of them leaves them out, the library's
-// costliest members to compile, and links the same).
-libc_c_sources(transcendental: bool = true) -> Buf[CSource]
-    var b = libc_console_sources()
+// then `stdlib.h`'s and `inttypes.h`'s, then `stdio.h`'s, the formatting core among them, then
+// `assert`'s, then the floating conversions (`libc_float_sources`) and `math.h`'s (`libc_math_sources`,
+// and `libc_transcendental_sources` when `transcendental`: a test of a program that calls none of them
+// leaves them out, the library's costliest members to compile, and links the same), then the core's
+// own C for the members a port may supply (`libc_replaceable_sources`). Each source whose member the
+// port supplies (`libc_port_overrides`) is left out, unless not `overrides`: then the core's C stands
+// in for all of them, as it does for a port with none.
+libc_c_sources(transcendental: bool = true, overrides: bool = true) -> Buf[CSource]
+    var all = libc_console_sources()
 
-    b.push(CSource("memcpy.c", memcpy_c))
-    b.push(CSource("memmove.c", memmove_c))
-    b.push(CSource("memset.c", memset_c))
-    b.push(CSource("memcmp.c", memcmp_c))
-    b.push(CSource("strlen.c", strlen_c))
-    b.push(CSource("strcpy.c", strcpy_c))
-    b.push(CSource("strncpy.c", strncpy_c))
-    b.push(CSource("strcat.c", strcat_c))
-    b.push(CSource("strcmp.c", strcmp_c))
-    b.push(CSource("strncmp.c", strncmp_c))
-    b.push(CSource("strchr.c", strchr_c))
-    b.push(CSource("strrchr.c", strrchr_c))
-    b.push(CSource("strstr.c", strstr_c))
-    b.push(CSource("strerror.c", strerror_c))
-    b.push(CSource("isalpha.c", isalpha_c))
-    b.push(CSource("isdigit.c", isdigit_c))
-    b.push(CSource("isalnum.c", isalnum_c))
-    b.push(CSource("isspace.c", isspace_c))
-    b.push(CSource("isupper.c", isupper_c))
-    b.push(CSource("islower.c", islower_c))
-    b.push(CSource("isxdigit.c", isxdigit_c))
-    b.push(CSource("ispunct.c", ispunct_c))
-    b.push(CSource("toupper.c", toupper_c))
-    b.push(CSource("tolower.c", tolower_c))
-    b.push(CSource("abs.c", abs_c))
-    b.push(CSource("atoi.c", atoi_c))
-    b.push(CSource("labs.c", labs_c))
-    b.push(CSource("ldiv.c", ldiv_c))
-    b.push(CSource("atol.c", atol_c))
-    b.push(CSource("__b8_strto.c", strto_c))
-    b.push(CSource("strtol.c", strtol_c))
-    b.push(CSource("strtoul.c", strtoul_c))
-    b.push(CSource("llabs.c", llabs_c))
-    b.push(CSource("lldiv.c", lldiv_c))
-    b.push(CSource("atoll.c", atoll_c))
-    b.push(CSource("__b8_strtoll.c", strtoll_core_c))
-    b.push(CSource("strtoll.c", strtoll_c))
-    b.push(CSource("strtoull.c", strtoull_c))
-    b.push(CSource("imaxabs.c", imaxabs_c))
-    b.push(CSource("imaxdiv.c", imaxdiv_c))
-    b.push(CSource("strtoimax.c", strtoimax_c))
-    b.push(CSource("strtoumax.c", strtoumax_c))
-    b.push(CSource("rand.c", rand_c))
-    b.push(CSource("srand.c", srand_c))
-    b.push(CSource("qsort.c", qsort_c))
-    b.push(CSource("bsearch.c", bsearch_c))
-    b.push(CSource("malloc.c", malloc_c))
-    b.push(CSource("free.c", free_c))
-    b.push(CSource("calloc.c", calloc_c))
-    b.push(CSource("realloc.c", realloc_c))
-    b.push(CSource("__format.c", format_core_c))
-    b.push(CSource("puts.c", puts_c))
-    b.push(CSource("printf.c", printf_c))
-    b.push(CSource("vprintf.c", vprintf_c))
-    b.push(CSource("sprintf.c", sprintf_c))
-    b.push(CSource("vsprintf.c", vsprintf_c))
-    b.push(CSource("snprintf.c", snprintf_c))
-    b.push(CSource("vsnprintf.c", vsnprintf_c))
-    b.push(CSource("fprintf.c", fprintf_c))
-    b.push(CSource("vfprintf.c", vfprintf_c))
-    b.push(CSource("putc.c", putc_c))
-    b.push(CSource("getc.c", getc_c))
-    b.push(CSource("fputs.c", fputs_c))
-    b.push(CSource("fgets.c", fgets_c))
-    b.push(CSource("fread.c", fread_c))
-    b.push(CSource("fwrite.c", fwrite_c))
-    b.push(CSource("ungetc.c", ungetc_c))
-    b.push(CSource("fopen.c", fopen_c))
-    b.push(CSource("fclose.c", fclose_c))
-    b.push(CSource("fflush.c", fflush_c))
-    b.push(CSource("setvbuf.c", setvbuf_c))
-    b.push(CSource("setbuf.c", setbuf_c))
-    b.push(CSource("feof.c", feof_c))
-    b.push(CSource("ferror.c", ferror_c))
-    b.push(CSource("clearerr.c", clearerr_c))
-    b.push(CSource("remove.c", remove_c))
-    b.push(CSource("rename.c", rename_c))
-    b.push(CSource("perror.c", perror_c))
-    b.push(CSource("fseek.c", fseek_c))
-    b.push(CSource("ftell.c", ftell_c))
-    b.push(CSource("rewind.c", rewind_c))
-    b.push(CSource("fgetpos.c", fgetpos_c))
-    b.push(CSource("fsetpos.c", fsetpos_c))
-    b.push(CSource("__b8_assert.c", assert_c))
+    all.push(core("memcpy.c", embed("../../../../../libc/src/string/memcpy.c")))
+    all.push(core("memmove.c", embed("../../../../../libc/src/string/memmove.c")))
+    all.push(core("memset.c", embed("../../../../../libc/src/string/memset.c")))
+    all.push(core("memcmp.c", embed("../../../../../libc/src/string/memcmp.c")))
+    all.push(core("strlen.c", embed("../../../../../libc/src/string/strlen.c")))
+    all.push(core("strcpy.c", embed("../../../../../libc/src/string/strcpy.c")))
+    all.push(core("strncpy.c", embed("../../../../../libc/src/string/strncpy.c")))
+    all.push(core("strcat.c", embed("../../../../../libc/src/string/strcat.c")))
+    all.push(core("strcmp.c", embed("../../../../../libc/src/string/strcmp.c")))
+    all.push(core("strncmp.c", embed("../../../../../libc/src/string/strncmp.c")))
+    all.push(core("strchr.c", embed("../../../../../libc/src/string/strchr.c")))
+    all.push(core("strrchr.c", embed("../../../../../libc/src/string/strrchr.c")))
+    all.push(core("strstr.c", embed("../../../../../libc/src/string/strstr.c")))
+    all.push(core("strerror.c", embed("../../../../../libc/src/string/strerror.c")))
+    all.push(core("isalpha.c", embed("../../../../../libc/src/ctype/isalpha.c")))
+    all.push(core("isdigit.c", embed("../../../../../libc/src/ctype/isdigit.c")))
+    all.push(core("isalnum.c", embed("../../../../../libc/src/ctype/isalnum.c")))
+    all.push(core("isspace.c", embed("../../../../../libc/src/ctype/isspace.c")))
+    all.push(core("isupper.c", embed("../../../../../libc/src/ctype/isupper.c")))
+    all.push(core("islower.c", embed("../../../../../libc/src/ctype/islower.c")))
+    all.push(core("isxdigit.c", embed("../../../../../libc/src/ctype/isxdigit.c")))
+    all.push(core("ispunct.c", embed("../../../../../libc/src/ctype/ispunct.c")))
+    all.push(core("toupper.c", embed("../../../../../libc/src/ctype/toupper.c")))
+    all.push(core("tolower.c", embed("../../../../../libc/src/ctype/tolower.c")))
+    all.push(core("abs.c", embed("../../../../../libc/src/stdlib/abs.c")))
+    all.push(core("atoi.c", embed("../../../../../libc/src/stdlib/atoi.c")))
+    all.push(core("labs.c", embed("../../../../../libc/src/stdlib/labs.c")))
+    all.push(core("ldiv.c", embed("../../../../../libc/src/stdlib/ldiv.c")))
+    all.push(core("atol.c", embed("../../../../../libc/src/stdlib/atol.c")))
+    all.push(core("__mica_strto.c", embed("../../../../../libc/src/stdlib/__mica_strto.c")))
+    all.push(core("strtol.c", embed("../../../../../libc/src/stdlib/strtol.c")))
+    all.push(core("strtoul.c", embed("../../../../../libc/src/stdlib/strtoul.c")))
+    all.push(core("llabs.c", embed("../../../../../libc/src/stdlib/llabs.c")))
+    all.push(core("lldiv.c", embed("../../../../../libc/src/stdlib/lldiv.c")))
+    all.push(core("atoll.c", embed("../../../../../libc/src/stdlib/atoll.c")))
+    all.push(core("__mica_strtoll.c", embed("../../../../../libc/src/stdlib/__mica_strtoll.c")))
+    all.push(core("strtoll.c", embed("../../../../../libc/src/stdlib/strtoll.c")))
+    all.push(core("strtoull.c", embed("../../../../../libc/src/stdlib/strtoull.c")))
+    all.push(core("imaxabs.c", embed("../../../../../libc/src/inttypes/imaxabs.c")))
+    all.push(core("imaxdiv.c", embed("../../../../../libc/src/inttypes/imaxdiv.c")))
+    all.push(core("strtoimax.c", embed("../../../../../libc/src/inttypes/strtoimax.c")))
+    all.push(core("strtoumax.c", embed("../../../../../libc/src/inttypes/strtoumax.c")))
+    all.push(core("rand.c", embed("../../../../../libc/src/stdlib/rand.c")))
+    all.push(core("srand.c", embed("../../../../../libc/src/stdlib/srand.c")))
+    all.push(core("qsort.c", embed("../../../../../libc/src/stdlib/qsort.c")))
+    all.push(core("bsearch.c", embed("../../../../../libc/src/stdlib/bsearch.c")))
+    all.push(core("malloc.c", embed("../../../../../libc/src/stdlib/malloc.c")))
+    all.push(core("free.c", embed("../../../../../libc/src/stdlib/free.c")))
+    all.push(core("calloc.c", embed("../../../../../libc/src/stdlib/calloc.c")))
+    all.push(core("realloc.c", embed("../../../../../libc/src/stdlib/realloc.c")))
+    all.push(core("__format.c", embed("../../../../../libc/src/stdio/__format.c")))
+    all.push(core("puts.c", embed("../../../../../libc/src/stdio/puts.c")))
+    all.push(core("printf.c", embed("../../../../../libc/src/stdio/printf.c")))
+    all.push(core("vprintf.c", embed("../../../../../libc/src/stdio/vprintf.c")))
+    all.push(core("sprintf.c", embed("../../../../../libc/src/stdio/sprintf.c")))
+    all.push(core("vsprintf.c", embed("../../../../../libc/src/stdio/vsprintf.c")))
+    all.push(core("snprintf.c", embed("../../../../../libc/src/stdio/snprintf.c")))
+    all.push(core("vsnprintf.c", embed("../../../../../libc/src/stdio/vsnprintf.c")))
+    all.push(core("fprintf.c", embed("../../../../../libc/src/stdio/fprintf.c")))
+    all.push(core("vfprintf.c", embed("../../../../../libc/src/stdio/vfprintf.c")))
+    all.push(core("putc.c", embed("../../../../../libc/src/stdio/putc.c")))
+    all.push(core("getc.c", embed("../../../../../libc/src/stdio/getc.c")))
+    all.push(core("fputs.c", embed("../../../../../libc/src/stdio/fputs.c")))
+    all.push(core("fgets.c", embed("../../../../../libc/src/stdio/fgets.c")))
+    all.push(core("fread.c", embed("../../../../../libc/src/stdio/fread.c")))
+    all.push(core("fwrite.c", embed("../../../../../libc/src/stdio/fwrite.c")))
+    all.push(core("ungetc.c", embed("../../../../../libc/src/stdio/ungetc.c")))
+    all.push(core("fopen.c", embed("../../../../../libc/src/stdio/fopen.c")))
+    all.push(core("fclose.c", embed("../../../../../libc/src/stdio/fclose.c")))
+    all.push(core("fflush.c", embed("../../../../../libc/src/stdio/fflush.c")))
+    all.push(core("setvbuf.c", embed("../../../../../libc/src/stdio/setvbuf.c")))
+    all.push(core("setbuf.c", embed("../../../../../libc/src/stdio/setbuf.c")))
+    all.push(core("feof.c", embed("../../../../../libc/src/stdio/feof.c")))
+    all.push(core("ferror.c", embed("../../../../../libc/src/stdio/ferror.c")))
+    all.push(core("clearerr.c", embed("../../../../../libc/src/stdio/clearerr.c")))
+    all.push(core("remove.c", embed("../../../../../libc/src/stdio/remove.c")))
+    all.push(core("rename.c", embed("../../../../../libc/src/stdio/rename.c")))
+    all.push(core("perror.c", embed("../../../../../libc/src/stdio/perror.c")))
+    all.push(core("fseek.c", embed("../../../../../libc/src/stdio/fseek.c")))
+    all.push(core("ftell.c", embed("../../../../../libc/src/stdio/ftell.c")))
+    all.push(core("rewind.c", embed("../../../../../libc/src/stdio/rewind.c")))
+    all.push(core("fgetpos.c", embed("../../../../../libc/src/stdio/fgetpos.c")))
+    all.push(core("fsetpos.c", embed("../../../../../libc/src/stdio/fsetpos.c")))
+    all.push(core("__mica_assert.c", embed("../../../../../libc/src/assert/__mica_assert.c")))
 
-    for s in libc_float_sources() do b.push(s)
+    for s in libc_float_sources() do all.push(s)
 
-    for s in libc_math_sources() do b.push(s)
+    for s in libc_math_sources() do all.push(s)
 
     if transcendental then
-        for s in libc_transcendental_sources() do b.push(s)
+        for s in libc_transcendental_sources() do all.push(s)
+
+    for s in libc_replaceable_sources() do all.push(s)
+
+    var supplied: Buf[string] = buf()
+
+    if overrides then
+        for m in libc_port_overrides() do supplied.push(m.name)
+
+    var b: Buf[CSource] = buf()
+
+    for s in all
+        if !supplied.contains(asm_name_of(s.name)) then b.push(s)
 
     b
 end libc_c_sources
@@ -525,14 +273,14 @@ end libc_c_sources
 libc_float_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(CSource("__b8_format_float.c", format_float_c))
-    b.push(CSource("__b8_fpwork.c", fpwork_c))
-    b.push(CSource("__b8_unpack.c", unpack_c))
-    b.push(CSource("__b8_pack.c", pack_c))
-    b.push(CSource("__b8_strtod.c", strtod_core_c))
-    b.push(CSource("strtod.c", strtod_c))
-    b.push(CSource("strtof.c", strtof_c))
-    b.push(CSource("atof.c", atof_c))
+    b.push(core("__mica_format_float.c", embed("../../../../../libc/src/stdio/__mica_format_float.c")))
+    b.push(core("__mica_fpwork.c", embed("../../../../../libc/src/internal/__mica_fpwork.c")))
+    b.push(core("__mica_unpack.c", embed("../../../../../libc/src/internal/__mica_unpack.c")))
+    b.push(core("__mica_pack.c", embed("../../../../../libc/src/internal/__mica_pack.c")))
+    b.push(core("__mica_strtod.c", embed("../../../../../libc/src/stdlib/__mica_strtod.c")))
+    b.push(core("strtod.c", embed("../../../../../libc/src/stdlib/strtod.c")))
+    b.push(core("strtof.c", embed("../../../../../libc/src/stdlib/strtof.c")))
+    b.push(core("atof.c", embed("../../../../../libc/src/stdlib/atof.c")))
     b
 end libc_float_sources
 
@@ -541,70 +289,70 @@ end libc_float_sources
 libc_math_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(CSource("__b8_integral.c", integral_c))
-    b.push(CSource("__b8_remainder.c", remainder_core_c))
-    b.push(CSource("__b8_fma.c", fma_core_c))
-    b.push(CSource("__b8_fpclassify.c", fpclassify_c))
-    b.push(CSource("__b8_fpclassifyf.c", fpclassifyf_c))
-    b.push(CSource("__b8_signbit.c", signbit_c))
-    b.push(CSource("__b8_signbitf.c", signbitf_c))
-    b.push(CSource("__b8_islessgreater.c", islessgreater_c))
-    b.push(CSource("__b8_isunordered.c", isunordered_c))
-    b.push(CSource("fabs.c", fabs_c))
-    b.push(CSource("floor.c", floor_c))
-    b.push(CSource("ceil.c", ceil_c))
-    b.push(CSource("trunc.c", trunc_c))
-    b.push(CSource("round.c", round_c))
-    b.push(CSource("lround.c", lround_c))
-    b.push(CSource("llround.c", llround_c))
-    b.push(CSource("rint.c", rint_c))
-    b.push(CSource("lrint.c", lrint_c))
-    b.push(CSource("llrint.c", llrint_c))
-    b.push(CSource("fmod.c", fmod_c))
-    b.push(CSource("remainder.c", remainder_c))
-    b.push(CSource("remquo.c", remquo_c))
-    b.push(CSource("sqrt.c", sqrt_c))
-    b.push(CSource("frexp.c", frexp_c))
-    b.push(CSource("scalbln.c", scalbln_c))
-    b.push(CSource("scalbn.c", scalbn_c))
-    b.push(CSource("ilogb.c", ilogb_c))
-    b.push(CSource("logb.c", logb_c))
-    b.push(CSource("modf.c", modf_c))
-    b.push(CSource("copysign.c", copysign_c))
-    b.push(CSource("nan.c", nan_c))
-    b.push(CSource("nextafter.c", nextafter_c))
-    b.push(CSource("fdim.c", fdim_c))
-    b.push(CSource("fmax.c", fmax_c))
-    b.push(CSource("fmin.c", fmin_c))
-    b.push(CSource("fma.c", fma_c))
-    b.push(CSource("fabsf.c", fabsf_c))
-    b.push(CSource("floorf.c", floorf_c))
-    b.push(CSource("ceilf.c", ceilf_c))
-    b.push(CSource("truncf.c", truncf_c))
-    b.push(CSource("roundf.c", roundf_c))
-    b.push(CSource("lroundf.c", lroundf_c))
-    b.push(CSource("llroundf.c", llroundf_c))
-    b.push(CSource("rintf.c", rintf_c))
-    b.push(CSource("lrintf.c", lrintf_c))
-    b.push(CSource("llrintf.c", llrintf_c))
-    b.push(CSource("fmodf.c", fmodf_c))
-    b.push(CSource("remainderf.c", remainderf_c))
-    b.push(CSource("remquof.c", remquof_c))
-    b.push(CSource("sqrtf.c", sqrtf_c))
-    b.push(CSource("frexpf.c", frexpf_c))
-    b.push(CSource("scalblnf.c", scalblnf_c))
-    b.push(CSource("scalbnf.c", scalbnf_c))
-    b.push(CSource("ilogbf.c", ilogbf_c))
-    b.push(CSource("logbf.c", logbf_c))
-    b.push(CSource("modff.c", modff_c))
-    b.push(CSource("copysignf.c", copysignf_c))
-    b.push(CSource("nanf.c", nanf_c))
-    b.push(CSource("nextafterf.c", nextafterf_c))
-    b.push(CSource("nexttowardf.c", nexttowardf_c))
-    b.push(CSource("fdimf.c", fdimf_c))
-    b.push(CSource("fmaxf.c", fmaxf_c))
-    b.push(CSource("fminf.c", fminf_c))
-    b.push(CSource("fmaf.c", fmaf_c))
+    b.push(core("__mica_integral.c", embed("../../../../../libc/src/math/__mica_integral.c")))
+    b.push(core("__mica_remainder.c", embed("../../../../../libc/src/math/__mica_remainder.c")))
+    b.push(core("__mica_fma.c", embed("../../../../../libc/src/math/__mica_fma.c")))
+    b.push(core("__mica_fpclassify.c", embed("../../../../../libc/src/math/__mica_fpclassify.c")))
+    b.push(core("__mica_fpclassifyf.c", embed("../../../../../libc/src/math/__mica_fpclassifyf.c")))
+    b.push(core("__mica_signbit.c", embed("../../../../../libc/src/math/__mica_signbit.c")))
+    b.push(core("__mica_signbitf.c", embed("../../../../../libc/src/math/__mica_signbitf.c")))
+    b.push(core("__mica_islessgreater.c", embed("../../../../../libc/src/math/__mica_islessgreater.c")))
+    b.push(core("__mica_isunordered.c", embed("../../../../../libc/src/math/__mica_isunordered.c")))
+    b.push(core("fabs.c", embed("../../../../../libc/src/math/fabs.c")))
+    b.push(core("floor.c", embed("../../../../../libc/src/math/floor.c")))
+    b.push(core("ceil.c", embed("../../../../../libc/src/math/ceil.c")))
+    b.push(core("trunc.c", embed("../../../../../libc/src/math/trunc.c")))
+    b.push(core("round.c", embed("../../../../../libc/src/math/round.c")))
+    b.push(core("lround.c", embed("../../../../../libc/src/math/lround.c")))
+    b.push(core("llround.c", embed("../../../../../libc/src/math/llround.c")))
+    b.push(core("rint.c", embed("../../../../../libc/src/math/rint.c")))
+    b.push(core("lrint.c", embed("../../../../../libc/src/math/lrint.c")))
+    b.push(core("llrint.c", embed("../../../../../libc/src/math/llrint.c")))
+    b.push(core("fmod.c", embed("../../../../../libc/src/math/fmod.c")))
+    b.push(core("remainder.c", embed("../../../../../libc/src/math/remainder.c")))
+    b.push(core("remquo.c", embed("../../../../../libc/src/math/remquo.c")))
+    b.push(core("sqrt.c", embed("../../../../../libc/src/math/sqrt.c")))
+    b.push(core("frexp.c", embed("../../../../../libc/src/math/frexp.c")))
+    b.push(core("scalbln.c", embed("../../../../../libc/src/math/scalbln.c")))
+    b.push(core("scalbn.c", embed("../../../../../libc/src/math/scalbn.c")))
+    b.push(core("ilogb.c", embed("../../../../../libc/src/math/ilogb.c")))
+    b.push(core("logb.c", embed("../../../../../libc/src/math/logb.c")))
+    b.push(core("modf.c", embed("../../../../../libc/src/math/modf.c")))
+    b.push(core("copysign.c", embed("../../../../../libc/src/math/copysign.c")))
+    b.push(core("nan.c", embed("../../../../../libc/src/math/nan.c")))
+    b.push(core("nextafter.c", embed("../../../../../libc/src/math/nextafter.c")))
+    b.push(core("fdim.c", embed("../../../../../libc/src/math/fdim.c")))
+    b.push(core("fmax.c", embed("../../../../../libc/src/math/fmax.c")))
+    b.push(core("fmin.c", embed("../../../../../libc/src/math/fmin.c")))
+    b.push(core("fma.c", embed("../../../../../libc/src/math/fma.c")))
+    b.push(core("fabsf.c", embed("../../../../../libc/src/math/fabsf.c")))
+    b.push(core("floorf.c", embed("../../../../../libc/src/math/floorf.c")))
+    b.push(core("ceilf.c", embed("../../../../../libc/src/math/ceilf.c")))
+    b.push(core("truncf.c", embed("../../../../../libc/src/math/truncf.c")))
+    b.push(core("roundf.c", embed("../../../../../libc/src/math/roundf.c")))
+    b.push(core("lroundf.c", embed("../../../../../libc/src/math/lroundf.c")))
+    b.push(core("llroundf.c", embed("../../../../../libc/src/math/llroundf.c")))
+    b.push(core("rintf.c", embed("../../../../../libc/src/math/rintf.c")))
+    b.push(core("lrintf.c", embed("../../../../../libc/src/math/lrintf.c")))
+    b.push(core("llrintf.c", embed("../../../../../libc/src/math/llrintf.c")))
+    b.push(core("fmodf.c", embed("../../../../../libc/src/math/fmodf.c")))
+    b.push(core("remainderf.c", embed("../../../../../libc/src/math/remainderf.c")))
+    b.push(core("remquof.c", embed("../../../../../libc/src/math/remquof.c")))
+    b.push(core("sqrtf.c", embed("../../../../../libc/src/math/sqrtf.c")))
+    b.push(core("frexpf.c", embed("../../../../../libc/src/math/frexpf.c")))
+    b.push(core("scalblnf.c", embed("../../../../../libc/src/math/scalblnf.c")))
+    b.push(core("scalbnf.c", embed("../../../../../libc/src/math/scalbnf.c")))
+    b.push(core("ilogbf.c", embed("../../../../../libc/src/math/ilogbf.c")))
+    b.push(core("logbf.c", embed("../../../../../libc/src/math/logbf.c")))
+    b.push(core("modff.c", embed("../../../../../libc/src/math/modff.c")))
+    b.push(core("copysignf.c", embed("../../../../../libc/src/math/copysignf.c")))
+    b.push(core("nanf.c", embed("../../../../../libc/src/math/nanf.c")))
+    b.push(core("nextafterf.c", embed("../../../../../libc/src/math/nextafterf.c")))
+    b.push(core("nexttowardf.c", embed("../../../../../libc/src/math/nexttowardf.c")))
+    b.push(core("fdimf.c", embed("../../../../../libc/src/math/fdimf.c")))
+    b.push(core("fmaxf.c", embed("../../../../../libc/src/math/fmaxf.c")))
+    b.push(core("fminf.c", embed("../../../../../libc/src/math/fminf.c")))
+    b.push(core("fmaf.c", embed("../../../../../libc/src/math/fmaf.c")))
     b
 end libc_math_sources
 
@@ -615,113 +363,151 @@ end libc_math_sources
 libc_transcendental_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(CSource("__b8_mul_dd.c", mul_dd_c))
-    b.push(CSource("__b8_div_dd.c", div_dd_c))
-    b.push(CSource("__b8_poly.c", poly_c))
-    b.push(CSource("__b8_scale2.c", scale2_c))
-    b.push(CSource("__b8_scaled.c", scaled_c))
-    b.push(CSource("__b8_tiny.c", tiny_c))
-    b.push(CSource("__b8_narrow.c", narrow_c))
-    b.push(CSource("__b8_expk.c", expk_c))
-    b.push(CSource("__b8_logk.c", logk_c))
-    b.push(CSource("__b8_log_dd.c", log_dd_c))
-    b.push(CSource("__b8_rem_pio2.c", rem_pio2_c))
-    b.push(CSource("__b8_sin_k.c", sin_k_c))
-    b.push(CSource("__b8_cos_k.c", cos_k_c))
-    b.push(CSource("__b8_atan_k.c", atan_k_c))
-    b.push(CSource("__b8_asin_k.c", asin_k_c))
-    b.push(CSource("__b8_sqrt_dd.c", sqrt_dd_c))
-    b.push(CSource("__b8_ehalf.c", ehalf_c))
-    b.push(CSource("__b8_log_root.c", log_root_c))
-    b.push(CSource("__b8_erf_small.c", erf_small_c))
-    b.push(CSource("__b8_erfc_core.c", erfc_core_c))
-    b.push(CSource("__b8_rgam.c", rgam_c))
-    b.push(CSource("__b8_gamma_small.c", gamma_small_c))
-    b.push(CSource("__b8_lgamma_big.c", lgamma_big_c))
-    b.push(CSource("__b8_sinpi.c", sinpi_c))
-    b.push(CSource("__b8_lgamma_neg.c", lgamma_neg_c))
-    b.push(CSource("exp.c", exp_c))
-    b.push(CSource("exp2.c", exp2_c))
-    b.push(CSource("expm1.c", expm1_c))
-    b.push(CSource("log.c", log_c))
-    b.push(CSource("log2.c", log2_c))
-    b.push(CSource("log10.c", log10_c))
-    b.push(CSource("log1p.c", log1p_c))
-    b.push(CSource("pow.c", pow_c))
-    b.push(CSource("cbrt.c", cbrt_c))
-    b.push(CSource("hypot.c", hypot_c))
-    b.push(CSource("sin.c", sin_c))
-    b.push(CSource("cos.c", cos_c))
-    b.push(CSource("tan.c", tan_c))
-    b.push(CSource("asin.c", asin_c))
-    b.push(CSource("acos.c", acos_c))
-    b.push(CSource("atan.c", atan_c))
-    b.push(CSource("atan2.c", atan2_c))
-    b.push(CSource("sinh.c", sinh_c))
-    b.push(CSource("cosh.c", cosh_c))
-    b.push(CSource("tanh.c", tanh_c))
-    b.push(CSource("asinh.c", asinh_c))
-    b.push(CSource("acosh.c", acosh_c))
-    b.push(CSource("atanh.c", atanh_c))
-    b.push(CSource("erf.c", erf_c))
-    b.push(CSource("erfc.c", erfc_c))
-    b.push(CSource("lgamma.c", lgamma_c))
-    b.push(CSource("tgamma.c", tgamma_c))
-    b.push(CSource("expf.c", expf_c))
-    b.push(CSource("exp2f.c", exp2f_c))
-    b.push(CSource("expm1f.c", expm1f_c))
-    b.push(CSource("logf.c", logf_c))
-    b.push(CSource("log2f.c", log2f_c))
-    b.push(CSource("log10f.c", log10f_c))
-    b.push(CSource("log1pf.c", log1pf_c))
-    b.push(CSource("powf.c", powf_c))
-    b.push(CSource("cbrtf.c", cbrtf_c))
-    b.push(CSource("hypotf.c", hypotf_c))
-    b.push(CSource("sinf.c", sinf_c))
-    b.push(CSource("cosf.c", cosf_c))
-    b.push(CSource("tanf.c", tanf_c))
-    b.push(CSource("asinf.c", asinf_c))
-    b.push(CSource("acosf.c", acosf_c))
-    b.push(CSource("atanf.c", atanf_c))
-    b.push(CSource("atan2f.c", atan2f_c))
-    b.push(CSource("sinhf.c", sinhf_c))
-    b.push(CSource("coshf.c", coshf_c))
-    b.push(CSource("tanhf.c", tanhf_c))
-    b.push(CSource("asinhf.c", asinhf_c))
-    b.push(CSource("acoshf.c", acoshf_c))
-    b.push(CSource("atanhf.c", atanhf_c))
-    b.push(CSource("erff.c", erff_c))
-    b.push(CSource("erfcf.c", erfcf_c))
-    b.push(CSource("lgammaf.c", lgammaf_c))
-    b.push(CSource("tgammaf.c", tgammaf_c))
+    b.push(core("__mica_mul_dd.c", embed("../../../../../libc/src/math/__mica_mul_dd.c")))
+    b.push(core("__mica_div_dd.c", embed("../../../../../libc/src/math/__mica_div_dd.c")))
+    b.push(core("__mica_poly.c", embed("../../../../../libc/src/math/__mica_poly.c")))
+    b.push(core("__mica_scale2.c", embed("../../../../../libc/src/math/__mica_scale2.c")))
+    b.push(core("__mica_scaled.c", embed("../../../../../libc/src/math/__mica_scaled.c")))
+    b.push(core("__mica_tiny.c", embed("../../../../../libc/src/math/__mica_tiny.c")))
+    b.push(core("__mica_narrow.c", embed("../../../../../libc/src/math/__mica_narrow.c")))
+    b.push(core("__mica_expk.c", embed("../../../../../libc/src/math/__mica_expk.c")))
+    b.push(core("__mica_logk.c", embed("../../../../../libc/src/math/__mica_logk.c")))
+    b.push(core("__mica_log_dd.c", embed("../../../../../libc/src/math/__mica_log_dd.c")))
+    b.push(core("__mica_rem_pio2.c", embed("../../../../../libc/src/math/__mica_rem_pio2.c")))
+    b.push(core("__mica_sin_k.c", embed("../../../../../libc/src/math/__mica_sin_k.c")))
+    b.push(core("__mica_cos_k.c", embed("../../../../../libc/src/math/__mica_cos_k.c")))
+    b.push(core("__mica_atan_k.c", embed("../../../../../libc/src/math/__mica_atan_k.c")))
+    b.push(core("__mica_asin_k.c", embed("../../../../../libc/src/math/__mica_asin_k.c")))
+    b.push(core("__mica_sqrt_dd.c", embed("../../../../../libc/src/math/__mica_sqrt_dd.c")))
+    b.push(core("__mica_ehalf.c", embed("../../../../../libc/src/math/__mica_ehalf.c")))
+    b.push(core("__mica_log_root.c", embed("../../../../../libc/src/math/__mica_log_root.c")))
+    b.push(core("__mica_erf_small.c", embed("../../../../../libc/src/math/__mica_erf_small.c")))
+    b.push(core("__mica_erfc_core.c", embed("../../../../../libc/src/math/__mica_erfc_core.c")))
+    b.push(core("__mica_rgam.c", embed("../../../../../libc/src/math/__mica_rgam.c")))
+    b.push(core("__mica_gamma_small.c", embed("../../../../../libc/src/math/__mica_gamma_small.c")))
+    b.push(core("__mica_lgamma_big.c", embed("../../../../../libc/src/math/__mica_lgamma_big.c")))
+    b.push(core("__mica_sinpi.c", embed("../../../../../libc/src/math/__mica_sinpi.c")))
+    b.push(core("__mica_lgamma_neg.c", embed("../../../../../libc/src/math/__mica_lgamma_neg.c")))
+    b.push(core("exp.c", embed("../../../../../libc/src/math/exp.c")))
+    b.push(core("exp2.c", embed("../../../../../libc/src/math/exp2.c")))
+    b.push(core("expm1.c", embed("../../../../../libc/src/math/expm1.c")))
+    b.push(core("log.c", embed("../../../../../libc/src/math/log.c")))
+    b.push(core("log2.c", embed("../../../../../libc/src/math/log2.c")))
+    b.push(core("log10.c", embed("../../../../../libc/src/math/log10.c")))
+    b.push(core("log1p.c", embed("../../../../../libc/src/math/log1p.c")))
+    b.push(core("pow.c", embed("../../../../../libc/src/math/pow.c")))
+    b.push(core("cbrt.c", embed("../../../../../libc/src/math/cbrt.c")))
+    b.push(core("hypot.c", embed("../../../../../libc/src/math/hypot.c")))
+    b.push(core("sin.c", embed("../../../../../libc/src/math/sin.c")))
+    b.push(core("cos.c", embed("../../../../../libc/src/math/cos.c")))
+    b.push(core("tan.c", embed("../../../../../libc/src/math/tan.c")))
+    b.push(core("asin.c", embed("../../../../../libc/src/math/asin.c")))
+    b.push(core("acos.c", embed("../../../../../libc/src/math/acos.c")))
+    b.push(core("atan.c", embed("../../../../../libc/src/math/atan.c")))
+    b.push(core("atan2.c", embed("../../../../../libc/src/math/atan2.c")))
+    b.push(core("sinh.c", embed("../../../../../libc/src/math/sinh.c")))
+    b.push(core("cosh.c", embed("../../../../../libc/src/math/cosh.c")))
+    b.push(core("tanh.c", embed("../../../../../libc/src/math/tanh.c")))
+    b.push(core("asinh.c", embed("../../../../../libc/src/math/asinh.c")))
+    b.push(core("acosh.c", embed("../../../../../libc/src/math/acosh.c")))
+    b.push(core("atanh.c", embed("../../../../../libc/src/math/atanh.c")))
+    b.push(core("erf.c", embed("../../../../../libc/src/math/erf.c")))
+    b.push(core("erfc.c", embed("../../../../../libc/src/math/erfc.c")))
+    b.push(core("lgamma.c", embed("../../../../../libc/src/math/lgamma.c")))
+    b.push(core("tgamma.c", embed("../../../../../libc/src/math/tgamma.c")))
+    b.push(core("expf.c", embed("../../../../../libc/src/math/expf.c")))
+    b.push(core("exp2f.c", embed("../../../../../libc/src/math/exp2f.c")))
+    b.push(core("expm1f.c", embed("../../../../../libc/src/math/expm1f.c")))
+    b.push(core("logf.c", embed("../../../../../libc/src/math/logf.c")))
+    b.push(core("log2f.c", embed("../../../../../libc/src/math/log2f.c")))
+    b.push(core("log10f.c", embed("../../../../../libc/src/math/log10f.c")))
+    b.push(core("log1pf.c", embed("../../../../../libc/src/math/log1pf.c")))
+    b.push(core("powf.c", embed("../../../../../libc/src/math/powf.c")))
+    b.push(core("cbrtf.c", embed("../../../../../libc/src/math/cbrtf.c")))
+    b.push(core("hypotf.c", embed("../../../../../libc/src/math/hypotf.c")))
+    b.push(core("sinf.c", embed("../../../../../libc/src/math/sinf.c")))
+    b.push(core("cosf.c", embed("../../../../../libc/src/math/cosf.c")))
+    b.push(core("tanf.c", embed("../../../../../libc/src/math/tanf.c")))
+    b.push(core("asinf.c", embed("../../../../../libc/src/math/asinf.c")))
+    b.push(core("acosf.c", embed("../../../../../libc/src/math/acosf.c")))
+    b.push(core("atanf.c", embed("../../../../../libc/src/math/atanf.c")))
+    b.push(core("atan2f.c", embed("../../../../../libc/src/math/atan2f.c")))
+    b.push(core("sinhf.c", embed("../../../../../libc/src/math/sinhf.c")))
+    b.push(core("coshf.c", embed("../../../../../libc/src/math/coshf.c")))
+    b.push(core("tanhf.c", embed("../../../../../libc/src/math/tanhf.c")))
+    b.push(core("asinhf.c", embed("../../../../../libc/src/math/asinhf.c")))
+    b.push(core("acoshf.c", embed("../../../../../libc/src/math/acoshf.c")))
+    b.push(core("atanhf.c", embed("../../../../../libc/src/math/atanhf.c")))
+    b.push(core("erff.c", embed("../../../../../libc/src/math/erff.c")))
+    b.push(core("erfcf.c", embed("../../../../../libc/src/math/erfcf.c")))
+    b.push(core("lgammaf.c", embed("../../../../../libc/src/math/lgammaf.c")))
+    b.push(core("tgammaf.c", embed("../../../../../libc/src/math/tgammaf.c")))
     b
 end libc_transcendental_sources
 
-// The library's assembly members: `setjmp.h`'s two functions, which no C can write — they read and set
-// SP and the return address (`docs/libc.md` § Non-local jumps); `__b8_float_hook`, the word through
-// which `__format` reaches the floating formatter by a weak import, and `__b8_halve12` and
-// `__b8_quadruple`, the formatter's inner loops (§ Floating conversions); `__b8_big_mul10`,
-// `__b8_big_mul125`, `__b8_big_sub` and `__b8_big_half`, strtod's (§ strtod); and the functions that
-// are another under a second name (`ALIASES`). For a 32-bit `int` the two are
-// `libc/src/int32/`'s, which answer in X:D, and a member defines `INT32_MARK`.
-libc_asm_members(target: Target = default_target()) -> Buf[AsmFile]
+// The core's own C for the members a port may supply its own way (`docs/libc.md` § Porting):
+// `__mica_float_hook` as an ordinary reference to the floating formatter, which links it with
+// `__format`; the formatter's inner loops `__mica_halve12` and `__mica_quadruple`; and strtod's,
+// `__mica_big_mul10`, `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half`.
+libc_replaceable_sources() -> Buf[CSource]
+    var b: Buf[CSource] = buf()
+
+    b.push(core("__mica_float_hook.c", embed("../../../../../libc/src/stdio/__mica_float_hook.c")))
+    b.push(core("__mica_halve12.c", embed("../../../../../libc/src/stdio/__mica_halve12.c")))
+    b.push(core("__mica_quadruple.c", embed("../../../../../libc/src/stdio/__mica_quadruple.c")))
+    b.push(core("__mica_big_mul10.c", embed("../../../../../libc/src/stdlib/__mica_big_mul10.c")))
+    b.push(core("__mica_big_mul125.c", embed("../../../../../libc/src/stdlib/__mica_big_mul125.c")))
+    b.push(core("__mica_big_sub.c", embed("../../../../../libc/src/stdlib/__mica_big_sub.c")))
+    b.push(core("__mica_big_half.c", embed("../../../../../libc/src/stdlib/__mica_big_half.c")))
+    b
+end libc_replaceable_sources
+
+// The member defining `INT32_MARK`, which the port supplies to a library built for a 32-bit `int`.
+private int32_mark() -> AsmFile = port("__b8_int32.s", embed("../../../../../libc/arch/bitty8/src/int32/__b8_int32.s"))
+
+// The Bitty8 port's members the core has no C for: `setjmp.h`'s two functions, which no C can write —
+// they read and set SP and the return address (`docs/libc.md` § Non-local jumps). For a 32-bit `int`
+// the two are `libc/arch/bitty8/src/int32/`'s, which answer in X:D, and a member defines `INT32_MARK`.
+libc_port_required(target: Target = default_target()) -> Buf[AsmFile]
     var m: Buf[AsmFile] = buf()
 
     if target.int_size == 4 then
-        m.push(AsmFile("setjmp.s", setjmp32_s))
-        m.push(AsmFile("longjmp.s", longjmp32_s))
-        m.push(AsmFile("__b8_int32.s", int32_mark_s))
+        m.push(port("setjmp.s", embed("../../../../../libc/arch/bitty8/src/int32/setjmp.s")))
+        m.push(port("longjmp.s", embed("../../../../../libc/arch/bitty8/src/int32/longjmp.s")))
+        m.push(int32_mark())
     else
-        m.push(AsmFile("setjmp.s", setjmp_s))
-        m.push(AsmFile("longjmp.s", longjmp_s))
+        m.push(port("setjmp.s", embed("../../../../../libc/arch/bitty8/src/setjmp.s")))
+        m.push(port("longjmp.s", embed("../../../../../libc/arch/bitty8/src/longjmp.s")))
 
-    m.push(AsmFile("__b8_float_hook.s", float_hook_s))
-    m.push(AsmFile("__b8_halve12.s", halve12_s))
-    m.push(AsmFile("__b8_quadruple.s", quadruple_s))
-    m.push(AsmFile("__b8_big_mul10.s", big_mul10_s))
-    m.push(AsmFile("__b8_big_mul125.s", big_mul125_s))
-    m.push(AsmFile("__b8_big_sub.s", big_sub_s))
-    m.push(AsmFile("__b8_big_half.s", big_half_s))
+    m
+end libc_port_required
+
+// The Bitty8 port's members that take the place of the core's of the same name (`docs/libc.md`
+// § Porting): `__mica_float_hook`, the word through which `__format` reaches the floating formatter by
+// a weak import, so a program printing no floating value links none of it (§ Floating conversions);
+// `__mica_halve12` and `__mica_quadruple`, the formatter's inner loops; and `__mica_big_mul10`,
+// `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half`, strtod's (§ strtod) — the loops in
+// assembly, which costs the same at either width of `int`.
+libc_port_overrides() -> Buf[AsmFile]
+    var m: Buf[AsmFile] = buf()
+
+    m.push(port("__mica_float_hook.s", embed("../../../../../libc/arch/bitty8/src/__mica_float_hook.s")))
+    m.push(port("__mica_halve12.s", embed("../../../../../libc/arch/bitty8/src/__mica_halve12.s")))
+    m.push(port("__mica_quadruple.s", embed("../../../../../libc/arch/bitty8/src/__mica_quadruple.s")))
+    m.push(port("__mica_big_mul10.s", embed("../../../../../libc/arch/bitty8/src/__mica_big_mul10.s")))
+    m.push(port("__mica_big_mul125.s", embed("../../../../../libc/arch/bitty8/src/__mica_big_mul125.s")))
+    m.push(port("__mica_big_sub.s", embed("../../../../../libc/arch/bitty8/src/__mica_big_sub.s")))
+    m.push(port("__mica_big_half.s", embed("../../../../../libc/arch/bitty8/src/__mica_big_half.s")))
+    m
+end libc_port_overrides
+
+// The library's assembly members: the port's (`libc_port_required`, then `libc_port_overrides` unless
+// not `overrides`) and the functions that are another under a second name (`ALIASES`).
+libc_asm_members(target: Target = default_target(), overrides: bool = true) -> Buf[AsmFile]
+    var m = libc_port_required(target)
+
+    if overrides then
+        for a in libc_port_overrides() do m.push(a)
 
     for (name, target_name) in ALIASES do m.push(alias_member(name, target_name))
 
@@ -732,7 +518,8 @@ end libc_asm_members
 // `long double` function of `math.h` and `strtold` are their `double` ones, `long double` being
 // binary64 and passed and returned as a `double` is (`docs/abi.md` § Calls); `nearbyint` is `rint`
 // (there is no floating-point environment, so neither raises anything); `ldexp` is `scalbn`
-// (FLT_RADIX is 2); and `nexttoward` is `nextafter`.
+// (FLT_RADIX is 2); and `nexttoward` is `nextafter`. The port writes each as a jump, so the names cost
+// nothing (`docs/libc.md` § Porting).
 val ALIASES = [
     ("fabsl", "fabs"), ("floorl", "floor"), ("ceill", "ceil"), ("truncl", "trunc"), ("roundl", "round"),
     ("lroundl", "lround"), ("llroundl", "llround"), ("rintl", "rint"), ("lrintl", "lrint"), ("llrintl", "llrint"),
@@ -754,23 +541,26 @@ alias_member(name: string, target: string) -> AsmFile =
     AsmFile(s"${name}.s", s"; ${name}: ${target} under a second name (docs/libc.md § math.h).\n\n        .global ${name}\n${name}:\n        JMP  ${target}\n")
 
 // What the compiler makes of the library source `s`, with the library's headers as `<…>` and the
-// internal `__stdio.h` and `__heap.h` beside it, as they are under `libc/src/`; the peephole pass runs
-// when `optimize`, and line entries are written with `debug` (the sysroot is built without). It is
-// compiled for `target`: the sysroot's is the default, and the suite also compiles it with plain
-// `char` signed to show that nothing in it depends on which. The headers are the ones a sysroot of
-// `target` and `tunables` is installed with (`libc_include`), `b8config.h` among them, which the
-// sources read their tunables from. The library is this compiler's own source, so any diagnostic is
-// a fault of the toolchain and panics with the rendered report.
+// internal headers beside it — the core's `internal/__stdio.h` and `internal/__fp.h`,
+// `stdlib/__heap.h` and `math/__math.h`, and the port's `__port.h` — as a build of the tree finds them
+// on its include path; the peephole pass runs when `optimize`, and line entries are written with
+// `debug` (the sysroot is built without). It is compiled for `target`: the sysroot's is the default,
+// and the suite also compiles it with plain `char` signed to show that nothing in it depends on which.
+// The headers are the ones a sysroot of `target` and `tunables` is installed with (`libc_include`),
+// `b8config.h` among them, which the port's `__port.h` reads the tunables from. The library is this
+// compiler's own source, so any diagnostic is a fault of the toolchain and panics with the rendered
+// report.
 libc_compiled(s: CSource, optimize: bool = true, debug: bool = false, target: Target = default_target(),
         tunables: Tunables = default_tunables()) -> Generated
     var files = memory_files()
     val h = libc_include(SysrootConfig(optimize, target, "emu", tunables))
 
     files.add(s.name, s.text)
-    files.add("__stdio.h", stdio_internal_h)
-    files.add("__heap.h", heap_internal_h)
-    files.add("__fp.h", fp_internal_h)
-    files.add("__math.h", math_internal_h)
+    files.add("__stdio.h", from_utf8_lossy(embed("../../../../../libc/src/internal/__stdio.h")))
+    files.add("__heap.h", from_utf8_lossy(embed("../../../../../libc/src/stdlib/__heap.h")))
+    files.add("__fp.h", from_utf8_lossy(embed("../../../../../libc/src/internal/__fp.h")))
+    files.add("__math.h", from_utf8_lossy(embed("../../../../../libc/src/math/__math.h")))
+    files.add("__port.h", from_utf8_lossy(embed("../../../../../libc/arch/bitty8/src/__port.h")))
 
     for i in 0..<h.len() do files.add(s"include/${h[i].name}", h[i].text)
 
@@ -790,13 +580,14 @@ asm_name_of(c_name: string) -> string = s"${c_name[0..<c_name.len - 2]}.s"
 
 // The members of `libc.b8a`: every C source compiled, then the assembly members — without the
 // transcendental functions' C when not `transcendental` (`libc_c_sources`; their `long double` aliases
-// stay, members nothing pulls).
+// stay, members nothing pulls) — the port's members in place of the core's of the same name, or with
+// `overrides` false the core's C for every member the core has C for (the portable library, which the
+// suite runs to show the core needs nothing more of a port).
 libc_members(optimize: bool = true, target: Target = default_target(), tunables: Tunables = default_tunables(),
-        transcendental: bool = true) -> Buf[AsmFile]
-    var m = compiled_members(libc_c_sources(transcendental), optimize, target, tunables)
-    val a = libc_asm_members(target)
+        transcendental: bool = true, overrides: bool = true) -> Buf[AsmFile]
+    var m = compiled_members(libc_c_sources(transcendental, overrides), optimize, target, tunables)
 
-    for i in 0..<a.len() do m.push(a[i])
+    for a in libc_asm_members(target, overrides) do m.push(a)
 
     m
 
@@ -805,7 +596,7 @@ libc_members(optimize: bool = true, target: Target = default_target(), tunables:
 libc_console(optimize: bool = true, target: Target = default_target(), tunables: Tunables = default_tunables()) -> Buf[AsmFile]
     var m = compiled_members(libc_console_sources(), optimize, target, tunables)
 
-    if target.int_size == 4 then m.push(AsmFile("__b8_int32.s", int32_mark_s))
+    if target.int_size == 4 then m.push(int32_mark())
 
     m
 

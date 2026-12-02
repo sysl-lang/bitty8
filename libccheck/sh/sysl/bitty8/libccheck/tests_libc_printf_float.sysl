@@ -19,17 +19,18 @@ private val pff_prelude = raw"""
     static double db(uint64_t u) { union { double d; uint64_t u; } x; x.u = u; return x.d; }
     """ + "\n"
 
-// `values` under `formats` held by `libc_expect` to `want`, a line for each value, in programs of at
-// most `per` values each, so that each run's expansions fit its instruction budget (an extreme value's
-// take about 1.2 million instructions a conversion).
-private sweeps(values: []const string, formats: []const string, per: usize, want: []const string)
+// `values` under `formats` held by `libc_expect` over `library` to `want`, a line for each value, in
+// programs of at most `per` values each, so that each run's expansions fit its instruction budget (an
+// extreme value's take about 1.2 million instructions a conversion).
+private sweeps(values: []const string, formats: []const string, per: usize, want: []const string,
+        library: Library = Library.Core, steps: u64 = STEPS)
     assert_eq(want.len, values.len)
 
     var i: usize = 0
 
     while i < values.len
         val end = if i + per < values.len then i + per else values.len
-        val _ = libc_expect(sweep(values[i..<end], formats), lines_text(want[i..<end]))
+        val _ = libc_expect(sweep(values[i..<end], formats), lines_text(want[i..<end]), steps = steps, library = library)
 
         i = end
 end sweeps
@@ -95,6 +96,10 @@ private val five_to_the_1074 =
 // which is what makes its captured answers right ones.
 @test
 pff_correctly_rounded_against_exact_digits()
+    exact_digits(Library.Core)
+
+// The program of `pff_correctly_rounded_against_exact_digits`, over `library`.
+private exact_digits(library: Library, steps: u64 = STEPS)
     val d = five_to_the_1074
     var want = d[0..<1] + "." + d[1..<d.len]
 
@@ -109,7 +114,9 @@ pff_correctly_rounded_against_exact_digits()
             return 0;
         }
         """, want + "e-324\n" +
-        "0.1000000000000000055511151231257827021181583404541015625|0|2|0.2|0.12|9.9999999999999992e+22|99999999999999991611392\n")
+        "0.1000000000000000055511151231257827021181583404541015625|0|2|0.2|0.12|9.9999999999999992e+22|99999999999999991611392\n",
+        steps = steps, library = library)
+end exact_digits
 
 // -- the design ----------------------------------------------------------------------------------
 
@@ -218,7 +225,9 @@ pff_edges_small()
 
 @test
 pff_edges_least_subnormals()
-    sweeps([edges[2], edges[3], edges[4]], ["%e", "%g", "%.17g", "%.40e", "%a", "%.0e", "%E"], 1, pff_edges_least_subnormals_out)
+    sweeps([edges[2], edges[3], edges[4]], least_subnormal_formats, 1, pff_edges_least_subnormals_out)
+
+private val least_subnormal_formats = ["%e", "%g", "%.17g", "%.40e", "%a", "%.0e", "%E"]
 
 @test
 pff_edges_around_dbl_min()
@@ -226,7 +235,9 @@ pff_edges_around_dbl_min()
 
 @test
 pff_edges_greatest()
-    sweeps([edges[8], edges[9]], ["%e", "%.17g", "%g", "%a", "%.0f", "%f", "%#.3e", "%.30e", "%G"], 1, pff_edges_greatest_out)
+    sweeps([edges[8], edges[9]], greatest_formats, 1, pff_edges_greatest_out)
+
+private val greatest_formats = ["%e", "%.17g", "%g", "%a", "%.0f", "%f", "%#.3e", "%.30e", "%G"]
 
 @test
 pff_powers_of_ten()
@@ -271,12 +282,39 @@ pff_random_doubles_near_one()
 pff_random_doubles_of_any_exponent()
     sweeps(random_doubles(987654321, 16, true).view(), ["%.17g", "%.25e", "%a", "%g"], 2, pff_random_doubles_of_any_exponent_out)
 
+// -- the portable core alone ----------------------------------------------------------------------
+
+// Over the core's own C for the members the Bitty8 port supplies in assembly (`Library.Portable`,
+// `docs/libc.md` § Porting), printf prints what it prints over the port's: every digit of 2^-1074,
+// which runs `__mica_halve12` its longest, and the extreme values — DBL_MAX's integer, built by
+// `__mica_quadruple`, and the least and greatest subnormals — at both widths of `int`.
+@test
+pff_the_portable_core_prints_the_same()
+    exact_digits(Library.Portable, PORTABLE_STEPS)
+    sweeps([edges[2], edges[3], edges[4]], least_subnormal_formats, 1, pff_edges_least_subnormals_out, Library.Portable,
+        PORTABLE_STEPS)
+    sweeps([edges[8], edges[9]], greatest_formats, 1, pff_edges_greatest_out, Library.Portable, PORTABLE_STEPS)
+
+// The core's own `__mica_float_hook` is an ordinary reference to the formatter, so over the portable
+// library a program printing only integers links the formatter, its loops and its work area as well —
+// what a port whose linker has no weak imports pays — and still prints its integers.
+@test
+pff_the_portable_core_links_the_formatter_with_any_printf()
+    val text = "#include <stdio.h>\nint main(void) { printf(\"%d %s\\n\", 42, \"x\"); return 0; }\n"
+    val ints = linked_members(text, overrides = false)
+
+    assert(links(ints, "__format.b8o") && links(ints, "__mica_float_hook.b8o") && links(ints, "__mica_format_float.b8o"))
+    assert(links(ints, "__mica_fpwork.b8o") && links(ints, "__mica_halve12.b8o") && links(ints, "__mica_quadruple.b8o"))
+
+    val _ = expect_run(text, "42 x\n", library = Library.Portable)
+
 // -- the cost to a program that prints no float -------------------------------------------------------
 
-// The members a program links, by name.
-private linked_members(text: string) -> Buf[string]
+// The members a program links, by name, over the library with the port's members, or with the core's
+// own C in their place when not `overrides`.
+private linked_members(text: string, overrides: bool = true) -> Buf[string]
     val g = b8_compile(text)
-    val pieces = pieces_with(g.text, libc_members())
+    val pieces = pieces_with(g.text, libc_members(overrides = overrides))
     val l = linked_program(pieces.view()).unwrap()
     var names: Buf[string] = buf()
 
@@ -287,7 +325,7 @@ end linked_members
 
 private links(names: Buf[string], member: string) -> bool = names.view().position(n -> n == s"libc.b8a(${member})").is_some()
 
-// The formatter is pulled only by a unit that imports `__b8_format_float`, which b8cc writes for a unit
+// The formatter is pulled only by a unit that imports `__mica_format_float`, which b8cc writes for a unit
 // that may reach a floating conversion; `__format` itself reaches it through a weak import. A program
 // printing integers links `__format` and the 2-byte hook, and neither the formatter, its work area nor
 // any soft-float helper; one printing a double links them.
@@ -296,12 +334,12 @@ pff_a_program_printing_no_float_links_no_float_code()
     val ints = linked_members("#include <stdio.h>\nint main(void) { printf(\"%d %s\\n\", 42, \"x\"); return 0; }\n")
     val reals = linked_members("#include <stdio.h>\nint main(void) { printf(\"%g\\n\", 0.5); return 0; }\n")
 
-    assert(links(ints, "__format.b8o") && links(ints, "__b8_float_hook.b8o"))
-    assert(!links(ints, "__b8_format_float.b8o") && !links(ints, "__b8_fpwork.b8o") && !links(ints, "__b8_halve12.b8o"))
-    assert(!links(ints, "__b8_unpack.b8o"))
-    assert(links(reals, "__b8_format_float.b8o") && links(reals, "__b8_fpwork.b8o") && links(reals, "__b8_halve12.b8o"))
+    assert(links(ints, "__format.b8o") && links(ints, "__mica_float_hook.b8o"))
+    assert(!links(ints, "__mica_format_float.b8o") && !links(ints, "__mica_fpwork.b8o") && !links(ints, "__mica_halve12.b8o"))
+    assert(!links(ints, "__mica_unpack.b8o"))
+    assert(links(reals, "__mica_format_float.b8o") && links(reals, "__mica_fpwork.b8o") && links(reals, "__mica_halve12.b8o"))
     // Printing needs only the unpacking; the rounding core is strtod's and math.h's.
-    assert(links(reals, "__b8_quadruple.b8o") && links(reals, "__b8_unpack.b8o") && !links(reals, "__b8_pack.b8o"))
+    assert(links(reals, "__mica_quadruple.b8o") && links(reals, "__mica_unpack.b8o") && !links(reals, "__mica_pack.b8o"))
 
 // Which units import the formatter (`gen_float.sysl`): a direct call of a printf-family function whose
 // format is a literal free of floating conversions does not, nor a call of a function the unit defines
@@ -310,7 +348,7 @@ pff_a_program_printing_no_float_links_no_float_code()
 // any other use of a family name, which may become a call.
 @test
 pff_the_units_that_import_the_formatter()
-    val mark = "        .global __b8_format_float\n"
+    val mark = "        .global __mica_format_float\n"
     val head = "#include <stdio.h>\n#include <stdarg.h>\n"
 
     for body in ["int main(void) { printf(\"%d %5.2s %%f %c\\n\", 1, \"ab\", 'c'); return 0; }",
@@ -335,7 +373,7 @@ pff_the_units_that_import_the_formatter()
 pff_without_the_formatter_a_floating_conversion_is_written_as_it_stands()
     val text = "#include <stdio.h>\nint main(void) { printf(\"[%f][%5.2e][%d]\\n\", 7); return 0; }\n"
     val g = b8_compile(text)
-    val unmarked = g.text.replace_all("        .global __b8_format_float\n", "")
+    val unmarked = g.text.replace_all("        .global __mica_format_float\n", "")
 
     assert(unmarked != g.text)
 

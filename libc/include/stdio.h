@@ -2,10 +2,10 @@
 #ifndef _STDIO_H
 #define _STDIO_H
 
-#include <b8config.h>
+#include <@CONFIG_HEADER@>
 
-#ifndef __B8_SIZE_T
-#define __B8_SIZE_T
+#ifndef __MICA_SIZE_T
+#define __MICA_SIZE_T
 typedef @SIZE_TYPE@ size_t;
 #endif
 
@@ -38,7 +38,7 @@ typedef @SIZE_TYPE@ size_t;
 /* A stream. Its buffer holds input, buf[pos..len), while the stream is reading and output,
    buf[0..len), otherwise; `one` is the one-byte buffer of an unbuffered stream and `back` ungetc's
    byte. A slot of the table whose flags allow neither reading nor writing is free. */
-typedef struct __b8_file {
+typedef struct __mica_file {
     unsigned char *buf;
     size_t size;
     size_t pos;
@@ -50,17 +50,17 @@ typedef struct __b8_file {
 } FILE;
 
 /* Every stream, stdin, stdout and stderr in the first three slots. */
-extern FILE __b8_files[FOPEN_MAX];
+extern FILE __mica_files[FOPEN_MAX];
 
-#define stdin (&__b8_files[0])
-#define stdout (&__b8_files[1])
-#define stderr (&__b8_files[2])
+#define stdin (&__mica_files[0])
+#define stdout (&__mica_files[1])
+#define stderr (&__mica_files[2])
 
 /* A file position for fgetpos and fsetpos: the byte offset ftell answers. */
 typedef long fpos_t;
 
 /* stdarg.h's va_list, which stdio.h may not define under that name (C99 §7.19.1p1). */
-typedef char *__b8_va_list;
+typedef char *__mica_va_list;
 
 int remove(const char *filename);
 int rename(const char *old, const char *new);
@@ -94,9 +94,9 @@ int fprintf(FILE *stream, const char *format, ...);
 int printf(const char *format, ...);
 int sprintf(char *s, const char *format, ...);
 int snprintf(char *s, size_t n, const char *format, ...);
-int vfprintf(FILE *stream, const char *format, __b8_va_list arg);
-int vprintf(const char *format, __b8_va_list arg);
-int vsprintf(char *s, const char *format, __b8_va_list arg);
-int vsnprintf(char *s, size_t n, const char *format, __b8_va_list arg);
+int vfprintf(FILE *stream, const char *format, __mica_va_list arg);
+int vprintf(const char *format, __mica_va_list arg);
+int vsprintf(char *s, const char *format, __mica_va_list arg);
+int vsnprintf(char *s, size_t n, const char *format, __mica_va_list arg);
 
 #endif
