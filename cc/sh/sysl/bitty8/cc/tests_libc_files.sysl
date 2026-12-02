@@ -1,0 +1,106 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+
+// The files mica is built from (`libc_sources.sysl`, `docs/libc.md` § Porting): every file under
+// `libc/`'s directories is read by some configuration of the library — a header, a C source, an
+// internal header or a member of the port — and read once, so a file nobody lists turns the suite red,
+// and a listed path with no file panics naming it (`mica_text`).
+
+// Every path under `libc/` some configuration of the library reads, as many times as the lists name
+// it: the installed headers, every C source with the core's C for the members a port may supply (the
+// portable library, binary64 sources and all), the internal headers, the port's members for a 16-bit
+// `int` and binary64 `double` and for a 32-bit `int` and binary32 `double`, and the port's members in
+// place of the core's.
+private libc_files_read() -> Buf[string]
+    var p: Buf[string] = buf()
+
+    for h in libc_include()
+        if !h.path.is_empty() then p.push(h.path)
+
+    for s in libc_c_sources(true, false) do p.push(s.path)
+
+    for h in LIBC_INTERNAL_HEADERS do p.push(h)
+
+    for t in [default_target(), variant_target(4, false, 4)]
+        for a in libc_port_required_paths(t) do p.push(a)
+
+    for a in libc_port_override_paths() do p.push(a)
+
+    p
+end libc_files_read
+
+// The names in `names` that are there more than once, each once, in their order.
+private repeated(names: Buf[string]) -> string
+    var seen: Buf[string] = buf()
+    var twice: Buf[string] = buf()
+
+    for n in names
+        if seen.contains(n) && !twice.contains(n) then twice.push(n)
+
+        seen.push(n)
+
+    twice.join(" ")
+end repeated
+
+@test
+files_every_file_under_libc_is_read_by_some_library()
+    val read = libc_files_read()
+    var unread: Buf[string] = buf()
+
+    for f in MICA
+        if !read.contains(f.path) then unread.push(f.path)
+
+    assert_eq(unread.join(" "), "")
+    assert_eq(repeated(read), "")
+    assert_eq(read.len(), MICA.len)
+
+@test
+files_the_top_of_libc_is_not_embedded()
+    var top: Buf[string] = buf()
+
+    for f in MICA
+        if !f.path.contains("/") then top.push(f.path)
+
+    assert_eq(top.join(" "), "")
+
+@test
+files_member_and_header_names_are_unique()
+    var c: Buf[string] = buf()
+    var h: Buf[string] = buf()
+
+    for s in libc_c_sources(true, false) do c.push(asm_name_of(s.name))
+
+    for a in libc_port_required(variant_target(4, false, 4)) do c.push(a.name)
+
+    for s in libc_include() do h.push(s.name)
+
+    assert_eq(repeated(c), "")
+    assert_eq(repeated(h), "")
+
+@test
+files_a_source_is_named_by_its_file_and_read_from_its_path()
+    val c = libc_c_sources()
+
+    assert_eq(c[0].name, "putchar.c")
+    assert_eq(c[0].path, "src/stdio/putchar.c")
+    assert(c[0].text == mica_text("src/stdio/putchar.c"))
+    assert(c[0].text.starts_with("/* putchar"))
+
+    val h = libc_include()
+    var stubs = ""
+    var config = ""
+
+    for s in h
+        if s.name == "sys/b8stubs.h" then stubs = s.path
+        if s.name == "b8config.h" then config = s.path
+
+    assert_eq(stubs, "arch/bitty8/include/sys/b8stubs.h")
+    assert_eq(config, "")
+    assert_eq(libc_port_required_paths(variant_target(4, false, 4)).join(" "),
+        "arch/bitty8/src/int32/setjmp.s arch/bitty8/src/int32/longjmp.s arch/bitty8/src/int32/__b8_int32.s " +
+        "arch/bitty8/src/double32/__b8_double32.s")
+    assert_eq(libc_port_required_paths(double32_target()).join(" "),
+        "arch/bitty8/src/setjmp.s arch/bitty8/src/longjmp.s arch/bitty8/src/double32/__b8_double32.s")
+end files_a_source_is_named_by_its_file_and_read_from_its_path

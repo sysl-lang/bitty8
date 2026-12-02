@@ -1,0 +1,58 @@
+module sh.sysl.bitty8.rtcheck
+@tests
+
+import sysl.buf.{Buf, buf}
+
+// The files the runtime and the stubs are built from: every file under `rt/` is a member of
+// `libb8rt.b8a` (`RT_MEMBERS`) and every file under `sys/` a member of `libb8host.b8a` for some host
+// and width of `int` (`host_stub_paths`), so a file nobody lists turns the suite red, and a listed
+// name with no file panics naming it (`embedded_text`).
+
+// The paths among `files` that are not in `listed`, then the ones `listed` names more than once.
+private unlisted(files: []const Embedded, listed: Buf[string]) -> string
+    var out: Buf[string] = buf()
+    var seen: Buf[string] = buf()
+
+    for f in files
+        if !listed.contains(f.path) then out.push(f.path)
+
+    for n in listed
+        if seen.contains(n) then out.push(s"twice:${n}")
+
+        seen.push(n)
+
+    out.join(" ")
+end unlisted
+
+@test
+files_every_file_under_rt_is_a_member()
+    var listed: Buf[string] = buf()
+
+    for n in RT_MEMBERS do listed.push(n)
+
+    assert_eq(unlisted(RT, listed), "")
+    assert_eq(library_sources().len(), RT.len)
+
+@test
+files_every_file_under_sys_is_a_member_for_some_host()
+    var listed: Buf[string] = buf()
+
+    for host in ["emu", "none"]
+        for int32 in [false, true]
+            for p in host_stub_paths(host, int32)
+                if !listed.contains(p) then listed.push(p)
+
+    assert_eq(unlisted(SYS, listed), "")
+    assert_eq(listed.len(), SYS.len)
+
+@test
+files_the_stubs_of_each_host_by_path()
+    assert_eq(host_stub_paths("emu", true).join(" "),
+        "hosted/int32/__b8_errno.s hosted/_read.s hosted/_write.s hosted/_open.s hosted/_close.s hosted/_lseek.s " +
+        "hosted/_isatty.s hosted/_unlink.s hosted/_rename.s hosted/_exit.s hosted/_abort.s hosted/int32/_sbrk.s")
+    assert_eq(host_stub_paths("none", false).join(" "),
+        "hosted/__b8_errno.s none/_read.s none/_write.s none/_open.s none/_close.s none/_lseek.s " +
+        "none/_isatty.s none/_unlink.s none/_rename.s none/_exit.s none/_abort.s none/_sbrk.s")
+    assert_eq(host_stub_paths("none", true)[0], "hosted/int32/__b8_errno.s")
+    assert_eq(host_stub_paths("none", true)[11], "none/_sbrk.s")
+    assert_eq(host_stub_paths("emu", false)[11], "hosted/_sbrk.s")

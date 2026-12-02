@@ -2,7 +2,7 @@ module sh.sysl.bitty8.cc
 @tests
 
 import sysl.buf.buf
-import sysl.text.from_utf8_lossy
+import rtcheck.sh.sysl.bitty8.rtcheck.embedded_text
 
 // The C programs under `tests/c/`: each parses and type-checks with no diagnostic at all, and its
 // print is a fixed point and exactly the text under `tests/c/printed/`. clang accepted each program
@@ -10,19 +10,28 @@ import sysl.text.from_utf8_lossy
 // `--target=msp430 -funsigned-char` — and each print, when they were written; a program or a print
 // that changes is checked so again by hand.
 
-val b8types_h = from_utf8_lossy(embed("../../../../../tests/c/b8types.h"))
-val list_c = from_utf8_lossy(embed("../../../../../tests/c/list.c"))
-val strings_c = from_utf8_lossy(embed("../../../../../tests/c/strings.c"))
-val format_c = from_utf8_lossy(embed("../../../../../tests/c/format.c"))
-val state_c = from_utf8_lossy(embed("../../../../../tests/c/state.c"))
+// The programs, the header they include and their prints, by their paths under `tests/c/`.
+val CORPUS = embed_dir("../../../../../tests/c")
 
-// The checks above for the program `text`, named `name`, beside the header it includes; `print` is
-// what it prints as.
-private assert_corpus(name: string, text: string, print: string)
+// The text of the file at `path` under `tests/c/`.
+private corpus(path: string) -> string = embedded_text(CORPUS, "tests/c", path)
+
+// The header and the programs, which the type checker's and the generator's tests compile too.
+val b8types_h = corpus("b8types.h")
+val list_c = corpus("list.c")
+val strings_c = corpus("strings.c")
+val format_c = corpus("format.c")
+val state_c = corpus("state.c")
+
+// The checks above for the program `name` under `tests/c/`, beside the header it includes, its print
+// the file of the same name under `tests/c/printed/`.
+private assert_corpus(name: string)
     var files = test_files()
+    val text = corpus(name)
+    val print = corpus(s"printed/${name}")
 
     files.add(name, text)
-    files.add("b8types.h", b8types_h)
+    files.add("b8types.h", corpus("b8types.h"))
 
     var reader = files.reader()
     val r = parse_file(&reader, name, buf())
@@ -44,16 +53,16 @@ end assert_corpus
 
 @test
 cor_linked_list()
-    assert_corpus("list.c", list_c, from_utf8_lossy(embed("../../../../../tests/c/printed/list.c")))
+    assert_corpus("list.c")
 
 @test
 cor_string_functions()
-    assert_corpus("strings.c", strings_c, from_utf8_lossy(embed("../../../../../tests/c/printed/strings.c")))
+    assert_corpus("strings.c")
 
 @test
 cor_formatter_with_a_char_pointer_va_list()
-    assert_corpus("format.c", format_c, from_utf8_lossy(embed("../../../../../tests/c/printed/format.c")))
+    assert_corpus("format.c")
 
 @test
 cor_state_machine()
-    assert_corpus("state.c", state_c, from_utf8_lossy(embed("../../../../../tests/c/printed/state.c")))
+    assert_corpus("state.c")

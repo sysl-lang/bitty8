@@ -7,18 +7,21 @@ module sh.sysl.bitty8.e2e
 import sysl.buf.{Buf, buf}
 import sysl.text.{from_utf8_lossy, str_builder}
 
-val block_copy_s = from_utf8_lossy(embed("../../../../../tests/asm/block_copy.s"))
-val table_lookup_s = from_utf8_lossy(embed("../../../../../tests/asm/table_lookup.s"))
-val jump_table_s = from_utf8_lossy(embed("../../../../../tests/asm/jump_table.s"))
-val add32_s = from_utf8_lossy(embed("../../../../../tests/asm/add32.s"))
-val c_function_s = from_utf8_lossy(embed("../../../../../tests/asm/c_function.s"))
-val list_walk_s = from_utf8_lossy(embed("../../../../../tests/asm/list_walk.s"))
-val hello_s = from_utf8_lossy(embed("../../../../../tests/asm/hello.s"))
-val main_s = from_utf8_lossy(embed("../../../../../tests/asm/main.s"))
-val lib_s = from_utf8_lossy(embed("../../../../../tests/asm/lib.s"))
+// The programs, by their file names under `tests/asm/`.
+val PROGRAMS = embed_dir("../../../../../tests/asm")
 
-// The run of the one source `text`, named `name`; any failure fails the test, naming its stage.
-ran(name: string, text: string) -> Run = finished(run_sources([AsmFile(name, text)]))
+// The text of the program `name` under `tests/asm/`.
+private asm_program(name: string) -> string
+    for f in PROGRAMS
+        if f.path == name then return from_utf8_lossy(f.bytes)
+
+    panic(s"there is no file 'tests/asm/${name}'")
+
+val main_s = asm_program("main.s")
+val lib_s = asm_program("lib.s")
+
+// The run of the one program `name` under `tests/asm/`; any failure fails the test, naming its stage.
+ran(name: string) -> Run = finished(run_sources([AsmFile(name, asm_program(name))]))
 
 finished(r: Result[Run, Failure]) -> Run = r match
     Ok(run) -> run
@@ -45,7 +48,7 @@ files(xs: []const AsmFile) -> Buf[AsmFile]
 
 @test
 e2e_block_copy_copies_and_sums_the_bytes()
-    val r = ran("block_copy.s", block_copy_s)
+    val r = ran("block_copy.s")
 
     assert_eq(r.text(), "Bitty8!")
     assert_eq(r.status, 0x65)
@@ -54,41 +57,41 @@ e2e_block_copy_copies_and_sums_the_bytes()
 
 @test
 e2e_table_lookup_reads_the_entries_it_is_asked_for()
-    val r = ran("table_lookup.s", table_lookup_s)
+    val r = ran("table_lookup.s")
 
     assert_eq(r.status, 0xA951)
     assert_eq(r.text(), "")
 
 @test
 e2e_jump_table_runs_each_commands_handler()
-    val r = ran("jump_table.s", jump_table_s)
+    val r = ran("jump_table.s")
 
     assert_eq(r.text(), "adc")
     assert_eq(r.status, 102)
 
 @test
 e2e_add32_carries_through_every_byte()
-    val r = ran("add32.s", add32_s)
+    val r = ran("add32.s")
 
     assert_eq(hex(r.output.view()), "10 00 00 04")
     assert_eq(r.status, 0x0400)
 
 @test
 e2e_c_function_adds_its_stack_arguments()
-    val r = ran("c_function.s", c_function_s)
+    val r = ran("c_function.s")
 
     assert_eq(r.text(), "7")
     assert_eq(r.status, 0x0217)
 
 @test
 e2e_list_walk_counts_and_sums_the_nodes()
-    val r = ran("list_walk.s", list_walk_s)
+    val r = ran("list_walk.s")
 
     assert_eq(r.status, 0x0464)
 
 @test
 e2e_hello_prints_in_one_write_and_a_byte_at_a_time()
-    val r = ran("hello.s", hello_s)
+    val r = ran("hello.s")
 
     assert_eq(r.text(), "hello, world\nand hello a byte at a time\n")
     assert_eq(r.status, 0)

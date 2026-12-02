@@ -5,7 +5,6 @@ module sh.sysl.bitty8.libccheck
 // one writes the section's exact diagnostic on stderr and aborts, status 134 as `b8emu` exits (128 + 6,
 // SIGABRT's number).
 
-import sysl.text.from_utf8_lossy
 import cc.sh.sysl.bitty8.cc.*
 import e2e.sh.sysl.bitty8.e2e.run_program
 
@@ -213,7 +212,7 @@ assert_cost_per_assertion()
     assert_eq(one - none, 26)
     assert_eq(two - one, 30)
 
-    val member = CSource("__mica_assert.c", from_utf8_lossy(embed("../../../../../libc/src/assert/__mica_assert.c")))
+    val member = CSource("__mica_assert.c", mica_text("src/assert/__mica_assert.c"))
     val on = libc_compiled(member)
     val off = libc_compiled(member, false)
 

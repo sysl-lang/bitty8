@@ -6,50 +6,52 @@ module sh.sysl.bitty8.rtcheck
 // libb8host.b8a libb8rt.b8a`.
 
 import sysl.buf.{Buf, buf}
-import sysl.text.from_utf8_lossy
+import sysl.path.file_name
 import obj.sh.sysl.bitty8.obj.{Archive, read}
 import isa.sh.sysl.bitty8.isa.{Inst, decode}
 
-val errno_s = from_utf8_lossy(embed("../../../../../sys/hosted/__b8_errno.s"))
-val read_s = from_utf8_lossy(embed("../../../../../sys/hosted/_read.s"))
-val write_s = from_utf8_lossy(embed("../../../../../sys/hosted/_write.s"))
-val open_s = from_utf8_lossy(embed("../../../../../sys/hosted/_open.s"))
-val close_s = from_utf8_lossy(embed("../../../../../sys/hosted/_close.s"))
-val lseek_s = from_utf8_lossy(embed("../../../../../sys/hosted/_lseek.s"))
-val isatty_s = from_utf8_lossy(embed("../../../../../sys/hosted/_isatty.s"))
-val unlink_s = from_utf8_lossy(embed("../../../../../sys/hosted/_unlink.s"))
-val rename_s = from_utf8_lossy(embed("../../../../../sys/hosted/_rename.s"))
-val exit_s = from_utf8_lossy(embed("../../../../../sys/hosted/_exit.s"))
-val abort_s = from_utf8_lossy(embed("../../../../../sys/hosted/_abort.s"))
-val sbrk_s = from_utf8_lossy(embed("../../../../../sys/hosted/_sbrk.s"))
+// Every stub under `sys/`, read while compiling, each by its path under `sys/` (`hosted/_read.s`,
+// `hosted/int32/_sbrk.s`, `none/_read.s`). The suite holds every one of them to being a member for
+// some host (`tests_files.sysl`).
+val SYS = embed_dir("../../../../../sys")
 
-// The two members that differ beside a C library built for a 32-bit `int` (`b8cc -mint32`), whose
-// `errno` is four bytes: `sys/hosted/int32/`.
-val errno32_s = from_utf8_lossy(embed("../../../../../sys/hosted/int32/__b8_errno.s"))
-val sbrk32_s = from_utf8_lossy(embed("../../../../../sys/hosted/int32/_sbrk.s"))
+// The members of `libb8host.b8a` by their file names, in member order, the same for every host.
+val STUBS = ["__b8_errno.s", "_read.s", "_write.s", "_open.s", "_close.s", "_lseek.s", "_isatty.s", "_unlink.s",
+    "_rename.s", "_exit.s", "_abort.s", "_sbrk.s"]
+
+// The paths under `sys/` of the members of `libb8host.b8a` for `host` (`"emu"` or `"none"`), beside a
+// C library built for a 32-bit `int` when `int32`, in member order (`STUBS`): `hosted/`'s for the
+// emulator, `none/`'s for no system (`docs/abi.md` § The none host) but `__b8_errno.s`, which is
+// `hosted/`'s and holds no TRAP. Beside a 32-bit `int` (`b8cc -mint32`), whose `errno` is four bytes,
+// `__b8_errno.s` is `hosted/int32/`'s, and so is the emulator's `_sbrk.s`.
+host_stub_paths(host: string, int32: bool) -> Buf[string]
+    if host != "emu" && host != "none" then panic(s"no host '${host}'")
+
+    var p: Buf[string] = buf()
+
+    for n in STUBS
+        val hosted = host == "emu" || n == "__b8_errno.s"
+        val wide = int32 && hosted && (n == "__b8_errno.s" || n == "_sbrk.s")
+
+        p.push(if wide then s"hosted/int32/${n}" elif hosted then s"hosted/${n}" else s"none/${n}")
+
+    p
+end host_stub_paths
+
+// The stubs at `paths` under `sys/`, each named by its file name.
+private stubs_at(paths: Buf[string]) -> Buf[Source]
+    var b: Buf[Source] = buf()
+
+    for p in paths do b.push(Source(file_name(p).unwrap(), embedded_text(SYS, "sys", p)))
+
+    b
 
 // The sources of `libb8host.b8a`, in member order.
 host_sources() -> Buf[Source] = host_sources_for(false)
 
 // The same beside a C library built for a 32-bit `int` when `int32`: the same members, under the same
 // names, two of them `sys/hosted/int32/`'s.
-host_sources_for(int32: bool) -> Buf[Source]
-    var b: Buf[Source] = buf()
-
-    b.push(Source("__b8_errno.s", if int32 then errno32_s else errno_s))
-    b.push(Source("_read.s", read_s))
-    b.push(Source("_write.s", write_s))
-    b.push(Source("_open.s", open_s))
-    b.push(Source("_close.s", close_s))
-    b.push(Source("_lseek.s", lseek_s))
-    b.push(Source("_isatty.s", isatty_s))
-    b.push(Source("_unlink.s", unlink_s))
-    b.push(Source("_rename.s", rename_s))
-    b.push(Source("_exit.s", exit_s))
-    b.push(Source("_abort.s", abort_s))
-    b.push(Source("_sbrk.s", if int32 then sbrk32_s else sbrk_s))
-    b
-end host_sources_for
+host_sources_for(int32: bool) -> Buf[Source] = stubs_at(host_stub_paths("emu", int32))
 
 // `libb8host.b8a` as `b8ar c` builds it, read back from its bytes.
 host_library() -> Archive = archive_named("libb8host.b8a", host_sources())
@@ -91,21 +93,6 @@ traps_in(a: Archive) -> Buf[string]
     found
 end traps_in
 
-// The stubs of a target with no system at all (`b8cc --make-sysroot --host none`, `docs/abi.md` § The
-// none host): `sys/none/`, where every stub but two fails with ENOSYS, `_exit` and `_abort` halt, and
-// `_sbrk` moves the break within a fixed heap. `__b8_errno.s` is `sys/hosted/`'s, which holds no TRAP.
-val none_read_s = from_utf8_lossy(embed("../../../../../sys/none/_read.s"))
-val none_write_s = from_utf8_lossy(embed("../../../../../sys/none/_write.s"))
-val none_open_s = from_utf8_lossy(embed("../../../../../sys/none/_open.s"))
-val none_close_s = from_utf8_lossy(embed("../../../../../sys/none/_close.s"))
-val none_lseek_s = from_utf8_lossy(embed("../../../../../sys/none/_lseek.s"))
-val none_isatty_s = from_utf8_lossy(embed("../../../../../sys/none/_isatty.s"))
-val none_unlink_s = from_utf8_lossy(embed("../../../../../sys/none/_unlink.s"))
-val none_rename_s = from_utf8_lossy(embed("../../../../../sys/none/_rename.s"))
-val none_exit_s = from_utf8_lossy(embed("../../../../../sys/none/_exit.s"))
-val none_abort_s = from_utf8_lossy(embed("../../../../../sys/none/_abort.s"))
-val none_sbrk_s = from_utf8_lossy(embed("../../../../../sys/none/_sbrk.s"))
-
 // The `_sbrk` margin below SP `sys/hosted/`'s stubs are written with, and the heap's top `sys/none/`'s
 // `_sbrk` is.
 val HOSTED_MARGIN: u64 = 256
@@ -114,32 +101,16 @@ val NONE_TOP: u64 = 0xF000
 // The sources of `libb8host.b8a` for `host` (`"emu"`, `host_sources_for`, or `"none"`), beside a C
 // library built for a 32-bit `int` when `int32`, under the same member names whichever it is: the
 // emulator's with `_sbrk`'s margin below SP `margin` bytes, the stubs of no system with the heap's top
-// at `top`. Each value is written into its stub's `.equ` line.
+// at `top` (`host_stub_paths`). Each value is written into its stub's `.equ` line.
 host_sources_configured(host: string, int32: bool, margin: u64, top: u64) -> Buf[Source]
-    if host == "emu" then
-        var b = host_sources_for(int32)
+    var b = stubs_at(host_stub_paths(host, int32))
 
-        for i in 0..<b.len()
-            if b[i].name == "_sbrk.s" then b[i] = Source("_sbrk.s", with_equ(b[i].text, "margin", s"${margin}"))
+    for i in 0..<b.len()
+        if b[i].name == "_sbrk.s" then
+            val equ = if host == "emu" then with_equ(b[i].text, "margin", s"${margin}") else with_equ(b[i].text, "top", f"0x${top}%04X")
 
-        return b
+            b[i] = Source("_sbrk.s", equ)
 
-    if host != "none" then panic(s"no host '${host}'")
-
-    var b: Buf[Source] = buf()
-
-    b.push(Source("__b8_errno.s", if int32 then errno32_s else errno_s))
-    b.push(Source("_read.s", none_read_s))
-    b.push(Source("_write.s", none_write_s))
-    b.push(Source("_open.s", none_open_s))
-    b.push(Source("_close.s", none_close_s))
-    b.push(Source("_lseek.s", none_lseek_s))
-    b.push(Source("_isatty.s", none_isatty_s))
-    b.push(Source("_unlink.s", none_unlink_s))
-    b.push(Source("_rename.s", none_rename_s))
-    b.push(Source("_exit.s", none_exit_s))
-    b.push(Source("_abort.s", none_abort_s))
-    b.push(Source("_sbrk.s", with_equ(none_sbrk_s, "top", f"0x${top}%04X")))
     b
 end host_sources_configured
 

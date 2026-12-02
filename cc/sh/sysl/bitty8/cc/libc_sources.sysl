@@ -1,37 +1,62 @@
 module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
-import sysl.text.{from_utf8_lossy, str_builder}
+import sysl.path.file_name
+import sysl.text.str_builder
 import e2e.sh.sysl.bitty8.e2e.AsmFile
+import rtcheck.sh.sysl.bitty8.rtcheck.embedded_text
 
 // The C library this compiler carries, mica (`libc/README.md`, `docs/libc.md`), read into the binary
-// while it is compiled, so `b8cc --make-sysroot` needs no checkout. mica is a portable core — the
-// sources under `libc/src/`, a directory for each header and `internal/` for what several share, and
-// the header templates under `libc/include/` — and a port, Bitty8's under `libc/arch/bitty8/`: the
+// while it is compiled (`MICA`), so `b8cc --make-sysroot` needs no checkout. mica is a portable core —
+// the sources under `libc/src/`, a directory for each header and `internal/` for what several share,
+// and the header templates under `libc/include/` — and a port, Bitty8's under `libc/arch/bitty8/`: the
 // headers whose values are the target's, the internal `__port.h` through which the core reaches the
 // system stubs, and the assembly members. `libc.b8a` is every core source compiled by this compiler,
 // assembled and stored as one member each, then the port's members, a port's member taking the place
 // of the core's of the same name (`libc_members`); both the tests and the sysroot build the archive
-// from that list.
+// from that list. The lists below name each file by its path under `libc/`, in the order the library
+// is built in, which is not the order of the paths.
 
-// One source of the library: its file name (a header's relative to `include/`) and its text, and
-// whether it is a member only of a library whose `double` is binary64 — a `double` function of
-// `math.h` or a core only they reach, strtod, binary64's packing and unpacking, nexttowardf over a binary64 `long
-// double`. A library built for `-mdouble=32` leaves each such source out and defines its function as
-// the float one under a second name (`double32_aliases`).
+// Every file under `libc/`'s directories, read while compiling, each by its path under `libc/`
+// (`src/stdio/putchar.c`, `include/stdio.h`, `arch/bitty8/src/setjmp.s`); `libc/README.md`, at the
+// top, is not part of the library. The suite holds every one of them to being read by some
+// configuration of the library (`tests_libc_files.sysl`).
+val MICA = embed_dir("../../../../../libc", glob = "*/**")
+
+// The text of mica's file at `path` under `libc/`. A path with no file is a fault of the toolchain.
+mica_text(path: string) -> string = embedded_text(MICA, "libc", path)
+
+// One source of the library: its file name (a header's relative to `include/`) and its text, whether
+// it is a member only of a library whose `double` is binary64 — a `double` function of `math.h` or a
+// core only they reach, strtod, binary64's packing and unpacking, nexttowardf over a binary64 `long
+// double` — and the path under `libc/` it is read from, empty for one written from the configuration
+// (`b8config.h`). A library built for `-mdouble=32` leaves each binary64 source out and defines its
+// function as the float one under a second name (`double32_aliases`).
 struct CSource
     name: string
     text: string
     binary64: bool = false
+    path: string = ""
 
-// The core source `name`, whose bytes are `text`.
-private core(name: string, text: []const u8) -> CSource = CSource(name, from_utf8_lossy(text))
+// The core source at `path` under `libc/`, named by its file name.
+private core(path: string) -> CSource = CSource(file_name(path).unwrap(), mica_text(path), false, path)
 
 // The same for a source that is a member only beside a binary64 `double`.
-private wide(name: string, text: []const u8) -> CSource = CSource(name, from_utf8_lossy(text), true)
+private wide(path: string) -> CSource = CSource(file_name(path).unwrap(), mica_text(path), true, path)
 
-// The port's assembly member `name`, whose bytes are `text`.
-private port(name: string, text: []const u8) -> AsmFile = AsmFile(name, from_utf8_lossy(text))
+// The port's assembly member at `path` under `libc/`, named by its file name.
+private port(path: string) -> AsmFile = AsmFile(file_name(path).unwrap(), mica_text(path))
+
+// The port's members at `paths`, in their order.
+private ports(paths: Buf[string]) -> Buf[AsmFile]
+    var m: Buf[AsmFile] = buf()
+
+    for p in paths do m.push(port(p))
+
+    m
+
+// A header's name for the file at `path` under `libc/`: its path below the `include/` it is in.
+private header_name(path: string) -> string = path[path.index_of("include/").unwrap() + 8..]
 
 // The library's public headers for a sysroot configured by `c`, by their names under `include/`: the
 // core's (`libc/include/`) and the port's (`libc/arch/bitty8/include/`: `errno.h`, `setjmp.h` and
@@ -42,24 +67,25 @@ private port(name: string, text: []const u8) -> AsmFile = AsmFile(name, from_utf
 libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     var h: Buf[CSource] = buf()
     val v = header_values(c)
-    val template = (name: string, text: []const u8) -> CSource(name, filled(name, from_utf8_lossy(text), v))
+    val header = (path: string) -> CSource(header_name(path), mica_text(path), false, path)
+    val template = (path: string) -> CSource(header_name(path), filled(header_name(path), mica_text(path), v), false, path)
 
-    h.push(template("stdint.h", embed("../../../../../libc/include/stdint.h")))
-    h.push(core("inttypes.h", embed("../../../../../libc/include/inttypes.h")))
-    h.push(template("stdio.h", embed("../../../../../libc/include/stdio.h")))
-    h.push(template("stdlib.h", embed("../../../../../libc/include/stdlib.h")))
-    h.push(template("stddef.h", embed("../../../../../libc/include/stddef.h")))
-    h.push(core("stdbool.h", embed("../../../../../libc/include/stdbool.h")))
-    h.push(template("limits.h", embed("../../../../../libc/include/limits.h")))
-    h.push(core("float.h", embed("../../../../../libc/include/float.h")))
-    h.push(template("string.h", embed("../../../../../libc/include/string.h")))
-    h.push(core("ctype.h", embed("../../../../../libc/include/ctype.h")))
-    h.push(core("stdarg.h", embed("../../../../../libc/include/stdarg.h")))
-    h.push(core("errno.h", embed("../../../../../libc/arch/bitty8/include/errno.h")))
-    h.push(template("sys/b8stubs.h", embed("../../../../../libc/arch/bitty8/include/sys/b8stubs.h")))
-    h.push(core("setjmp.h", embed("../../../../../libc/arch/bitty8/include/setjmp.h")))
-    h.push(core("assert.h", embed("../../../../../libc/include/assert.h")))
-    h.push(core("math.h", embed("../../../../../libc/include/math.h")))
+    h.push(template("include/stdint.h"))
+    h.push(header("include/inttypes.h"))
+    h.push(template("include/stdio.h"))
+    h.push(template("include/stdlib.h"))
+    h.push(template("include/stddef.h"))
+    h.push(header("include/stdbool.h"))
+    h.push(template("include/limits.h"))
+    h.push(header("include/float.h"))
+    h.push(template("include/string.h"))
+    h.push(header("include/ctype.h"))
+    h.push(header("include/stdarg.h"))
+    h.push(header("arch/bitty8/include/errno.h"))
+    h.push(template("arch/bitty8/include/sys/b8stubs.h"))
+    h.push(header("arch/bitty8/include/setjmp.h"))
+    h.push(header("include/assert.h"))
+    h.push(header("include/math.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -143,17 +169,17 @@ end filled
 libc_console_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(core("putchar.c", embed("../../../../../libc/src/stdio/putchar.c")))
-    b.push(core("getchar.c", embed("../../../../../libc/src/stdio/getchar.c")))
-    b.push(core("fputc.c", embed("../../../../../libc/src/stdio/fputc.c")))
-    b.push(core("fgetc.c", embed("../../../../../libc/src/stdio/fgetc.c")))
-    b.push(core("__mica_files.c", embed("../../../../../libc/src/stdio/__mica_files.c")))
-    b.push(core("__mica_flush.c", embed("../../../../../libc/src/stdio/__mica_flush.c")))
-    b.push(core("__mica_put.c", embed("../../../../../libc/src/stdio/__mica_put.c")))
-    b.push(core("__mica_in.c", embed("../../../../../libc/src/stdio/__mica_in.c")))
-    b.push(core("__mica_get.c", embed("../../../../../libc/src/stdio/__mica_get.c")))
-    b.push(core("exit.c", embed("../../../../../libc/src/stdlib/exit.c")))
-    b.push(core("abort.c", embed("../../../../../libc/src/stdlib/abort.c")))
+    b.push(core("src/stdio/putchar.c"))
+    b.push(core("src/stdio/getchar.c"))
+    b.push(core("src/stdio/fputc.c"))
+    b.push(core("src/stdio/fgetc.c"))
+    b.push(core("src/stdio/__mica_files.c"))
+    b.push(core("src/stdio/__mica_flush.c"))
+    b.push(core("src/stdio/__mica_put.c"))
+    b.push(core("src/stdio/__mica_in.c"))
+    b.push(core("src/stdio/__mica_get.c"))
+    b.push(core("src/stdlib/exit.c"))
+    b.push(core("src/stdlib/abort.c"))
     b
 end libc_console_sources
 
@@ -170,90 +196,90 @@ end libc_console_sources
 libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Target = default_target()) -> Buf[CSource]
     var all = libc_console_sources()
 
-    all.push(core("memcpy.c", embed("../../../../../libc/src/string/memcpy.c")))
-    all.push(core("memmove.c", embed("../../../../../libc/src/string/memmove.c")))
-    all.push(core("memset.c", embed("../../../../../libc/src/string/memset.c")))
-    all.push(core("memcmp.c", embed("../../../../../libc/src/string/memcmp.c")))
-    all.push(core("strlen.c", embed("../../../../../libc/src/string/strlen.c")))
-    all.push(core("strcpy.c", embed("../../../../../libc/src/string/strcpy.c")))
-    all.push(core("strncpy.c", embed("../../../../../libc/src/string/strncpy.c")))
-    all.push(core("strcat.c", embed("../../../../../libc/src/string/strcat.c")))
-    all.push(core("strcmp.c", embed("../../../../../libc/src/string/strcmp.c")))
-    all.push(core("strncmp.c", embed("../../../../../libc/src/string/strncmp.c")))
-    all.push(core("strchr.c", embed("../../../../../libc/src/string/strchr.c")))
-    all.push(core("strrchr.c", embed("../../../../../libc/src/string/strrchr.c")))
-    all.push(core("strstr.c", embed("../../../../../libc/src/string/strstr.c")))
-    all.push(core("strerror.c", embed("../../../../../libc/src/string/strerror.c")))
-    all.push(core("isalpha.c", embed("../../../../../libc/src/ctype/isalpha.c")))
-    all.push(core("isdigit.c", embed("../../../../../libc/src/ctype/isdigit.c")))
-    all.push(core("isalnum.c", embed("../../../../../libc/src/ctype/isalnum.c")))
-    all.push(core("isspace.c", embed("../../../../../libc/src/ctype/isspace.c")))
-    all.push(core("isupper.c", embed("../../../../../libc/src/ctype/isupper.c")))
-    all.push(core("islower.c", embed("../../../../../libc/src/ctype/islower.c")))
-    all.push(core("isxdigit.c", embed("../../../../../libc/src/ctype/isxdigit.c")))
-    all.push(core("ispunct.c", embed("../../../../../libc/src/ctype/ispunct.c")))
-    all.push(core("toupper.c", embed("../../../../../libc/src/ctype/toupper.c")))
-    all.push(core("tolower.c", embed("../../../../../libc/src/ctype/tolower.c")))
-    all.push(core("abs.c", embed("../../../../../libc/src/stdlib/abs.c")))
-    all.push(core("atoi.c", embed("../../../../../libc/src/stdlib/atoi.c")))
-    all.push(core("labs.c", embed("../../../../../libc/src/stdlib/labs.c")))
-    all.push(core("ldiv.c", embed("../../../../../libc/src/stdlib/ldiv.c")))
-    all.push(core("atol.c", embed("../../../../../libc/src/stdlib/atol.c")))
-    all.push(core("__mica_strto.c", embed("../../../../../libc/src/stdlib/__mica_strto.c")))
-    all.push(core("strtol.c", embed("../../../../../libc/src/stdlib/strtol.c")))
-    all.push(core("strtoul.c", embed("../../../../../libc/src/stdlib/strtoul.c")))
-    all.push(core("llabs.c", embed("../../../../../libc/src/stdlib/llabs.c")))
-    all.push(core("lldiv.c", embed("../../../../../libc/src/stdlib/lldiv.c")))
-    all.push(core("atoll.c", embed("../../../../../libc/src/stdlib/atoll.c")))
-    all.push(core("__mica_strtoll.c", embed("../../../../../libc/src/stdlib/__mica_strtoll.c")))
-    all.push(core("strtoll.c", embed("../../../../../libc/src/stdlib/strtoll.c")))
-    all.push(core("strtoull.c", embed("../../../../../libc/src/stdlib/strtoull.c")))
-    all.push(core("imaxabs.c", embed("../../../../../libc/src/inttypes/imaxabs.c")))
-    all.push(core("imaxdiv.c", embed("../../../../../libc/src/inttypes/imaxdiv.c")))
-    all.push(core("strtoimax.c", embed("../../../../../libc/src/inttypes/strtoimax.c")))
-    all.push(core("strtoumax.c", embed("../../../../../libc/src/inttypes/strtoumax.c")))
-    all.push(core("rand.c", embed("../../../../../libc/src/stdlib/rand.c")))
-    all.push(core("srand.c", embed("../../../../../libc/src/stdlib/srand.c")))
-    all.push(core("qsort.c", embed("../../../../../libc/src/stdlib/qsort.c")))
-    all.push(core("bsearch.c", embed("../../../../../libc/src/stdlib/bsearch.c")))
-    all.push(core("malloc.c", embed("../../../../../libc/src/stdlib/malloc.c")))
-    all.push(core("free.c", embed("../../../../../libc/src/stdlib/free.c")))
-    all.push(core("calloc.c", embed("../../../../../libc/src/stdlib/calloc.c")))
-    all.push(core("realloc.c", embed("../../../../../libc/src/stdlib/realloc.c")))
-    all.push(core("__format.c", embed("../../../../../libc/src/stdio/__format.c")))
-    all.push(core("puts.c", embed("../../../../../libc/src/stdio/puts.c")))
-    all.push(core("printf.c", embed("../../../../../libc/src/stdio/printf.c")))
-    all.push(core("vprintf.c", embed("../../../../../libc/src/stdio/vprintf.c")))
-    all.push(core("sprintf.c", embed("../../../../../libc/src/stdio/sprintf.c")))
-    all.push(core("vsprintf.c", embed("../../../../../libc/src/stdio/vsprintf.c")))
-    all.push(core("snprintf.c", embed("../../../../../libc/src/stdio/snprintf.c")))
-    all.push(core("vsnprintf.c", embed("../../../../../libc/src/stdio/vsnprintf.c")))
-    all.push(core("fprintf.c", embed("../../../../../libc/src/stdio/fprintf.c")))
-    all.push(core("vfprintf.c", embed("../../../../../libc/src/stdio/vfprintf.c")))
-    all.push(core("putc.c", embed("../../../../../libc/src/stdio/putc.c")))
-    all.push(core("getc.c", embed("../../../../../libc/src/stdio/getc.c")))
-    all.push(core("fputs.c", embed("../../../../../libc/src/stdio/fputs.c")))
-    all.push(core("fgets.c", embed("../../../../../libc/src/stdio/fgets.c")))
-    all.push(core("fread.c", embed("../../../../../libc/src/stdio/fread.c")))
-    all.push(core("fwrite.c", embed("../../../../../libc/src/stdio/fwrite.c")))
-    all.push(core("ungetc.c", embed("../../../../../libc/src/stdio/ungetc.c")))
-    all.push(core("fopen.c", embed("../../../../../libc/src/stdio/fopen.c")))
-    all.push(core("fclose.c", embed("../../../../../libc/src/stdio/fclose.c")))
-    all.push(core("fflush.c", embed("../../../../../libc/src/stdio/fflush.c")))
-    all.push(core("setvbuf.c", embed("../../../../../libc/src/stdio/setvbuf.c")))
-    all.push(core("setbuf.c", embed("../../../../../libc/src/stdio/setbuf.c")))
-    all.push(core("feof.c", embed("../../../../../libc/src/stdio/feof.c")))
-    all.push(core("ferror.c", embed("../../../../../libc/src/stdio/ferror.c")))
-    all.push(core("clearerr.c", embed("../../../../../libc/src/stdio/clearerr.c")))
-    all.push(core("remove.c", embed("../../../../../libc/src/stdio/remove.c")))
-    all.push(core("rename.c", embed("../../../../../libc/src/stdio/rename.c")))
-    all.push(core("perror.c", embed("../../../../../libc/src/stdio/perror.c")))
-    all.push(core("fseek.c", embed("../../../../../libc/src/stdio/fseek.c")))
-    all.push(core("ftell.c", embed("../../../../../libc/src/stdio/ftell.c")))
-    all.push(core("rewind.c", embed("../../../../../libc/src/stdio/rewind.c")))
-    all.push(core("fgetpos.c", embed("../../../../../libc/src/stdio/fgetpos.c")))
-    all.push(core("fsetpos.c", embed("../../../../../libc/src/stdio/fsetpos.c")))
-    all.push(core("__mica_assert.c", embed("../../../../../libc/src/assert/__mica_assert.c")))
+    all.push(core("src/string/memcpy.c"))
+    all.push(core("src/string/memmove.c"))
+    all.push(core("src/string/memset.c"))
+    all.push(core("src/string/memcmp.c"))
+    all.push(core("src/string/strlen.c"))
+    all.push(core("src/string/strcpy.c"))
+    all.push(core("src/string/strncpy.c"))
+    all.push(core("src/string/strcat.c"))
+    all.push(core("src/string/strcmp.c"))
+    all.push(core("src/string/strncmp.c"))
+    all.push(core("src/string/strchr.c"))
+    all.push(core("src/string/strrchr.c"))
+    all.push(core("src/string/strstr.c"))
+    all.push(core("src/string/strerror.c"))
+    all.push(core("src/ctype/isalpha.c"))
+    all.push(core("src/ctype/isdigit.c"))
+    all.push(core("src/ctype/isalnum.c"))
+    all.push(core("src/ctype/isspace.c"))
+    all.push(core("src/ctype/isupper.c"))
+    all.push(core("src/ctype/islower.c"))
+    all.push(core("src/ctype/isxdigit.c"))
+    all.push(core("src/ctype/ispunct.c"))
+    all.push(core("src/ctype/toupper.c"))
+    all.push(core("src/ctype/tolower.c"))
+    all.push(core("src/stdlib/abs.c"))
+    all.push(core("src/stdlib/atoi.c"))
+    all.push(core("src/stdlib/labs.c"))
+    all.push(core("src/stdlib/ldiv.c"))
+    all.push(core("src/stdlib/atol.c"))
+    all.push(core("src/stdlib/__mica_strto.c"))
+    all.push(core("src/stdlib/strtol.c"))
+    all.push(core("src/stdlib/strtoul.c"))
+    all.push(core("src/stdlib/llabs.c"))
+    all.push(core("src/stdlib/lldiv.c"))
+    all.push(core("src/stdlib/atoll.c"))
+    all.push(core("src/stdlib/__mica_strtoll.c"))
+    all.push(core("src/stdlib/strtoll.c"))
+    all.push(core("src/stdlib/strtoull.c"))
+    all.push(core("src/inttypes/imaxabs.c"))
+    all.push(core("src/inttypes/imaxdiv.c"))
+    all.push(core("src/inttypes/strtoimax.c"))
+    all.push(core("src/inttypes/strtoumax.c"))
+    all.push(core("src/stdlib/rand.c"))
+    all.push(core("src/stdlib/srand.c"))
+    all.push(core("src/stdlib/qsort.c"))
+    all.push(core("src/stdlib/bsearch.c"))
+    all.push(core("src/stdlib/malloc.c"))
+    all.push(core("src/stdlib/free.c"))
+    all.push(core("src/stdlib/calloc.c"))
+    all.push(core("src/stdlib/realloc.c"))
+    all.push(core("src/stdio/__format.c"))
+    all.push(core("src/stdio/puts.c"))
+    all.push(core("src/stdio/printf.c"))
+    all.push(core("src/stdio/vprintf.c"))
+    all.push(core("src/stdio/sprintf.c"))
+    all.push(core("src/stdio/vsprintf.c"))
+    all.push(core("src/stdio/snprintf.c"))
+    all.push(core("src/stdio/vsnprintf.c"))
+    all.push(core("src/stdio/fprintf.c"))
+    all.push(core("src/stdio/vfprintf.c"))
+    all.push(core("src/stdio/putc.c"))
+    all.push(core("src/stdio/getc.c"))
+    all.push(core("src/stdio/fputs.c"))
+    all.push(core("src/stdio/fgets.c"))
+    all.push(core("src/stdio/fread.c"))
+    all.push(core("src/stdio/fwrite.c"))
+    all.push(core("src/stdio/ungetc.c"))
+    all.push(core("src/stdio/fopen.c"))
+    all.push(core("src/stdio/fclose.c"))
+    all.push(core("src/stdio/fflush.c"))
+    all.push(core("src/stdio/setvbuf.c"))
+    all.push(core("src/stdio/setbuf.c"))
+    all.push(core("src/stdio/feof.c"))
+    all.push(core("src/stdio/ferror.c"))
+    all.push(core("src/stdio/clearerr.c"))
+    all.push(core("src/stdio/remove.c"))
+    all.push(core("src/stdio/rename.c"))
+    all.push(core("src/stdio/perror.c"))
+    all.push(core("src/stdio/fseek.c"))
+    all.push(core("src/stdio/ftell.c"))
+    all.push(core("src/stdio/rewind.c"))
+    all.push(core("src/stdio/fgetpos.c"))
+    all.push(core("src/stdio/fsetpos.c"))
+    all.push(core("src/assert/__mica_assert.c"))
 
     for s in libc_float_sources() do all.push(s)
 
@@ -284,14 +310,14 @@ end libc_c_sources
 libc_float_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(core("__mica_format_float.c", embed("../../../../../libc/src/stdio/__mica_format_float.c")))
-    b.push(core("__mica_fpwork.c", embed("../../../../../libc/src/internal/__mica_fpwork.c")))
-    b.push(wide("__mica_unpack.c", embed("../../../../../libc/src/internal/__mica_unpack.c")))
-    b.push(wide("__mica_pack.c", embed("../../../../../libc/src/internal/__mica_pack.c")))
-    b.push(core("__mica_strtod.c", embed("../../../../../libc/src/stdlib/__mica_strtod.c")))
-    b.push(wide("strtod.c", embed("../../../../../libc/src/stdlib/strtod.c")))
-    b.push(core("strtof.c", embed("../../../../../libc/src/stdlib/strtof.c")))
-    b.push(core("atof.c", embed("../../../../../libc/src/stdlib/atof.c")))
+    b.push(core("src/stdio/__mica_format_float.c"))
+    b.push(core("src/internal/__mica_fpwork.c"))
+    b.push(wide("src/internal/__mica_unpack.c"))
+    b.push(wide("src/internal/__mica_pack.c"))
+    b.push(core("src/stdlib/__mica_strtod.c"))
+    b.push(wide("src/stdlib/strtod.c"))
+    b.push(core("src/stdlib/strtof.c"))
+    b.push(core("src/stdlib/atof.c"))
     b
 end libc_float_sources
 
@@ -300,74 +326,74 @@ end libc_float_sources
 libc_math_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(wide("__mica_integral.c", embed("../../../../../libc/src/math/__mica_integral.c")))
-    b.push(wide("__mica_remainder.c", embed("../../../../../libc/src/math/__mica_remainder.c")))
-    b.push(wide("__mica_fma.c", embed("../../../../../libc/src/math/__mica_fma.c")))
-    b.push(wide("__mica_fpclassify.c", embed("../../../../../libc/src/math/__mica_fpclassify.c")))
-    b.push(core("__mica_fpclassifyf.c", embed("../../../../../libc/src/math/__mica_fpclassifyf.c")))
-    b.push(wide("__mica_signbit.c", embed("../../../../../libc/src/math/__mica_signbit.c")))
-    b.push(core("__mica_signbitf.c", embed("../../../../../libc/src/math/__mica_signbitf.c")))
-    b.push(core("__mica_islessgreater.c", embed("../../../../../libc/src/math/__mica_islessgreater.c")))
-    b.push(core("__mica_isunordered.c", embed("../../../../../libc/src/math/__mica_isunordered.c")))
-    b.push(wide("fabs.c", embed("../../../../../libc/src/math/fabs.c")))
-    b.push(wide("floor.c", embed("../../../../../libc/src/math/floor.c")))
-    b.push(wide("ceil.c", embed("../../../../../libc/src/math/ceil.c")))
-    b.push(wide("trunc.c", embed("../../../../../libc/src/math/trunc.c")))
-    b.push(wide("round.c", embed("../../../../../libc/src/math/round.c")))
-    b.push(wide("lround.c", embed("../../../../../libc/src/math/lround.c")))
-    b.push(wide("llround.c", embed("../../../../../libc/src/math/llround.c")))
-    b.push(wide("rint.c", embed("../../../../../libc/src/math/rint.c")))
-    b.push(wide("lrint.c", embed("../../../../../libc/src/math/lrint.c")))
-    b.push(wide("llrint.c", embed("../../../../../libc/src/math/llrint.c")))
-    b.push(wide("fmod.c", embed("../../../../../libc/src/math/fmod.c")))
-    b.push(wide("remainder.c", embed("../../../../../libc/src/math/remainder.c")))
-    b.push(wide("remquo.c", embed("../../../../../libc/src/math/remquo.c")))
-    b.push(wide("sqrt.c", embed("../../../../../libc/src/math/sqrt.c")))
-    b.push(wide("frexp.c", embed("../../../../../libc/src/math/frexp.c")))
-    b.push(wide("scalbln.c", embed("../../../../../libc/src/math/scalbln.c")))
-    b.push(wide("scalbn.c", embed("../../../../../libc/src/math/scalbn.c")))
-    b.push(wide("ilogb.c", embed("../../../../../libc/src/math/ilogb.c")))
-    b.push(wide("logb.c", embed("../../../../../libc/src/math/logb.c")))
-    b.push(wide("modf.c", embed("../../../../../libc/src/math/modf.c")))
-    b.push(wide("copysign.c", embed("../../../../../libc/src/math/copysign.c")))
-    b.push(wide("nan.c", embed("../../../../../libc/src/math/nan.c")))
-    b.push(wide("nextafter.c", embed("../../../../../libc/src/math/nextafter.c")))
-    b.push(wide("fdim.c", embed("../../../../../libc/src/math/fdim.c")))
-    b.push(wide("fmax.c", embed("../../../../../libc/src/math/fmax.c")))
-    b.push(wide("fmin.c", embed("../../../../../libc/src/math/fmin.c")))
-    b.push(wide("fma.c", embed("../../../../../libc/src/math/fma.c")))
-    b.push(core("__mica_packf.c", embed("../../../../../libc/src/math/__mica_packf.c")))
-    b.push(core("__mica_unpackf.c", embed("../../../../../libc/src/math/__mica_unpackf.c")))
-    b.push(core("__mica_integralf.c", embed("../../../../../libc/src/math/__mica_integralf.c")))
-    b.push(core("__mica_remainderf.c", embed("../../../../../libc/src/math/__mica_remainderf.c")))
-    b.push(core("fabsf.c", embed("../../../../../libc/src/math/fabsf.c")))
-    b.push(core("floorf.c", embed("../../../../../libc/src/math/floorf.c")))
-    b.push(core("ceilf.c", embed("../../../../../libc/src/math/ceilf.c")))
-    b.push(core("truncf.c", embed("../../../../../libc/src/math/truncf.c")))
-    b.push(core("roundf.c", embed("../../../../../libc/src/math/roundf.c")))
-    b.push(core("lroundf.c", embed("../../../../../libc/src/math/lroundf.c")))
-    b.push(core("llroundf.c", embed("../../../../../libc/src/math/llroundf.c")))
-    b.push(core("rintf.c", embed("../../../../../libc/src/math/rintf.c")))
-    b.push(core("lrintf.c", embed("../../../../../libc/src/math/lrintf.c")))
-    b.push(core("llrintf.c", embed("../../../../../libc/src/math/llrintf.c")))
-    b.push(core("fmodf.c", embed("../../../../../libc/src/math/fmodf.c")))
-    b.push(core("remainderf.c", embed("../../../../../libc/src/math/remainderf.c")))
-    b.push(core("remquof.c", embed("../../../../../libc/src/math/remquof.c")))
-    b.push(core("sqrtf.c", embed("../../../../../libc/src/math/sqrtf.c")))
-    b.push(core("frexpf.c", embed("../../../../../libc/src/math/frexpf.c")))
-    b.push(core("scalblnf.c", embed("../../../../../libc/src/math/scalblnf.c")))
-    b.push(core("scalbnf.c", embed("../../../../../libc/src/math/scalbnf.c")))
-    b.push(core("ilogbf.c", embed("../../../../../libc/src/math/ilogbf.c")))
-    b.push(core("logbf.c", embed("../../../../../libc/src/math/logbf.c")))
-    b.push(core("modff.c", embed("../../../../../libc/src/math/modff.c")))
-    b.push(core("copysignf.c", embed("../../../../../libc/src/math/copysignf.c")))
-    b.push(core("nanf.c", embed("../../../../../libc/src/math/nanf.c")))
-    b.push(core("nextafterf.c", embed("../../../../../libc/src/math/nextafterf.c")))
-    b.push(wide("nexttowardf.c", embed("../../../../../libc/src/math/nexttowardf.c")))
-    b.push(core("fdimf.c", embed("../../../../../libc/src/math/fdimf.c")))
-    b.push(core("fmaxf.c", embed("../../../../../libc/src/math/fmaxf.c")))
-    b.push(core("fminf.c", embed("../../../../../libc/src/math/fminf.c")))
-    b.push(core("fmaf.c", embed("../../../../../libc/src/math/fmaf.c")))
+    b.push(wide("src/math/__mica_integral.c"))
+    b.push(wide("src/math/__mica_remainder.c"))
+    b.push(wide("src/math/__mica_fma.c"))
+    b.push(wide("src/math/__mica_fpclassify.c"))
+    b.push(core("src/math/__mica_fpclassifyf.c"))
+    b.push(wide("src/math/__mica_signbit.c"))
+    b.push(core("src/math/__mica_signbitf.c"))
+    b.push(core("src/math/__mica_islessgreater.c"))
+    b.push(core("src/math/__mica_isunordered.c"))
+    b.push(wide("src/math/fabs.c"))
+    b.push(wide("src/math/floor.c"))
+    b.push(wide("src/math/ceil.c"))
+    b.push(wide("src/math/trunc.c"))
+    b.push(wide("src/math/round.c"))
+    b.push(wide("src/math/lround.c"))
+    b.push(wide("src/math/llround.c"))
+    b.push(wide("src/math/rint.c"))
+    b.push(wide("src/math/lrint.c"))
+    b.push(wide("src/math/llrint.c"))
+    b.push(wide("src/math/fmod.c"))
+    b.push(wide("src/math/remainder.c"))
+    b.push(wide("src/math/remquo.c"))
+    b.push(wide("src/math/sqrt.c"))
+    b.push(wide("src/math/frexp.c"))
+    b.push(wide("src/math/scalbln.c"))
+    b.push(wide("src/math/scalbn.c"))
+    b.push(wide("src/math/ilogb.c"))
+    b.push(wide("src/math/logb.c"))
+    b.push(wide("src/math/modf.c"))
+    b.push(wide("src/math/copysign.c"))
+    b.push(wide("src/math/nan.c"))
+    b.push(wide("src/math/nextafter.c"))
+    b.push(wide("src/math/fdim.c"))
+    b.push(wide("src/math/fmax.c"))
+    b.push(wide("src/math/fmin.c"))
+    b.push(wide("src/math/fma.c"))
+    b.push(core("src/math/__mica_packf.c"))
+    b.push(core("src/math/__mica_unpackf.c"))
+    b.push(core("src/math/__mica_integralf.c"))
+    b.push(core("src/math/__mica_remainderf.c"))
+    b.push(core("src/math/fabsf.c"))
+    b.push(core("src/math/floorf.c"))
+    b.push(core("src/math/ceilf.c"))
+    b.push(core("src/math/truncf.c"))
+    b.push(core("src/math/roundf.c"))
+    b.push(core("src/math/lroundf.c"))
+    b.push(core("src/math/llroundf.c"))
+    b.push(core("src/math/rintf.c"))
+    b.push(core("src/math/lrintf.c"))
+    b.push(core("src/math/llrintf.c"))
+    b.push(core("src/math/fmodf.c"))
+    b.push(core("src/math/remainderf.c"))
+    b.push(core("src/math/remquof.c"))
+    b.push(core("src/math/sqrtf.c"))
+    b.push(core("src/math/frexpf.c"))
+    b.push(core("src/math/scalblnf.c"))
+    b.push(core("src/math/scalbnf.c"))
+    b.push(core("src/math/ilogbf.c"))
+    b.push(core("src/math/logbf.c"))
+    b.push(core("src/math/modff.c"))
+    b.push(core("src/math/copysignf.c"))
+    b.push(core("src/math/nanf.c"))
+    b.push(core("src/math/nextafterf.c"))
+    b.push(wide("src/math/nexttowardf.c"))
+    b.push(core("src/math/fdimf.c"))
+    b.push(core("src/math/fmaxf.c"))
+    b.push(core("src/math/fminf.c"))
+    b.push(core("src/math/fmaf.c"))
     b
 end libc_math_sources
 
@@ -378,105 +404,105 @@ end libc_math_sources
 libc_transcendental_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(wide("__mica_mul_dd.c", embed("../../../../../libc/src/math/__mica_mul_dd.c")))
-    b.push(wide("__mica_div_dd.c", embed("../../../../../libc/src/math/__mica_div_dd.c")))
-    b.push(wide("__mica_poly.c", embed("../../../../../libc/src/math/__mica_poly.c")))
-    b.push(wide("__mica_scale2.c", embed("../../../../../libc/src/math/__mica_scale2.c")))
-    b.push(wide("__mica_scaled.c", embed("../../../../../libc/src/math/__mica_scaled.c")))
-    b.push(wide("__mica_tiny.c", embed("../../../../../libc/src/math/__mica_tiny.c")))
-    b.push(wide("__mica_expk.c", embed("../../../../../libc/src/math/__mica_expk.c")))
-    b.push(wide("__mica_logk.c", embed("../../../../../libc/src/math/__mica_logk.c")))
-    b.push(wide("__mica_log_dd.c", embed("../../../../../libc/src/math/__mica_log_dd.c")))
-    b.push(wide("__mica_rem_pio2.c", embed("../../../../../libc/src/math/__mica_rem_pio2.c")))
-    b.push(wide("__mica_sin_k.c", embed("../../../../../libc/src/math/__mica_sin_k.c")))
-    b.push(wide("__mica_cos_k.c", embed("../../../../../libc/src/math/__mica_cos_k.c")))
-    b.push(wide("__mica_atan_k.c", embed("../../../../../libc/src/math/__mica_atan_k.c")))
-    b.push(wide("__mica_asin_k.c", embed("../../../../../libc/src/math/__mica_asin_k.c")))
-    b.push(wide("__mica_sqrt_dd.c", embed("../../../../../libc/src/math/__mica_sqrt_dd.c")))
-    b.push(wide("__mica_ehalf.c", embed("../../../../../libc/src/math/__mica_ehalf.c")))
-    b.push(wide("__mica_log_root.c", embed("../../../../../libc/src/math/__mica_log_root.c")))
-    b.push(wide("__mica_erf_small.c", embed("../../../../../libc/src/math/__mica_erf_small.c")))
-    b.push(wide("__mica_erfc_core.c", embed("../../../../../libc/src/math/__mica_erfc_core.c")))
-    b.push(wide("__mica_rgam.c", embed("../../../../../libc/src/math/__mica_rgam.c")))
-    b.push(wide("__mica_gamma_small.c", embed("../../../../../libc/src/math/__mica_gamma_small.c")))
-    b.push(wide("__mica_lgamma_big.c", embed("../../../../../libc/src/math/__mica_lgamma_big.c")))
-    b.push(wide("__mica_sinpi.c", embed("../../../../../libc/src/math/__mica_sinpi.c")))
-    b.push(wide("__mica_lgamma_neg.c", embed("../../../../../libc/src/math/__mica_lgamma_neg.c")))
-    b.push(wide("exp.c", embed("../../../../../libc/src/math/exp.c")))
-    b.push(wide("exp2.c", embed("../../../../../libc/src/math/exp2.c")))
-    b.push(wide("expm1.c", embed("../../../../../libc/src/math/expm1.c")))
-    b.push(wide("log.c", embed("../../../../../libc/src/math/log.c")))
-    b.push(wide("log2.c", embed("../../../../../libc/src/math/log2.c")))
-    b.push(wide("log10.c", embed("../../../../../libc/src/math/log10.c")))
-    b.push(wide("log1p.c", embed("../../../../../libc/src/math/log1p.c")))
-    b.push(wide("pow.c", embed("../../../../../libc/src/math/pow.c")))
-    b.push(wide("cbrt.c", embed("../../../../../libc/src/math/cbrt.c")))
-    b.push(wide("hypot.c", embed("../../../../../libc/src/math/hypot.c")))
-    b.push(wide("sin.c", embed("../../../../../libc/src/math/sin.c")))
-    b.push(wide("cos.c", embed("../../../../../libc/src/math/cos.c")))
-    b.push(wide("tan.c", embed("../../../../../libc/src/math/tan.c")))
-    b.push(wide("asin.c", embed("../../../../../libc/src/math/asin.c")))
-    b.push(wide("acos.c", embed("../../../../../libc/src/math/acos.c")))
-    b.push(wide("atan.c", embed("../../../../../libc/src/math/atan.c")))
-    b.push(wide("atan2.c", embed("../../../../../libc/src/math/atan2.c")))
-    b.push(wide("sinh.c", embed("../../../../../libc/src/math/sinh.c")))
-    b.push(wide("cosh.c", embed("../../../../../libc/src/math/cosh.c")))
-    b.push(wide("tanh.c", embed("../../../../../libc/src/math/tanh.c")))
-    b.push(wide("asinh.c", embed("../../../../../libc/src/math/asinh.c")))
-    b.push(wide("acosh.c", embed("../../../../../libc/src/math/acosh.c")))
-    b.push(wide("atanh.c", embed("../../../../../libc/src/math/atanh.c")))
-    b.push(wide("erf.c", embed("../../../../../libc/src/math/erf.c")))
-    b.push(wide("erfc.c", embed("../../../../../libc/src/math/erfc.c")))
-    b.push(wide("lgamma.c", embed("../../../../../libc/src/math/lgamma.c")))
-    b.push(wide("tgamma.c", embed("../../../../../libc/src/math/tgamma.c")))
-    b.push(core("__mica_scaledf.c", embed("../../../../../libc/src/math/__mica_scaledf.c")))
-    b.push(core("__mica_tinyf.c", embed("../../../../../libc/src/math/__mica_tinyf.c")))
-    b.push(core("__mica_kindf.c", embed("../../../../../libc/src/math/__mica_kindf.c")))
-    b.push(core("__mica_mul_ff.c", embed("../../../../../libc/src/math/__mica_mul_ff.c")))
-    b.push(core("__mica_div_ff.c", embed("../../../../../libc/src/math/__mica_div_ff.c")))
-    b.push(core("__mica_sqrt_ff.c", embed("../../../../../libc/src/math/__mica_sqrt_ff.c")))
-    b.push(core("__mica_expf_k.c", embed("../../../../../libc/src/math/__mica_expf_k.c")))
-    b.push(core("__mica_logf_k.c", embed("../../../../../libc/src/math/__mica_logf_k.c")))
-    b.push(core("__mica_rem_pio2f.c", embed("../../../../../libc/src/math/__mica_rem_pio2f.c")))
-    b.push(core("__mica_sinf_k.c", embed("../../../../../libc/src/math/__mica_sinf_k.c")))
-    b.push(core("__mica_cosf_k.c", embed("../../../../../libc/src/math/__mica_cosf_k.c")))
-    b.push(core("__mica_atanf_k.c", embed("../../../../../libc/src/math/__mica_atanf_k.c")))
-    b.push(core("__mica_asinf_k.c", embed("../../../../../libc/src/math/__mica_asinf_k.c")))
-    b.push(core("__mica_ehalff.c", embed("../../../../../libc/src/math/__mica_ehalff.c")))
-    b.push(core("__mica_log_rootf.c", embed("../../../../../libc/src/math/__mica_log_rootf.c")))
-    b.push(core("__mica_erff_k.c", embed("../../../../../libc/src/math/__mica_erff_k.c")))
-    b.push(core("__mica_erfcf_k.c", embed("../../../../../libc/src/math/__mica_erfcf_k.c")))
-    b.push(core("__mica_rgamf.c", embed("../../../../../libc/src/math/__mica_rgamf.c")))
-    b.push(core("__mica_gammaf_small.c", embed("../../../../../libc/src/math/__mica_gammaf_small.c")))
-    b.push(core("__mica_lgammaf_big.c", embed("../../../../../libc/src/math/__mica_lgammaf_big.c")))
-    b.push(core("__mica_lgammaf_neg.c", embed("../../../../../libc/src/math/__mica_lgammaf_neg.c")))
-    b.push(core("expf.c", embed("../../../../../libc/src/math/expf.c")))
-    b.push(core("exp2f.c", embed("../../../../../libc/src/math/exp2f.c")))
-    b.push(core("expm1f.c", embed("../../../../../libc/src/math/expm1f.c")))
-    b.push(core("logf.c", embed("../../../../../libc/src/math/logf.c")))
-    b.push(core("log2f.c", embed("../../../../../libc/src/math/log2f.c")))
-    b.push(core("log10f.c", embed("../../../../../libc/src/math/log10f.c")))
-    b.push(core("log1pf.c", embed("../../../../../libc/src/math/log1pf.c")))
-    b.push(core("powf.c", embed("../../../../../libc/src/math/powf.c")))
-    b.push(core("cbrtf.c", embed("../../../../../libc/src/math/cbrtf.c")))
-    b.push(core("hypotf.c", embed("../../../../../libc/src/math/hypotf.c")))
-    b.push(core("sinf.c", embed("../../../../../libc/src/math/sinf.c")))
-    b.push(core("cosf.c", embed("../../../../../libc/src/math/cosf.c")))
-    b.push(core("tanf.c", embed("../../../../../libc/src/math/tanf.c")))
-    b.push(core("asinf.c", embed("../../../../../libc/src/math/asinf.c")))
-    b.push(core("acosf.c", embed("../../../../../libc/src/math/acosf.c")))
-    b.push(core("atanf.c", embed("../../../../../libc/src/math/atanf.c")))
-    b.push(core("atan2f.c", embed("../../../../../libc/src/math/atan2f.c")))
-    b.push(core("sinhf.c", embed("../../../../../libc/src/math/sinhf.c")))
-    b.push(core("coshf.c", embed("../../../../../libc/src/math/coshf.c")))
-    b.push(core("tanhf.c", embed("../../../../../libc/src/math/tanhf.c")))
-    b.push(core("asinhf.c", embed("../../../../../libc/src/math/asinhf.c")))
-    b.push(core("acoshf.c", embed("../../../../../libc/src/math/acoshf.c")))
-    b.push(core("atanhf.c", embed("../../../../../libc/src/math/atanhf.c")))
-    b.push(core("erff.c", embed("../../../../../libc/src/math/erff.c")))
-    b.push(core("erfcf.c", embed("../../../../../libc/src/math/erfcf.c")))
-    b.push(core("lgammaf.c", embed("../../../../../libc/src/math/lgammaf.c")))
-    b.push(core("tgammaf.c", embed("../../../../../libc/src/math/tgammaf.c")))
+    b.push(wide("src/math/__mica_mul_dd.c"))
+    b.push(wide("src/math/__mica_div_dd.c"))
+    b.push(wide("src/math/__mica_poly.c"))
+    b.push(wide("src/math/__mica_scale2.c"))
+    b.push(wide("src/math/__mica_scaled.c"))
+    b.push(wide("src/math/__mica_tiny.c"))
+    b.push(wide("src/math/__mica_expk.c"))
+    b.push(wide("src/math/__mica_logk.c"))
+    b.push(wide("src/math/__mica_log_dd.c"))
+    b.push(wide("src/math/__mica_rem_pio2.c"))
+    b.push(wide("src/math/__mica_sin_k.c"))
+    b.push(wide("src/math/__mica_cos_k.c"))
+    b.push(wide("src/math/__mica_atan_k.c"))
+    b.push(wide("src/math/__mica_asin_k.c"))
+    b.push(wide("src/math/__mica_sqrt_dd.c"))
+    b.push(wide("src/math/__mica_ehalf.c"))
+    b.push(wide("src/math/__mica_log_root.c"))
+    b.push(wide("src/math/__mica_erf_small.c"))
+    b.push(wide("src/math/__mica_erfc_core.c"))
+    b.push(wide("src/math/__mica_rgam.c"))
+    b.push(wide("src/math/__mica_gamma_small.c"))
+    b.push(wide("src/math/__mica_lgamma_big.c"))
+    b.push(wide("src/math/__mica_sinpi.c"))
+    b.push(wide("src/math/__mica_lgamma_neg.c"))
+    b.push(wide("src/math/exp.c"))
+    b.push(wide("src/math/exp2.c"))
+    b.push(wide("src/math/expm1.c"))
+    b.push(wide("src/math/log.c"))
+    b.push(wide("src/math/log2.c"))
+    b.push(wide("src/math/log10.c"))
+    b.push(wide("src/math/log1p.c"))
+    b.push(wide("src/math/pow.c"))
+    b.push(wide("src/math/cbrt.c"))
+    b.push(wide("src/math/hypot.c"))
+    b.push(wide("src/math/sin.c"))
+    b.push(wide("src/math/cos.c"))
+    b.push(wide("src/math/tan.c"))
+    b.push(wide("src/math/asin.c"))
+    b.push(wide("src/math/acos.c"))
+    b.push(wide("src/math/atan.c"))
+    b.push(wide("src/math/atan2.c"))
+    b.push(wide("src/math/sinh.c"))
+    b.push(wide("src/math/cosh.c"))
+    b.push(wide("src/math/tanh.c"))
+    b.push(wide("src/math/asinh.c"))
+    b.push(wide("src/math/acosh.c"))
+    b.push(wide("src/math/atanh.c"))
+    b.push(wide("src/math/erf.c"))
+    b.push(wide("src/math/erfc.c"))
+    b.push(wide("src/math/lgamma.c"))
+    b.push(wide("src/math/tgamma.c"))
+    b.push(core("src/math/__mica_scaledf.c"))
+    b.push(core("src/math/__mica_tinyf.c"))
+    b.push(core("src/math/__mica_kindf.c"))
+    b.push(core("src/math/__mica_mul_ff.c"))
+    b.push(core("src/math/__mica_div_ff.c"))
+    b.push(core("src/math/__mica_sqrt_ff.c"))
+    b.push(core("src/math/__mica_expf_k.c"))
+    b.push(core("src/math/__mica_logf_k.c"))
+    b.push(core("src/math/__mica_rem_pio2f.c"))
+    b.push(core("src/math/__mica_sinf_k.c"))
+    b.push(core("src/math/__mica_cosf_k.c"))
+    b.push(core("src/math/__mica_atanf_k.c"))
+    b.push(core("src/math/__mica_asinf_k.c"))
+    b.push(core("src/math/__mica_ehalff.c"))
+    b.push(core("src/math/__mica_log_rootf.c"))
+    b.push(core("src/math/__mica_erff_k.c"))
+    b.push(core("src/math/__mica_erfcf_k.c"))
+    b.push(core("src/math/__mica_rgamf.c"))
+    b.push(core("src/math/__mica_gammaf_small.c"))
+    b.push(core("src/math/__mica_lgammaf_big.c"))
+    b.push(core("src/math/__mica_lgammaf_neg.c"))
+    b.push(core("src/math/expf.c"))
+    b.push(core("src/math/exp2f.c"))
+    b.push(core("src/math/expm1f.c"))
+    b.push(core("src/math/logf.c"))
+    b.push(core("src/math/log2f.c"))
+    b.push(core("src/math/log10f.c"))
+    b.push(core("src/math/log1pf.c"))
+    b.push(core("src/math/powf.c"))
+    b.push(core("src/math/cbrtf.c"))
+    b.push(core("src/math/hypotf.c"))
+    b.push(core("src/math/sinf.c"))
+    b.push(core("src/math/cosf.c"))
+    b.push(core("src/math/tanf.c"))
+    b.push(core("src/math/asinf.c"))
+    b.push(core("src/math/acosf.c"))
+    b.push(core("src/math/atanf.c"))
+    b.push(core("src/math/atan2f.c"))
+    b.push(core("src/math/sinhf.c"))
+    b.push(core("src/math/coshf.c"))
+    b.push(core("src/math/tanhf.c"))
+    b.push(core("src/math/asinhf.c"))
+    b.push(core("src/math/acoshf.c"))
+    b.push(core("src/math/atanhf.c"))
+    b.push(core("src/math/erff.c"))
+    b.push(core("src/math/erfcf.c"))
+    b.push(core("src/math/lgammaf.c"))
+    b.push(core("src/math/tgammaf.c"))
     b
 end libc_transcendental_sources
 
@@ -487,72 +513,72 @@ end libc_transcendental_sources
 libc_replaceable_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(core("__mica_float_hook.c", embed("../../../../../libc/src/stdio/__mica_float_hook.c")))
-    b.push(core("__mica_halve12.c", embed("../../../../../libc/src/stdio/__mica_halve12.c")))
-    b.push(core("__mica_quadruple.c", embed("../../../../../libc/src/stdio/__mica_quadruple.c")))
-    b.push(core("__mica_big_mul10.c", embed("../../../../../libc/src/stdlib/__mica_big_mul10.c")))
-    b.push(core("__mica_big_mul125.c", embed("../../../../../libc/src/stdlib/__mica_big_mul125.c")))
-    b.push(core("__mica_big_sub.c", embed("../../../../../libc/src/stdlib/__mica_big_sub.c")))
-    b.push(core("__mica_big_half.c", embed("../../../../../libc/src/stdlib/__mica_big_half.c")))
+    b.push(core("src/stdio/__mica_float_hook.c"))
+    b.push(core("src/stdio/__mica_halve12.c"))
+    b.push(core("src/stdio/__mica_quadruple.c"))
+    b.push(core("src/stdlib/__mica_big_mul10.c"))
+    b.push(core("src/stdlib/__mica_big_mul125.c"))
+    b.push(core("src/stdlib/__mica_big_sub.c"))
+    b.push(core("src/stdlib/__mica_big_half.c"))
     b
 end libc_replaceable_sources
 
-// The member defining `INT32_MARK`, which the port supplies to a library built for a 32-bit `int`.
-private int32_mark() -> AsmFile = port("__b8_int32.s", embed("../../../../../libc/arch/bitty8/src/int32/__b8_int32.s"))
+// The paths of the members defining the marks a library built for `target` defines: `INT32_MARK`'s
+// for a 32-bit `int`, then `DOUBLE32_MARK`'s for a binary32 `double`.
+private mark_paths(target: Target) -> Buf[string]
+    var p: Buf[string] = buf()
 
-// The member defining `DOUBLE32_MARK`, which the port supplies to a library built for a binary32
-// `double`.
-private double32_mark() -> AsmFile = port("__b8_double32.s", embed("../../../../../libc/arch/bitty8/src/double32/__b8_double32.s"))
+    if target.int_size == 4 then p.push("arch/bitty8/src/int32/__b8_int32.s")
 
-// The marks a library built for `target` defines: `INT32_MARK`'s member for a 32-bit `int`, then
-// `DOUBLE32_MARK`'s for a binary32 `double`.
-private marks(target: Target) -> Buf[AsmFile]
-    var m: Buf[AsmFile] = buf()
+    if target.single(Double) then p.push("arch/bitty8/src/double32/__b8_double32.s")
 
-    if target.int_size == 4 then m.push(int32_mark())
+    p
+end mark_paths
 
-    if target.single(Double) then m.push(double32_mark())
-
-    m
-end marks
-
-// The Bitty8 port's members the core has no C for: `setjmp.h`'s two functions, which no C can write —
-// they read and set SP and the return address (`docs/libc.md` § Non-local jumps). For a 32-bit `int`
-// the two are `libc/arch/bitty8/src/int32/`'s, which answer in X:D. Then the members defining the
-// marks of `target`'s `int` and `double` (`marks`).
-libc_port_required(target: Target = default_target()) -> Buf[AsmFile]
-    var m: Buf[AsmFile] = buf()
+// The paths under `libc/` of the Bitty8 port's members the core has no C for: `setjmp.h`'s two
+// functions, which no C can write — they read and set SP and the return address (`docs/libc.md`
+// § Non-local jumps). For a 32-bit `int` the two are `libc/arch/bitty8/src/int32/`'s, which answer in
+// X:D. Then the members defining the marks of `target`'s `int` and `double` (`mark_paths`).
+libc_port_required_paths(target: Target = default_target()) -> Buf[string]
+    var p: Buf[string] = buf()
 
     if target.int_size == 4 then
-        m.push(port("setjmp.s", embed("../../../../../libc/arch/bitty8/src/int32/setjmp.s")))
-        m.push(port("longjmp.s", embed("../../../../../libc/arch/bitty8/src/int32/longjmp.s")))
+        p.push("arch/bitty8/src/int32/setjmp.s")
+        p.push("arch/bitty8/src/int32/longjmp.s")
     else
-        m.push(port("setjmp.s", embed("../../../../../libc/arch/bitty8/src/setjmp.s")))
-        m.push(port("longjmp.s", embed("../../../../../libc/arch/bitty8/src/longjmp.s")))
+        p.push("arch/bitty8/src/setjmp.s")
+        p.push("arch/bitty8/src/longjmp.s")
 
-    for a in marks(target) do m.push(a)
+    for m in mark_paths(target) do p.push(m)
 
-    m
-end libc_port_required
+    p
+end libc_port_required_paths
 
-// The Bitty8 port's members that take the place of the core's of the same name (`docs/libc.md`
-// § Porting): `__mica_float_hook`, the word through which `__format` reaches the floating formatter by
-// a weak import, so a program printing no floating value links none of it (§ Floating conversions);
-// `__mica_halve12` and `__mica_quadruple`, the formatter's inner loops; and `__mica_big_mul10`,
-// `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half`, strtod's (§ strtod) — the loops in
-// assembly, which costs the same at either width of `int`.
-libc_port_overrides() -> Buf[AsmFile]
-    var m: Buf[AsmFile] = buf()
+// The Bitty8 port's members the core has no C for (`libc_port_required_paths`).
+libc_port_required(target: Target = default_target()) -> Buf[AsmFile] = ports(libc_port_required_paths(target))
 
-    m.push(port("__mica_float_hook.s", embed("../../../../../libc/arch/bitty8/src/__mica_float_hook.s")))
-    m.push(port("__mica_halve12.s", embed("../../../../../libc/arch/bitty8/src/__mica_halve12.s")))
-    m.push(port("__mica_quadruple.s", embed("../../../../../libc/arch/bitty8/src/__mica_quadruple.s")))
-    m.push(port("__mica_big_mul10.s", embed("../../../../../libc/arch/bitty8/src/__mica_big_mul10.s")))
-    m.push(port("__mica_big_mul125.s", embed("../../../../../libc/arch/bitty8/src/__mica_big_mul125.s")))
-    m.push(port("__mica_big_sub.s", embed("../../../../../libc/arch/bitty8/src/__mica_big_sub.s")))
-    m.push(port("__mica_big_half.s", embed("../../../../../libc/arch/bitty8/src/__mica_big_half.s")))
-    m
-end libc_port_overrides
+// The paths under `libc/` of the Bitty8 port's members that take the place of the core's of the same
+// name (`docs/libc.md` § Porting): `__mica_float_hook`, the word through which `__format` reaches the
+// floating formatter by a weak import, so a program printing no floating value links none of it
+// (§ Floating conversions); `__mica_halve12` and `__mica_quadruple`, the formatter's inner loops; and
+// `__mica_big_mul10`, `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half`, strtod's (§ strtod)
+// — the loops in assembly, which costs the same at either width of `int`.
+libc_port_override_paths() -> Buf[string]
+    var p: Buf[string] = buf()
+
+    p.push("arch/bitty8/src/__mica_float_hook.s")
+    p.push("arch/bitty8/src/__mica_halve12.s")
+    p.push("arch/bitty8/src/__mica_quadruple.s")
+    p.push("arch/bitty8/src/__mica_big_mul10.s")
+    p.push("arch/bitty8/src/__mica_big_mul125.s")
+    p.push("arch/bitty8/src/__mica_big_sub.s")
+    p.push("arch/bitty8/src/__mica_big_half.s")
+    p
+end libc_port_override_paths
+
+// The Bitty8 port's members that take the place of the core's of the same name
+// (`libc_port_override_paths`).
+libc_port_overrides() -> Buf[AsmFile] = ports(libc_port_override_paths())
 
 // The library's assembly members: the port's (`libc_port_required`, then `libc_port_overrides` unless
 // not `overrides`) and the functions that are another under a second name (`ALIASES`, or for a binary32
@@ -625,27 +651,28 @@ val ALIASES = [
 alias_member(name: string, target: string) -> AsmFile =
     AsmFile(s"${name}.s", s"; ${name}: ${target} under a second name (docs/libc.md § math.h).\n\n        .global ${name}\n${name}:\n        JMP  ${target}\n")
 
+// The internal headers a library source includes by their bare names, by their paths under `libc/`:
+// the core's `internal/__stdio.h`, `stdlib/__heap.h`, `internal/__fp.h` and `math/__math.h`, and the
+// port's `__port.h`.
+val LIBC_INTERNAL_HEADERS = ["src/internal/__stdio.h", "src/stdlib/__heap.h", "src/internal/__fp.h", "src/math/__math.h",
+    "arch/bitty8/src/__port.h"]
+
 // What the compiler makes of the library source `s`, with the library's headers as `<…>` and the
-// internal headers beside it — the core's `internal/__stdio.h` and `internal/__fp.h`,
-// `stdlib/__heap.h` and `math/__math.h`, and the port's `__port.h` — as a build of the tree finds them
-// on its include path; the peephole pass runs when `optimize`, and line entries are written with
-// `debug` (the sysroot is built without). It is compiled for `target`: the sysroot's is the default,
-// and the suite also compiles it with plain `char` signed to show that nothing in it depends on which.
-// The headers are the ones a sysroot of `target` and `tunables` is installed with (`libc_include`),
-// `b8config.h` among them, which the port's `__port.h` reads the tunables from. The library is this
-// compiler's own source, so any diagnostic is a fault of the toolchain and panics with the rendered
-// report.
+// internal headers beside it (`LIBC_INTERNAL_HEADERS`), as a build of the tree finds them on its
+// include path; the peephole pass runs when `optimize`, and line entries are written with `debug` (the
+// sysroot is built without). It is compiled for `target`: the sysroot's is the default, and the suite
+// also compiles it with plain `char` signed to show that nothing in it depends on which. The headers
+// are the ones a sysroot of `target` and `tunables` is installed with (`libc_include`), `b8config.h`
+// among them, which the port's `__port.h` reads the tunables from. The library is this compiler's own
+// source, so any diagnostic is a fault of the toolchain and panics with the rendered report.
 libc_compiled(s: CSource, optimize: bool = true, debug: bool = false, target: Target = default_target(),
         tunables: Tunables = default_tunables()) -> Generated
     var files = memory_files()
     val h = libc_include(SysrootConfig(optimize, target, "emu", tunables))
 
     files.add(s.name, s.text)
-    files.add("__stdio.h", from_utf8_lossy(embed("../../../../../libc/src/internal/__stdio.h")))
-    files.add("__heap.h", from_utf8_lossy(embed("../../../../../libc/src/stdlib/__heap.h")))
-    files.add("__fp.h", from_utf8_lossy(embed("../../../../../libc/src/internal/__fp.h")))
-    files.add("__math.h", from_utf8_lossy(embed("../../../../../libc/src/math/__math.h")))
-    files.add("__port.h", from_utf8_lossy(embed("../../../../../libc/arch/bitty8/src/__port.h")))
+
+    for p in LIBC_INTERNAL_HEADERS do files.add(file_name(p).unwrap(), mica_text(p))
 
     for i in 0..<h.len() do files.add(s"include/${h[i].name}", h[i].text)
 
@@ -677,11 +704,11 @@ libc_members(optimize: bool = true, target: Target = default_target(), tunables:
     m
 
 // The console members alone, which is what a program that calls nothing else links of `libc.b8a`,
-// with the members defining the marks of `target`'s `int` and `double` (`marks`).
+// with the members defining the marks of `target`'s `int` and `double` (`mark_paths`).
 libc_console(optimize: bool = true, target: Target = default_target(), tunables: Tunables = default_tunables()) -> Buf[AsmFile]
     var m = compiled_members(libc_console_sources(), optimize, target, tunables)
 
-    for a in marks(target) do m.push(a)
+    for a in ports(mark_paths(target)) do m.push(a)
 
     m
 

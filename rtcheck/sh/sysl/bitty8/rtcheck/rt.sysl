@@ -15,78 +15,39 @@ import emu.sh.sysl.bitty8.emu.{Event, machine}
 import obj.sh.sysl.bitty8.obj.{Archive, Object, read, read_archive, write, write_archive}
 import sh.sysl.parsing.source_of
 
-val crt0_s = from_utf8_lossy(embed("../../../../../rt/crt0.s"))
-val rt_exit_s = from_utf8_lossy(embed("../../../../../rt/exit.s"))
-val trap_s = from_utf8_lossy(embed("../../../../../rt/trap.s"))
-val irq_s = from_utf8_lossy(embed("../../../../../rt/irq.s"))
-val mul16_s = from_utf8_lossy(embed("../../../../../rt/mul16.s"))
-val udiv16_s = from_utf8_lossy(embed("../../../../../rt/udiv16.s"))
-val div16_s = from_utf8_lossy(embed("../../../../../rt/div16.s"))
-val shift16_s = from_utf8_lossy(embed("../../../../../rt/shift16.s"))
-val mul32_s = from_utf8_lossy(embed("../../../../../rt/mul32.s"))
-val udiv32_s = from_utf8_lossy(embed("../../../../../rt/udiv32.s"))
-val div32_s = from_utf8_lossy(embed("../../../../../rt/div32.s"))
-val shift32_s = from_utf8_lossy(embed("../../../../../rt/shift32.s"))
-val mul64_s = from_utf8_lossy(embed("../../../../../rt/mul64.s"))
-val udiv64_s = from_utf8_lossy(embed("../../../../../rt/udiv64.s"))
-val div64_s = from_utf8_lossy(embed("../../../../../rt/div64.s"))
-val shift64_s = from_utf8_lossy(embed("../../../../../rt/shift64.s"))
-val sfcore_s = from_utf8_lossy(embed("../../../../../rt/sfcore.s"))
-val sfadd_s = from_utf8_lossy(embed("../../../../../rt/sfadd.s"))
-val sfmul_s = from_utf8_lossy(embed("../../../../../rt/sfmul.s"))
-val sfdiv_s = from_utf8_lossy(embed("../../../../../rt/sfdiv.s"))
-val sfcmp_s = from_utf8_lossy(embed("../../../../../rt/sfcmp.s"))
-val sffloat_s = from_utf8_lossy(embed("../../../../../rt/sffloat.s"))
-val sffix_s = from_utf8_lossy(embed("../../../../../rt/sffix.s"))
-val dfcore_s = from_utf8_lossy(embed("../../../../../rt/dfcore.s"))
-val dfadd_s = from_utf8_lossy(embed("../../../../../rt/dfadd.s"))
-val dfmul_s = from_utf8_lossy(embed("../../../../../rt/dfmul.s"))
-val dfdiv_s = from_utf8_lossy(embed("../../../../../rt/dfdiv.s"))
-val dfcmp_s = from_utf8_lossy(embed("../../../../../rt/dfcmp.s"))
-val dfconv_s = from_utf8_lossy(embed("../../../../../rt/dfconv.s"))
-val sfdf_s = from_utf8_lossy(embed("../../../../../rt/sfdf.s"))
+// Every source under `rt/`, read while compiling, each by its file name. The suite holds every one of
+// them to being a member of the runtime (`tests_files.sysl`).
+val RT = embed_dir("../../../../../rt")
+
+// The members of `libb8rt.b8a` by their file names under `rt/`, in member order: the start-up and
+// the traps, the integer helpers by width, the float helpers, the double ones, and the conversions
+// between the two.
+val RT_MEMBERS = ["crt0.s", "exit.s", "trap.s", "irq.s",
+    "mul16.s", "udiv16.s", "div16.s", "shift16.s", "mul32.s", "udiv32.s", "div32.s", "shift32.s",
+    "mul64.s", "udiv64.s", "div64.s", "shift64.s",
+    "sfcore.s", "sfadd.s", "sfmul.s", "sfdiv.s", "sfcmp.s", "sffloat.s", "sffix.s",
+    "dfcore.s", "dfadd.s", "dfmul.s", "dfdiv.s", "dfcmp.s", "dfconv.s", "sfdf.s"]
+
+// The text of the file at `path` among `files`, which were read from the directory `dir`; a path with
+// no file is a fault of the toolchain.
+embedded_text(files: []const Embedded, dir: string, path: string) -> string
+    for f in files
+        if f.path == path then return from_utf8_lossy(f.bytes)
+
+    panic(s"there is no file '${dir}/${path}'")
 
 // One assembly source: its file name and its text.
 struct Source
     name: string
     text: string
 
-// The sources of `libb8rt.b8a`, in member order.
+// The sources of `libb8rt.b8a`, in member order (`RT_MEMBERS`).
 library_sources() -> Buf[Source]
     var b: Buf[Source] = buf()
 
-    b.push(Source("crt0.s", crt0_s))
-    b.push(Source("exit.s", rt_exit_s))
-    b.push(Source("trap.s", trap_s))
-    b.push(Source("irq.s", irq_s))
-    b.push(Source("mul16.s", mul16_s))
-    b.push(Source("udiv16.s", udiv16_s))
-    b.push(Source("div16.s", div16_s))
-    b.push(Source("shift16.s", shift16_s))
-    b.push(Source("mul32.s", mul32_s))
-    b.push(Source("udiv32.s", udiv32_s))
-    b.push(Source("div32.s", div32_s))
-    b.push(Source("shift32.s", shift32_s))
-    b.push(Source("mul64.s", mul64_s))
-    b.push(Source("udiv64.s", udiv64_s))
-    b.push(Source("div64.s", div64_s))
-    b.push(Source("shift64.s", shift64_s))
-    b.push(Source("sfcore.s", sfcore_s))
-    b.push(Source("sfadd.s", sfadd_s))
-    b.push(Source("sfmul.s", sfmul_s))
-    b.push(Source("sfdiv.s", sfdiv_s))
-    b.push(Source("sfcmp.s", sfcmp_s))
-    b.push(Source("sffloat.s", sffloat_s))
-    b.push(Source("sffix.s", sffix_s))
-    b.push(Source("dfcore.s", dfcore_s))
-    b.push(Source("dfadd.s", dfadd_s))
-    b.push(Source("dfmul.s", dfmul_s))
-    b.push(Source("dfdiv.s", dfdiv_s))
-    b.push(Source("dfcmp.s", dfcmp_s))
-    b.push(Source("dfconv.s", dfconv_s))
-    b.push(Source("sfdf.s", sfdf_s))
+    for n in RT_MEMBERS do b.push(Source(n, embedded_text(RT, "rt", n)))
+
     b
-end library_sources
 
 // The object `text` assembles to, through the bytes of its `.b8o`; an assembler error panics with the
 // rendered report.

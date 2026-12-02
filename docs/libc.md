@@ -28,7 +28,10 @@ so its call of `exit` is already waiting when `libc.b8a` is searched.
 `b8cc --make-sysroot DIR [-O0|-O1]` writes `crt0.b8o`, the three archives and these headers under
 `include/` from the sources the compiler carries, `libc.b8a` compiled at the `-O` given, and
 `b8cc --sysroot DIR prog.c` links that line itself (`cc.md` § The sysroot). The tests and the
-sysroot build the archive from one list, `libc_members`.
+sysroot build the archive from one list, `libc_members`. The compiler carries every file under
+`libc/`'s directories, read whole while it is compiled (`embed_dir`); the lists of
+`cc/…/libc_sources.sysl` name each source by its path under `libc/`, in member order, and the suite
+holds every file there to being read by some configuration of the library (§ Porting).
 
 ## Startup (`crt0`, in `libb8rt`)
 
@@ -247,6 +250,15 @@ for each is in `libc_replaceable_sources`:
 may supply, the port giving only what the core cannot (`libc_members(overrides = false)`,
 `Library.Portable`) — and runs the printf and strtod programs over it (§ Testing). A new port runs the
 same programs over its own members.
+
+**Which files the library is.** The build names every file it reads by its path under `libc/` — each
+header, each C source with whether it is binary64-only, the internal headers and the port's members —
+in member order, which is not the order of the paths (`libc_include`, `libc_c_sources` and the lists
+under it, `LIBC_INTERNAL_HEADERS`, `libc_port_required_paths`, `libc_port_override_paths`). The bytes
+come from `libc/`'s directories read whole while the compiler is compiled (`MICA`, an `embed_dir`), a
+name with no file panicking with its path. The suite holds every file under them to being read by
+some configuration of the library, and read once (`tests_libc_files.sysl`), so a source added to the
+tree is listed in the same change.
 
 ## Errors
 

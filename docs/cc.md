@@ -82,8 +82,12 @@ DIR/sysroot.conf     the configuration it was built with, which builds it again
 ```
 
 `b8cc --make-sysroot DIR` builds it. Every source it is built from — `rt/`, `sys/hosted/`,
-`sys/none/`, `libc/src/`, `libc/include/` and `libc/arch/bitty8/` — is carried in the binary (`embed`), so the compiler
-alone makes a sysroot, with no checkout. The archives are built by the code the tests link with
+`sys/none/`, `libc/src/`, `libc/include/` and `libc/arch/bitty8/` — is carried in the binary, each
+directory read whole while the compiler is compiled (`embed_dir`), so the compiler alone makes a
+sysroot, with no checkout. The member order is declared, file by file, in the code that builds each
+archive (`RT_MEMBERS`, `STUBS`, the lists of `libc_sources.sysl`), and the suite holds every file
+under those directories to being listed there: a file added and named nowhere turns it red, and a
+name with no file is refused naming its path. The archives are built by the code the tests link with
 (`crt0_source`, `hosted_archives` and `libc_members` in the library), so a test's program and a
 `b8cc` program link the same bytes; the runtime and stub archives are byte for byte the ones
 `b8ar c` makes of their sources.

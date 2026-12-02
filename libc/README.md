@@ -51,3 +51,8 @@ Bitty8's port supplies all of these, the hook through a weak import and the loop
 Bitty8 suite also builds the library with none of the optional ones — the core's own C in their place
 — and holds printf's and strtod's hardest programs over it to the same output (`docs/libc.md`
 § Testing).
+
+The Bitty8 compiler carries every file of these directories, read whole while it is compiled, and
+names each one it builds from by its path here, in member order (`cc/sh/sysl/bitty8/cc/libc_sources.sysl`).
+Its suite holds every file under them to being read by some configuration of the library, so a file
+added here is named there in the same change (`docs/libc.md` § Porting).
