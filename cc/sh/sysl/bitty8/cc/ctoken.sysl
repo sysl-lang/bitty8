@@ -49,12 +49,7 @@ private val keywords: []string = ["auto", "break", "case", "char", "const", "con
     "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union",
     "unsigned", "void", "volatile", "while", "_Bool", "_Complex", "_Imaginary"]
 
-is_keyword(name: string) -> bool
-    for i in 0..<keywords.len
-        if keywords[i] == name then return true
-
-    false
-end is_keyword
+is_keyword(name: string) -> bool = keywords.contains(name)
 
 private digraph(p: string) -> string = p match
     "<:" -> "["

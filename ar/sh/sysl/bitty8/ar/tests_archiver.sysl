@@ -10,7 +10,7 @@ private defining(name: string) -> Buf[u8]
     var o = object()
 
     o.sections.push(Section(".text", SectionKind.Text, 0, buf()))
-    o.symbols.push(Symbol(name, 0, true, 0, false))
+    o.symbols.push(Symbol(name, 0, true, 0))
     write(o)
 end defining
 

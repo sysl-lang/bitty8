@@ -22,11 +22,11 @@ private sample() -> Object
     o.sections.push(Section(".rodata", Rodata, 2, bytes_of([0x00, 0x00])))
     o.sections.push(Section(".data", Data, 1, bytes_of([0x2A])))
     o.sections.push(Section(".bss", Bss, 300, buf()))
-    o.symbols.push(Symbol("main", 0, true, 0, false))
-    o.symbols.push(Symbol("main.loop", 0, false, 3, false))
-    o.symbols.push(Symbol("limit", ABSOLUTE, true, 0xBEEF, false))
-    o.symbols.push(Symbol("putchar", UNDEFINED, true, 0, false))
-    o.symbols.push(Symbol(".text", 0, false, 0, false))
+    o.symbols.push(Symbol("main", 0, true, 0))
+    o.symbols.push(Symbol("main.loop", 0, false, 3))
+    o.symbols.push(Symbol("limit", ABSOLUTE, true, 0xBEEF))
+    o.symbols.push(Symbol("putchar", UNDEFINED, true, 0))
+    o.symbols.push(Symbol(".text", 0, false, 0))
     o.relocs.push(Reloc(0, Abs16, 1, 3, 0))
     o.relocs.push(Reloc(0, Rel8, 3, 3, -2))
     o.relocs.push(Reloc(1, Lo8, 0, 0, 5))
@@ -104,8 +104,8 @@ obj_layout_spelled_out()
 
     o.sections.push(Section(".text", Text, 3, bytes_of([0xF0, 0x00, 0x00])))
     o.sections.push(Section(".bss", Bss, 0x0102, buf()))
-    o.symbols.push(Symbol("f", 0, true, 0, false))
-    o.symbols.push(Symbol("g", UNDEFINED, true, 0, false))
+    o.symbols.push(Symbol("f", 0, true, 0))
+    o.symbols.push(Symbol("g", UNDEFINED, true, 0))
     o.relocs.push(Reloc(0, Abs16, 1, 1, -1))
 
     val want: []u8 = [
@@ -134,8 +134,8 @@ obj_shared_names_are_stored_once()
     var o = object()
 
     o.sections.push(Section("x", Text, 0, buf()))
-    o.symbols.push(Symbol("x", 0, false, 0, false))
-    o.symbols.push(Symbol("x", UNDEFINED, true, 0, false))
+    o.symbols.push(Symbol("x", 0, false, 0))
+    o.symbols.push(Symbol("x", UNDEFINED, true, 0))
 
     val bytes = write(o)
 
@@ -192,7 +192,7 @@ end obj_refuses_a_bad_section_kind
 obj_refuses_a_symbol_in_a_missing_section()
     var o = object()
 
-    o.symbols.push(Symbol("f", 3, true, 0, false))
+    o.symbols.push(Symbol("f", 3, true, 0))
     assert(refusal(write(o).view()).message.contains("in section 3"))
 end obj_refuses_a_symbol_in_a_missing_section
 
@@ -200,7 +200,7 @@ end obj_refuses_a_symbol_in_a_missing_section
 obj_refuses_a_bad_binding()
     var o = object()
 
-    o.symbols.push(Symbol("f", UNDEFINED, true, 0, false))
+    o.symbols.push(Symbol("f", UNDEFINED, true, 0))
 
     var bytes = write(o)
 
@@ -213,8 +213,8 @@ end obj_refuses_a_bad_binding
 obj_a_weak_import_is_binding_2_and_round_trips()
     var o = object()
 
-    o.symbols.push(Symbol("hook", UNDEFINED, true, 0, true))
-    o.symbols.push(Symbol("plain", UNDEFINED, true, 0, false))
+    o.symbols.push(Symbol("hook", UNDEFINED, true, 0, weak_import = true))
+    o.symbols.push(Symbol("plain", UNDEFINED, true, 0))
 
     val bytes = write(o)
 
@@ -235,8 +235,8 @@ obj_refuses_a_weak_definition()
     var o = object()
 
     o.sections.push(Section(".text", Text, 0, buf()))
-    o.symbols.push(Symbol("f", 0, true, 0, false))
-    o.symbols.push(Symbol("k", ABSOLUTE, true, 0, false))
+    o.symbols.push(Symbol("f", 0, true, 0))
+    o.symbols.push(Symbol("k", ABSOLUTE, true, 0))
 
     var bytes = write(o)
 
@@ -255,7 +255,7 @@ obj_refuses_a_relocation_outside_its_section()
     var o = object()
 
     o.sections.push(Section(".text", Text, 2, bytes_of([0, 0])))
-    o.symbols.push(Symbol("f", UNDEFINED, true, 0, false))
+    o.symbols.push(Symbol("f", UNDEFINED, true, 0))
     o.relocs.push(Reloc(0, Abs16, 1, 0, 0))
     assert(refusal(write(o).view()).message.contains("outside its 2-byte section"))
 
@@ -269,7 +269,7 @@ obj_refuses_a_relocation_in_bss()
     var o = object()
 
     o.sections.push(Section(".bss", Bss, 8, buf()))
-    o.symbols.push(Symbol("f", UNDEFINED, true, 0, false))
+    o.symbols.push(Symbol("f", UNDEFINED, true, 0))
     o.relocs.push(Reloc(0, Abs16, 0, 0, 0))
     assert(refusal(write(o).view()).message.contains("bss"))
 end obj_refuses_a_relocation_in_bss
@@ -288,7 +288,7 @@ obj_refuses_a_bad_relocation_type()
     var o = object()
 
     o.sections.push(Section(".text", Text, 2, bytes_of([0, 0])))
-    o.symbols.push(Symbol("f", UNDEFINED, true, 0, false))
+    o.symbols.push(Symbol("f", UNDEFINED, true, 0))
     o.relocs.push(Reloc(0, Abs16, 0, 0, 0))
 
     var bytes = write(o)
@@ -302,7 +302,7 @@ end obj_refuses_a_bad_relocation_type
 obj_refuses_a_name_with_no_nul()
     var o = object()
 
-    o.symbols.push(Symbol("f", UNDEFINED, true, 0, false))
+    o.symbols.push(Symbol("f", UNDEFINED, true, 0))
 
     var bytes = write(o)
 
@@ -314,7 +314,7 @@ end obj_refuses_a_name_with_no_nul
 obj_refuses_a_name_past_the_table()
     var o = object()
 
-    o.symbols.push(Symbol("f", UNDEFINED, true, 0, false))
+    o.symbols.push(Symbol("f", UNDEFINED, true, 0))
 
     var bytes = write(o)
 

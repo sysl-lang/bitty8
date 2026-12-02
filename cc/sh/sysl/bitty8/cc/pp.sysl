@@ -766,10 +766,7 @@ private is_paste(t: Token) -> bool = t.is_punct("##") || t.is_punct("%:%:")
 private param_index(params: Buf[string], t: Token) -> Option[usize]
     if t.kind != Kind.Ident then return None
 
-    for i in 0..<params.len()
-        if params[i] == t.text then return Some(i)
-
-    None
+    params.index_of(t.text)
 end param_index
 
 // Whether two definitions of one macro are the same, which is what lets a header be read twice.

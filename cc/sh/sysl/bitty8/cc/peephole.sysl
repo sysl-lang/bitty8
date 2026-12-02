@@ -182,10 +182,7 @@ runtime_helper(name: string) -> bool
     val helpers = ["__mul16", "__udiv16", "__umod16", "__div16", "__mod16", "__shl16", "__shr16", "__sar16", "__mul32", "__udiv32",
         "__umod32", "__div32", "__mod32", "__shl32", "__shr32", "__sar32"]
 
-    for h in helpers
-        if h == name then return true
-
-    false
+    helpers.contains(name)
 end runtime_helper
 
 // The flags a branch on `cc` reads (§5's table).

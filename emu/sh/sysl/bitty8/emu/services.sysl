@@ -67,7 +67,7 @@ val MAX_FDS: usize = 8
 val MAX_TRANSFER: u16 = 0x7FFF
 
 // The highest position `lseek` reaches.
-private val MAX_POSITION: i64 = 0x7FFF_FFFF
+private val MAX_POSITION: i64 = i32::Max
 
 // The bytes moved between memory and the host at a time.
 private const CHUNK: usize = 256

@@ -171,13 +171,6 @@ private struct Pending
 
 private val no_section: usize = 0xFFFF_FFFF
 
-private find(names: Buf[string], name: string) -> Option[usize]
-    for i in 0..<names.len()
-        if names[i] == name then return Some(i)
-
-    None
-end find
-
 private holds_contents(s: Stmt) -> bool = s match
     Op(_, _) -> true
     Data(_, _) -> true
@@ -255,7 +248,7 @@ assemble(src: Source) -> Assembly
 
         st.value match
             Switch(name, kind) ->
-                find(names, name) match
+                names.index_of(name) match
                     Some(k) ->
                         if kinds[k] != kind then
                             report.add(error(st.span, s"section '${name}' was opened as ${kinds[k]}, and is opened here as ${kind}"))
@@ -286,7 +279,7 @@ assemble(src: Source) -> Assembly
             Space(e) ->
                 eval(a, e, 0) match
                     Ok(Abs(k)) ->
-                        if k < 0 || k > 65535 then
+                        if k < 0 || k > u16::Max then
                             report.add(error(st.span, s"a .space count is 0…65535, and this one is ${k}"))
                             good = false
                         else
@@ -359,7 +352,7 @@ assemble(src: Source) -> Assembly
         if cur != no_section then sizes[cur] = sizes[cur] + size
 
     for k in 0..<names.len()
-        if sizes[k] > 65535 then
+        if sizes[k] > u16::Max then
             report.add(error(heads[k], s"section '${names[k]}' is ${sizes[k]} bytes, and a section holds at most 65535"))
 
     if !open_func.is_empty() then
@@ -448,7 +441,7 @@ assemble(src: Source) -> Assembly
     if debugging then
         val records = encode_debug(dbg)
 
-        if records.len() > 65535 then
+        if records.len() > u16::Max then
             report.add(error(Span(0, 0), s"the debug records come to ${records.len()} bytes, and a section holds at most 65535"))
         else
             o.sections.push(Section(".debug", SectionKind.Debug, u16.wrap(records.len()), records))
@@ -466,7 +459,7 @@ assemble(src: Source) -> Assembly
         val l = a.labels.get(name).unwrap()
 
         index.put(name, u16.wrap(o.symbols.len()))
-        o.symbols.push(Symbol(name, u8.wrap(l.section), exported.has(name), u16.wrap(l.offset), false))
+        o.symbols.push(Symbol(name, u8.wrap(l.section), exported.has(name), u16.wrap(l.offset)))
 
     for g in 0..<globals.len()
         val name = globals[g].value
@@ -476,16 +469,16 @@ assemble(src: Source) -> Assembly
         if a.equs.has(name) then
             eval(a, a.equs.get(name).unwrap().e, 0) match
                 Ok(Abs(k)) ->
-                    if k < -32768 || k > 65535 then
+                    if k < i16::Min || k > u16::Max then
                         report.add(error(globals[g].span, s"'${name}' is ${k}, which does not fit a symbol's 16 bits"))
                     else
                         index.put(name, u16.wrap(o.symbols.len()))
-                        o.symbols.push(Symbol(name, ABSOLUTE, true, u16.wrap(k), false))
+                        o.symbols.push(Symbol(name, ABSOLUTE, true, u16.wrap(k)))
                 Ok(_) -> report.add(error(globals[g].span, s"'${name}' is an address, and an exported .equ must be a constant"))
                 Err(d) -> report.add(d)
         else
             index.put(name, u16.wrap(o.symbols.len()))
-            o.symbols.push(Symbol(name, UNDEFINED, true, 0, false))
+            o.symbols.push(Symbol(name, UNDEFINED, true, 0))
 
     // A weak name is an import and nothing else: neither defined here nor exported.
     for w in 0..<weaks.len()
@@ -497,7 +490,7 @@ assemble(src: Source) -> Assembly
             report.add(error(weaks[w].span, s"'${name}' is .global, and a .weak name is a weak import"))
         elif !index.has(name) then
             index.put(name, u16.wrap(o.symbols.len()))
-            o.symbols.push(Symbol(name, UNDEFINED, true, 0, true))
+            o.symbols.push(Symbol(name, UNDEFINED, true, 0, weak_import = true))
 
     for r in 0..<pending.len()
         val x = pending[r]
@@ -507,7 +500,7 @@ assemble(src: Source) -> Assembly
                 val n = u16.wrap(o.symbols.len())
 
                 index.put(x.fix.sym, n)
-                o.symbols.push(Symbol(x.fix.sym, UNDEFINED, true, 0, false))
+                o.symbols.push(Symbol(x.fix.sym, UNDEFINED, true, 0))
                 n
 
         o.relocs.push(Reloc(u8.wrap(x.section), x.fix.kind, u16.wrap(x.offset), sym, i16.wrap(x.fix.addend)))

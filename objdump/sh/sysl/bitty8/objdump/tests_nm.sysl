@@ -147,9 +147,9 @@ nm_a_local_absolute_symbol_is_lowercase_and_an_undefined_local_is_still_u()
     val dir = tool_scratch()
     var o = object()
 
-    o.symbols.push(Symbol("k", ABSOLUTE, false, 0x7, false))
-    o.symbols.push(Symbol("x", UNDEFINED, false, 0, false))
-    o.symbols.push(Symbol("top", ABSOLUTE, true, 0xFFFF, false))
+    o.symbols.push(Symbol("k", ABSOLUTE, false, 0x7))
+    o.symbols.push(Symbol("x", UNDEFINED, false, 0))
+    o.symbols.push(Symbol("top", ABSOLUTE, true, 0xFFFF))
 
     val p = put_built(dir, "built.b8o", o)
 
@@ -166,9 +166,9 @@ nm_a_weak_import_is_w()
     val dir = tool_scratch()
     var o = object()
 
-    o.symbols.push(Symbol("hook", UNDEFINED, true, 0, true))
-    o.symbols.push(Symbol("x", UNDEFINED, true, 0, false))
-    o.symbols.push(Symbol("top", ABSOLUTE, true, 0xFFFF, false))
+    o.symbols.push(Symbol("hook", UNDEFINED, true, 0, weak_import = true))
+    o.symbols.push(Symbol("x", UNDEFINED, true, 0))
+    o.symbols.push(Symbol("top", ABSOLUTE, true, 0xFFFF))
 
     val p = put_built(dir, "weak.b8o", o)
 
@@ -183,9 +183,9 @@ nm_a_tie_on_name_falls_to_the_value_then_the_table_order()
     val dir = tool_scratch()
     var o = object()
 
-    o.symbols.push(Symbol("s", ABSOLUTE, true, 9, false))
-    o.symbols.push(Symbol("s", ABSOLUTE, false, 2, false))
-    o.symbols.push(Symbol("s", ABSOLUTE, true, 2, false))
+    o.symbols.push(Symbol("s", ABSOLUTE, true, 9))
+    o.symbols.push(Symbol("s", ABSOLUTE, false, 2))
+    o.symbols.push(Symbol("s", ABSOLUTE, true, 2))
 
     val p = put_built(dir, "same.b8o", o)
 

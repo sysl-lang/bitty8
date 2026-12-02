@@ -171,7 +171,7 @@ private stack_reg(name: string) -> Option[StackReg] =
 private value(a: Asm, e: usize) -> Result[Value, Diagnostic] = if a.final then eval(a, e, 0) else Ok(Value.Abs(0))
 
 private fixup(kind: RelocKind, sym: string, k: long, span: Span) -> Result[Option[Fixup], Diagnostic] =
-    if k < -32768 || k > 32767 then
+    if k < i16::Min || k > i16::Max then
         Err(error(span, s"the addend ${k} does not fit a relocation's 16 signed bits (−32768…32767)"))
     else
         Ok(Some(Fixup(kind, sym, k)))
@@ -179,7 +179,7 @@ private fixup(kind: RelocKind, sym: string, k: long, span: Span) -> Result[Optio
 // An 8-bit field: a constant −128…255, or `lo()`/`hi()` of an address.
 field8(a: Asm, e: usize, span: Span) -> Result[Fixed[u8], Diagnostic] = value(a, e)? match
     Abs(k) ->
-        if k < -128 || k > 255 then
+        if k < i8::Min || k > u8::Max then
             Err(error(span, s"${k} does not fit a byte: an 8-bit value is −128…255"))
         else
             Ok(plain(u8.wrap(k)))
@@ -191,7 +191,7 @@ end field8
 // A 16-bit field: a constant −32768…65535, or an address.
 field16(a: Asm, e: usize, span: Span) -> Result[Fixed[u16], Diagnostic] = value(a, e)? match
     Abs(k) ->
-        if k < -32768 || k > 65535 then
+        if k < i16::Min || k > u16::Max then
             Err(error(span, s"${k} does not fit 16 bits: a 16-bit value is −32768…65535"))
         else
             Ok(plain(u16.wrap(k)))

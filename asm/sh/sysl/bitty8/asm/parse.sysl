@@ -385,12 +385,6 @@ private items(p: *Parser) -> Buf[Spanned[usize]]
     out
 end items
 
-private has_nul(text: string) -> bool
-    for i in 0..<text.bytes.len
-        if text.bytes[i] == 0 then return true
-
-    false
-
 // A number from `low` to 65535 written as one, for `.file` and `.loc`; `None` once reported.
 private bounded(p: *Parser, what: string, low: long) -> Option[long]
     p.peek() match
@@ -496,7 +490,7 @@ private directive(p: *Parser, written: string, head: Span)
 
         p.peek() match
             Str(text) ->
-                if text == "" || has_nul(text) then
+                if text == "" || text.bytes.contains(0) then
                     p.fail(error(p.here(), "a file's name is not empty and holds no NUL"))
                     return
 

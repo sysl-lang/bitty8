@@ -36,8 +36,7 @@ end archive_file
 inputs(xs: []const Input) -> Buf[Input]
     var b: Buf[Input] = buf()
 
-    for i in 0..<xs.len
-        b.push(xs[i])
+    b.extend(xs)
 
     b
 end inputs

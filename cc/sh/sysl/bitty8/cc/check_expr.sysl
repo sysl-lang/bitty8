@@ -17,45 +17,45 @@ import sh.sysl.parsing.Span
 
 struct EInfo
     ty: CType
-    lvalue: bool
+    lvalue: bool = false
     // Its value, when it is an integer constant expression.
-    value: Option[i64]
+    value: Option[i64] = None
     // An lvalue designating an object of static storage duration, or a function.
-    stat: bool
+    stat: bool = false
     // An address constant: `&x` of such an object, an array of one, a function, a string literal.
-    addr: bool
+    addr: bool = false
     // The width of the bit-field it reads.
-    bits: Option[u64]
+    bits: Option[u64] = None
     // The symbol it names, when it is a name.
-    sym: Option[usize]
+    sym: Option[usize] = None
     // A null pointer constant (§6.3.2.3p3).
-    is_null: bool
+    is_null: bool = false
     // Its value, when it is an arithmetic constant of a floating type (§6.6p8): a `float`'s is one
     // `f32` holds exactly (`check_float.sysl`).
-    fval: Option[real]
+    fval: Option[real] = None
     // Whether `value` is an arithmetic constant expression's but not an integer constant expression's
     // (§6.6p6): an integer computed from a floating operand that is not a floating constant a cast
     // converts at once, such as `(int)(1.5 + 1.0)` or `1.0 < 2.0`. A static initializer may hold one;
     // an array's size, a case label, an enumerator and a bit-field's width may not.
-    arith: bool
+    arith: bool = false
 end EInfo
 
-einfo(ty: CType) -> EInfo = EInfo(ty, false, None, false, false, None, None, false, None, false)
+einfo(ty: CType) -> EInfo = EInfo(ty)
 
 private bad() -> EInfo = einfo(t_error())
 
 // A value of type `ty` that is not an lvalue and reads the bit-field of `bits` bits, if any: what an
 // assignment to a bit-field, a prefix `++` or `--` of one and a comma ending in one are as clang has
 // them, so their values promote by the bit-field's width.
-private bit_read(ty: CType, bits: Option[u64]) -> EInfo = EInfo(ty, false, None, false, false, bits, None, false, None, false)
+private bit_read(ty: CType, bits: Option[u64]) -> EInfo = EInfo(ty, bits = bits)
 
-private int_value(ty: CType, v: i64) -> EInfo = EInfo(ty, false, Some(v), false, false, None, None, v == 0, None, false)
+private int_value(ty: CType, v: i64) -> EInfo = EInfo(ty, value = Some(v), is_null = v == 0)
 
 // An integer constant that is an integer constant expression unless `arith`.
 private int_result(ty: CType, v: i64, arith: bool) -> EInfo =
-    if arith then EInfo(ty, false, Some(v), false, false, None, None, false, None, true) else int_value(ty, v)
+    if arith then EInfo(ty, value = Some(v), arith = true) else int_value(ty, v)
 
-private float_value(ty: CType, v: real) -> EInfo = EInfo(ty, false, None, false, false, None, None, false, Some(v), false)
+private float_value(ty: CType, v: real) -> EInfo = EInfo(ty, fval = Some(v))
 
 // What a constant operand says about its truth: a floating one is true unless it is zero (a NaN is
 // true); `None` when it is not a constant.
@@ -84,9 +84,9 @@ impl Checker
     rvalue(*self, e: Expr) -> EInfo = self.convert(self.expr(e))
 
     convert(self, v: EInfo) -> EInfo = v.ty.kind match
-        TArray(of, _) -> EInfo(ptr_to(of), false, None, false, v.stat, None, None, false, None, false)
-        TFunc(_, _, _, _) -> EInfo(ptr_to(v.ty), false, None, false, true, None, v.sym, false, None, false)
-        _ -> EInfo(unqual(v.ty), false, v.value, false, v.addr, v.bits, v.sym, v.is_null, v.fval, v.arith)
+        TArray(of, _) -> EInfo(ptr_to(of), addr = v.stat)
+        TFunc(_, _, _, _) -> EInfo(ptr_to(v.ty), addr = true, sym = v.sym)
+        _ -> EInfo(unqual(v.ty), value = v.value, addr = v.addr, bits = v.bits, sym = v.sym, is_null = v.is_null, fval = v.fval, arith = v.arith)
 
     // The value of the integer constant expression `e`, or `None` after a diagnostic naming it as
     // `what`.
@@ -144,7 +144,7 @@ impl Checker
         StrLit(bytes) ->
             val t = ctype(TArray(t_char(), Some(u64(bytes.len() + 1))))
 
-            EInfo(t, true, None, true, false, None, None, false, None, false)
+            EInfo(t, lvalue = true, stat = true)
         Unary(op, x) -> self.unary(op, x, e.span)
         Postfix(op, x) -> self.incdec(op, x, false, e.span)
         Binary(op, l, r) -> self.binary(op, l, r, e.span)
@@ -162,7 +162,7 @@ impl Checker
             val is_static = self.names.depth() == 0
             val t = self.initializer(self.type_name(tn), init, is_static)
 
-            EInfo(t, true, None, is_static, false, None, None, false, None, false)
+            EInfo(t, lvalue = true, stat = is_static)
         Bad -> bad()
 
     // The type a type name names.
@@ -177,8 +177,8 @@ impl Checker
         val s = self.syms[i]
 
         s.kind match
-            Object -> EInfo(s.ty, true, None, s.is_static, false, None, Some(i), false, None, false)
-            Function -> EInfo(s.ty, false, None, true, false, None, Some(i), false, None, false)
+            Object -> EInfo(s.ty, lvalue = true, stat = s.is_static, sym = Some(i))
+            Function -> EInfo(s.ty, stat = true, sym = Some(i))
             EnumConst -> int_value(t_int(), s.value)
             Typedef ->
                 self.err(at, s"'${name}' is a type, not a value")
@@ -231,7 +231,7 @@ impl Checker
 
             if is_error(v.ty) then return bad()
 
-            if is_func(v.ty) then return EInfo(ptr_to(v.ty), false, None, false, true, None, None, false, None, false)
+            if is_func(v.ty) then return EInfo(ptr_to(v.ty), addr = true)
 
             if !v.lvalue then
                 self.err(at, "'&' needs an lvalue")
@@ -248,7 +248,7 @@ impl Checker
                         return bad()
                 None -> ()
 
-            return EInfo(ptr_to(v.ty), false, None, false, v.stat, None, None, false, None, false)
+            return EInfo(ptr_to(v.ty), addr = v.stat)
 
         val v = self.rvalue(x)
 
@@ -261,13 +261,13 @@ impl Checker
 
             val t = pointee(v.ty)
 
-            if is_func(t) then return EInfo(t, false, None, true, false, None, None, false, None, false)
+            if is_func(t) then return EInfo(t, stat = true)
 
             if is_void(t) then
                 self.err(at, s"'*' cannot read through the pointer type '${self.show(v.ty)}'")
                 return bad()
 
-            return EInfo(t, true, None, false, false, None, None, false, None, false)
+            return EInfo(t, lvalue = true)
 
         if op == "!" then
             if !is_scalar(v.ty) then
@@ -439,7 +439,7 @@ impl Checker
             self.err(at, s"'${op}' on a pointer to the incomplete type '${self.show(to)}'")
             return bad()
 
-        EInfo(p.ty, false, None, false, p.addr && n.value.is_some(), None, None, false, None, false)
+        EInfo(p.ty, addr = p.addr && n.value.is_some())
     end pointer_offset
 
     private fold_compare(self, op: string, k: IntKind, a: EInfo, b: EInfo) -> EInfo
@@ -648,7 +648,7 @@ impl Checker
 
         val is_null = v.is_null && is_void(pointee(t)) && !pointee(t).q.any()
 
-        EInfo(t, false, None, false, v.addr || (is_integer(v.ty) && v.value.is_some() && !v.arith), None, None, is_null, None, false)
+        EInfo(t, addr = v.addr || (is_integer(v.ty) && v.value.is_some() && !v.arith), is_null = is_null)
     end cast
 
     private size_of_value(*self, v: EInfo, at: Span) -> EInfo
@@ -882,7 +882,7 @@ impl Checker
             self.err(at, s"'[ ]' on a pointer to the incomplete type '${self.show(t)}'")
             return bad()
 
-        EInfo(t, true, None, p.addr && n.value.is_some(), false, None, None, false, None, false)
+        EInfo(t, lvalue = true, stat = p.addr && n.value.is_some())
     end index
 
     private member(*self, base: Expr, name: string, arrow: bool, at: Span) -> EInfo
@@ -912,7 +912,7 @@ impl Checker
             if m.name == name then
                 val stat = if arrow then b.addr else b.stat
 
-                return EInfo(add_quals(m.ty, rt.q), arrow || b.lvalue, None, stat, false, m.width, None, false, None, false)
+                return EInfo(add_quals(m.ty, rt.q), lvalue = arrow || b.lvalue, stat = stat, bits = m.width)
 
         self.err(at, s"'${self.show(rt)}' has no member '${name}'")
         bad()

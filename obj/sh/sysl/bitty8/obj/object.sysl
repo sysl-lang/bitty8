@@ -75,7 +75,7 @@ struct Symbol
     section: u8
     global: bool
     value: u16
-    weak_import: bool
+    weak_import: bool = false
 
 // How a relocation patches its bytes (§ Relocation types). S is the symbol's final address, A the
 // addend, P the final address of the patched byte.
