@@ -74,6 +74,12 @@ end float_range_warning
 // `x` rounded to binary32 when `single`, else binary64.
 round_float(single: bool, x: real) -> real = if single then canonical(real(f32(x))) else canonical(x)
 
+// The floating value `x`, binary32 when `from_single`, converted to binary32 when `single`, else
+// binary64, as the generated code converts it: between two types of one format there is no code, so
+// the value — a NaN's sign and all — is kept; between the two formats a helper converts it, rounded,
+// and a NaN becomes the canonical one.
+convert_float_value(from_single: bool, single: bool, x: real) -> real = if from_single == single then x else round_float(single, x)
+
 // The integer `v` of kind `ik` (a 64-bit unsigned value as its bit pattern) converted to binary32 when
 // `single`, else binary64, rounded once.
 float_of_int(target: Target, ik: IntKind, v: i64, single: bool) -> real

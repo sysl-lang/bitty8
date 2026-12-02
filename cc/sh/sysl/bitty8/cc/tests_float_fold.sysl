@@ -1,0 +1,205 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// An arithmetic constant converted to or from a floating type is converted by the compiler
+// (`docs/cc.md` § Conversions): in every context an implicit conversion has — assignment, an
+// initializer, `return`, an argument to a prototyped parameter, the usual arithmetic conversions of a
+// binary operator, a comparison, a compound assignment and a conditional's arms — as a cast does. The
+// constant is rounded once to the format of its type on the target, to nearest with ties to even, and
+// loaded; no `__float*`, `__fix*`, `__extendsfdf2` or `__truncdfsf2` call is made for it. Each value
+// is printed as its bytes, the last first, and held to its bits worked out once by hand.
+
+// Every helper a conversion between an integer and a floating type, or between two floating types,
+// calls (`docs/runtime.md` § Soft float).
+private val ff_helpers = ["__floatsisf", "__floatunsisf", "__floatdisf", "__floatundisf", "__floatsidf", "__floatunsidf",
+    "__floatdidf", "__floatundidf", "__fixsfsi", "__fixunssfsi", "__fixsfdi", "__fixunssfdi", "__fixdfsi", "__fixunsdfsi",
+    "__fixdfdi", "__fixunsdfdi", "__extendsfdf2", "__truncdfsf2"]
+
+// The assembly of `text` for `target`, over the C library's headers, with the peephole pass when
+// `optimize`.
+private ff_asm(text: string, optimize: bool, target: Target) -> string = b8_compile_named(test_file(text), "t.c", optimize, target).text
+
+// `text` compiled for the four targets the conversions differ on — `int` 16 or 32 bits, `double`
+// binary64 or binary32 — with the peephole pass on and off, calls none of the conversion helpers.
+private ff_calls_no_helper(text: string)
+    for target in [default_target(), int32_target(), double32_target(), with_double_size(int32_target(), 4)]
+        for optimize in [true, false]
+            val asm = ff_asm(text, optimize, target)
+
+            for h in ff_helpers
+                if asm.contains(s"CALL ${h}\n") then
+                    panic(s"int ${target.int_size * 8} bits, double ${target.double_size * 8} bits, peephole pass ${optimize}: calls ${h}:\n${asm}")
+end ff_calls_no_helper
+
+// Each kind of integer constant converted to `float`, `double` and `long double` in each context.
+private val ff_int_to_float = raw"""
+    #include <limits.h>
+    enum { E = -7 };
+    static void pfl(float x) { bits(&x, sizeof x); }
+    static void pdl(double x) { bits(&x, sizeof x); }
+    static void pll(long double x) { bits(&x, sizeof x); }
+    static float rf(void) { return 16777217; }
+    static double rd(void) { return 9007199254740993LL; }
+    static long double rld(void) { return -1; }
+    static float af(float x) { return x; }
+    static double ad(double x) { return x; }
+    static long double ald(long double x) { return x; }
+    static volatile float vx = 1.5f;
+    static volatile double vd = 0.5;
+    int main(void) {
+        float f = 0;
+        double d = 1;
+        long double ld = 2;
+        pfl(f); pdl(d); pll(ld); nl();
+        f = -1; pfl(f); f = 16777217; pfl(f); f = 16777215; pfl(f); f = 16777219; pfl(f); nl();
+        f = SHRT_MIN; pfl(f); f = LONG_MIN; pfl(f); f = LLONG_MIN; pfl(f); f = ULLONG_MAX; pfl(f); f = 0xFFFFFF7FFFFFFFFFULL; pfl(f); nl();
+        f = 'A'; pfl(f); f = (_Bool)5; pfl(f); f = E; pfl(f); f = ULONG_MAX; pfl(f); f = 0.1; pfl(f); nl();
+        d = -1; pdl(d); d = 16777217; pdl(d); d = 9007199254740993LL; pdl(d); d = 9007199254740991LL; pdl(d); nl();
+        d = 9007199254740995LL; pdl(d); d = LLONG_MIN; pdl(d); d = LLONG_MAX; pdl(d); d = ULLONG_MAX; pdl(d); d = 0.1f; pdl(d); nl();
+        pfl(rf()); pdl(rd()); pll(rld()); pfl(af(3)); pdl(ad(-5)); pll(ald(100)); nl();
+        pfl(vx * 2); pfl(vx + 16777217); putchar('0' + (vx < 2)); putchar(' '); pdl(vd - 1); pfl(vx > 0 ? 2 : 0.5f); nl();
+        f = vx; f += 1; pfl(f); d = vd; d *= 3; pdl(d); nl();
+        return 0;
+    }
+    """
+
+// Integer constants converted to the floating types in every context: an initializer, assignment,
+// `return`, a prototyped argument, the usual arithmetic conversions, a comparison, a conditional's arm
+// and a compound assignment; `int`, `unsigned long`, `long long`, `unsigned long long`, `char`, `_Bool`
+// and an enumeration constant; negative ones; ones that round (2^24 + 1 to 2^24, 2^24 + 3 to 2^24 + 4
+// and 2^53 + 3 to 2^53 + 4 by ties to even, 2^53 + 1 to 2^53, 2^63 - 1 to 2^63, ULLONG_MAX to 2^64),
+// the largest exact ones (2^24 - 1, 2^53 - 1), one double rounding would get wrong (0xFFFFFF7FFFFFFFFF
+// to float is 0xFFFFFF0000000000, not 2^64), and a `double` constant narrowed and a `float` one
+// widened. Under `-mdouble=32` every `double` and `long double` is the float the constant rounds to.
+@test
+ff_integer_constants_convert_to_floating_types_at_compile_time()
+    ff_calls_no_helper(prelude + narrow_prelude + ff_int_to_float)
+    expect_run(prelude + narrow_prelude + ff_int_to_float,
+        "00000000 3FF0000000000000 4000000000000000 \n" +
+        "BF800000 4B800000 4B7FFFFF 4B800002 \n" +
+        "C7000000 CF000000 DF000000 5F800000 5F7FFFFF \n" +
+        "42820000 3F800000 C0E00000 4F800000 3DCCCCCD \n" +
+        "BFF0000000000000 4170000010000000 4340000000000000 433FFFFFFFFFFFFF \n" +
+        "4340000000000002 C3E0000000000000 43E0000000000000 43F0000000000000 3FB99999A0000000 \n" +
+        "4B800000 4340000000000000 BFF0000000000000 40400000 C014000000000000 4059000000000000 \n" +
+        "40400000 4B800001 1 BFE0000000000000 40000000 \n" +
+        "40200000 3FF8000000000000 \n",
+        library = Library.Console,
+        d32 = Some(
+            "00000000 3F800000 40000000 \n" +
+            "BF800000 4B800000 4B7FFFFF 4B800002 \n" +
+            "C7000000 CF000000 DF000000 5F800000 5F7FFFFF \n" +
+            "42820000 3F800000 C0E00000 4F800000 3DCCCCCD \n" +
+            "BF800000 4B800000 5A000000 5A000000 \n" +
+            "5A000000 DF000000 5F000000 5F800000 3DCCCCCD \n" +
+            "4B800000 5A000000 BF800000 40400000 C0A00000 42C80000 \n" +
+            "40400000 4B800001 1 BF000000 40000000 \n" +
+            "40200000 3FC00000 \n"))
+end ff_integer_constants_convert_to_floating_types_at_compile_time
+
+// `INT_MIN`, `INT_MAX` and `UINT_MAX`, whose values follow the width of `int`: 2^31 - 1 rounds to 2^31
+// in a float and 2^32 - 1 to 2^32, and both are exact in a double.
+@test
+ff_the_limits_of_int_convert_at_either_width()
+    val text = prelude + narrow_prelude + raw"""
+        #include <limits.h>
+        static void pfl(float x) { bits(&x, sizeof x); }
+        static void pdl(double x) { bits(&x, sizeof x); }
+        int main(void) {
+            float f; double d;
+            f = INT_MIN; pfl(f); f = INT_MAX; pfl(f); f = UINT_MAX; pfl(f);
+            d = INT_MIN; pdl(d); d = INT_MAX; pdl(d); d = UINT_MAX; pdl(d); nl();
+            return 0;
+        }
+        """
+
+    ff_calls_no_helper(text)
+    expect_run(text, "C7000000 46FFFE00 477FFF00 C0E0000000000000 40DFFFC000000000 40EFFFE000000000 \n",
+        out32 = Some("CF000000 4F000000 4F800000 C1E0000000000000 41DFFFFFFFC00000 41EFFFFFFFE00000 \n"), library = Library.Console)
+end ff_the_limits_of_int_convert_at_either_width
+
+// Floating constants converted to the integer types, truncated toward zero: an initializer of a
+// `short`, a `long`, an `unsigned char`, a `long long` (from -2^53 - 1, which the `double` constant
+// already rounds to -2^53), an `unsigned long long` at 2^63, a `_Bool`, a `short` from a `float`
+// constant and a cast; then assignment, `return` and a prototyped argument. The values are exact in
+// binary32 too, so `-mdouble=32` prints the same.
+@test
+ff_floating_constants_convert_to_integer_types_at_compile_time()
+    val text = prelude + narrow_prelude + raw"""
+        static short rs(void) { return -3.9; }
+        static short as2(short x) { return x; }
+        int main(void) {
+            short s = -2.7; long l = -65536.5; unsigned char uc = 255.9; long long q = -9007199254740993.0;
+            unsigned long long uq = 9223372036854775808.0; _Bool b = 0.5; short t = 1e4f; long c = (long)-2.5f;
+            short r, a;
+            bits(&s, 2); bits(&l, 4); bits(&uc, 1); bits(&q, 8); bits(&uq, 8); bits(&b, 1); bits(&t, 2); bits(&c, 4); nl();
+            s = 2.5; r = rs(); a = as2(7.99);
+            bits(&s, 2); bits(&r, 2); bits(&a, 2); nl();
+            return 0;
+        }
+        """
+    val out = "FFFE FFFF0000 FF FFE0000000000000 8000000000000000 01 2710 FFFFFFFE \n0002 FFFD 0007 \n"
+
+    ff_calls_no_helper(text)
+    expect_run(text, out, library = Library.Console, d32 = Some(out))
+end ff_floating_constants_convert_to_integer_types_at_compile_time
+
+// A NaN constant converted to a type of its own format keeps its sign, as the code — which has
+// nothing to do — keeps it: in a static initializer, an initializer, `return`, an argument, a cast and
+// assignment. Converted to the other format it is the canonical NaN, sign clear, as the helper makes
+// it — as `__extendsfdf2` makes it at run time from a `volatile` read (`vn`). Under `-mdouble=32` a
+// `double` is of the float's format, so every sign is kept.
+@test
+ff_a_nan_keeps_its_sign_where_the_format_does_not_change()
+    val head = prelude + raw"""
+        #include <math.h>
+        static float nf = -NAN;
+        static double nd = -NAN;
+        static volatile float vn = -NAN;
+        static float rf(void) { return -NAN; }
+        static void sg(float x) { putchar(((unsigned char *)&x)[sizeof x - 1] & 0x80 ? '-' : '+'); }
+        static void sgd(double x) { putchar(((unsigned char *)&x)[sizeof x - 1] & 0x80 ? '-' : '+'); }
+        int main(void) {
+            float f = -NAN;
+            double d = -NAN;
+            sg(nf); sg(f); sg(rf()); sg(-NAN); sg((float)-NAN); f = -NAN; sg(f); putchar(' ');
+            sgd(nd); sgd(d); sgd((double)-NAN); d = -NAN; sgd(d);
+        """
+    val tail = "nl(); return 0; }\n"
+
+    ff_calls_no_helper(head + tail)
+    expect_run(head + "sgd(vn); " + tail, "------ +++++\n", library = Library.Console, d32 = Some("------ -----\n"))
+end ff_a_nan_keeps_its_sign_where_the_format_does_not_change
+
+// A folded constant is the constant's bits loaded where its type is held: a float in X:D, a double
+// pushed a word at a time from the top.
+@test
+ff_a_folded_constant_is_loaded_as_its_bits()
+    val text = "float f(void) { return 16777217; }\ndouble d(void) { return -1; }\nint i(void) { return -2.5; }\n"
+    val asm = ff_asm(text, false, default_target())
+
+    assert(asm.contains("f:\n        LD X, #0x4B80\n        LD D, #0x0000\n"))
+    assert(asm.contains("d:\n        LD D, #0xBFF0\n        PUSH D\n        LD D, #0x0000\n        PUSH D\n        PUSH D\n        PUSH D\n"))
+    assert(asm.contains("i:\n        LD D, #0xFFFE\n"))
+    assert(ff_asm(text, false, double32_target()).contains("d:\n        LD X, #0xBF80\n        LD D, #0x0000\n"))
+end ff_a_folded_constant_is_loaded_as_its_bits
+
+// What is not a constant still converts by its helper, in every context the constants above take.
+@test
+ff_a_value_that_is_not_constant_converts_by_a_call()
+    val text = raw"""
+        float g(int n) { return n; }
+        int h(float x) { return x; }
+        double k(long long q) { double d = q; return d; }
+        float n(double d) { float f; f = d; return f; }
+        unsigned long u(double d) { return d; }
+        float m(float x, unsigned long u) { return x * u; }
+        """
+    val calls = ["__floatsisf", "__fixsfsi", "__floatdidf", "__truncdfsf2", "__fixunsdfsi", "__floatunsisf"]
+
+    for optimize in [true, false]
+        val asm = ff_asm(text, optimize, default_target())
+
+        for h in calls
+            if !asm.contains(s"CALL ${h}\n") then panic(s"peephole pass ${optimize}: no call of ${h}:\n${asm}")
+end ff_a_value_that_is_not_constant_converts_by_a_call

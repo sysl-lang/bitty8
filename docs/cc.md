@@ -605,6 +605,19 @@ absent and `FLT_ROUNDS` is 1. Every NaN an operation makes is the canonical quie
   type) and 0 for a NaN; a type narrower than 32 bits takes the signed 32-bit conversion and keeps
   its low bits, as a `long` narrows. Folded constants give the same answers. `float` to `double` is
   exact; `double` to `float` rounds, to an infinity past `FLT_MAX` and into the subnormals.
+  **An arithmetic constant converted to or from a floating type is converted by the compiler**, at
+  `-O0` as at `-O1`, in every context a conversion has — a cast, assignment, an initializer,
+  `return`, an argument to a prototyped parameter (or the `double` an unprototyped `float` constant
+  becomes), the usual arithmetic conversions of an operator or a comparison, a compound assignment,
+  a conditional's arms — and the code loads the constant it becomes: `float f(void) { return 0; }`
+  loads `0x00000000` into X:D, `x * 2` with a `float x` pushes `0x40000000`, `int i = -2.7;` stores
+  -2, and none calls `__floatsisf`, `__fixdfsi`, `__truncdfsf2` or any other conversion helper. The
+  value is the one the helper would give — rounded once to the format the type has on the target
+  (binary32 for `float`, and under `-mdouble=32` for `double` and `long double` too), saturating out
+  of range — so writing `2.0f` rather than `2` saves nothing. A NaN constant converted to a type of
+  its own format keeps its sign, as the code, which has nothing to do, keeps it (`static float f =
+  -NAN;` is `0xFFC00000`), and converted to the other format is the canonical NaN, as the helper
+  makes it. A value that is not a constant still converts through its helper (`tests_float_fold.sysl`).
 - **Calls.** A `float` argument passed through a prototype is four bytes; one passed to a variadic
   function or without a prototype is promoted to `double` (§6.5.2.2p6, p7), so `va_arg(ap, double)`
   reads it. `va_arg(ap, float)` — undefined, and warned of — reads that `double` and converts it, so

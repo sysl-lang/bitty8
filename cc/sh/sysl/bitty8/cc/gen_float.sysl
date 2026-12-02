@@ -151,6 +151,52 @@ impl Gen
         if !wide then self.convert(t_int_of(Long), to)
     end convert_float
 
+    // `e` in its home converted to `to`, as `gen` then `convert` make it — but an arithmetic constant
+    // converted to or from a floating type is converted here, as the checker converts it
+    // (`check_float.sysl`), and loaded as the constant it becomes: no helper is called for it. Every
+    // implicit conversion (§6.3.1.8, §6.5.16.1, §6.5.2.2p7, §6.8.6.4p3, §6.7.8p11) goes through here; a
+    // cast already has its value from the checker.
+    gen_as(*self, e: Expr, to: CType)
+        val t = unqual(to)
+
+        self.float_constant_as(e, t) match
+            Some(x) -> return self.load_float_const(t, x)
+            None -> ()
+
+        self.int_constant_as(e, t) match
+            Some(v) ->
+                if self.is_llong(t) then return self.push_llong_const(v)
+
+                return if self.is_long(t) then self.load_long_const(v) else self.load_const(v)
+            None -> ()
+
+        self.gen(e)
+        self.convert(self.rtype(e), t)
+    end gen_as
+
+    // The arithmetic constant `e` converted to the floating type `to`: a floating one as
+    // `convert_float_value` converts it, an integer one as `float_of_int` rounds it (to nearest, ties
+    // to even).
+    private float_constant_as(self, e: Expr, to: CType) -> Option[real]
+        if !is_floating(to) then return None
+
+        val single = self.is_float(to)
+        val from = self.rtype(e)
+
+        if is_floating(from) then return Some(convert_float_value(self.is_float(from), single, self.fvalue_of(e)?))
+
+        if !is_integer(from) then return None
+
+        Some(float_of_int(self.target(), self.c.checker.tables.int_kind(from), self.value_of(e)?, single))
+    end float_constant_as
+
+    // The floating constant `e` converted to the integer type `to` as the generated code converts it
+    // (`int_of_float`: toward zero, saturated, `_Bool` a test against zero).
+    private int_constant_as(self, e: Expr, to: CType) -> Option[i64]
+        if !is_integer(to) || !is_floating(self.rtype(e)) then return None
+
+        Some(int_of_float(self.target(), self.c.checker.tables.int_kind(to), self.fvalue_of(e)?))
+
     // X:D pushed as the low half of an eight-byte slot, which a helper converts in place.
     slot_from_xd(*self)
         self.reserve(8)
@@ -205,11 +251,9 @@ impl Gen
 
     // `l op r` computed in the floating type `ct`.
     float_binary(*self, op: string, l: Expr, r: Expr, ct: CType)
-        self.gen(l)
-        self.convert(self.rtype(l), ct)
+        self.gen_as(l, ct)
         self.push_float(ct)
-        self.gen(r)
-        self.convert(self.rtype(r), ct)
+        self.gen_as(r, ct)
         self.push_float(ct)
         self.float_apply(op, ct)
     end float_binary
@@ -234,11 +278,9 @@ impl Gen
     // the left first, and `__cmpsf2` or `__cmpdf2` answering -1, 0, 1 or 2 (unordered) in D, which one
     // test of B or A turns into the answer (`docs/abi.md` § Comparisons).
     compare_float(*self, op: string, l: Expr, r: Expr, ct: CType) -> Test
-        self.gen(l)
-        self.convert(self.rtype(l), ct)
+        self.gen_as(l, ct)
         self.push_float(ct)
-        self.gen(r)
-        self.convert(self.rtype(r), ct)
+        self.gen_as(r, ct)
         self.push_float(ct)
 
         if self.is_float(ct) then
@@ -378,8 +420,7 @@ impl Gen
     // The right operand `e` of a compound assignment converted to `ct` and pushed above the left one,
     // and `bop` applied.
     float_operand(*self, bop: string, e: Expr, ct: CType)
-        self.gen(e)
-        self.convert(self.rtype(e), ct)
+        self.gen_as(e, ct)
         self.push_float(ct)
         self.float_apply(bop, ct)
     end float_operand

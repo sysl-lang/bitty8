@@ -926,8 +926,7 @@ impl Gen
             self.ld16(WordMem.D, self.stack_mem(self.depth + self.hidden))
             return
 
-        self.gen(e)
-        self.convert(self.rtype(e), self.ret)
+        self.gen_as(e, self.ret)
 
         // A `long long` or a `double` goes where the hidden pointer says, and the pointer is returned in D.
         if self.on_stack(self.ret) then

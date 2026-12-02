@@ -119,7 +119,7 @@ impl Checker
         val single = self.tables.target.single(k)
 
         v.fval match
-            Some(x) -> return Some(round_float(single, x))
+            Some(x) -> return Some(convert_float_value(self.tables.target.single(float_kind(v.ty)), single, x))
             None -> ()
 
         v.value match

@@ -257,17 +257,13 @@ impl Gen
                 // Each arm pushes a `long long` the other does not see: both start from one depth.
                 val depth = self.depth
 
-                self.gen(yes)
-                self.convert(self.rtype(yes), unqual(t))
+                self.gen_as(yes, t)
                 self.br("", end)
                 self.label(other)
                 self.depth = depth
-                self.gen(no)
-                self.convert(self.rtype(no), unqual(t))
+                self.gen_as(no, t)
                 self.label(end)
-            Cast(_, x) ->
-                self.gen(x)
-                self.convert(self.rtype(x), unqual(t))
+            Cast(_, x) -> self.gen_as(x, t)
             Call(callee, args) -> self.call(callee, args, t)
             VaArg(ap, _) -> self.va_arg(ap, t)
             Index(_, _) -> self.load_object(e, t)
@@ -783,15 +779,13 @@ impl Gen
         if op == "=" then
             self.place_of(target) match
                 Some(p) ->
-                    self.gen(value)
-                    self.convert(vt, tt)
+                    self.gen_as(value, tt)
                     return self.store_place(p, tt)
                 None -> ()
 
             self.addr(target)
             self.push_d()
-            self.gen(value)
-            self.convert(vt, tt)
+            self.gen_as(value, tt)
 
             if self.in_xd(tt) then
                 self.store_long_through(0)
@@ -900,17 +894,14 @@ impl Gen
                 self.ins(Pop(StackReg.Y))
                 pushed += even
             elif self.in_xd(pt) then
-                self.gen(a)
-                self.convert(at, pt)
+                self.gen_as(a, pt)
                 self.push_long()
                 pushed += 4
             elif self.on_stack(pt) then
-                self.gen(a)
-                self.convert(at, pt)
+                self.gen_as(a, pt)
                 pushed += 8
             else
-                self.gen(a)
-                self.convert(at, pt)
+                self.gen_as(a, pt)
                 self.push_d()
                 pushed += 2
 

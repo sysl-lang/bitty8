@@ -382,13 +382,11 @@ impl Gen
                 val ty = unqual(en.ty)
                 val op = self.c.checker.tables.bit_field_promote(ty, u64(en.width))
 
-                self.gen(en.e)
-                self.convert(self.rtype(en.e), ty)
+                self.gen_as(en.e, ty)
                 self.convert(ty, op)
                 self.store_field(Field(FieldAt.At(Place.Frame(at)), en.bit, en.width, ty, op), false)
             else
-                self.gen(en.e)
-                self.convert(self.rtype(en.e), unqual(en.ty))
+                self.gen_as(en.e, en.ty)
                 self.store_place(Place.Frame(at), en.ty)
 
                 if self.on_stack(en.ty) then self.drop(8)
@@ -560,7 +558,8 @@ impl Gen
 
     // The bytes, as a little-endian pattern, of the arithmetic constant `e` converted to the scalar type
     // `ty` (§6.7.8p11): an integer's value as it is, cut by the width it is stored in; a floating one
-    // rounded to its type and stored as its bits; an integer from a floating constant as the generated
+    // converted to its type as the generated code converts it (`convert_float_value`) and stored as
+    // its bits; an integer from a floating constant as the generated
     // code converts it (`int_of_float`).
     static_value(self, ty: CType, e: Expr) -> Option[i64]
         val target = self.target()
@@ -570,7 +569,7 @@ impl Gen
                 if is_floating(ty) then
                     val single = target.single(float_kind(ty))
 
-                    return Some(i64.wrap(float_bits(single, round_float(single, x))))
+                    return Some(i64.wrap(float_bits(single, convert_float_value(self.is_float(self.rtype(e)), single, x))))
 
                 if is_ptr(ty) then return None
 

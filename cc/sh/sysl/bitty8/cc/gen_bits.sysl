@@ -296,8 +296,7 @@ impl Gen
         val vt = self.rtype(value)
 
         if op == "=" then
-            self.gen(value)
-            self.convert(vt, f.ty)
+            self.gen_as(value, f.ty)
         else
             val bop = op[0..<op.len - 1]
             val shift = bop == "<<" || bop == ">>"

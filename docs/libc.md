@@ -735,7 +735,12 @@ links no binary64 code of the runtime either: no double member and no double sym
 (both tests check it; `trnf_float_programs_link_no_double_runtime` also holds a program of the four
 operations, comparisons and every integer conversion to 1887 bytes of soft float, where the members
 holding both formats came to 3157). The exact functions are § math.h's; this section is the
-transcendental ones.
+transcendental ones. Their sources write the constants of float arithmetic as float constants
+(`0.5f`, `2.0f`); an integer constant would do as well, since the compiler converts an arithmetic
+constant to its floating type itself and calls no conversion helper for it (`cc.md` § Floating
+types, Conversions) — before it did, a `2` multiplying a float was a call of `__floatsisf` at run
+time, and the double sources' integer constants were calls of `__floatsidf` until then: converting
+them at compile time took 2553 bytes off the default library, from 46 members (§ Size budget).
 
 **The contract** is the double functions': a result within 1 ulp of the exact value, and the value
 itself whenever that is a float (`log2f(2^k)`, `exp2f(k)`, `powf(2, k)`, `powf(3, 2)`, `cbrtf(n^3)`,
@@ -913,7 +918,7 @@ holds each within its budget):
 
 printf's own floating members (`printf`, `vfprintf`, `__format`, the formatter and its loops) are 7336
 bytes and 5891; strtod's (with its packing and big-integer loops) 7257 and 5502. The whole library's
-`.text` is 149 323 bytes by default and 60 488 under `-mdouble=32`; with `-mint32`, 193 494 and 92 934.
+`.text` is 146 770 bytes by default and 60 410 under `-mdouble=32`; with `-mint32`, 191 908 and 92 886.
 Budgets: printf("%f") within 8192 bytes, strtod 7168, sin 5888, exp 4480, pow 9600, the library within
 65 536.
 
@@ -1218,38 +1223,38 @@ pass):
 | `__mica_fma` | 6532 (6631) | `lround`, `lrint` | 181 (185) each | `lroundf`, `lrintf` | 118 (125) each |
 | `__mica_fpclassify`, `…f` | 233 (239), 208 (215) | `llround`, `llrint` | 201 (205) each | `llroundf`, `llrintf` | 142 (150) each |
 | `__mica_signbit`, `…f` | 55 (57), 30 (34) | `fmod`, `remainder`, `remquo` | 74 (81), 75 (81), 70 (72) | `fmodf`, `remainderf`, `remquof` | 32 (37), 33 (37), 26 (28) |
-| `__mica_islessgreater` | 76 (79) | `sqrt` | 2026 (2060) | `sqrtf` | 847 (887) |
+| `__mica_islessgreater` | 76 (79) | `sqrt` | 2012 (2046) | `sqrtf` | 847 (887) |
 | `__mica_isunordered` | 76 (79) | `frexp`, `modf` | 531 (536), 353 (356) | `frexpf`, `modff` | 287 (295), 150 (167) |
 | `__mica_integralf` | 837 (872) | `scalbln`, `scalbn` | 420 (429), 63 (65) | `scalblnf`, `scalbnf` | 252 (261), 25 (27) |
 | `__mica_remainderf` | 1062 (1126) | `ilogb`, `logb` | 249 (251), 341 (345) | `ilogbf`, `logbf` | 168 (171), 178 (183) |
-| `__mica_packf` | 878 (912) | `nan`, `nextafter` | 70 (75), 854 (862) | `nanf`, `nextafterf`, `nexttowardf` | 17 (25), 552 (564), 1334 (1355) |
-| `__mica_unpackf` | 253 (261) | `fdim`, `fmax`, `fmin` | 439 (447), 305 (310) each | `fdimf`, `fmaxf`, `fminf` | 308 (316), 130 (136) each |
+| `__mica_packf` | 878 (912) | `nan`, `nextafter` | 70 (75), 798 (806) | `nanf`, `nextafterf`, `nexttowardf` | 17 (25), 500 (512), 1334 (1355) |
+| `__mica_unpackf` | 253 (261) | `fdim`, `fmax`, `fmin` | 411 (416), 305 (310) each | `fdimf`, `fmaxf`, `fminf` | 282 (290), 130 (136) each |
 | | | `fma` | 115 (118) | `fmaf` | 1866 (1920) |
-| **total** | | | | | **28381 (29147)** |
+| **total** | | | | | **28205 (28968)** |
 
 The double transcendental functions, with the pass (`lib_the_peephole_pass_shrinks_the_library` prints
-each without it; together 66331 bytes, so the pass takes some 1.3%), `.text` only — their tables, in
+each without it; together 64084 bytes, so the pass takes some 1.5%), `.text` only — their tables, in
 `.rodata`, are `__mica_expk`'s 512 bytes, `__mica_logk`'s 980, `__mica_rem_pio2`'s 146, `__mica_atan_k`'s 400
 and the polynomials' coefficients, 8 bytes each:
 
 | cores | bytes | double | bytes | long double | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_mul_dd`, `__mica_div_dd` | 560, 647 | `exp`, `exp2`, `expm1` | 567, 857, 834 | each `…l` (aliases) | 3 |
-| `__mica_poly`, `__mica_scale2` | 198, 234 | `log`, `log2`, `log10`, `log1p` | 386, 929, 1298, 756 | | |
-| `__mica_scaled`, `__mica_tiny` | 459, 133 | `pow`, `cbrt`, `hypot` | 3825, 1096, 2738 | | |
-| `__mica_expk`, `__mica_logk`, `__mica_log_dd` | 1066, 3014, 630 | `sin`, `cos`, `tan` | 668, 669, 1040 | | |
-| `__mica_rem_pio2` | 4296 | `asin`, `acos`, `atan`, `atan2` | 1171, 1639, 663, 4585 | | |
-| `__mica_sin_k`, `__mica_cos_k` | 392, 745 | `sinh`, `cosh`, `tanh` | 923, 1365, 2051 | | |
-| `__mica_atan_k`, `__mica_asin_k` | 3339, 95 | `asinh`, `acosh`, `atanh` | 951, 858, 1337 | | |
-| `__mica_sqrt_dd`, `__mica_ehalf`, `__mica_log_root` | 338, 963, 1261 | `erf`, `erfc` | 1039, 1785 | | |
-| `__mica_erf_small`, `__mica_erfc_core` | 435, 1844 | `lgamma`, `tgamma` | 1636, 1687 | | |
-| `__mica_rgam`, `__mica_gamma_small` | 1747, 1311 | | | | |
-| `__mica_lgamma_big`, `__mica_sinpi`, `__mica_lgamma_neg` | 1860, 757, 1839 | | | | |
-| **total** | | | | | **65516 (66395)** |
+| `__mica_mul_dd`, `__mica_div_dd` | 560, 647 | `exp`, `exp2`, `expm1` | 526, 810, 796 | each `…l` (aliases) | 3 |
+| `__mica_poly`, `__mica_scale2` | 198, 220 | `log`, `log2`, `log10`, `log1p` | 344, 887, 1256, 732 | | |
+| `__mica_scaled`, `__mica_tiny` | 445, 119 | `pow`, `cbrt`, `hypot` | 3519, 1054, 2682 | | |
+| `__mica_expk`, `__mica_logk`, `__mica_log_dd` | 1052, 2988, 630 | `sin`, `cos`, `tan` | 654, 643, 1026 | | |
+| `__mica_rem_pio2` | 4209 | `asin`, `acos`, `atan`, `atan2` | 1095, 1536, 594, 4377 | | |
+| `__mica_sin_k`, `__mica_cos_k` | 380, 721 | `sinh`, `cosh`, `tanh` | 857, 1300, 1947 | | |
+| `__mica_atan_k`, `__mica_asin_k` | 3339, 95 | `asinh`, `acosh`, `atanh` | 897, 794, 1271 | | |
+| `__mica_sqrt_dd`, `__mica_ehalf`, `__mica_log_root` | 310, 949, 1261 | `erf`, `erfc` | 973, 1705 | | |
+| `__mica_erf_small`, `__mica_erfc_core` | 435, 1832 | `lgamma`, `tgamma` | 1542, 1562 | | |
+| `__mica_rgam`, `__mica_gamma_small` | 1747, 1245 | | | | |
+| `__mica_lgamma_big`, `__mica_sinpi`, `__mica_lgamma_neg` | 1820, 719, 1839 | | | | |
+| **total** | | | | | **63139 (64084)** |
 
-A program calling `exp` links 2524 bytes of their C (its budget 2752), `sin` 6992 (7680), `pow` 9986
+A program calling `exp` links 2441 bytes of their C (its budget 2752), `sin` 6841 (7680), `pow` 9612
 (11008), and every one of them, which no single program can — it would not fit the 64 KB machine —
-65516 (73728). Each also links `__mica_pack` and `__mica_unpack` for its scalings and `sqrt` or `floor`
+63139 (73728). Each also links `__mica_pack` and `__mica_unpack` for its scalings and `sqrt` or `floor`
 where it uses them.
 
 The float transcendental functions (§ The float forms), with the pass and without; their tables, in
@@ -1272,11 +1277,11 @@ The float transcendental functions (§ The float forms), with the pass and witho
 
 A program calling `expf` links 2094 bytes of the float functions' C (its budget 2304) — `expf`,
 `__mica_expf_k`, `__mica_scaledf` and `__mica_packf` — `sinf` 3019 (3328), `powf` 5715 (6272), and every
-float member of `math.h`, the exact ones of the table above with these, comes to 41779 (45952).
+float member of `math.h`, the exact ones of the table above with these, comes to 41701 (45952).
 Each also links `sqrtf`, `__mica_integralf` or `__mica_packf` where it uses them.
 
-The library's C comes to 148673 bytes, 154264 without the pass (before the transcendental functions
-51651 and 55363), and its assembly to 650 more, which the
+The library's C comes to 146120 bytes, 151774 without the pass (before the transcendental functions
+51475 and 55184), and its assembly to 650 more, which the
 pass does not touch (`jmp_setjmp_and_longjmp_sizes` holds `setjmp.h`'s). The C but the floating
 members comes to 10976 bytes (12744), which the pass shrinks by more than a tenth; the floating
 members, nearly all 64-bit arithmetic in helper calls and memory, shrink by under a twentieth. A
@@ -1289,10 +1294,10 @@ position, and `fopen` carries the marking of an appending stream. Positioning is
 core. `__mica_files` is data: the table, 8 slots of 14 bytes in `.data`, and the console buffers, 257
 bytes of `.bss`.
 
-**Built with `-mint32`** the library's C comes to 192826 bytes with the pass, against 148673, and the
+**Built with `-mint32`** the library's C comes to 191240 bytes with the pass, against 146120, and the
 C but the floating members to 23036, against 10976 (the double transcendental functions change least,
-being double arithmetic in helper calls: `exp` 571 against 567, `__mica_rem_pio2`'s integer loops 7503
-against 4296; the float members, with more integer work, come to 52457 against 41779, `expf` 342
+being double arithmetic in helper calls: `exp` 545 against 526, `__mica_rem_pio2`'s integer loops 7449
+against 4209; the float members, with more integer work, come to 52409 against 41701, `expf` 342
 against 323, `__mica_rem_pio2f` 3171 against 1632): every
 `int` local, argument and result is four bytes, held in X:D and computed in memory a byte at a time,
 and multiplication, division and variable shifts of an `int` call the 32-bit helpers. `__format` is
