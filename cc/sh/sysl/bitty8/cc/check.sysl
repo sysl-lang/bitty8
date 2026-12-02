@@ -42,6 +42,17 @@ struct Sym
     // An object with static storage duration: at file scope, or `static` or `extern` in a block.
     is_static: bool
     is_register: bool
+    // A function some declaration of which says `inline`.
+    inline_seen: bool = false
+    // A function some file-scope declaration of which lacks `inline` or says `extern`: its definition
+    // here is an external one (§6.7.4p7).
+    external_def: bool = false
+
+    // A function with external linkage every file-scope declaration of which so far says `inline` and
+    // none `extern`: its definition is an inline definition, which provides no external definition and
+    // is emitted nowhere — a call or `&f` names the symbol another unit defines (§6.7.4p7).
+    is_inline_definition(self) -> bool =
+        self.kind == SymKind.Function && self.linkage == Linkage.External && self.inline_seen && !self.external_def
 end Sym
 
 // What a tag names: an index into the records, or into the enums.
@@ -107,6 +118,8 @@ struct Checker
     labels: Buf[string]
     gotos: Buf[string]
     goto_spans: Buf[Span]
+    // The symbol of the function whose body is being checked.
+    func: Option[usize] = None
 end Checker
 
 new_checker(target: Target) -> Checker =
@@ -632,24 +645,29 @@ impl Checker
         if file_scope && (storage == "auto" || storage == "register") then
             self.err(d.specs.span, s"'${storage}' is not allowed at file scope")
 
+        // `inline` declaring no function: on a typedef, even of a function type, or with no declarator.
+        if d.specs.inline && (storage == "typedef" || d.items.is_empty()) then
+            self.err(d.specs.inline_span, "'inline' can only appear on functions")
+
         for i in 0..<d.items.len()
             val item = d.items[i]
             val dd = self.declarator(item.decl, base, false)
 
-            if d.specs.inline && !is_func(dd.ty) then self.err(d.specs.span, s"'inline' on '${dd.name}', which is not a function")
+            if d.specs.inline && storage != "typedef" && !is_func(dd.ty) then
+                self.err(d.specs.span, s"'inline' on '${dd.name}', which is not a function")
 
             if storage == "typedef" then
                 val s: &Sym = Sym(dd.name, SymKind.Typedef, dd.ty, 0, dd.span, Linkage.NoLinkage, true, false, false)
 
                 self.declare_ordinary(s)
             elif is_func(dd.ty) then
-                self.func_decl(dd, storage, file_scope, false)
+                self.func_decl(dd, d.specs, file_scope, false)
 
                 item.init match
                     Some(init) -> self.err(init.span, s"the function '${dd.name}' cannot have an initializer")
                     None -> ()
             else
-                self.object_decl(dd, storage, file_scope, item.init)
+                self.object_decl(dd, storage, file_scope, item.init, d.specs.storage_span)
     end declaration
 
     // The linkage a declaration with storage `storage` gets: `static` at file scope is internal; an
@@ -669,20 +687,43 @@ impl Checker
         if file_scope then Linkage.External else Linkage.NoLinkage
     end linkage_of
 
-    private func_decl(*self, dd: Declared, storage: string, file_scope: bool, defined: bool) -> usize
+    // A function declared with the specifiers `specs`. Whether its definition is an inline one is
+    // known only at the end of the unit: each file-scope declaration without `inline`, or with
+    // `extern`, makes it external (§6.7.4p7), before the definition or after it.
+    private func_decl(*self, dd: Declared, specs: Specs, file_scope: bool, defined: bool) -> usize
+        val storage = specs.storage
+
         if !file_scope && storage == "static" then
             self.err(dd.span, s"the function '${dd.name}' is declared in a block, so it cannot be 'static'")
 
+        if specs.inline && dd.name == "main" then self.err(specs.inline_span, "'main' is not allowed to be declared inline")
+
         val linkage = self.linkage_of(dd.name, storage, file_scope, true)
         val s: &Sym = Sym(dd.name, SymKind.Function, dd.ty, 0, dd.span, linkage, defined, true, false)
+        val idx = self.declare_ordinary(s)
 
-        self.declare_ordinary(s)
+        if idx < self.syms.len() && self.syms[idx].kind == SymKind.Function then
+            if specs.inline then self.syms[idx].inline_seen = true
+
+            if file_scope && (!specs.inline || storage == "extern") then self.syms[idx].external_def = true
+
+        idx
     end func_decl
 
-    private object_decl(*self, dd: Declared, storage: string, file_scope: bool, init: Option[Init])
+    // An object declared with the storage class `storage`, written at `storage_span`.
+    private object_decl(*self, dd: Declared, storage: string, file_scope: bool, init: Option[Init], storage_span: Span)
         val linkage = self.linkage_of(dd.name, storage, file_scope, false)
         val is_static = file_scope || storage == "static" || storage == "extern"
         val s: &Sym = Sym(dd.name, SymKind.Object, dd.ty, 0, dd.span, linkage, init.is_some(), is_static, storage == "register")
+
+        // An inline definition, so far, holding a modifiable object of static storage duration
+        // (§6.7.4p3): clang's warning, at the `static`.
+        if !file_scope && storage == "static" && !const_object(dd.ty) then
+            self.func match
+                Some(f) ->
+                    if self.syms[f].is_inline_definition() then
+                        self.warn(storage_span, "non-constant static local variable in inline function may be different in different files")
+                None -> ()
 
         if is_void(dd.ty) then
             self.err(dd.span, s"'${dd.name}' cannot have the type 'void'")
@@ -789,7 +830,7 @@ impl Checker
         if !is_void(ret) && !self.tables.is_complete(ret) then
             self.err(dd.span, s"the function '${dd.name}' returns the incomplete type '${self.show(ret)}'")
 
-        self.func_decl(dd, f.specs.storage, true, true)
+        self.func = Some(self.func_decl(dd, f.specs, true, true))
         self.names.open()
         self.tags.open()
 
@@ -839,10 +880,16 @@ impl Checker
                 self.err(self.goto_spans[i], s"the label '${self.gotos[i]}' is not defined in the function '${dd.name}'")
 
         self.va_last = None
+        self.func = None
         self.tags.close()
         self.names.close()
     end func_def
 end Checker
+
+// Whether an object of type `t` is const-qualified: an array's elements are (§6.7.3p8).
+private const_object(t: CType) -> bool = t.kind match
+    TArray(of, _) -> const_object(of)
+    _ -> t.q.is_const
 
 // `t` with the qualifiers `q` added; on an array type they go to the elements (§6.7.3p8).
 add_quals(t: CType, q: Quals) -> CType = t.kind match

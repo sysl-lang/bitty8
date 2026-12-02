@@ -242,6 +242,19 @@ impl Checker
                 return bad()
         val s = self.syms[i]
 
+        // An inline function with external linkage naming an identifier with internal linkage
+        // (§6.7.4p3): clang's warning, as `-pedantic` shows it in the main file too.
+        if s.linkage == Linkage.Internal then
+            self.func match
+                Some(f) ->
+                    val cur = self.syms[f]
+
+                    if cur.inline_seen && cur.linkage == Linkage.External then
+                        val what = if s.kind == SymKind.Function then "function" else "variable"
+
+                        self.warn(at, s"static ${what} '${name}' is used in an inline function with external linkage")
+                None -> ()
+
         s.kind match
             Object -> EInfo(s.ty, lvalue = true, stat = s.is_static, sym = Some(i))
             Function -> EInfo(s.ty, stat = true, sym = Some(i))

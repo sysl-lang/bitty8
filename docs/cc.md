@@ -416,6 +416,31 @@ which `stddef.h`'s `offsetof` is (§ The type checker).
   stray character. The symbol is the name in UTF-8, which `b8as` reads as any name: a name may hold
   any byte past ASCII (`asm.md`), as clang's ELF assembly spells it.
 
+### Inline functions
+
+b8cc inlines nothing, as clang at `-O0`; `inline` decides only where a function's code is (C99
+§6.7.4p7). When every file-scope declaration of a function with external linkage in the unit says
+`inline` and none says `extern`, its definition is an *inline definition*: it emits no code, no
+symbol and none of its static objects, and every call and `&f` names the symbol `f`, which another
+unit must define — or the link fails, `'f' is undefined; it is used by t.b8o`. One file-scope
+declaration without `inline` or with `extern` — before the definition or after it, `extern inline`
+on the definition itself — makes it the external definition, emitted `.global` as any function is;
+so a header defines `inline int twice(int x) { return 2 * x; }` and the one unit that owns it adds
+`extern int twice(int);`. A block-scope declaration does not count. A `static inline` function is a
+static function: emitted local in each unit that defines it, used or not, as every static function
+is.
+
+The constraints of §6.7.4p3 are clang's warnings, worded as clang's: a modifiable object of static
+storage duration in an inline definition, as far as the declarations before it tell, `non-constant
+static local variable in inline function may be different in different files`, at its `static` (a
+`const` object, an array of `const` elements among them, is not warned of); and an identifier with
+internal linkage named in an inline function with external linkage, inline definition or external,
+`static variable 'hidden' is used in an inline function with external linkage` (or `static function
+'f'`), at the name — clang shows this one by default only from a header, and in the main file under
+`-pedantic`; b8cc shows it in both. `inline` on a typedef or on a declaration declaring nothing is
+`'inline' can only appear on functions`, on an object `'inline' on 'x', which is not a function`,
+and on `main` `'main' is not allowed to be declared inline`.
+
 ### Translation limits
 
 C99 §5.2.4.1 asks for a 4095-character logical line and 63 levels of parentheses; the compiler goes

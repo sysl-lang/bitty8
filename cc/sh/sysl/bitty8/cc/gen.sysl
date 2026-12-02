@@ -653,6 +653,11 @@ impl Gen
         val fsym = self.c.lookup(name) match
             Some(s) -> s
             None -> return
+
+        // An inline definition gives no code and no symbol; its calls name the external definition
+        // another unit gives (§6.7.4p7). b8cc inlines nothing, as clang at `-O0`.
+        if fsym.is_inline_definition() then return
+
         val ret = returns(fsym.ty)
 
         // The first walk measures the frame and is thrown away.
