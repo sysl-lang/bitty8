@@ -17,6 +17,8 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
 | `long double` | 8 | binary64, the same format as `double`, as clang has it for MSP430; still a type of its own |
 | pointers | 2 | data and function pointers alike |
 | `size_t` / `ptrdiff_t` | 2 | `unsigned int` / `int` |
+| `wchar_t` | 2 | `unsigned int`: the unsigned type 16 bits wide, as avr-gcc's `wchar_t` is 16 bits; UTF-16, a wide string's code units each little-endian and its terminator a zero unit |
+| `wint_t` | 2 | `unsigned int`: it holds every `wchar_t` and is unchanged by the default argument promotions (C99 §7.24.1p2); 0xFFFF, a noncharacter, is left for a `WEOF`. Only `__WINT_TYPE__` and `stdint.h`'s `WINT_MIN`/`WINT_MAX` name it: there is no `wchar.h` |
 | `_Bool` | 1 | |
 
 - Byte order is little-endian: the low byte is at the lower address.
@@ -371,6 +373,8 @@ from the archive.
 | `int`, `unsigned int`, an enumeration | 4 | as `long` is: little-endian, low word first |
 | `short`, `long`, `long long`, pointers | 2, 4, 8, 2 | unchanged |
 | `size_t` / `ptrdiff_t` | 2 | `unsigned short` / `short`, still a pointer wide (as GCC's H8/300 port has them with `-mint32` and 16-bit pointers) |
+| `wchar_t` | 2 | `unsigned short`, still 16 bits, so a wide string is the same bytes; it now promotes to `int` |
+| `wint_t` | 4 | `unsigned int`, which an `unsigned short` could not be: it would promote |
 
 - **Conversions.** Every type narrower than `int`, `unsigned short` and `size_t` among them, promotes
   to `int`. `int` and `long` have one width, so `unsigned int` meeting `long` is `unsigned long`

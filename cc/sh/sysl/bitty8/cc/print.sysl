@@ -29,7 +29,7 @@ show_expr(e: Expr) -> string = e.kind match
     IntLit(text, _) -> text
     FloatLit(text) -> text
     CharLit(text, _) -> text
-    StrLit(bytes) -> write_c_string(bytes.view())
+    StrLit(bytes, wide) -> if wide then write_c_wide_string(bytes.view()) else write_c_string(bytes.view())
     Unary(op, x) -> s"(${op}${show_expr(x)})"
     Postfix(op, x) -> s"(${show_expr(x)}${op})"
     Binary(op, l, r) -> if op == "," then s"(${show_expr(l)}, ${show_expr(r)})" else s"(${show_expr(l)} ${op} ${show_expr(r)})"

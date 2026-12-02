@@ -103,6 +103,13 @@ typedef unsigned long long uintmax_t;
 #define SIG_ATOMIC_MIN (-127 - 1)
 #define SIG_ATOMIC_MAX 127
 
+/* wchar_t is @WCHAR_TYPE@, 16 bits and unsigned; wint_t is unsigned int. Each limit has the type the
+   type promotes to (7.18.3). */
+#define WCHAR_MIN @WCHAR_MIN@
+#define WCHAR_MAX @WCHAR_MAX@
+#define WINT_MIN @WINT_MIN@
+#define WINT_MAX @WINT_MAX@
+
 #define UINT16_MAX @UINT16_MAX@
 #define UINTPTR_MAX @UINTPTR_MAX@
 #define SIZE_MAX @SIZE_MAX@

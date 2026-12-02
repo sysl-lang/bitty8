@@ -439,7 +439,7 @@ private format_argument(name: string) -> Option[(usize, bool)] = name match
 // precision and length modifier, is followed by one of `aAeEfFgG`.
 private literal_without_float(e: Expr) -> bool
     val bytes = e.kind match
-        StrLit(b) -> b
+        StrLit(b, wide) -> if wide then return false else b
         _ -> return false
     var i: usize = 0
 

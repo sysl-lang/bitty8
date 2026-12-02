@@ -1,7 +1,7 @@
 module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
-import sysl.text.from_utf8_lossy
+import sysl.text.{chars_of, from_utf8_lossy, str_builder}
 
 // The values of C's constants (C99 §6.4.4, §6.4.5), read from their spellings.
 //
@@ -180,14 +180,7 @@ decode_quoted(text: string, one_char: bool = false) -> Result[Buf[u8], (string, 
 
         i += 1
 
-        if e == u8('n') then out.push(10)
-        elif e == u8('t') then out.push(9)
-        elif e == u8('r') then out.push(13)
-        elif e == u8('a') then out.push(7)
-        elif e == u8('b') then out.push(8)
-        elif e == u8('f') then out.push(12)
-        elif e == u8('v') then out.push(11)
-        elif e == u8('\\') || e == u8('\'') || e == u8('"') || e == u8('?') then out.push(e)
+        if simple_escape(e) is Some(v) then out.push(v)
         elif e >= u8('0') && e <= u8('7') then
             var v = u32(e - u8('0'))
             var n = 1
@@ -232,6 +225,118 @@ decode_quoted(text: string, one_char: bool = false) -> Result[Buf[u8], (string, 
 
     Ok(out)
 end decode_quoted
+
+// The character the escape `\e` stands for when `e` is a letter naming one or a character standing for
+// itself (C99 §6.4.4.4p3), or `None`.
+private simple_escape(e: u8) -> Option[u8] =
+    if e == u8('n') then Some(10)
+    elif e == u8('t') then Some(9)
+    elif e == u8('r') then Some(13)
+    elif e == u8('a') then Some(7)
+    elif e == u8('b') then Some(8)
+    elif e == u8('f') then Some(12)
+    elif e == u8('v') then Some(11)
+    elif e == u8('\\') || e == u8('\'') || e == u8('"') || e == u8('?') then Some(e)
+    else None
+
+// -- wide literals (C99 §6.4.4.4p11, §6.4.5p5) ----------------------------------------------------
+
+// The largest value a `wchar_t`, 16 bits wide and unsigned, holds.
+val WCHAR_LIMIT: u32 = 0xFFFF
+
+// The values between the quotes of a character constant or string literal spelled `text` (an `L` or
+// none), read as a wide literal's are: each character its code point, the source being UTF-8; each
+// escape its value, which may be at most 0xFFFF (`\x` refuses more, as clang does where `wchar_t` is
+// 16 bits; an octal escape reaches 0777); each universal character name its code point. A value past
+// 0xFFFF is a character outside the Basic Multilingual Plane, which a string holds as a surrogate pair
+// (`wide_bytes`). On failure, the message and the offset into `text` of the escape at fault.
+decode_wide(text: string) -> Result[Buf[u32], (string, usize)]
+    val b = text.bytes
+    var out: Buf[u32] = buf()
+    var i: usize = if b[0] == u8('L') then 2 else 1
+    val end = b.len - 1
+
+    while i < end
+        if b[i] != u8('\\') then
+            var cs = chars_of(b[i..<end])
+
+            out.push(u32(cs.next().unwrap()))
+            i += cs.offset
+            continue
+
+        val at = i
+        val e = b[i + 1]
+
+        i += 2
+
+        if simple_escape(e) is Some(v) then out.push(u32(v))
+        elif e >= u8('0') && e <= u8('7') then
+            var v = u32(e - u8('0'))
+            var n = 1
+
+            while n < 3 && i < end && b[i] >= u8('0') && b[i] <= u8('7')
+                v = v * 8 + u32(b[i] - u8('0'))
+                i += 1
+                n += 1
+
+            out.push(v)
+        elif e == u8('x') then
+            var v: u32 = 0
+            var n = 0
+
+            while i < end && digit(b[i], 16).is_some()
+                v = v * 16 + u32(digit(b[i], 16).unwrap())
+                i += 1
+                n += 1
+
+                if v > WCHAR_LIMIT then return Err(("hex escape sequence out of range", at))
+
+            if n == 0 then return Err(("'\\x' has no hex digits after it", at))
+
+            out.push(v)
+        elif e == u8('u') || e == u8('U') then
+            read_ucn(b, at, end) match
+                Ok((cp, next)) ->
+                    out.push(cp)
+                    i = next
+                Err(m) -> return Err((m, at))
+        else
+            return Err((s"unknown escape '\\${from_utf8_lossy(b[i - 1..<i])}'", at))
+
+    Ok(out)
+end decode_wide
+
+// The value `values` of a wide character constant spell (`decode_wide`) is, or why it has none: it is
+// one value, which a `wchar_t` holds. clang's messages, as it gives them where `wchar_t` is 16 bits.
+wide_char(values: Buf[u32]) -> Result[u64, string] =
+    if values.is_empty() then Err("a character constant cannot be empty")
+    elif values.len() > 1 then Err("wide character literals may not contain multiple characters")
+    elif values[0] > WCHAR_LIMIT then Err("character too large for enclosing character literal type")
+    else Ok(u64(values[0]))
+
+// `values` (`decode_wide`) as a wide string's 16-bit code units, low byte first (`docs/abi.md`): a
+// value past 0xFFFF, a character outside the Basic Multilingual Plane, as its UTF-16 surrogate pair,
+// as clang writes it where `wchar_t` is 16 bits.
+wide_bytes(values: Buf[u32]) -> Buf[u8]
+    var out: Buf[u8] = buf()
+
+    for k in 0..<values.len()
+        val v = values[k]
+
+        if v > WCHAR_LIMIT then
+            val w = v - 0x10000
+
+            push_unit(&out, 0xD800 | (w >> 10))
+            push_unit(&out, 0xDC00 | (w & 0x3FF))
+        else
+            push_unit(&out, v)
+
+    out
+end wide_bytes
+
+private push_unit(out: *Buf[u8], u: u32)
+    out.push(u8(u & 0xFF))
+    out.push(u8(u >> 8))
 
 // -- universal character names (C99 §6.4.3) -------------------------------------------------------
 
@@ -344,3 +449,29 @@ write_c_string(bytes: []const u8) -> string
     out.push(u8('"'))
     from_utf8_lossy(out.view())
 end write_c_string
+
+// The wide string whose 16-bit code units, low byte first, are `bytes` as a C wide string literal,
+// `L` and quotes included, that reads back as exactly these units. A unit outside printable ASCII is a
+// four-digit `\x` escape, and so is a hex digit right after one, which the escape would otherwise take.
+write_c_wide_string(bytes: []const u8) -> string
+    var out = str_builder()
+    var after_hex = false
+
+    out.push("L\"")
+
+    for k in 0..<bytes.len / 2
+        val u = u32(bytes[2 * k]) | (u32(bytes[2 * k + 1]) << 8)
+        val printable = u >= 32 && u < 127 && u != u32('"') && u != u32('\\') && u != u32('?')
+
+        if printable && !(after_hex && digit(u8(u), 16).is_some()) then
+            val one: [1]u8 = [u8(u)]
+
+            out.push(from_utf8_lossy(one[0..<1]))
+            after_hex = false
+        else
+            out.push(f"\\x${u}%04X")
+            after_hex = true
+
+    out.push("\"")
+    out.finish()
+end write_c_wide_string

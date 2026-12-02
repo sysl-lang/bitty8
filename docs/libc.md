@@ -50,8 +50,8 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 
 | Header | Provides |
 | --- | --- |
-| `stddef.h` | `size_t`, `ptrdiff_t`, `NULL`, `offsetof` |
-| `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically; there is no `signal.h`), `INT8_C` … `UINTMAX_C` |
+| `stddef.h` | `size_t`, `ptrdiff_t`, `wchar_t` (the unsigned type 16 bits wide, `abi.md` § Data types), `NULL`, `offsetof` |
+| `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically; there is no `signal.h`; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int` with no `wchar.h` to declare it), `INT8_C` … `UINTMAX_C` |
 | `inttypes.h` | `stdint.h`, the `PRI` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
 | `iso646.h` | the eleven alternative spellings: `and`, `and_eq`, `bitand`, `bitor`, `compl`, `not`, `not_eq`, `or`, `or_eq`, `xor`, `xor_eq` |
@@ -100,7 +100,9 @@ values are clang's for MSP430 and the header depends on no configuration.
 floating code — `printf`'s conversions, `strtod` and `math.h` — is § Floating point.
 
 **With a 32-bit `int`** (`b8cc -mint32`, `abi.md` § The 32-bit int) the headers are written in for
-it (§ Configuration): `size_t` and `ptrdiff_t` are `unsigned short` and `short`; `limits.h`'s
+it (§ Configuration): `size_t`, `ptrdiff_t` and `wchar_t` are `unsigned short`, `short` and
+`unsigned short`; `WCHAR_MIN` and `WCHAR_MAX` are `int` constants (0, 65535) and `WINT_MAX` is
+0xFFFFFFFFu; `limits.h`'s
 `INT_MIN`, `INT_MAX` and `UINT_MAX` and `stdint.h`'s `int16_t`, `uint16_t`, `intptr_t` and
 `uintptr_t` are the 32-bit `int`'s, and a limit of a type that then promotes to `int`
 (`USHRT_MAX`, `UINT16_MAX`, `UINTPTR_MAX`, `SIZE_MAX`) is an `int` constant, 65535, as C99

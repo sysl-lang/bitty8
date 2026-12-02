@@ -187,7 +187,7 @@ impl Gen
                 self.place_of(base) match
                     Some(p) -> Some(moved(p, k * self.size(self.type_of(e))))
                     None -> None
-            StrLit(bytes) -> Some(Place.Static(self.string_label(bytes), 0))
+            StrLit(bytes, wide) -> Some(Place.Static(self.string_label(bytes, wide), 0))
             _ -> None
     end place_of
 
@@ -365,7 +365,7 @@ impl Gen
                         if is_func(t) then self.note_function_use(name)
 
                         self.ins_sym(LdImm16(Word.D, 0), name)
-            StrLit(_) -> self.addr(e)
+            StrLit(_, _) -> self.addr(e)
             Unary(op, x) -> self.unary(op, x, e, out)
             Postfix(op, x) -> self.incdec(x, op, false)
             Binary(op, l, r) ->

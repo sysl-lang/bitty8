@@ -196,10 +196,18 @@ impl Checker
 
             float_value(t_float_of(k), v)
         // An `int` (§6.4.4.4p10), its value worked out by `convert` for the target: `'\xff'` is 255, or
-        // -1 where plain `char` is signed, and a multi-character constant is clang's.
-        CharLit(_, value) -> int_value(t_int(), self.tables.target.wrap(IInt, i64.wrap(value)))
-        StrLit(bytes) ->
-            val t = ctype(TArray(t_char(), Some(u64(bytes.len() + 1))))
+        // -1 where plain `char` is signed, and a multi-character constant is clang's. A wide one is a
+        // `wchar_t` (§6.4.4.4p11), its value the code unit.
+        CharLit(text, value) ->
+            if text.starts_with("L") then
+                int_value(t_int_of(self.tables.target.wchar_type), i64.wrap(value))
+            else
+                int_value(t_int(), self.tables.target.wrap(IInt, i64.wrap(value)))
+        // An array of `char`, or of `wchar_t` for a wide one, its terminator counted (§6.4.5p5).
+        StrLit(bytes, wide) ->
+            val of = if wide then t_int_of(self.tables.target.wchar_type) else t_char()
+            val n = if wide then bytes.len() / 2 else bytes.len()
+            val t = ctype(TArray(of, Some(u64(n + 1))))
 
             EInfo(t, lvalue = true, stat = true)
         Unary(op, x) -> self.unary(op, x, e.span)
@@ -982,7 +990,7 @@ impl Checker
         init.kind match
             IExpr(e) ->
                 if is_array(ty) then
-                    if is_char_array(ty) && e.kind is StrLit(_) then return self.string_init(ty, e)
+                    if self.string_for(ty, e) then return self.string_init(ty, e)
 
                     val _ = self.expr(e)
 
@@ -992,9 +1000,9 @@ impl Checker
                 self.scalar_init(ty, e, is_static)
                 ty
             IList(items) ->
-                if is_char_array(ty) && items.len() == 1 && items[0].designators.is_empty() then
+                if (is_char_array(ty) || self.is_wchar_array(ty)) && items.len() == 1 && items[0].designators.is_empty() then
                     items[0].init.kind match
-                        IExpr(e) -> if e.kind is StrLit(_) then return self.string_init(ty, e)
+                        IExpr(e) -> if self.string_for(ty, e) then return self.string_init(ty, e)
                         _ -> ()
 
                 if !is_array(ty) && !is_record(ty) then
@@ -1020,12 +1028,40 @@ impl Checker
                     _ -> ty
     end initializer
 
-    // `char s[] = "abc"`: the string's bytes and its NUL, which may be left out when the array is
-    // exactly as long as the bytes.
+    // Whether `e` is a string literal that initializes the array `ty` (§6.7.8p14-15): a narrow one a
+    // character array, a wide one an array of `wchar_t`. A string literal of the other kind for either
+    // array is reported, as clang reports it, and answers true too, so nothing more is said of it.
+    private string_for(*self, ty: CType, e: Expr) -> bool
+        val wide = e.kind match
+            StrLit(_, w) -> w
+            _ -> return false
+
+        if is_char_array(ty) then
+            if wide then self.err(e.span, s"initializing the char array type '${self.show(ty)}' with a wide string literal")
+
+            return true
+
+        if self.is_wchar_array(ty) then
+            if !wide then self.err(e.span, s"initializing the wchar_t array type '${self.show(ty)}' with a narrow string literal")
+
+            return true
+
+        false
+    end string_for
+
+    // Whether `t` is an array whose elements are `wchar_t`, qualified or not.
+    private is_wchar_array(self, t: CType) -> bool = t.kind match
+        TArray(of, _) -> of.kind match
+            TInt(k) -> k == self.tables.target.wchar_type
+            _ -> false
+        _ -> false
+
+    // `char s[] = "abc"` or `wchar_t s[] = L"abc"`: the string's characters and its terminator, which
+    // may be left out when the array is exactly as long as the characters.
     private string_init(*self, ty: CType, e: Expr) -> CType
         val _ = self.expr(e)
         val n = e.kind match
-            StrLit(bytes) -> u64(bytes.len())
+            StrLit(bytes, wide) -> u64(if wide then bytes.len() / 2 else bytes.len())
             _ -> 0
 
         ty.kind match
@@ -1112,7 +1148,7 @@ impl Checker
 
                 *i += 1
             IExpr(e) ->
-                if is_char_array(ty) && e.kind is StrLit(_) then
+                if self.string_for(ty, e) then
                     val _ = self.string_init(ty, e)
 
                     *i += 1

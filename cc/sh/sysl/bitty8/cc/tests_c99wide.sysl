@@ -1,0 +1,314 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+
+// Wide characters (C99 §6.4.4.4p11, §6.4.5p5, §7.17p2, §7.18.3): `wchar_t` is the unsigned integer
+// type 16 bits wide — `unsigned int` beside a 16-bit `int`, `unsigned short` beside a 32-bit one — and
+// `wint_t` is `unsigned int`. What clang makes of each literal was captured once, `clang -std=c99
+// -fshort-wchar` (a 16-bit unsigned `wchar_t`, as here) compiled and run, and `clang -E -P`; the
+// 16-bit `int` columns follow from the same values under the promotions of an `unsigned int`. Every
+// expected value is a literal.
+
+// `text` with each `@` made a backslash, so a universal character name is written here as `@u20ac`.
+private ucn(text: string) -> string = text.replace_all("@", "\\")
+
+// Prints `n` elements of `w`, each as an `unsigned long` and a space.
+private val wide_prelude = prelude + raw"""
+    #include <stddef.h>
+    static void pw(const wchar_t *w, unsigned n) { unsigned i; for (i = 0; i < n; i++) printf("%lu ", (unsigned long)w[i]); }
+    """ + "\n"
+
+// -- the types and their macros -------------------------------------------------------------------
+
+@test
+c99wide_the_predefined_macros_at_either_int()
+    val text = "__WCHAR_TYPE__ __WCHAR_MAX__ __WCHAR_UNSIGNED__ __WCHAR_WIDTH__ __SIZEOF_WCHAR_T__ " +
+        "__WINT_TYPE__ __WINT_MAX__ __WINT_UNSIGNED__ __WINT_WIDTH__ __SIZEOF_WINT_T__ __WCHAR_MIN__\n"
+
+    assert_eq(spell(preprocess_text("t.c", text).tokens), "unsigned int 65535U 1 16 2 unsigned int 65535U 1 16 2 __WCHAR_MIN__")
+    assert_eq(spell(preprocess_text("t.c", text, int32_target()).tokens),
+        "unsigned short 65535 1 16 2 unsigned int 4294967295U 1 32 4 __WCHAR_MIN__")
+end c99wide_the_predefined_macros_at_either_int
+
+@test
+c99wide_wchar_t_and_wint_t_and_their_promotions()
+    val text = wide_prelude + raw"""
+        int main(void) {
+            printf("%u %u %u %u %u %u\n", (unsigned)sizeof(wchar_t), (unsigned)sizeof(__WINT_TYPE__), (unsigned)sizeof L'a',
+                (unsigned)sizeof(L'a' + 0), (unsigned)sizeof((wchar_t)1 + 0), (unsigned)sizeof(__WCHAR_TYPE__));
+            printf("%d %d %d %d %ld %d\n", (wchar_t)-1 > 0, (__WINT_TYPE__)-1 > 0, L'\xFFFF' > 0, L'\xFFFF' == -1,
+                (long)((wchar_t)65535 + 1), -L'a' > 0);
+            return 0;
+        }
+        """
+
+    expect_run(text, "2 2 2 2 2 2\n1 1 1 1 0 1\n", out32 = Some("2 4 2 4 4 2\n1 1 1 0 65536 0\n"))
+end c99wide_wchar_t_and_wint_t_and_their_promotions
+
+// `<stdint.h>`'s limits have the type their type promotes to, in a program and in `#if`, where an
+// unsigned one stays unsigned: beside a 16-bit `int` `WCHAR_MAX > -1` is false.
+@test
+c99wide_the_stdint_limits_in_ifs_and_their_types()
+    val text = wide_prelude + raw"""
+        int main(void) {
+        #if WCHAR_MAX == 65535 && WCHAR_MIN == 0 && WINT_MIN == 0
+            ps("lim ");
+        #endif
+        #if WINT_MAX == 65535
+            ps("w16 ");
+        #elif WINT_MAX == 4294967295
+            ps("w32 ");
+        #endif
+        #if WCHAR_MAX > -1
+            ps("wgt ");
+        #endif
+        #if WINT_MAX > -1
+            ps("igt ");
+        #endif
+        #if WCHAR_MAX == __WCHAR_MAX__ && WINT_MAX == __WINT_MAX__
+            ps("same ");
+        #endif
+            printf("%lu %lu %u %u %u %u %d %d\n", (unsigned long)WCHAR_MAX, (unsigned long)WINT_MAX, (unsigned)sizeof(WCHAR_MAX),
+                (unsigned)sizeof(WCHAR_MIN), (unsigned)sizeof(WINT_MAX), (unsigned)sizeof(WINT_MIN), WCHAR_MIN - 1 < 0, WINT_MIN - 1 > 0);
+            return 0;
+        }
+        """
+
+    expect_run(text, "lim w16 same 65535 65535 2 2 2 2 0 1\n",
+        out32 = Some("lim w32 wgt same 65535 4294967295 4 4 4 4 1 1\n"))
+end c99wide_the_stdint_limits_in_ifs_and_their_types
+
+// -- wide character constants ---------------------------------------------------------------------
+
+@test
+c99wide_wide_character_constants_are_their_code_units()
+    val text = wide_prelude + ucn(raw"""
+        int main(void) {
+            printf("%ld %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld\n", (long)L'a', (long)L'\0', (long)L'\377', (long)L'\777',
+                (long)L'\'', (long)L'"', (long)L'é', (long)L'@u20ac', (long)L'€', (long)L'\xD800', (long)L'@U0000FFFF');
+            printf("%d %d %d %d\n", L'a' == 'a', L'\x0000041' == 'A', L'\n' == 10, L'\xff' == 255);
+            return 0;
+        }
+        """)
+
+    expect_run(text, "97 0 255 511 39 34 233 8364 8364 55296 65535\n1 1 1 1\n")
+end c99wide_wide_character_constants_are_their_code_units
+
+// In `#if` a wide character constant is unsigned, as `wchar_t` is, at either `int`: clang's reading.
+@test
+c99wide_wide_character_constants_in_ifs()
+    val text = wide_prelude + ucn(raw"""
+        int main(void) {
+        #if L'\xFFFF' > 0
+            ps("p0 ");
+        #endif
+        #if L'\xFFFF' > -1
+            ps("pm1 ");
+        #endif
+        #if L'é' == 233 && L'@u20ac' == 0x20ac && L'\777' == 511 && L'a' == 'a'
+            ps("pv ");
+        #endif
+        #if -L'a' > 0
+            ps("neg ");
+        #endif
+            nl();
+            return 0;
+        }
+        """)
+
+    expect_run(text, "p0 pv neg \n")
+end c99wide_wide_character_constants_in_ifs
+
+// -- wide string literals -------------------------------------------------------------------------
+
+// Each character its code point, one outside the Basic Multilingual Plane a surrogate pair (clang's
+// D83D DE00 for U+1F600), each escape its value.
+@test
+c99wide_wide_strings_hold_code_units()
+    val text = wide_prelude + ucn(raw"""
+        int main(void) {
+            wchar_t a[] = L"aé€@U0001F600😀\x41\101@u00e9\0z";
+            wchar_t b[] = L"\xD800\xFFFF\x0000FFFF\777";
+            pw(a, sizeof a / sizeof a[0]); printf("| %u\n", (unsigned)sizeof a);
+            pw(b, sizeof b / sizeof b[0]); printf("| %u %u %u\n", (unsigned)sizeof b, (unsigned)sizeof L"hi", (unsigned)sizeof L"");
+            return 0;
+        }
+        """)
+
+    expect_run(text, "97 233 8364 55357 56832 55357 56832 65 65 233 0 122 0 | 26\n55296 65535 65535 511 0 | 10 6 2\n")
+end c99wide_wide_strings_hold_code_units
+
+// With a wide literal among adjacent ones, all of them are read as wide (§6.4.5p4): a narrow one's
+// characters and escapes become code units too, `"\x100"` among them, as clang has it.
+@test
+c99wide_a_wide_string_joined_with_narrow_ones_is_wide()
+    val text = wide_prelude + raw"""
+        int main(void) {
+            wchar_t c1[] = L"a" "b";
+            wchar_t c2[] = "a" L"b";
+            wchar_t c3[] = "é" L"x";
+            wchar_t c4[] = "\xff" L"a";
+            wchar_t c5[] = L"a" "\x100" "\377";
+            wchar_t c6[] = "a" "b" L"" "c";
+            pw(c1, 3); pw(c2, 3); pw(c3, 3); pw(c4, 3); pw(c5, 4); pw(c6, 4);
+            printf("| %u %u\n", (unsigned)sizeof("a" L"bc"), (unsigned)sizeof("ab" "c"));
+            return 0;
+        }
+        """
+
+    expect_run(text, "97 98 0 97 98 0 233 120 0 255 97 0 97 256 255 0 97 98 99 0 | 8 4\n")
+end c99wide_a_wide_string_joined_with_narrow_ones_is_wide
+
+// Each code unit is two bytes, the low one first, and the terminator is two zero bytes — the string
+// after it begins after both.
+@test
+c99wide_a_wide_string_is_little_endian_with_a_two_byte_terminator()
+    val text = wide_prelude + ucn(raw"""
+        static wchar_t sa[] = L"st";
+        int main(void) {
+            const unsigned char *b = (const unsigned char *)L"@u20ac";
+            const char *z = "Z";
+            const unsigned char *s = (const unsigned char *)sa;
+            printf("%u %u %u %u %s %u %u %u %u %u %u\n", b[0], b[1], b[2], b[3], z, s[0], s[1], s[2], s[3], s[4], s[5]);
+            return 0;
+        }
+        """)
+
+    expect_run(text, "172 32 0 0 Z 115 0 116 0 0 0\n")
+end c99wide_a_wide_string_is_little_endian_with_a_two_byte_terminator
+
+// An array of `wchar_t` is initialized by a wide string as a `char` array by a narrow one (§6.7.8p14-15):
+// its length from the string, the terminator left out when the array is exactly as long as the
+// characters, the rest zero; braced or not, in automatic and static storage, as a member.
+@test
+c99wide_arrays_initialized_by_wide_strings()
+    val text = wide_prelude + raw"""
+        typedef struct { int n; wchar_t w[3]; } Named;
+        typedef struct { wchar_t b[2]; wchar_t guard; } Guarded;
+        static wchar_t sa[] = L"st";
+        static wchar_t sb[4] = L"s";
+        static const wchar_t *sp = L"pq";
+        static Named sn = { 1, L"hi" };
+        static wchar_t sg[2][3] = { L"ab", L"c" };
+        static wchar_t sd[] = { L"de" };
+        static Guarded sx = { L"xy", 9 };
+        int main(void) {
+            wchar_t a[] = L"xy";
+            wchar_t b[2] = L"xy";
+            wchar_t c[5] = L"x";
+            wchar_t d[] = { L"ab" };
+            const wchar_t *p = L"pq";
+            Named n = { 2, L"jk" };
+            wchar_t g[2][3] = { L"ab", L"c" };
+            Guarded x = { L"uv", 8 };
+            pw(a, 3); pw(b, 2); pw(c, 5); pw(d, 3); pw(p, 3); pw(n.w, 3); pw(g[0], 6); pw(x.b, 3);
+            printf("| %u %u %u %u %d\n", (unsigned)sizeof a, (unsigned)sizeof b, (unsigned)sizeof c, (unsigned)sizeof d, n.n);
+            pw(sa, 3); pw(sb, 4); pw(sp, 3); pw(sn.w, 3); pw(sg[0], 6); pw(sd, 3); pw(sx.b, 3);
+            printf("| %u %u %u %d\n", (unsigned)sizeof sa, (unsigned)sizeof sb, (unsigned)sizeof sd, sn.n);
+            return 0;
+        }
+        """
+
+    expect_run(text, "120 121 0 120 121 120 0 0 0 0 97 98 0 112 113 0 106 107 0 97 98 0 99 0 0 117 118 8 | 6 4 10 6 2\n" +
+        "115 116 0 115 0 0 0 112 113 0 104 105 0 97 98 0 99 0 0 100 101 0 120 121 9 | 6 8 6 1\n")
+end c99wide_arrays_initialized_by_wide_strings
+
+// `L` alone is an identifier; pasted to a literal it makes a wide one; `#` spells a wide literal with
+// its `L`.
+@test
+c99wide_l_as_an_identifier_pasted_and_stringified()
+    val text = wide_prelude + raw"""
+        #define S(x) #x
+        #define W(x) L ## x
+        int main(void) {
+            int L = 2;
+            const wchar_t *w = W("ab");
+            pd(L + 1); pd(W('c')); pd(w[1]); ps(S(L"a\n")); ps(S(L'\'')); pd(sizeof S(L"a"));
+            nl();
+            return 0;
+        }
+        """
+
+    expect_run(text, "3 99 98 L\"a\\n\"L'\\''5 \n")
+end c99wide_l_as_an_identifier_pasted_and_stringified
+
+@test
+c99wide_wide_literals_preprocess_as_clangs()
+    assert_text_like_clang("#define S(x) #x\n#define W(x) L ## x\nS(L\"a\\n\") S(L'\\'') W(\"ab\") W('c') L'a' L\"b\" L\"a\" \"b\" L L\n",
+        "\"L\\\"a\\\\n\\\"\" \"L'\\\\''\" L\"ab\" L'c' L'a' L\"b\" L\"a\" \"b\" L L")
+end c99wide_wide_literals_preprocess_as_clangs
+
+// The printer writes a wide string back so that it reads as the same code units: a unit outside
+// printable ASCII, and a hex digit right after one, as a four-digit `\x`.
+@test
+c99wide_the_printer_writes_wide_strings_back()
+    assert_eq(expr_text("L\"aA\\xe9\" L\"b\""), "L\"aA\\x00E9\\x0062\"")
+    assert_eq(expr_text("L\"\\\"?\\\\z\\n\""), "L\"\\x0022\\x003F\\x005Cz\\x000A\"")
+    assert_eq(expr_text("L'a'"), "L'a'")
+    assert_eq(expr_text("\"a\""), "\"a\"")
+end c99wide_the_printer_writes_wide_strings_back
+
+// -- what is refused ------------------------------------------------------------------------------
+
+// clang's diagnostics where `wchar_t` is 16 bits: one character, at most 0xFFFF.
+@test
+c99wide_wide_character_constants_refused()
+    assert_parse_error("int c = L'ab';", "t.c:1:9: wide character literals may not contain multiple characters")
+    assert_parse_error("int c = L'\\x41\\x42';", "t.c:1:9: wide character literals may not contain multiple characters")
+    assert_parse_error(ucn("int c = L'@U0001F600';"), "t.c:1:9: character too large for enclosing character literal type")
+    assert_parse_error("int c = L'😀';", "t.c:1:9: character too large for enclosing character literal type")
+    assert_parse_error("int c = L'\\x10000';", "t.c:1:11: hex escape sequence out of range")
+    assert_parse_error("int c = L'';", "t.c:1:9: a character constant cannot be empty")
+    assert_parse_error("int c = L'\\q';", "t.c:1:11: unknown escape '\\q'")
+    assert_parse_error("int c = L'\\x';", "t.c:1:11: '\\x' has no hex digits after it")
+    assert_parse_error(ucn("int c = L'@u0041';"), ucn("t.c:1:11: the universal character name '@u0041' names 'A', which C99 §6.4.3 requires to be written as itself"))
+    assert_eq(parse_diagnostics(ucn("int c = L'\\xFFFF' + L'\\x0000FFFF' + L'\\777' + L'é' + L'@uD7FF';")).len(), 0)
+end c99wide_wide_character_constants_refused
+
+@test
+c99wide_wide_strings_refused()
+    assert_parse_error("char *s = L\"\\x10000\";", "t.c:1:13: hex escape sequence out of range")
+    assert_parse_error("char *s = L\"a\" \"\\x10000\";", "t.c:1:17: hex escape sequence out of range")
+    assert_parse_error(ucn("char *s = L\"@U00110000\";"), ucn("t.c:1:13: the universal character name '@U00110000' is past U+10FFFF, the last character"))
+    assert_parse_error(ucn("char *s = L\"@uD800\";"), ucn("t.c:1:13: the universal character name '@uD800' names a surrogate, which is not a character"))
+    assert_parse_error("char *s = L\"\\q\";", "t.c:1:13: unknown escape '\\q'")
+    assert_parse_error("char *s = \"\\x100\" \"a\";", "t.c:1:12: a hex escape above \\xff does not fit a byte")
+end c99wide_wide_strings_refused
+
+@test
+c99wide_wide_literals_refused_in_ifs()
+    assert_pp_error("#if L'ab'\n#endif\n", "t.c:1:5: wide character literals may not contain multiple characters")
+    assert_pp_error("#if L'\\x10000'\n#endif\n", "t.c:1:5: hex escape sequence out of range")
+    assert_pp_error("#if L''\n#endif\n", "t.c:1:5: a character constant cannot be empty")
+    assert_pp_error("#if L\"a\"\n#endif\n", "t.c:1:5: a string cannot appear in a condition")
+end c99wide_wide_literals_refused_in_ifs
+
+// clang's refusals: a wide string for a `char` array, a narrow one for a `wchar_t` array; an array of
+// another type takes neither.
+@test
+c99wide_string_initializers_of_the_wrong_kind_refused()
+    assert_check_error("char c[] = L\"x\";", "t.c:1:12: initializing the char array type 'char []' with a wide string literal")
+    assert_check_error("unsigned int w[] = \"x\";", "t.c:1:20: initializing the wchar_t array type 'unsigned int []' with a narrow string literal")
+    assert_check_error("struct { char c[2]; } s = { L\"x\" };", "t.c:1:29: initializing the char array type 'char [2]' with a wide string literal")
+    assert_check_error("unsigned int w[2][2] = { \"a\" };", "t.c:1:26: initializing the wchar_t array type 'unsigned int [2]' with a narrow string literal")
+    assert_check_error("int w[] = L\"x\";", "t.c:1:11: the array type 'int []' needs a braced initializer")
+    assert_check_error("unsigned int w[1] = L\"xyz\";", "t.c:1:21: the string of 3 characters is too long for 'unsigned int [1]'")
+    assert_checks("unsigned int a[] = L\"x\"; const unsigned int *p = L\"y\"; unsigned int b[2] = L\"xy\"; char c[] = \"z\";")
+end c99wide_string_initializers_of_the_wrong_kind_refused
+
+// Beside a 32-bit `int`, `wchar_t` is `unsigned short`, and an `unsigned int` array takes no wide string.
+@test
+c99wide_at_a_32_bit_int_wchar_t_is_unsigned_short()
+    val ok = check_text("t.c", "unsigned short a[] = L\"x\"; const unsigned short *p = L\"y\";", int32_target())
+
+    assert(ok.report().is_empty())
+
+    val c = check_text("t.c", "unsigned int w[] = L\"x\";", int32_target())
+    var got: Buf[string] = buf()
+
+    for i in 0..<c.report().len()
+        got.push(s"${c.parsed.sources.set.where(c.report().at(i).span.start)}: ${c.report().at(i).message}")
+
+    assert_reported(got, "t.c:1:20: the array type 'unsigned int []' needs a braced initializer")
+end c99wide_at_a_32_bit_int_wchar_t_is_unsigned_short

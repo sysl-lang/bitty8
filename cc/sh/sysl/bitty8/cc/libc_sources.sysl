@@ -114,8 +114,9 @@ struct HeaderValue
     text: string
 
 // What the header templates' `@NAME@`s are for the sysroot `c`: the configuration header the
-// templates include, its `int`'s width, the types of `int16_t`, `intptr_t`, `size_t` and the rest, the
-// limits whose type and spelling go with the `int` (`limit_text`), and the tunables `stdio.h` defines.
+// templates include, its `int`'s width, the types of `int16_t`, `intptr_t`, `size_t`, `wchar_t` and
+// the rest, the limits whose type and spelling go with the `int` (`limit_text`; `WCHAR_MIN` and
+// `WINT_MIN` 0 likewise), and the tunables `stdio.h` defines.
 header_values(c: SysrootConfig) -> Buf[HeaderValue]
     val t = c.target
     val word = if t.size(IInt) == 2 then IInt else Short
@@ -137,6 +138,11 @@ header_values(c: SysrootConfig) -> Buf[HeaderValue]
     v.push(HeaderValue("UINT16_C", if t.promote(unsigned_of(word)) == IInt then "c" else "c ## U"))
     v.push(HeaderValue("UINTPTR_MAX", limit_text(t, t.size_type)))
     v.push(HeaderValue("SIZE_MAX", limit_text(t, t.size_type)))
+    v.push(HeaderValue("WCHAR_TYPE", int_name(t.wchar_type)))
+    v.push(HeaderValue("WCHAR_MIN", if t.promote(t.wchar_type) == IInt then "0" else "0u"))
+    v.push(HeaderValue("WCHAR_MAX", limit_text(t, t.wchar_type)))
+    v.push(HeaderValue("WINT_MIN", if t.promote(t.wint_type) == IInt then "0" else "0u"))
+    v.push(HeaderValue("WINT_MAX", limit_text(t, t.wint_type)))
     v.push(HeaderValue("BUFSIZ", s"${c.tunables.bufsiz}"))
     v.push(HeaderValue("FOPEN_MAX", s"${c.tunables.fopen_max}"))
     v.push(HeaderValue("FILENAME_MAX", s"${c.tunables.filename_max}"))

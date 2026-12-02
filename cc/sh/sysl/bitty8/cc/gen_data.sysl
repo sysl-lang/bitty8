@@ -43,9 +43,13 @@ mark_field(out: *Buf[Entry], first: usize, m: Member)
         out[k] = Entry(en.off, en.ty, en.e, false, i64(m.bit - m.offset * 8), width)
 end mark_field
 
-is_char_array_type(t: CType) -> bool = t.kind match
-    TArray(of, _) -> of.kind match
-        TInt(k) -> k == Char || k == SChar || k == UChar
+// Whether `e` is a string literal initializing the array `t`: a narrow one an array of a character
+// type, a wide one an array of `wchar_t`, `wchar` (the checker refused any other pairing).
+is_string_init(t: CType, e: Expr, wchar: IntKind) -> bool = e.kind match
+    StrLit(_, wide) -> t.kind match
+        TArray(of, _) -> of.kind match
+            TInt(k) -> if wide then k == wchar else k == Char || k == SChar || k == UChar
+            _ -> false
         _ -> false
     _ -> false
 
@@ -57,8 +61,8 @@ is_const_object(t: CType) -> bool = t.q.is_const || (t.kind match
 impl Gen
     // -- strings ----------------------------------------------------------------------------------
 
-    // A fresh `.rodata` label holding `bytes` and a NUL.
-    string_label(*self, bytes: Buf[u8]) -> string
+    // A fresh `.rodata` label holding `bytes` and a NUL, a two-byte one after a wide string's.
+    string_label(*self, bytes: Buf[u8], wide: bool = false) -> string
         val l = s"__str${self.strings}"
 
         self.strings += 1
@@ -67,6 +71,9 @@ impl Gen
 
         all.extend(bytes.view())
         all.push(0)
+
+        if wide then all.push(0)
+
         self.rodata.push(s"${l}:\n")
         self.rodata.push(byte_lines(all.view()))
         l
@@ -164,9 +171,9 @@ impl Gen
         init.kind match
             IExpr(e) -> self.entry(ty, e, off, out)
             IList(items) ->
-                if is_char_array_type(ty) && items.len() == 1 && items[0].designators.is_empty() then
+                if is_array(ty) && items.len() == 1 && items[0].designators.is_empty() then
                     items[0].init.kind match
-                        IExpr(e) -> if e.kind is StrLit(_) then return out.push(entry_of(off, ty, e,true))
+                        IExpr(e) -> if is_string_init(ty, e, self.target().wchar_type) then return out.push(entry_of(off, ty, e,true))
                         _ -> ()
 
                 if !is_array(ty) && !is_record(ty) then return self.flatten(ty, items[0].init, off, out)
@@ -176,7 +183,7 @@ impl Gen
     end flatten
 
     entry(*self, ty: CType, e: Expr, off: i64, out: *Buf[Entry])
-        out.push(entry_of(off, ty, e,is_char_array_type(ty) && e.kind is StrLit(_)))
+        out.push(entry_of(off, ty, e,is_string_init(ty, e, self.target().wchar_type)))
 
     fill(*self, ty: CType, items: Buf[InitItem], i: *usize, top: bool, off: i64, out: *Buf[Entry]) -> u64
         ty.kind match
@@ -268,7 +275,7 @@ impl Gen
                 self.flatten(ty, item.init, off, out)
                 *i += 1
             IExpr(e) ->
-                if is_char_array_type(ty) && e.kind is StrLit(_) then
+                if is_string_init(ty, e, self.target().wchar_type) then
                     out.push(entry_of(off, ty, e,true))
                     *i += 1
                     return
@@ -395,7 +402,7 @@ impl Gen
     // The bytes of the string literal `e`, then zeros, filling the `n` bytes at the frame offset `at`.
     store_string(*self, at: i64, n: i64, e: Expr)
         val bytes = e.kind match
-            StrLit(b) -> b
+            StrLit(b, _) -> b
             _ -> buf()
         var k: i64 = 0
 
@@ -491,7 +498,7 @@ impl Gen
 
         if en.is_string then
             val bytes = en.e.kind match
-                StrLit(b) -> b
+                StrLit(b, _) -> b
                 _ -> buf()
 
             for j in 0..<w
@@ -639,7 +646,7 @@ impl Gen
                     return Some((name, 0))
 
                 Some((self.static_label(idx), 0))
-            StrLit(bytes) -> Some((self.string_label(bytes), 0))
+            StrLit(bytes, wide) -> Some((self.string_label(bytes, wide), 0))
             Index(base, index) ->
                 val (p, n) = if is_ptr(self.rtype(base)) then (base, index) else (index, base)
                 val k = self.value_of(n) match

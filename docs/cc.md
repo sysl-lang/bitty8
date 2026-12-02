@@ -230,6 +230,7 @@ to it.
 | `arg_slot` | 2 | an argument's slot on the stack, named or variadic (its size rounded up to it), and `va_arg`'s step (the size of the type's promotion, rounded up) |
 | `float_size`, `double_size`, `long_double_size` | 4, 8, 8 | IEEE binary32, binary64 and binary64 again (clang's MSP430 `long double`); `-mdouble=32` makes the last two 4 (`with_double_size`). A floating type of four bytes is binary32 whichever it is (`Target.single`): `sizeof`, layout, a constant's rounding and folding, the predefined `__DBL_*__` and `__LDBL_*__`, and the generator's homes and helpers (§ Floating types, § The 32-bit double) |
 | `float_align`, `double_align`, `long_double_align` | 1, 1, 1 | as the integer alignments |
+| `wchar_type`, `wint_type` | `unsigned int`, `unsigned int` | the type of a wide character constant and of a wide string's elements, which arrays a wide string initializes, `__WCHAR_*__`, `__WINT_*__`, and `stddef.h`'s `wchar_t` and `stdint.h`'s `WCHAR_*`/`WINT_*`. `-mint32` makes `wchar_t` `unsigned short`, so it stays 16 bits; `wint_t` stays `unsigned int` |
 
 `target_problem(t)` says why the compiler cannot generate for `t`, naming the first field it refuses,
 and `check_parsed` gives a unit with such a target that one diagnostic, `this target is refused: …`,
@@ -378,8 +379,34 @@ which `stddef.h`'s `offsetof` is (§ The type checker).
   as clang refuses it (`'é' is 2 bytes in UTF-8, too many for a character constant`). A name
   below U+00A0 but `$`, `@` and `` ` ``, a surrogate, a value past U+10FFFF and one short of its hex
   digits are errors (`the universal character name 'A' names 'A', which C99 §6.4.3 requires to
-  be written as itself`). Decoding yields the code point before it is encoded (`read_ucn`), for the
-  wide literals to come.
+  be written as itself`). Decoding yields the code point before it is encoded (`read_ucn`), which a
+  wide literal takes as it is.
+- **Wide character constants and wide string literals** (§6.4.4.4p11, §6.4.5p5). `wchar_t` is the
+  unsigned integer type 16 bits wide (`Target.wchar_type`: `unsigned int` with a 16-bit `int`,
+  `unsigned short` with a 32-bit one; `abi.md` § Data types), and its encoding is UTF-16 — UCS-2 for
+  every character of the Basic Multilingual Plane. `L'x'` is a `wchar_t` whose value is the code
+  unit, so it promotes as `wchar_t` does: `L'\xFFFF' == -1` is true beside a 16-bit `int` and false
+  beside a 32-bit one. A source character is its code point (the source is UTF-8), an escape its
+  value — an octal one up to `\777`, a hex one up to `\xFFFF` (more is clang's `hex escape sequence
+  out of range`) — and a universal character name its code point. A wide character constant holds
+  one character: more is clang's error `wide character literals may not contain multiple
+  characters`, and a character past U+FFFF (`L'😀'`, or by its universal character name) is
+  `character too large for enclosing character literal type`, as clang has both with a 16-bit
+  `wchar_t` (`-fshort-wchar`). `L"…"` is an array of `wchar_t`, a character past U+FFFF its UTF-16
+  surrogate pair (U+1F600 is D83D DE00, as clang writes it), `sizeof L"hi"` 6; each code unit is
+  stored low byte first and the terminator is a zero unit. Adjacent literals with a wide one among
+  them are joined as wide (§6.4.5p4), each narrow one's characters and escapes read as a wide one's,
+  so `L"a" "\x100"` holds 0x100, as clang reads it. An array whose element is `wchar_t` (qualified or
+  not) is initialized by a wide string as a `char` array by a narrow one (§6.7.8p15): its length from
+  the string, the terminator left out when it fits exactly, the rest zero, braced or not. A wide
+  string for a `char` array, or a narrow one for a `wchar_t` array, is clang's refusal
+  (`initializing the char array type 'char []' with a wide string literal`); an array of any other
+  type takes neither. In `#if` a wide character constant is unsigned, as `wchar_t` is, at either
+  `int` (clang's reading: `L'\xFFFF' > -1` is false); a wide string there is an error as a narrow
+  one is. `b8cc -E` keeps both as written, `#` spells them with their `L`, and `L ## "x"` makes one;
+  `L` alone is an identifier. The predefined `__WCHAR_TYPE__`, `__WCHAR_MAX__`,
+  `__WCHAR_UNSIGNED__`, `__WCHAR_WIDTH__`, `__SIZEOF_WCHAR_T__` and their `__WINT_*__` fellows are
+  clang's names (it has no `__WCHAR_MIN__`) with these types.
 - **An identifier may hold universal character names and, in UTF-8, the characters Annex D lists**
   (§6.4.2.1; `annex_d.sysl`), none of Annex D's digits first. The two spellings are one identifier:
   a token's name has its universal character names in UTF-8, so `café` and `café` are the same
@@ -869,7 +896,6 @@ Each of these is a diagnostic, never a misreading.
 | an old-style parameter list, `int f(a, b)` | `old-style parameter lists are not supported: give each parameter a type` |
 | an old-style definition, `int f() int a; { … }` | `old-style function definitions are not supported: declare the parameters in the parentheses` |
 | `_Complex`, `_Imaginary` | `'_Complex' types are not supported` |
-| a wide character constant or string, `L'a'`, `L"s"` | `wide character constants are not supported`, `wide string literals are not supported` |
 | the GNU designator range `[a ... b] =` | `designator ranges '[a ... b]' are not supported` |
 | the GNU case range `case a ... b:` | `case ranges 'case a ... b:' are not supported` |
 | an empty struct, enum or initializer list (C99 has none) | `a struct needs at least one member`, `an enum needs at least one enumerator`, `an initializer list needs at least one item` |

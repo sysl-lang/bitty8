@@ -56,6 +56,12 @@ struct Target derives Eq
     // read. The driver sets it from `SOURCE_DATE_EPOCH`, or from the clock; every other target says the
     // epoch itself, so a unit's text does not depend on when it was built.
     epoch: long = 0
+    // The types `wchar_t` and `wint_t` are (`docs/abi.md` § Data types): `wchar_t` the unsigned integer
+    // type 16 bits wide — what a wide character constant is and a wide string's elements are — and
+    // `wint_t` `unsigned int`, which holds every `wchar_t` and is unchanged by the default argument
+    // promotions (C99 §7.24.1p2).
+    wchar_type: IntKind = UInt
+    wint_type: IntKind = UInt
 end Target
 
 // The symbol every unit compiled for a 32-bit `int` imports and only a C library built for one
@@ -76,13 +82,15 @@ default_target() -> Target = Target(false, 2, 2, 4, 8, 2, 1, 1, 1, 1, 1, UInt, I
 
 // `t` with `int` and `unsigned int` 32 bits wide (`-mint32`) or 16 (`-mint16`). Pointers stay 16 bits,
 // so `size_t` and `ptrdiff_t` stay the 16-bit types: `unsigned short` and `short` beside a 32-bit
-// `int`, `unsigned int` and `int` beside a 16-bit one (`docs/abi.md` § The 32-bit int).
+// `int`, `unsigned int` and `int` beside a 16-bit one (`docs/abi.md` § The 32-bit int). `wchar_t` stays
+// 16 bits the same way; `wint_t` stays `unsigned int`, and so is as wide as `int`.
 with_int_size(t: Target, n: u64) -> Target
     var r = t
 
     r.int_size = n
     r.size_type = if n == r.ptr_size then UInt else UShort
     r.ptrdiff_type = if n == r.ptr_size then IInt else Short
+    r.wchar_type = if n == 2 then UInt else UShort
     r
 end with_int_size
 
@@ -286,7 +294,8 @@ impl Target
 
     // The macros every translation unit starts with, as `#define` lines, named and valued as gcc and
     // clang predefine them: `__CHAR_UNSIGNED__` when plain `char` is unsigned, `__CHAR_BIT__`, the
-    // `__SIZEOF_*__` sizes, the `__*_MAX__` limits, `__SIZE_TYPE__` and `__PTRDIFF_TYPE__`, and the
+    // `__SIZEOF_*__` sizes, the `__*_MAX__` limits, `__SIZE_TYPE__` and `__PTRDIFF_TYPE__`, those of
+    // `wchar_t` and `wint_t` (`char_type_macros`; like clang, no `__WCHAR_MIN__`), and the
     // floating types' characteristics `<float.h>` is made of (`__FLT_EVAL_METHOD__`, which clang keeps
     // as a built-in macro, among them); then Bitty8's own `__B8_MATH_SMALL__` for the small math tier,
     // which `b8config.h` checks. First come the macros of C99 §6.10.8 (`__STDC__`, `__STDC_VERSION__`,
@@ -320,6 +329,8 @@ impl Target
         b.push(s"#define __PTRDIFF_MAX__ ${self.max(self.ptrdiff_type)}${self.suffix(self.ptrdiff_type)}\n")
         b.push(s"#define __SIZE_TYPE__ ${int_name(self.size_type)}\n")
         b.push(s"#define __PTRDIFF_TYPE__ ${int_name(self.ptrdiff_type)}\n")
+        self.char_type_macros(&b, "WCHAR", "WCHAR_T", self.wchar_type)
+        self.char_type_macros(&b, "WINT", "WINT_T", self.wint_type)
         b.push(s"#define __SIZEOF_FLOAT__ ${self.float_size}\n")
         b.push(s"#define __SIZEOF_DOUBLE__ ${self.double_size}\n")
         b.push(s"#define __SIZEOF_LONG_DOUBLE__ ${self.long_double_size}\n")
@@ -334,6 +345,19 @@ impl Target
 
         b.finish()
     end predefined
+
+    // clang's macros for `wchar_t` (`name` WCHAR, `size_name` WCHAR_T) or `wint_t`, of the type `k`:
+    // `__SIZEOF_WCHAR_T__`, `__WCHAR_MAX__` as a constant of `k`'s promotion, `__WCHAR_TYPE__`,
+    // `__WCHAR_UNSIGNED__` when `k` is unsigned and `__WCHAR_WIDTH__`.
+    private char_type_macros(self, b: *StrBuilder, name: string, size_name: string, k: IntKind)
+        b.push(s"#define __SIZEOF_${size_name}__ ${self.size(k)}\n")
+        b.push(s"#define __${name}_MAX__ ${self.max(k)}${self.suffix(k)}\n")
+        b.push(s"#define __${name}_TYPE__ ${int_name(k)}\n")
+
+        if !self.signed(k) then b.push(s"#define __${name}_UNSIGNED__ 1\n")
+
+        b.push(s"#define __${name}_WIDTH__ ${self.bits(k)}\n")
+    end char_type_macros
 
     // The suffix that gives a constant of `k`'s value the type `k`.
     private suffix(self, k: IntKind) -> string = k match

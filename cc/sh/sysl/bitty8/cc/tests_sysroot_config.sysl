@@ -376,7 +376,8 @@ config_the_default_headers_pinned()
     assert_eq(header(c, "stddef.h"), raw"""
         /* The common definitions of the Bitty8 C ABI (docs/abi.md, docs/libc.md). size_t and ptrdiff_t are
            the unsigned and signed integer types a pointer wide, unsigned int and int beside this
-           sysroot's 16-bit int, written in by b8cc --make-sysroot (docs/libc.md § Configuration). */
+           sysroot's 16-bit int, and wchar_t the unsigned type 16 bits wide, unsigned int, written in
+           by b8cc --make-sysroot (docs/libc.md § Configuration). */
         #ifndef _STDDEF_H
         #define _STDDEF_H
 
@@ -389,6 +390,8 @@ config_the_default_headers_pinned()
 
         typedef int ptrdiff_t;
 
+        typedef unsigned int wchar_t;
+
         #define NULL ((void *)0)
 
         #define offsetof(type, member) __builtin_offsetof(type, member)
@@ -400,7 +403,8 @@ config_the_default_headers_pinned()
 
     for line in ["typedef int int16_t;\n", "typedef unsigned int uint16_t;\n", "typedef int intptr_t;\n",
         "typedef unsigned int uintptr_t;\n", "#define UINT16_MAX 0xFFFFu\n", "#define UINTPTR_MAX 0xFFFFu\n",
-        "#define SIZE_MAX 0xFFFFu\n", "#define UINT16_C(c) c ## U\n"]
+        "#define SIZE_MAX 0xFFFFu\n", "#define UINT16_C(c) c ## U\n", "#define WCHAR_MIN 0u\n", "#define WCHAR_MAX 0xFFFFu\n",
+        "#define WINT_MIN 0u\n", "#define WINT_MAX 0xFFFFu\n"]
         assert(stdint.contains(line))
 
     val stdio = header(c, "stdio.h")
@@ -460,7 +464,8 @@ config_the_headers_of_another_configuration_pinned()
 
     for line in ["typedef short int16_t;\n", "typedef unsigned short uint16_t;\n", "typedef short intptr_t;\n",
         "typedef unsigned short uintptr_t;\n", "#define UINT16_MAX 65535\n", "#define UINTPTR_MAX 65535\n", "#define SIZE_MAX 65535\n",
-        "#define UINT16_C(c) c\n"]
+        "#define UINT16_C(c) c\n", "#define WCHAR_MIN 0\n", "#define WCHAR_MAX 65535\n", "#define WINT_MIN 0u\n",
+        "#define WINT_MAX 0xFFFFFFFFu\n"]
         assert(stdint.contains(line))
 
     val stdio = header(c, "stdio.h")
@@ -468,7 +473,7 @@ config_the_headers_of_another_configuration_pinned()
     for line in ["typedef unsigned short size_t;\n", "#define BUFSIZ 16\n", "#define FOPEN_MAX 3\n", "#define FILENAME_MAX 64\n"]
         assert(stdio.contains(line))
 
-    assert(header(c, "stddef.h").contains("typedef unsigned short size_t;\n#endif\n\ntypedef short ptrdiff_t;\n"))
+    assert(header(c, "stddef.h").contains("typedef unsigned short size_t;\n#endif\n\ntypedef short ptrdiff_t;\n\ntypedef unsigned short wchar_t;\n"))
     assert(header(c, "stdlib.h").contains("typedef unsigned short size_t;\n"))
     assert(header(c, "sys/b8stubs.h").contains("typedef short __b8_word;\ntypedef unsigned short __b8_uword;\n"))
 end config_the_headers_of_another_configuration_pinned

@@ -31,8 +31,11 @@ struct CTok
     span: Span
     // An integer constant's value, or a character constant's: the bits of the `int` it is.
     value: u64
-    // A string literal's bytes, after concatenation and escapes; no terminating NUL.
+    // A string literal's bytes, after concatenation and escapes; no terminating NUL. A wide string's are
+    // its 16-bit code units, low byte first.
     bytes: Buf[u8]
+    // Whether a string literal is wide: one of the literals joined into it had an `L`.
+    wide: bool = false
 
     is(self, p: string) -> bool = (self.kind == CKind.Punct || self.kind == CKind.Keyword) && self.text == p
 
@@ -66,7 +69,9 @@ private plain(kind: CKind, text: string, span: Span) -> CTok = CTok(kind, text, 
 // character constant's value is the `int` it is on `target` (C99 §6.4.4.4p10): one byte is the plain
 // `char` it is, so `'\xff'` is 255, or -1 where plain `char` is signed; more are packed the first
 // highest and the low `int`'s width of them kept, read as `int` — `'ab'` is 0x6162, and with a 16-bit
-// `int` `'abc'` is 0x6263 — each with clang's warning.
+// `int` `'abc'` is 0x6263 — each with clang's warning. A wide one (`L'x'`) is one 16-bit code unit
+// (`decode_wide`, `wide_char`). Adjacent string literals are joined as wide when any of them is, each
+// character then a code unit and one outside the Basic Multilingual Plane a surrogate pair.
 convert(toks: Buf[Token], report: *Report, target: Target = default_target()) -> Buf[CTok]
     var out: Buf[CTok] = buf()
     var i = 0
@@ -91,7 +96,12 @@ convert(toks: Buf[Token], report: *Report, target: Target = default_target()) ->
                 var v: u64 = 0
 
                 if t.text.starts_with("L") then
-                    report.add(error(t.span, "wide character constants are not supported"))
+                    decode_wide(t.text) match
+                        Ok(vs) ->
+                            wide_char(vs) match
+                                Ok(w) -> v = w
+                                Err(m) -> report.add(error(t.span, m))
+                        Err((m, at)) -> report.add(error(Span(t.span.start + at, t.span.start + at + 2), m))
                 else
                     decode_quoted(t.text, one_char = true) match
                         Ok(b) ->
@@ -111,25 +121,32 @@ convert(toks: Buf[Token], report: *Report, target: Target = default_target()) ->
             Str ->
                 var bytes: Buf[u8] = buf()
                 var span = t.span
+                var wide = false
+                var k = i
 
+                while k < toks.len() && toks[k].kind == Kind.Str
+                    if toks[k].text.starts_with("L") then wide = true
+
+                    k += 1
+
+                // With a wide literal among them, every literal joined is read as wide (§6.4.5p4).
                 while i < toks.len() && toks[i].kind == Kind.Str
                     val s = toks[i]
 
                     span = span.to(s.span)
 
-                    if s.text.starts_with("L") then
-                        report.add(error(s.span, "wide string literals are not supported"))
-                    else
-                        decode_quoted(s.text) match
-                            Ok(b) ->
-                                for k in 0..<b.len()
-                                    bytes.push(b[k])
-                            Err((m, at)) -> report.add(error(Span(s.span.start + at, s.span.start + at + 2), m))
+                    val decoded = if !wide then decode_quoted(s.text) else decode_wide(s.text) match
+                        Ok(vs) -> Ok(wide_bytes(vs))
+                        Err(e) -> Err(e)
+
+                    decoded match
+                        Ok(b) -> bytes.extend(b.view())
+                        Err((m, at)) -> report.add(error(Span(s.span.start + at, s.span.start + at + 2), m))
 
                     i += 1
 
                 i -= 1
-                out.push(CTok(CKind.Str, "", span, 0, bytes))
+                out.push(CTok(CKind.Str, "", span, 0, bytes, wide))
             Punct -> out.push(plain(CKind.Punct, digraph(t.text), t.span))
             Other -> report.add(error(t.span, s"stray '${t.text}' in the program"))
             Unterminated -> ()

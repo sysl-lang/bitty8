@@ -138,8 +138,15 @@ private if_operand(t: Token, c: *IfCursor) -> PpValue
                     c.fail(t.span, m)
                     PpValue(0, false)
         Char ->
+            // A wide one is its code unit, unsigned as `wchar_t` is (clang's reading of §6.10.1p4).
             if t.text.starts_with("L") then
-                c.fail(t.span, "wide character constants are not supported")
+                decode_wide(t.text) match
+                    Ok(vs) ->
+                        wide_char(vs) match
+                            Ok(v) -> return PpValue(v, true)
+                            Err(m) -> c.fail(t.span, m)
+                    Err((m, _)) -> c.fail(t.span, m)
+
                 return PpValue(0, false)
 
             decode_quoted(t.text, one_char = true) match

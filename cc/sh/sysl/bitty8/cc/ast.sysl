@@ -28,8 +28,9 @@ enum ExprKind
     FloatLit(text: string)
     // A character constant: its spelling and its value.
     CharLit(text: string, value: u64)
-    // A string literal, adjacent literals joined: its bytes, without the terminating NUL.
-    StrLit(bytes: Buf[u8])
+    // A string literal, adjacent literals joined: its bytes, without the terminating NUL. A wide one
+    // (`wide`, an array of `wchar_t`) holds its 16-bit code units, each two bytes, low byte first.
+    StrLit(bytes: Buf[u8], wide: bool)
     // A prefix operator: `- + ! ~ * & ++ --`.
     Unary(op: string, operand: Expr)
     // A postfix `++` or `--`.
