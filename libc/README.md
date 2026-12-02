@@ -2,7 +2,7 @@
 
 **mica** is a small C99 library — `string.h`, `ctype.h`, `stdlib.h`, `inttypes.h`, `stdio.h` (streams,
 files and the `printf` family with exact floating conversions), `math.h` (the exact functions and
-the transcendental ones, each within 1 ulp), `setjmp.h`, `assert.h` and the freestanding headers —
+the transcendental ones, each within 1 ulp, the float forms in float arithmetic of their own), `setjmp.h`, `assert.h` and the freestanding headers —
 written as a portable core and a port for each target. It is the C library of the Bitty8 toolchain,
 which builds it as `libc.b8a`; `docs/libc.md` describes it as Bitty8 builds it, and its § Porting is
 the full account of what follows.

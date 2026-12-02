@@ -4,7 +4,9 @@
    and long double (l) forms, and the classification and comparison macros. There is no
    floating-point environment, so errors are
    reported through errno alone: EDOM for a domain error, ERANGE for a range error (math_errhandling
-   is MATH_ERRNO). long double is binary64, so each l function is its double one. */
+   is MATH_ERRNO). long double is binary64, so each l function is its double one; each f function is
+   its own, in float arithmetic and 32-bit integers, so a program using only floats does no double
+   arithmetic. */
 #ifndef _MATH_H
 #define _MATH_H
 
@@ -152,9 +154,10 @@ double fma(double x, double y, double z);
 float fmaf(float x, float y, float z);
 long double fmal(long double x, long double y, long double z);
 
-/* The transcendental functions: a double result within 1 ulp of the exact value (lgamma's near its
-   zeros below -2 within an absolute bound instead), a float one the double result rounded
-   (docs/libc.md § Transcendental functions). */
+/* The transcendental functions: a result within 1 ulp of the exact value, and the value itself when
+   it is representable (lgamma's and lgammaf's near their zeros below -2 within an absolute bound
+   instead); the float ones are computed in float (docs/libc.md § Transcendental functions, § The
+   float forms). */
 double exp(double x);
 float expf(float x);
 long double expl(long double x);

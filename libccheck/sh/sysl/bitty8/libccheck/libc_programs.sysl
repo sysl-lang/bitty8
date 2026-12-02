@@ -24,6 +24,14 @@ asm_text_bytes(f: AsmFile) -> i64
 
     n
 
+// Whether `math.h`'s source `name` is one of the float functions' own members (`docs/libc.md` § The float
+// forms): a function named after a float function, `f` last, or a core only they call — `__mica_…f`,
+// `__mica_…f_k`, `__mica_…_ff` and the gamma cores `__mica_…gammaf_…`. Three double members' names end in
+// `f` too: `erf`, `modf` and `__mica_ehalf`.
+is_float_member(name: string) -> bool =
+    (name.ends_with("f.c") && !["erf.c", "modf.c", "__mica_ehalf.c"].contains(name)) || name.ends_with("f_k.c") ||
+        name.ends_with("_ff.c") || name.contains("gammaf_")
+
 // What every library test program may call besides the prelude's helpers: `sg` prints the sign of a
 // comparison's result (`<`, `=` or `>`), `pp` where a pointer points relative to `base` (`N` for a
 // null pointer), and `pm` `n` bytes from `p` in decimal.

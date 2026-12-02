@@ -171,7 +171,10 @@ is one of three things:
   new captured value is made the same way: write the program, build it with host clang, run it, paste
   what it printed.
 
-The transcendental functions are held to fixed vectors of their own (§ Transcendental functions).
+The transcendental functions are held to fixed vectors of their own (§ Transcendental functions), the
+float ones also to vectors of their own methods (§ The float forms): each expected result the
+correctly rounded float, from a reference computed once far beyond a float's halfway points. That
+a program of float functions links no double arithmetic is checked on the linked program itself.
 
 The portable core is tested alone as well (§ Porting): `Library.Portable` is the library with the
 core's own C in place of every member the Bitty8 port supplies its own way, and
@@ -468,8 +471,11 @@ returned exactly as a double is. Two internal members carry what the exact compu
 `__mica_unpack` writes a finite nonzero double as m · 2^e with m's bit 52 set, a subnormal normalized,
 and `__mica_pack` rounds an exact value q · 2^e — q a 64-bit integer with any bits below it jammed into
 its last — once, to nearest with ties to even, into binary64 or binary32, the subnormals included,
-and sets errno by § Range errors. strtod, strtof, fma, fmaf, sqrt, scalbn and scalbnf end in it, so
-each rounds once.
+and sets errno by § Range errors. strtod, strtof, fma, sqrt and scalbn end in it, so each rounds once.
+The float functions have twins of their own in 32-bit integers, which link nothing of a double:
+`__mica_unpackf` writes a finite nonzero float as m · 2^e with m's bit 23 set, and `__mica_packf`
+rounds q · 2^e, q a 32-bit integer, once into binary32 with the same errors; fmaf, sqrtf, scalbnf and
+the float functions' scalings end in it (§ The float forms).
 
 ### Floating conversions
 
@@ -585,13 +591,18 @@ The functions whose results C99 defines exactly or as correctly rounded, each in
 - **sqrt** finds the 55-bit integer root of m · 2^56 two radicand bits at a time with its remainder,
   jams the remainder's being nonzero, and packs. **fma** places the 106-bit product and the addend in
   128 bits with their tops at bit 125, shifts the smaller right with its lost bits jammed, adds or
-  subtracts, and packs the top 64 bits once (`__mica_fma`); `fmaf` packs into binary32 from the same
-  exact sum, where rounding through a double would round twice. An exact zero sum is +0.
-- **The float forms** that are exact work through the double their arguments convert to exactly
-  (`floorf`, `fmodf`, `frexpf`, …), and `sqrtf` rounds the double root to a float, which the double's
-  53 bits — more than twice a float's 24 and two — make correctly rounded. `fdimf` subtracts in float,
-  `scalbnf` and `fmaf` pack into binary32, and the sign and neighbour functions work on the float's
-  own bits.
+  subtracts, and packs the top 64 bits once (`__mica_fma`). An exact zero sum is +0.
+- **The float forms** work on the float's own bits in 32-bit integers, each the double one's method at
+  binary32's width, and link nothing of a double: `__mica_integralf` rounds to integers,
+  `__mica_remainderf` finds the quotient on the 24-bit significands, `sqrtf` the 25-bit integer root of
+  m · 2^25 or m · 2^26 with its remainder jammed, `frexpf`, `ilogbf`, `logbf` and `scalblnf` read and
+  write the fields through `__mica_unpackf` and `__mica_packf`, and `fdimf`, the sign and the neighbour
+  functions work in float. **fmaf** is the one wider: the 48-bit product of the significands and the
+  addend's 24 bits meet in a 64-bit integer, tops at bit 61, the smaller shifted right with its lost
+  bits jammed, and the top 32 bits, the rest jammed, are packed once — the runtime's 64-bit integer
+  multiply and shifts, no double helper. **nexttowardf** takes a `long double`, a binary64: it reads
+  y's bits and compares them with x's value written as a binary64's bits, exactly, in 64-bit
+  integers, so it calls no double helper either.
 - **The implementation's answers**: `nan(tag)` is the canonical quiet NaN whatever the tag;
   `FP_ILOGB0` and `FP_ILOGBNAN` are `INT_MIN`, and `ilogb` of an infinity is `INT_MAX`; `fmax` of two
   zeros is +0 and `fmin` −0; `FP_NAN`, `FP_INFINITE`, `FP_ZERO`, `FP_SUBNORMAL` and `FP_NORMAL` are 0
@@ -625,10 +636,8 @@ above):
 rounded: one of the two doubles around it, and the value itself whenever that is a double (so
 `log2(2^k)`, `exp2(k)`, `pow(2, k)`, `cbrt(n^3)`, `hypot(3t, 4t)` and `tgamma(n)` to `n = 23` are
 exact). The one exception is `lgamma` near its zeros below -2, where the value is far smaller than
-the argument: there the error is absolute, under 2^-56. A float function computes its double
-function at the argument's exact double and rounds that once, so its result is within 1 ulp too, and
-correctly rounded unless the exact value lies within the double's error — some 2^-29 of a float ulp —
-of a halfway point between floats. Why not correctly rounded doubles: the hard cases need
+the argument: there the error is absolute, under 2^-56. The float functions keep the same contract
+with methods of their own, in float arithmetic (§ The float forms). Why not correctly rounded doubles: the hard cases need
 intermediate precision far beyond the 2^-60 to 2^-70 the functions carry, at many times the cost, on
 a machine where a double multiplication already costs some 4300 instructions; faithful rounding is
 what the classic libraries (fdlibm and its descendants) give for most functions, here for every one.
@@ -692,21 +701,151 @@ atanh(±1), lgamma of a non-positive integer and tgamma(±0) — for overflow, a
 of two zeros is Annex F's value with no error (C99 allows a domain error). A NaN operand is no error;
 pow(1, y) and pow(x, ±0) are 1 even for a NaN, and hypot(±∞, NaN) is +∞.
 
-**The float forms** pass the double result to `__mica_narrow`, which rounds it and adds the errors the
-narrower type makes: ERANGE when it overflows to an infinity, and when it is subnormal or zero from a
-nonzero value — always, the value being inexact, but for exp2f, powf and hypotf, whose double result
-is exact whenever the value is: those set it only when the rounding to float loses bits.
-
 **Cost**, in instructions for one call of the double function at an ordinary argument, at either
 width of `int` (within 1%): exp 61 000, exp2 85 000, expm1 66 000, log 86 000, log2 101 000, log10
 118 000, log1p 112 000, pow 189 000, cbrt 61 000, hypot 102 000, sin 97 000 (47 000 below π/4, 132 000 at
 10^300), cos 82 000, tan 185 000, asin 74 000, acos 143 000, atan 98 000, atan2 146 000, sinh 110 000,
 cosh 110 000, tanh 112 000, asinh 217 000, acosh 220 000, atanh 171 000, erf 249 000 (77 000 below
-0.5), erfc 258 000, lgamma 367 000 (162 000 from 8), tgamma 249 000 (223 000 from 8). The float forms
-cost a few hundred more. Nearly all of it is the soft-float helpers — a double multiplication some
+0.5), erfc 258 000, lgamma 367 000 (162 000 from 8), tgamma 249 000 (223 000 from 8). Nearly all of it is the soft-float helpers — a double multiplication some
 4300 instructions, a division 6800, an addition 600 — which are assembly already; the one integer
 loop, Payne–Hanek's 168 byte products, is some 35 000 of sin(10^300)'s instructions, so no member is
 written in assembly. A program calling all 27 functions does not fit the 64 KB machine (some 85 KB).
+
+### The float forms
+
+Every `f` function of `math.h` is its own binary32 implementation, done in float arithmetic and 32-bit
+integers (`libc/src/math/`, the cores `__mica_…f`, `__mica_…f_k` and `__mica_…_ff`), so a program that
+uses only floats calls no double arithmetic: no double member of mica is linked and no linked member
+calls a binary64 helper of the runtime (`trnf_float_functions_link_no_double_arithmetic`). The
+runtime's soft-float members — `fadd`, `fmul`, `fdiv`, `fcmp` and `fconv`, over `fpcore` — each hold a
+helper's float and double entry points side by side (`runtime.md` § Soft float), so the float helpers
+a program calls still bring their double twins' bytes along; splitting those members is the
+runtime's to do. The exact functions are § math.h's; this section is the transcendental ones.
+
+**The contract** is the double functions': a result within 1 ulp of the exact value, and the value
+itself whenever that is a float (`log2f(2^k)`, `exp2f(k)`, `powf(2, k)`, `powf(3, 2)`, `cbrtf(n^3)`,
+`hypotf(3t, 4t)`, `tgammaf(n)` to `n = 14`, the last factorial that is a float). The exception is again
+`lgammaf` near its zeros below -2: there the error is absolute, under 2^-28. Measured once over
+every float argument — and 20 million pairs each for `powf`, `atan2f` and `hypotf` — against a
+reference far more precise than a float's halfway points, the largest errors were, in ulps:
+
+| function | max | function | max | function | max |
+| --- | --- | --- | --- | --- | --- |
+| `expf` | 0.622 | `sinf` | 0.788 | `sinhf` | 0.686 |
+| `exp2f` | 0.736 | `cosf` | 0.779 | `coshf` | 0.659 |
+| `expm1f` | 0.862 | `tanf` | 0.584 | `tanhf` | 0.621 |
+| `logf` | 0.500 | `asinf` | 0.656 | `asinhf` | 0.516 |
+| `log2f` | 0.500 | `acosf` | 0.638 | `acoshf` | 0.516 |
+| `log10f` | 0.500 | `atanf` | 0.560 | `atanhf` | 0.500 |
+| `log1pf` | 0.500 | `atan2f` | 0.554 | `erff` | 0.686 |
+| `powf` | 0.634 | `cbrtf` | 0.516 | `erfcf` | 0.788 |
+| `hypotf` | 0.500 | `sqrtf` | 0.500 | `lgammaf` | 0.750 |
+| | | | | `tgammaf` | 0.859 |
+
+and no result that is a float came out as any other; `lgammaf` near its zeros, 2^-28.3 absolutely.
+The suite holds fixed vectors of each function's switch points, hard cases, worst arguments and a
+sample to the contract (`tests_libc_transcend_f_vectors.sysl`).
+
+**How.** A value carried beyond a float's 24 bits is a pair hi + lo of floats. A product is made exact
+by splitting each factor into its top 12 bits and the rest, every partial product then exact
+(`__mica_mul_ff`, six multiplications); a quotient is a pair after one correction by the exact
+remainder (`__mica_div_ff`), and a square root likewise from `sqrtf`'s correctly rounded root
+(`__mica_sqrt_ff`). Every coefficient below was fitted for this library by the Remez algorithm, in
+high precision, each member stating its error; none is copied.
+
+- **expf, exp2f, expm1f** — Tang's method at an eighth: x = k · log 2/8 + r, log 2/8 in a 12-bit part
+  and the rest, so k times the first and its difference from x are exact; e^r - 1 = r + r^2 (1/2 +
+  r (c3 + r c4)) on |r| <= 0.0435 (2^-32.3), and 2^(j/8) from a table of 8 pairs, 64 bytes
+  (`__mica_expf_k`). exp2f multiplies by log 2 as a pair, x split to 12 bits; an integer x is exact.
+  expm1f below log 2/2 is x + x^2/2 + x^3 Q(x) (degree 4, 2^-29.7), beyond y · 2^n - 1 summed exactly.
+  The result is scaled by 2^n and rounded once by `__mica_scaledf` through `__mica_packf`, the pair's
+  remainder deciding a rounding into the subnormals.
+- **logf, log2f, log10f, log1pf** — Tang's method: z = x · 2^-m in [0.75, 1.5), c = C/128 an 8-bit
+  reciprocal of the nearest 32nd (25 entries, c = 1 near 1), u = z c - 1 found exactly as the 32-bit
+  integer product of z's significand and C, split into a float and the float of the rest; log(1 + u)
+  = u - u^2/2 + u^3 Q(u) with u^2/2's leading part exact (Q degree 3, 2^-37.5 of the logarithm), and
+  -log c from a table of pairs; the sum keeps some 2^-36 of the value (`__mica_logf_k`, 225 bytes of
+  table). log2f and log10f multiply by 1/log 2 and 1/log 10 as pairs, so log2f of a power of two is
+  exact; log1pf takes 1 + x as an exact pair.
+- **powf** — e^(y log |x|) with log |x| a pair and the product a pair, its leading part exact, so an
+  error up to 104 times the logarithm's stays far below the result's last bit; x = ±2^k with k y an
+  integer is 2^(k y) exactly. Annex F's special cases come first, as pow's.
+- **cbrtf** — a quadratic estimate of the cube root of m in [1, 2) (2^-10.6), times 2^(r/3), rounded
+  to 8 bits so its cube and the remainder are exact; then the binomial series of (1 + e)^(1/3) to e^3.
+- **hypotf** — both scaled so the larger is in [1, 2), a^2 + b^2 an exact pair, its correctly rounded
+  root corrected once by the remainder; exact when the remainder is 0.
+- **sinf, cosf, tanf** — every argument past π/4 is reduced by Payne and Hanek's method in bytes
+  (`__mica_rem_pio2f`): the 24-bit significand times a 104-bit window of 2/π's first 200 bits (25 bytes),
+  starting at the byte that holds the bit worth 2^1 against it, 39 byte products, the quadrant and 64
+  bits of fraction, rounded to the nearest integer and made a pair times π/2. No float lies nearer a
+  multiple of π/2 than 2^-29.2 (0x1.f37c8ap+95, found by a search over every float), so the fraction
+  keeps at least 34 bits of r. Then sin r = r + r^3 S(r^2) (degree 3, 2^-29.3) and cos r = 1 - r^2/2 +
+  r^4 C(r^2) with the half square of r's top 12 bits exact (degree 2, 2^-31.6) (`__mica_sinf_k`,
+  `__mica_cosf_k`); tanf divides the pairs, and past π/8 takes tan(±π/4 + s) = (±1 + t)/(1 ∓ t), t =
+  tan s, so the sine's correction stays small.
+- **asinf, acosf** — x + x^3 P(x^2) to 1/2 (degree 5, 2^-29.4, `__mica_asinf_k`); beyond, from
+  s = sqrt((1 - |x|)/2) as a pair, π/2 - 2 asin s, 2 asin s or π - 2 asin s, summed exactly.
+- **atanf, atan2f** — atan(a/b) = atan c + atan u with c the nearest of 0, 1/2, 1, 2 and ∞, chosen by
+  comparing a with b times the tangents of the midpoints, and u = (a - c b)/(b + c a), numerator and
+  denominator exact pairs, so |u| <= 0.2361 and no quotient a/b is ever rounded alone; atan u = u +
+  u^3 A(u^2) (degree 3, 2^-30.4) and atan c from 5 pairs (`__mica_atanf_k`). atan2f scales its two
+  magnitudes and takes π - θ for a negative x as pairs.
+- **sinhf, coshf, tanhf** — sinhf below 0.5 is x + x^3 S(x^2) (degree 2, 2^-32.8); to 10.5,
+  e^a/2 ± e^-a/2 with e^a a pair and e^-a = 1/e^a a pair too (`__mica_ehalff`), beyond e^a/2 scaled
+  once; tanhf below 0.25 is x + x^3 T(x^2) (degree 3, 2^-31.4), to 9.1 1 - 2/(e^2a + 1) as pairs, beyond
+  ±1.
+- **asinhf, acoshf, atanhf** — log(a + sqrt(a^2 ± 1)) with every step a pair, from 2^-12 up, so no
+  polynomial is needed: the logarithm of the pair keeps the small part whole (`__mica_log_rootf`); past
+  2^12, log a + log 2. atanhf is log((1 + a)/(1 - a))/2 with the quotient a pair.
+- **erff, erfcf** — below 0.5, x + x R(x^2) (degree 5, 2^-30.1, `__mica_erff_k`); from 0.5,
+  erfc = e^-x^2 g(x) with x^2 an exact pair and g = t Q(t), t = 1/(1 + x/2) a pair and Q of degree 10
+  in t - 31/64, one fit over [0.5, 10.1] (2^-32.7); Q being the bulk of the value, its last three
+  steps of Horner's rule are pairs, the coefficients there pairs too (`__mica_erfcf_k`). erff is
+  1 - erfc to 4, ±1 beyond; erfcf is 2 - erfc |x| for a negative x.
+- **lgammaf, tgammaf** — 1/Γ(1 + t) = 1 + t (γ + t (c2 + t P(t))) on |t| <= 1/2, P of degree 7
+  (2^-31.7), γ and c2 pairs and the last four steps of Horner's rule pairs (`__mica_rgamf`); between -8
+  and 8, Γ(x) from it and the exact factors x + j as pairs and one quotient (`__mica_gammaf_small`);
+  lgammaf near 1 and 2 takes the logarithms of 1/Γ(1 + t) and of 1 + t, each 1 plus a small part kept
+  whole. From 8, Stirling's series with its remainder S(1/x^2)/x (degree 2, 2^-36.8 absolutely) as
+  pairs (`__mica_lgammaf_big`), and tgammaf = e^lgamma; below -8, the reflection formula, |sin π x|
+  from the kernels at the exact fraction (`__mica_lgammaf_neg`).
+
+**Special values and errors** are the double functions' (§ Transcendental functions, § Range errors),
+with one difference: e^+∞ is +∞ with no error (Annex F), from expf and expm1f alike. A tiny result
+sets ERANGE but where it is exact — exp2f of an integer, powf of ±2^k to a power making k y an integer
+— and hypotf only when the remainder of its root is not 0.
+
+**Cost.** A float multiplication takes some 1900 instructions, an addition 260, a division 6800 (the
+quotient is found a bit at a time, 64 steps whatever the format): a float multiplication costs under
+half a double's 4300. One call at an ordinary argument, at a 16-bit `int`, against the float form
+before it (the double function and the narrowing), in instructions, and the bytes of mica's `.text`
+a program calling only that function links:
+
+| function | instructions | bytes | function | instructions | bytes |
+| --- | --- | --- | --- | --- | --- |
+| `expf` | 20 951 (61 430) | 2094 (5467) | `asinf` | 50 027 (145 806) | 3194 (7495) |
+| `exp2f` | 14 404 (61 092) | 2596 (8033) | `acosf` | 47 605 (141 128) | 3257 (7830) |
+| `expm1f` | 22 812 (66 433) | 2638 (2823) | `atanf` | 46 446 (85 392) | 2245 (5929) |
+| `logf` | 25 650 (87 578) | 1932 (4617) | `atan2f` | 40 293 (131 617) | 3049 (10 099) |
+| `log2f` | 40 077 (102 063) | 2321 (5090) | `sinhf` | 50 111 (110 346) | 3425 (7510) |
+| `log10f` | 40 413 (118 220) | 2321 (5459) | `coshf` | 49 871 (109 837) | 3128 (7819) |
+| `log1pf` | 26 469 (90 647) | 2199 (5120) | `tanhf` | 50 459 (110 238) | 2147 (5278) |
+| `powf` | 54 476 (165 688) | 5715 (12 973) | `asinhf` | 74 489 (198 735) | 4993 (12 085) |
+| `cbrtf` | 27 336 (63 382) | 835 (1917) | `acoshf` | 76 587 (200 692) | 4846 (11 859) |
+| `hypotf` | 38 512 (80 310) | 3760 (9004) | `atanhf` | 43 930 (118 548) | 3198 (6908) |
+| `sinf` | 12 765 (38 298) below π/4, 45 218 (80 313) at 2.5, 49 005 (131 292) at 10^30 | 3019 (7615) | `erff` | 131 471 (235 080) | 4613 (9456) |
+| `cosf` | 49 378 (95 691) | 2893 (7483) | `erfcf` | 129 328 (229 767) | 4754 (10 202) |
+| `tanf` | 131 887 (183 542) | 4299 (8634) | `lgammaf` | 138 625 (305 379), 59 221 (162 555) at 10 | 10 656 (20 631) |
+| | | | `tgammaf` | 97 120 (186 913), 79 465 (224 938) at 10 | 10 232 (21 748) |
+
+At a 32-bit `int` the instructions are within a few percent of these and the bytes some 30% more.
+The exact functions changed the same way: `floorf` and its kin 311 instructions (1146) and 854 bytes
+(1613), `fmodf` 1649 (5501) and 2225 bytes (4746), `sqrtf` 8735 (35 692) and 1725 bytes (4647),
+`fmaf` 8701 (19 507) and 2997 bytes (9195), `frexpf` 540 bytes (1059), `scalbnf` 1408 (2959), `modff`
+1029 (2187); `nexttowardf`, which now compares in 64-bit integers instead of calling the double
+compare, grew to 1587 bytes (632) and 2248 instructions (1525). Every one of them linked the double
+helpers before — the conversions, the double compare and, for the transcendental ones, double
+multiplication and division — and none calls one now.
 
 ### Range errors
 
@@ -913,8 +1052,10 @@ outcome, captured once, for the default target, `-mint32` and `-fsigned-char`, a
 Target sizes: `crt0` under 64 bytes, `string.h` complete under 832 bytes, `printf` under 2176
 bytes, `printf` with its floating conversions under 8128, strtod under 8064, the stream core under
 1024 bytes, the allocator under 768; of the transcendental functions' C, exp under 2752, sin under
-7680, pow under 11008, and all of them under 73728. Each budget is the measurement below with about
-a tenth more, room for a fix.
+7680, pow under 11008, and the double ones together under 73728; of the float functions' own C
+(§ The float forms), expf under 2304, sinf under 3328, powf under 6272, and every float member of
+`math.h` together under 45952. Each budget is the measurement below with about a tenth more, room for
+a fix.
 
 Measured, as bytes of `.text` with the peephole pass (`cc.md` § The peephole pass), and in brackets
 without it, `b8cc -O0` (the test `lib_function_sizes_and_the_budgets` holds `string.h` under its
@@ -999,29 +1140,29 @@ pass):
 | `math.h`: cores | bytes | `math.h`: double | bytes | `math.h`: float | bytes |
 | --- | --- | --- | --- | --- | --- |
 | `__mica_integral` | 1573 (1600) | `fabs`, `copysign` | 79 (84), 119 (127) | `fabsf`, `copysignf` | 24 (30), 42 (50) |
-| `__mica_remainder` | 2037 (2098) | `floor` … `rint` | 54–55 (57) each | `floorf` … `rintf` | 39–40 (42) each |
-| `__mica_fma` | 6532 (6631) | `lround`, `lrint` | 181 (185) each | `lroundf`, `lrintf` | 21 (23) each |
-| `__mica_fpclassify`, `…f` | 233 (239), 208 (215) | `llround`, `llrint` | 201 (205) each | `llroundf`, `llrintf` | 53 (55) each |
-| `__mica_signbit`, `…f` | 55 (57), 30 (34) | `fmod`, `remainder`, `remquo` | 74 (81), 75 (81), 70 (72) | `fmodf`, `remainderf`, `remquof` | 50 (52), 50 (52), 53 (55) |
-| `__mica_islessgreater` | 76 (79) | `sqrt` | 2026 (2060) | `sqrtf` | 36 (38) |
-| `__mica_isunordered` | 76 (79) | `frexp`, `modf` | 531 (536), 353 (356) | `frexpf`, `modff` | 39 (41), 88 (96) |
-| | | `scalbln`, `scalbn` | 420 (429), 63 (65) | `scalblnf`, `scalbnf` | 349 (359), 25 (27) |
-| | | `ilogb`, `logb` | 249 (251), 341 (345) | `ilogbf`, `logbf` | 21 (23), 36 (38) |
-| | | `nan`, `nextafter` | 70 (75), 854 (862) | `nanf`, `nextafterf`, `nexttowardf` | 17 (25), 552 (564), 632 (644) |
-| | | `fdim`, `fmax`, `fmin` | 439 (447), 305 (310) each | `fdimf`, `fmaxf`, `fminf` | 308 (316), 130 (136) each |
-| | | `fma` | 115 (118) | `fmaf` | 78 (83) |
-| **total** | | | | | **21353 (21837)** |
+| `__mica_remainder` | 2037 (2098) | `floor` … `rint` | 54–55 (57) each | `floorf` … `rintf` | 16–17 (19) each |
+| `__mica_fma` | 6532 (6631) | `lround`, `lrint` | 181 (185) each | `lroundf`, `lrintf` | 118 (125) each |
+| `__mica_fpclassify`, `…f` | 233 (239), 208 (215) | `llround`, `llrint` | 201 (205) each | `llroundf`, `llrintf` | 142 (150) each |
+| `__mica_signbit`, `…f` | 55 (57), 30 (34) | `fmod`, `remainder`, `remquo` | 74 (81), 75 (81), 70 (72) | `fmodf`, `remainderf`, `remquof` | 32 (37), 33 (37), 26 (28) |
+| `__mica_islessgreater` | 76 (79) | `sqrt` | 2026 (2060) | `sqrtf` | 847 (887) |
+| `__mica_isunordered` | 76 (79) | `frexp`, `modf` | 531 (536), 353 (356) | `frexpf`, `modff` | 287 (295), 150 (167) |
+| `__mica_integralf` | 837 (872) | `scalbln`, `scalbn` | 420 (429), 63 (65) | `scalblnf`, `scalbnf` | 252 (261), 25 (27) |
+| `__mica_remainderf` | 1062 (1126) | `ilogb`, `logb` | 249 (251), 341 (345) | `ilogbf`, `logbf` | 168 (171), 178 (183) |
+| `__mica_packf` | 878 (912) | `nan`, `nextafter` | 70 (75), 854 (862) | `nanf`, `nextafterf`, `nexttowardf` | 17 (25), 552 (564), 1334 (1355) |
+| `__mica_unpackf` | 253 (261) | `fdim`, `fmax`, `fmin` | 439 (447), 305 (310) each | `fdimf`, `fmaxf`, `fminf` | 308 (316), 130 (136) each |
+| | | `fma` | 115 (118) | `fmaf` | 1866 (1920) |
+| **total** | | | | | **28381 (29147)** |
 
-The transcendental functions, with the pass (`lib_the_peephole_pass_shrinks_the_library` prints each
-without it; together 67923 bytes, so the pass takes some 1.4%), `.text` only — their tables, in
+The double transcendental functions, with the pass (`lib_the_peephole_pass_shrinks_the_library` prints
+each without it; together 66331 bytes, so the pass takes some 1.3%), `.text` only — their tables, in
 `.rodata`, are `__mica_expk`'s 512 bytes, `__mica_logk`'s 980, `__mica_rem_pio2`'s 146, `__mica_atan_k`'s 400
 and the polynomials' coefficients, 8 bytes each:
 
-| cores | bytes | double | bytes | float, long double | bytes |
+| cores | bytes | double | bytes | long double | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_mul_dd`, `__mica_div_dd` | 560, 647 | `exp`, `exp2`, `expm1` | 536, 857, 803 | each `…f` | 40; `powf`, `hypotf` 53, `atan2f` 54, `exp2f` 97 |
-| `__mica_poly`, `__mica_scale2` | 198, 234 | `log`, `log2`, `log10`, `log1p` | 386, 929, 1298, 756 | each `…l` (aliases) | 3 |
-| `__mica_scaled`, `__mica_tiny`, `__mica_narrow` | 459, 133, 349 | `pow`, `cbrt`, `hypot` | 3825, 1096, 2738 | | |
+| `__mica_mul_dd`, `__mica_div_dd` | 560, 647 | `exp`, `exp2`, `expm1` | 536, 857, 803 | each `…l` (aliases) | 3 |
+| `__mica_poly`, `__mica_scale2` | 198, 234 | `log`, `log2`, `log10`, `log1p` | 386, 929, 1298, 756 | | |
+| `__mica_scaled`, `__mica_tiny` | 459, 133 | `pow`, `cbrt`, `hypot` | 3825, 1096, 2738 | | |
 | `__mica_expk`, `__mica_logk`, `__mica_log_dd` | 1066, 3014, 630 | `sin`, `cos`, `tan` | 668, 669, 1040 | | |
 | `__mica_rem_pio2` | 4296 | `asin`, `acos`, `atan`, `atan2` | 1171, 1639, 663, 4585 | | |
 | `__mica_sin_k`, `__mica_cos_k` | 392, 745 | `sinh`, `cosh`, `tanh` | 923, 1365, 2051 | | |
@@ -1030,15 +1171,38 @@ and the polynomials' coefficients, 8 bytes each:
 | `__mica_erf_small`, `__mica_erfc_core` | 435, 1844 | `lgamma`, `tgamma` | 1636, 1687 | | |
 | `__mica_rgam`, `__mica_gamma_small` | 1747, 1311 | | | | |
 | `__mica_lgamma_big`, `__mica_sinpi`, `__mica_lgamma_neg` | 1860, 757, 1839 | | | | |
-| **total** | | | | | **66980 (67923)** |
+| **total** | | | | | **65454 (66331)** |
 
 A program calling `exp` links 2493 bytes of their C (its budget 2752), `sin` 6992 (7680), `pow` 9986
 (11008), and every one of them, which no single program can — it would not fit the 64 KB machine —
-66980 (73728). Each also links `__mica_pack` and `__mica_unpack` for its scalings and `sqrt` or `floor`
+65454 (73728). Each also links `__mica_pack` and `__mica_unpack` for its scalings and `sqrt` or `floor`
 where it uses them.
 
-The library's C comes to 111603 bytes, 115976 without the pass (before the transcendental functions
-44623 and 48053), and its assembly to 650 more, which the
+The float transcendental functions (§ The float forms), with the pass and without; their tables, in
+`.rodata`, are `__mica_expf_k`'s 64 bytes, `__mica_logf_k`'s 225, `__mica_rem_pio2f`'s 25, `__mica_atanf_k`'s 40,
+`__mica_erfcf_k`'s 56, `__mica_rgamf`'s 52 and `cbrtf`'s 24, and the polynomials' coefficients, 4 bytes each:
+
+| cores | bytes | functions | bytes |
+| --- | --- | --- | --- |
+| `__mica_scaledf`, `__mica_tinyf`, `__mica_kindf` | 443 (458), 82 (86), 383 (401) | `expf`, `exp2f`, `expm1f` | 323 (335), 442 (460), 785 (808) |
+| `__mica_mul_ff`, `__mica_div_ff`, `__mica_sqrt_ff` | 271 (285), 448 (451), 321 (326) | `logf`, `log2f`, `log10f`, `log1pf` | 218 (226), 336 (344) each, 403 (415) |
+| `__mica_expf_k`, `__mica_logf_k` | 450 (459), 1714 (1782) | `powf`, `cbrtf`, `hypotf` | 1576 (1643), 835 (866), 1321 (1363) |
+| `__mica_rem_pio2f` | 1632 (1789) | `sinf`, `cosf`, `tanf` | 402 (414), 358 (373), 1234 (1257) |
+| `__mica_sinf_k`, `__mica_cosf_k` | 250 (253), 382 (394) | `asinf`, `acosf`, `atanf`, `atan2f` | 610 (625), 755 (772), 282 (289), 1086 (1122) |
+| `__mica_atanf_k`, `__mica_asinf_k` | 1162 (1178), 185 (187) | `sinhf`, `coshf`, `tanhf` | 414 (424), 199 (209), 896 (922) |
+| `__mica_ehalff`, `__mica_log_rootf` | 439 (461), 667 (675) | `asinhf`, `acoshf`, `atanhf` | 213 (221), 148 (159), 683 (701) |
+| `__mica_erff_k`, `__mica_erfcf_k` | 198 (201), 1318 (1344) | `erff`, `erfcf` | 607 (629), 748 (771) |
+| `__mica_rgamf`, `__mica_gammaf_small` | 525 (537), 773 (804) | `lgammaf`, `tgammaf` | 1775 (1812), 901 (927) |
+| `__mica_lgammaf_big`, `__mica_lgammaf_neg` | 858 (869), 1119 (1135) | | |
+| **total** | | | **31506 (32506)** |
+
+A program calling `expf` links 2094 bytes of the float functions' C (its budget 2304) — `expf`,
+`__mica_expf_k`, `__mica_scaledf` and `__mica_packf` — `sinf` 3019 (3328), `powf` 5715 (6272), and every
+float member of `math.h`, the exact ones of the table above with these, comes to 41779 (45952).
+Each also links `sqrtf`, `__mica_integralf` or `__mica_packf` where it uses them.
+
+The library's C comes to 148611 bytes, 154200 without the pass (before the transcendental functions
+51651 and 55363), and its assembly to 650 more, which the
 pass does not touch (`jmp_setjmp_and_longjmp_sizes` holds `setjmp.h`'s). The C but the floating
 members comes to 10976 bytes (12744), which the pass shrinks by more than a tenth; the floating
 members, nearly all 64-bit arithmetic in helper calls and memory, shrink by under a twentieth. A
@@ -1051,10 +1215,11 @@ position, and `fopen` carries the marking of an appending stream. Positioning is
 core. `__mica_files` is data: the table, 8 slots of 14 bytes in `.data`, and the console buffers, 257
 bytes of `.bss`.
 
-**Built with `-mint32`** the library's C comes to 145577 bytes with the pass, against 111603, and the
-C but the floating members to 23036, against 10976 (the transcendental functions change least, being
-double arithmetic in helper calls: `exp` 540 against 536, `__mica_rem_pio2`'s integer loops 7503
-against 4296): every
+**Built with `-mint32`** the library's C comes to 192764 bytes with the pass, against 148611, and the
+C but the floating members to 23036, against 10976 (the double transcendental functions change least,
+being double arithmetic in helper calls: `exp` 540 against 536, `__mica_rem_pio2`'s integer loops 7503
+against 4296; the float members, with more integer work, come to 52457 against 41779, `expf` 342
+against 323, `__mica_rem_pio2f` 3171 against 1632): every
 `int` local, argument and result is four bytes, held in X:D and computed in memory a byte at a time,
 and multiplication, division and variable shifts of an `int` call the 32-bit helpers. `__format` is
 4311 bytes (1803), `__mica_format_float` 10686 (4690), `__mica_strtod` 8972 (4847), `__mica_strto` 1205 (554), `__mica_strtoll` 1488 (834), `malloc` 1124 (459), `qsort` 823 (322), `fopen` 914

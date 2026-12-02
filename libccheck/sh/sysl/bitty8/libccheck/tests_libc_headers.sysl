@@ -225,8 +225,13 @@ lib_putchar_of_a_negative_c_answers_its_low_byte()
 // `__mica_expk`, `__mica_poly`, `__mica_scaled` and `__mica_scale2` — within its 2752, sin — `sin`,
 // `__mica_rem_pio2`, the two kernels, `__mica_mul_dd`, `__mica_poly` and `__mica_tiny` — within its 7680, pow —
 // `pow`, `__mica_log_dd`, `__mica_logk`, `__mica_expk`, `__mica_mul_dd`, `__mica_poly`, `__mica_scaled` and `__mica_scale2`
-// — within its 11008, and all of them within 73728 (`docs/libc.md` § Size budget; their tables, in
-// `.rodata`, are apart). `math.h`'s exact functions' total is printed.
+// — within its 11008, and the double ones together within 73728 (`docs/libc.md` § Size budget; their tables, in
+// `.rodata`, are apart); and of the float functions' own C, expf — `expf`, `__mica_expf_k`,
+// `__mica_scaledf` and `__mica_packf` — within its 2304, sinf — `sinf`, `__mica_rem_pio2f`, the two kernels,
+// `__mica_mul_ff` and `__mica_tinyf` — within its 3328, powf — `powf`, `__mica_logf_k`, `__mica_expf_k`,
+// `__mica_mul_ff`, `__mica_scaledf`, `__mica_packf` and `__mica_kindf` — within its 6272, and every float
+// member of `math.h` together (`is_float_member`) within 45952. `math.h`'s exact functions' total is
+// printed.
 @test
 lib_function_sizes_and_the_budgets()
     val sources = libc_c_sources()
@@ -238,10 +243,17 @@ lib_function_sizes_and_the_budgets()
     val sin_set = ["sin.c", "__mica_rem_pio2.c", "__mica_sin_k.c", "__mica_cos_k.c", "__mica_mul_dd.c", "__mica_poly.c", "__mica_tiny.c"]
     val pow_set = ["pow.c", "__mica_log_dd.c", "__mica_logk.c", "__mica_expk.c", "__mica_mul_dd.c", "__mica_poly.c", "__mica_scaled.c",
         "__mica_scale2.c"]
+    val expf_set = ["expf.c", "__mica_expf_k.c", "__mica_scaledf.c", "__mica_packf.c"]
+    val sinf_set = ["sinf.c", "__mica_rem_pio2f.c", "__mica_sinf_k.c", "__mica_cosf_k.c", "__mica_mul_ff.c", "__mica_tinyf.c"]
+    val powf_set = ["powf.c", "__mica_logf_k.c", "__mica_expf_k.c", "__mica_mul_ff.c", "__mica_scaledf.c", "__mica_packf.c", "__mica_kindf.c"]
     var trans_total: i64 = 0
     var exp_total: i64 = 0
     var sin_total: i64 = 0
     var pow_total: i64 = 0
+    var expf_total: i64 = 0
+    var sinf_total: i64 = 0
+    var powf_total: i64 = 0
+    var floats_total: i64 = 0
     var string_total: i64 = 0
     var ctype_total: i64 = 0
     var stdlib_total: i64 = 0
@@ -276,8 +288,16 @@ lib_function_sizes_and_the_budgets()
 
         if pow_set.contains(name) then pow_total += n
 
+        if expf_set.contains(name) then expf_total += n
+
+        if sinf_set.contains(name) then sinf_total += n
+
+        if powf_set.contains(name) then powf_total += n
+
+        if i >= sources.len() - trans_count - math_count && is_float_member(name) then floats_total += n
+
         if i >= sources.len() - trans_count then
-            trans_total += n
+            if !is_float_member(name) then trans_total += n
         elif i >= sources.len() - trans_count - math_count then
             math_total += n
         elif i >= sources.len() - trans_count - math_count - float_count then
@@ -309,6 +329,11 @@ lib_function_sizes_and_the_budgets()
     print(s"libc size: string.h ${string_total} bytes, ctype.h ${ctype_total} bytes, stdlib.h ${stdlib_total} bytes, stdio.h ${stdio_total} bytes, printf ${printf_total} bytes, the stream core ${core_total} bytes, the allocator ${heap_total} bytes")
     print(s"libc size: math.h ${math_total} bytes, printf with floating conversions ${float_printf} bytes, strtod ${float_strtod} bytes")
     print(s"libc size: the transcendental functions ${trans_total} bytes, exp ${exp_total} bytes, sin ${sin_total} bytes, pow ${pow_total} bytes")
+    print(s"libc size: the float members ${floats_total} bytes, expf ${expf_total} bytes, sinf ${sinf_total} bytes, powf ${powf_total} bytes")
+    assert(expf_total < 2304)
+    assert(sinf_total < 3328)
+    assert(powf_total < 6272)
+    assert(floats_total < 45952)
     assert(exp_total < 2752)
     assert(sin_total < 7680)
     assert(pow_total < 11008)
@@ -323,7 +348,7 @@ end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
 // library's C but its floating members comes out at least a tenth smaller than the generator writes it
-// (12744 bytes of 115976; `docs/libc.md` § Size budget). The floating members, mostly 64-bit arithmetic in
+// (12744 bytes of 154200; `docs/libc.md` § Size budget). The floating members, mostly 64-bit arithmetic in
 // helper calls, shrink less, and the whole is pinned. Each member's sizes with and without the pass,
 // and each rule's count and savings, are printed for the tables of `docs/libc.md` and `docs/cc.md`.
 @test
@@ -355,7 +380,7 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do print(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     print(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
-    assert_eq(off, 115976)
+    assert_eq(off, 154200)
     assert_eq(off_int, 12744)
     assert(on_int * 10 <= off_int * 9)
 
@@ -367,7 +392,7 @@ private val stdlib_sources = ["abs.c", "atoi.c", "labs.c", "ldiv.c", "atol.c", "
     "lldiv.c", "atoll.c", "__mica_strtoll.c", "strtoll.c", "strtoull.c", "imaxabs.c", "imaxdiv.c", "strtoimax.c", "strtoumax.c",
     "rand.c", "srand.c", "qsort.c", "bsearch.c", "malloc.c", "free.c", "calloc.c", "realloc.c", "exit.c", "abort.c"]
 
-// Each function is its own member, named after it: the 246 C sources, then the 72 assembly members —
+// Each function is its own member, named after it: the 270 C sources, then the 72 assembly members —
 // setjmp and longjmp, the float hook, the six inner loops of the decimal conversions, and the 63
 // functions that are another under a second name. (`__mica_atan_k` also defines `__mica_atan_big`, which
 // shares its table.)
@@ -383,14 +408,19 @@ lib_archive_has_one_member_per_function()
         "__mica_remainder.s __mica_fma.s __mica_fpclassify.s __mica_fpclassifyf.s __mica_signbit.s __mica_signbitf.s __mica_islessgreater.s " +
         "__mica_isunordered.s fabs.s floor.s ceil.s trunc.s round.s lround.s llround.s rint.s lrint.s llrint.s fmod.s remainder.s " +
         "remquo.s sqrt.s frexp.s scalbln.s scalbn.s ilogb.s logb.s modf.s copysign.s nan.s nextafter.s fdim.s fmax.s fmin.s fma.s " +
+        "__mica_packf.s __mica_unpackf.s __mica_integralf.s __mica_remainderf.s " +
         "fabsf.s floorf.s ceilf.s truncf.s roundf.s lroundf.s llroundf.s rintf.s lrintf.s llrintf.s fmodf.s remainderf.s remquof.s " +
         "sqrtf.s frexpf.s scalblnf.s scalbnf.s ilogbf.s logbf.s modff.s copysignf.s nanf.s nextafterf.s nexttowardf.s fdimf.s " +
         "fmaxf.s fminf.s fmaf.s __mica_mul_dd.s __mica_div_dd.s __mica_poly.s __mica_scale2.s __mica_scaled.s __mica_tiny.s " +
-        "__mica_narrow.s __mica_expk.s __mica_logk.s __mica_log_dd.s __mica_rem_pio2.s __mica_sin_k.s __mica_cos_k.s __mica_atan_k.s " +
+        "__mica_expk.s __mica_logk.s __mica_log_dd.s __mica_rem_pio2.s __mica_sin_k.s __mica_cos_k.s __mica_atan_k.s " +
         "__mica_asin_k.s __mica_sqrt_dd.s __mica_ehalf.s __mica_log_root.s __mica_erf_small.s __mica_erfc_core.s __mica_rgam.s " +
         "__mica_gamma_small.s __mica_lgamma_big.s __mica_sinpi.s __mica_lgamma_neg.s exp.s exp2.s expm1.s log.s log2.s log10.s " +
         "log1p.s pow.s cbrt.s hypot.s sin.s cos.s tan.s asin.s acos.s atan.s atan2.s sinh.s cosh.s tanh.s asinh.s acosh.s " +
-        "atanh.s erf.s erfc.s lgamma.s tgamma.s expf.s exp2f.s expm1f.s logf.s log2f.s log10f.s log1pf.s powf.s cbrtf.s " +
+        "atanh.s erf.s erfc.s lgamma.s tgamma.s " +
+        "__mica_scaledf.s __mica_tinyf.s __mica_kindf.s __mica_mul_ff.s __mica_div_ff.s __mica_sqrt_ff.s __mica_expf_k.s " +
+        "__mica_logf_k.s __mica_rem_pio2f.s __mica_sinf_k.s __mica_cosf_k.s __mica_atanf_k.s __mica_asinf_k.s __mica_ehalff.s " +
+        "__mica_log_rootf.s __mica_erff_k.s __mica_erfcf_k.s __mica_rgamf.s __mica_gammaf_small.s __mica_lgammaf_big.s " +
+        "__mica_lgammaf_neg.s expf.s exp2f.s expm1f.s logf.s log2f.s log10f.s log1pf.s powf.s cbrtf.s " +
         "hypotf.s sinf.s cosf.s tanf.s asinf.s acosf.s atanf.s atan2f.s sinhf.s coshf.s tanhf.s asinhf.s acoshf.s atanhf.s " +
         "erff.s erfcf.s lgammaf.s tgammaf.s " +
         "setjmp.s longjmp.s __mica_float_hook.s __mica_halve12.s __mica_quadruple.s __mica_big_mul10.s " +
@@ -400,7 +430,7 @@ lib_archive_has_one_member_per_function()
         "fmaxl.s fminl.s fmal.s strtold.s expl.s exp2l.s expm1l.s logl.s log2l.s log10l.s log1pl.s powl.s cbrtl.s " +
         "hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s coshl.s tanhl.s asinhl.s acoshl.s atanhl.s " +
         "erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 318)
+    assert_eq(m.len(), 342)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

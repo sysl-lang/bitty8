@@ -146,7 +146,8 @@ functions, and `strtod` and `strtof`, correctly rounded from any number of digit
 and correctly rounded functions — rounding, remainders, `sqrt`, `fma`, the exponent and sign functions —
 and the transcendental ones — exponentials, logarithms, `pow`, `cbrt`, `hypot`, the trigonometric and
 hyperbolic functions and their inverses, `erf`, `erfc`, `lgamma`, `tgamma`, each within 1 ulp with
-every argument reduced exactly — in double, float and long double forms, and its macros), `stdint.h`,
+every argument reduced exactly — in double, float and long double forms, the float ones computed in
+float arithmetic so a program of floats does no double arithmetic, and its macros), `stdint.h`,
 `inttypes.h`, `limits.h`,
 `float.h`, `setjmp.h` and `assert.h`. It is **mica**, a portable core in plain C99 over the system
 stubs with a small porting interface (`docs/libc.md` § Porting); the Bitty8 port adds `setjmp`,

@@ -3,7 +3,7 @@ module sh.sysl.bitty8.libccheck
 
 import sysl.buf.{Buf, buf}
 import cc.sh.sysl.bitty8.cc.*
-import e2e.sh.sysl.bitty8.e2e.AsmFile
+import e2e.sh.sysl.bitty8.e2e.{AsmFile, linked_program}
 
 // `math.h`'s transcendental functions (`docs/libc.md` § Transcendental functions), held to fixed
 // vectors (`tests_libc_transcend_vectors.sysl`): each function's edges, its hard cases and a few
@@ -27,22 +27,23 @@ private val trn_common_f = "0x0, 0x80000000, 0x0, 0x80000000, 0x0, 0x80000000, 0
     "0xBF000000, 0x40000000, 0xC0000000, 0x7F800000, 0xFF800000, 0x7F800000, 0xFF800000, 0x7FC00000, 0x30800000, " +
     "0xB0800000, 0x1, 0x7F7FFFFF"
 
-// The program checking `name`'s vectors `data` (arrays X, the inputs past the common ones, or every
-// input when the function takes `two` arguments, with Y; E, the expected results; K, each errno * 16
-// + tolerance): it prints each failing vector and then the count, the failures and the largest
-// distance in ulps, measured on the bit patterns ordered as the values are. A NaN matches a NaN.
-private trn_program(name: string, data: string, single: bool, two: bool) -> string
+// The program checking `name`'s vectors `data` (arrays X, the inputs past the common ones — every input
+// when the function takes `two` arguments, with Y, or when not `common`; E, the expected results; K,
+// each errno * 16 + tolerance): it prints each failing vector and then the count, the failures and the
+// largest distance in ulps, measured on the bit patterns ordered as the values are. A NaN matches a
+// NaN.
+private trn_program(name: string, data: string, single: bool, two: bool, common: bool = true) -> string
     val t = if single then "float" else "double"
     val u = if single then "unsigned long" else "unsigned long long"
     val sign = if single then "0x80000000" else "0x8000000000000000"
     val mag = if single then "0x7FFFFFFF" else "0x7FFFFFFFFFFFFFFF"
     val inf = if single then "0x7F800000" else "0x7FF0000000000000"
-    val common = if single then trn_common_f else trn_common_d
-    val nc = if two then 0 elif single then 21 else 19
+    val inputs = if single then trn_common_f else trn_common_d
+    val nc = if two || !common then 0 elif single then 21 else 19
     val y = if two then "Y[i]" else "0"
     val args = if two then "x.v, y.v" else "x.v"
 
-    s"#include <stdio.h>\n#include <math.h>\n#include <errno.h>\nstatic const ${u} C[] = { ${common} };\n" + data + "\n" +
+    s"#include <stdio.h>\n#include <math.h>\n#include <errno.h>\nstatic const ${u} C[] = { ${inputs} };\n" + data + "\n" +
         s"static ${u} key(${u} b) { return b & ${sign} ? ${sign} - (b & ${mag}) : ${sign} + b; }\n" +
         "int main(void) {\n" +
         s"    unsigned i, n = sizeof E / sizeof E[0], bad = 0;\n    ${u} worst = 0, d;\n" +
@@ -297,3 +298,220 @@ trn_long_double_forms_and_errno()
             return 0;
         }
         """])
+
+// -- the float functions' own methods ------------------------------------------------------------------
+
+// The float functions, each held to vectors of its own method (`tests_libc_transcend_f_vectors.sysl`):
+// the switch points between its methods and their neighbours, its tiny, overflow and underflow
+// thresholds, its hard cases, the arguments where an exhaustive run over every float found its largest
+// error, and a fixed sample; each expected result the correctly rounded float, the tolerance 1 ulp, or
+// 0 where the result is a float exactly (`docs/libc.md` § The float forms).
+private trnf_vectors(names: []const string, data: []const string, two: bool = false)
+    var programs: Buf[string] = buf()
+
+    for i in 0..<names.len do programs.push(trn_program(names[i], data[i], true, two, common = false))
+
+    trn_run(programs.view())
+
+// expf, exp2f and expm1f: the kernel's table points, the tiny and the overflow and underflow
+// thresholds, expm1f's switch at log 2/2 and from 2^50; logf, log2f, log10f and log1pf: the table's
+// edges at 1 ± 1/64 and the switch at 1.5, the subnormals, log1pf's tiny threshold.
+@test
+trnf_exponentials_and_logarithms()
+    trnf_vectors(["expf", "exp2f", "expm1f", "logf", "log2f", "log10f", "log1pf"],
+        [tvf_expf, tvf_exp2f, tvf_expm1f, tvf_logf, tvf_log2f, tvf_log10f, tvf_log1pf])
+
+// cbrtf on cubes, the subnormals and the largest float; powf's exact powers, x near 1 to large powers
+// and the edges of overflow and underflow; hypotf's Pythagorean triples, its exponents 30 and 31 apart,
+// the scaling of tiny arguments and overflow.
+@test
+trnf_powers()
+    trnf_vectors(["cbrtf"], [tvf_cbrtf])
+    trnf_vectors(["powf", "hypotf"], [tvf_powf, tvf_hypotf], true)
+
+// sinf, cosf and tanf at π/4 and tanf's π/8, and at the floats nearest multiples of π/2 — 0x1.f37c8ap+95,
+// nearer one than any other float (2^-29.2), and the nearest of each binade below 2^11; asinf, acosf
+// and atanf at their switches; atan2f at the kernel's ratios, both signs of x, the tiny quotient and the
+// scalings.
+@test
+trnf_trigonometric()
+    trnf_vectors(["sinf", "cosf", "tanf", "asinf", "acosf", "atanf"], [tvf_sinf, tvf_cosf, tvf_tanf, tvf_asinf, tvf_acosf, tvf_atanf])
+    trnf_vectors(["atan2f"], [tvf_atan2f], true)
+
+// sinhf, coshf and tanhf at their switches (0.25, 0.5, 9.1, 10.5) and the overflow threshold 89.4159851;
+// asinhf, acoshf and atanhf at 2^-12, 1 and 2^12.
+@test
+trnf_hyperbolic()
+    trnf_vectors(["sinhf", "coshf", "tanhf", "asinhf", "acoshf", "atanhf"],
+        [tvf_sinhf, tvf_coshf, tvf_tanhf, tvf_asinhf, tvf_acoshf, tvf_atanhf])
+
+// erff and erfcf at 0.5, 4, -3.9 and the underflow past 10.05; lgammaf and tgammaf at 0.5, 1.5, 2.5 and
+// ±8, the factorials, tgammaf's overflow past 35.04 and underflow, lgammaf from 2^40.
+@test
+trnf_error_and_gamma()
+    trnf_vectors(["erff", "erfcf", "lgammaf", "tgammaf"], [tvf_erff, tvf_erfcf, tvf_lgammaf, tvf_tgammaf])
+
+// The float results C99 makes exact, which the contract (an error under 1 ulp) must give exactly:
+// log2f of every third power of two, exp2f of the integers -149 to 127 (no ERANGE for an exact
+// subnormal), powf of 2 to them; cbrtf of the cubes n^3 to n = 256 and their negations, hypotf(3t, 4t)
+// for t every other power of two from the subnormals up, tgammaf(n) = (n-1)! to n = 14 (the last whose
+// value is a float), powf(3, 2) and powf(10, 10), logf(1), expf(±0), acoshf(1) and lgammaf of 1 and 2
+// (+0 each); each count is of mismatches.
+@test
+trnf_exact_results()
+    trn_run([raw"""
+        #include <stdio.h>
+        #include <math.h>
+        #include <errno.h>
+        int main(void) {
+            int k, a = 0, b = 0, c = 0;
+            for (k = -149; k <= 127; k += 3) {
+                float p = ldexpf(1.0f, k);
+                if (log2f(p) != (float)k) a++;
+                errno = 0;
+                if (exp2f((float)k) != p || errno) b++;
+                if (powf(2.0f, (float)k) != p || errno) c++;
+            }
+            printf("float powers of two: %d failed, %d %d %d\n", a + b + c, a, b, c);
+            return 0;
+        }
+        """, raw"""
+        #include <stdio.h>
+        #include <math.h>
+        #include <errno.h>
+        int main(void) {
+            int k, d = 0, e = 0, f = 0, g = 0;
+            float fact = 1.0f;
+            for (k = 1; k <= 256; k++) {
+                float m = (float)k * (float)k * (float)k;
+                if (cbrtf(m) != (float)k || cbrtf(-m) != -(float)k) d++;
+            }
+            for (k = -149; k <= 125; k += 2) {
+                errno = 0;
+                if (hypotf(3.0f * ldexpf(1.0f, k), 4.0f * ldexpf(1.0f, k)) != 5.0f * ldexpf(1.0f, k) || errno) e++;
+            }
+            for (k = 1; k <= 14; k++) {
+                if (tgammaf((float)k) != fact) f++;
+                fact *= (float)k;
+            }
+            if (powf(3.0f, 2.0f) != 9.0f || powf(10.0f, 10.0f) != 1e10f) g++;
+            if (logf(1.0f) != 0.0f || signbit(logf(1.0f)) || expf(0.0f) != 1.0f || expf(-0.0f) != 1.0f) g++;
+            if (acoshf(1.0f) != 0.0f || signbit(acoshf(1.0f))) g++;
+            if (lgammaf(1.0f) != 0.0f || signbit(lgammaf(1.0f)) || lgammaf(2.0f) != 0.0f || signbit(lgammaf(2.0f))) g++;
+            printf("float cubes, triples, factorials, zeros: %d failed, %d %d %d %d\n", d + e + f + g, d, e, f, g);
+            return 0;
+        }
+        """])
+
+// lgammaf at the floats nearest its zeros below -2 and their neighbours, where its value is far smaller
+// than its argument: the error there is absolute, under 2^-28 (docs/libc.md § The float forms); each
+// expected value is the correctly rounded one.
+@test
+trnf_lgamma_near_its_zeros()
+    trn_run([raw"""
+        #include <stdio.h>
+        #include <math.h>
+        static const unsigned long X[] = {
+            0xC01D3FE6, 0xC01D3FE5, 0xC01D3FE4, 0xC02FDA09, 0xC02FDA08, 0xC02FDA07, 0xC049306F, 0xC049306E, 0xC049306D,
+            0xC07D238C, 0xC07D238B, 0xC07D238A, 0xC0814275, 0xC0814274, 0xC0814273, 0xC09FBABD, 0xC09FBABC, 0xC09FBABB,
+            0xC0A04354, 0xC0A04353, 0xC0A04352, 0xC0BFF499, 0xC0BFF498, 0xC0BFF497, 0xC0C00B5A, 0xC0C00B59, 0xC0C00B58 };
+        static const unsigned long E[] = {
+            0xB4FE9920, 0xB3F26792, 0x3485656A, 0x34A7A146, 0xB41AD05C, 0xB52138BE, 0xB609AAC3, 0xB4528315, 0x35DEB4DB,
+            0x36E1768D, 0x35EEA5AA, 0xB65446F3, 0xB784C793, 0xB64CF2D6, 0x3723165D, 0x3888D01F, 0x37222E78, 0xB8408597,
+            0xB89A6D69, 0xB7789067, 0x3838963C, 0x39ED7A3D, 0x38E9761E, 0xB9715EE1, 0xB9959AF7, 0x387A77D6, 0x39D448D4 };
+        int main(void) {
+            int i, bad = 0;
+            for (i = 0; i < 27; i++) {
+                union { float f; unsigned long u; } x, e;
+                float d;
+                x.u = X[i];
+                e.u = E[i];
+                d = lgammaf(x.f) - e.f;
+                if (d > 0x1p-28f || d < -0x1p-28f) bad++;
+            }
+            printf("lgammaf near its zeros: 27 vectors, %d failed,\n", bad);
+            return 0;
+        }
+        """])
+
+// errno is left alone by a float function's call with no error.
+@test
+trnf_errno_is_left_alone()
+    trn_run([raw"""
+        #include <stdio.h>
+        #include <math.h>
+        #include <errno.h>
+        int main(void) {
+            errno = 123;
+            expf(1.0f); exp2f(-3.5f); expm1f(0.25f); logf(2.0f); log10f(7.0f); powf(2.0f, 0.5f); sinf(1e30f); cosf(2.0f);
+            tanf(-1.0f); atan2f(1.0f, -2.0f); hypotf(3.0f, 4.0f); cbrtf(-9.0f); asinf(0.75f); acosf(-0.25f);
+            printf("errno left alone: %d failed,\n", errno != 123);
+            return 0;
+        }
+        """, raw"""
+        #include <stdio.h>
+        #include <math.h>
+        #include <errno.h>
+        int main(void) {
+            errno = 123;
+            sinhf(3.0f); coshf(-12.0f); tanhf(0.5f); asinhf(-2.0f); acoshf(3.0f); atanhf(0.5f); erff(0.75f); erfcf(3.0f);
+            tgammaf(4.5f); tgammaf(-9.5f); lgammaf(-3.5f); lgammaf(30.0f); log1pf(-0.5f); log2f(0.1f);
+            printf("errno left alone: %d failed,\n", errno != 123);
+            return 0;
+        }
+        """])
+
+// Every float function of math.h linked into one program, which then holds no double arithmetic: none
+// of `libc.b8a`'s double members (`math.h`'s, the decimal conversions', `__mica_pack` and
+// `__mica_unpack`) is linked, and no linked member of `libc.b8a` calls a binary64 helper of the runtime.
+// The runtime's soft-float members each hold a helper's float and double forms side by side, so the
+// float helpers a program calls bring their double twins' code along (`docs/libc.md` § The float
+// forms); the members linked are printed.
+@test
+trnf_float_functions_link_no_double_arithmetic()
+    val text = raw"""
+        #include <math.h>
+        volatile float a = 0.5f, b = 2.0f, r;
+        volatile long double ld = 1.0L;
+        int main(void) {
+            int e, q;
+            float ip;
+            r = expf(a) + exp2f(a) + expm1f(a) + logf(b) + log2f(b) + log10f(b) + log1pf(a) + powf(a, b) + cbrtf(a);
+            r = hypotf(a, b) + sinf(a) + cosf(a) + tanf(a) + asinf(a) + acosf(a) + atanf(a) + atan2f(a, b);
+            r = sinhf(a) + coshf(a) + tanhf(a) + asinhf(a) + acoshf(b) + atanhf(a) + erff(a) + erfcf(a) + lgammaf(a);
+            r = tgammaf(a) + fabsf(a) + floorf(a) + ceilf(a) + truncf(a) + roundf(a) + rintf(a) + nearbyintf(a);
+            r = (float)lroundf(a) + (float)llroundf(a) + (float)lrintf(a) + (float)llrintf(a) + fmodf(a, b);
+            r = remainderf(a, b) + remquof(a, b, &q) + sqrtf(a) + frexpf(a, &e) + ldexpf(a, 3) + scalbnf(a, 2);
+            r = scalblnf(a, 5L) + (float)ilogbf(a) + logbf(a) + modff(a, &ip) + copysignf(a, b) + nanf("");
+            r = nextafterf(a, b) + nexttowardf(a, ld) + fdimf(a, b) + fmaxf(a, b) + fminf(a, b) + fmaf(a, b, a);
+            return 0;
+        }
+        """
+    val members = libc_members()
+    val g = b8_compile(text)
+    val l = linked_program(pieces_with(g.text, members).view()).unwrap()
+    val helpers = ["__adddf3", "__subdf3", "__muldf3", "__divdf3", "__cmpdf2", "__extendsfdf2", "__truncdfsf2", "__floatsidf",
+        "__floatunsidf", "__floatdidf", "__floatundidf", "__fixdfsi", "__fixunsdfsi", "__fixdfdi", "__fixunsdfdi"]
+    var doubles: Buf[string] = buf()
+
+    for s in libc_math_sources()
+        if !is_float_member(s.name) then doubles.push(asm_name_of(s.name))
+
+    for s in libc_transcendental_sources()
+        if !is_float_member(s.name) then doubles.push(asm_name_of(s.name))
+
+    for s in libc_float_sources() do doubles.push(asm_name_of(s.name))
+
+    for i in 0..<l.units.len()
+        val name = l.units[i].name
+
+        print(s"linked: ${name}")
+
+        if name.starts_with("libc.b8a(") then
+            val member = s"${name[9..<name.len - 5]}.s"
+
+            assert(!doubles.contains(member))
+
+            for m in members
+                if m.name == member then
+                    for h in helpers do assert(!m.text.contains(s"CALL ${h}\n"))

@@ -205,6 +205,55 @@ mth_fused_multiply_add()
         }
         """)
 
+// fmaf in integers (`docs/libc.md` § math.h): the bits a shift drops are jammed into the last, so a sum
+// just past halfway rounds up and one exactly halfway to even; a product far below the addend is lost
+// whole; a sum cancelling exactly is +0 whatever the product's sign; a result in the subnormals rounds
+// once, with ERANGE when inexact and without when exact; overflow is ERANGE. Each result is host
+// clang's fmaf's, captured once; errno is the text's.
+@test
+mth_fmaf_rounds_its_integer_sum_once()
+    mth_only(raw"""
+        int main(void) {
+            static const float C[][3] = {
+                {0x1p-30f, 0x1.000002p-30f, 1.0f}, {0x1.000002p-12f, 0x1p-12f, -1.0f}, {1.0f, 1.0f, 0x1p-24f},
+                {0x1.000002p-24f, 1.0f, 1.0f}, {2.0f, 3.0f, -6.0f}, {-2.0f, 3.0f, 6.0f}, {0x1p-75f, 0x1p-75f, 0x1p-149f},
+                {0x1.fffffep+63f, 0x1.fffffep+63f, -0x1.fffffcp+127f}, {0x1.000002p0f, 0x1.000002p0f, -0x1.000004p0f},
+                {0x1p100f, 0x1p100f, -0x1p-100f}, {0x1.8p-70f, 0x1p-70f, -0x1p-139f}, {3.0f, 0x1p-149f, -0x1p-148f} };
+            int i;
+            for (i = 0; i < 12; i++) {
+                errno = 0;
+                pfb(fmaf(C[i][0], C[i][1], C[i][2]));
+                putchar(errno == ERANGE ? 'R' : '-');
+                nl();
+            }
+            return 0;
+        }
+        """, "3f800000 -\nbf7fffff -\n3f800000 -\n3f800001 -\n00000000 -\n00000000 -\n00000002 R\n67800000 -\n" +
+        "28800000 -\n7f800000 R\n80000100 -\n00000001 -\n")
+
+// nexttowardf compares the float with the long double's own bits (`docs/libc.md` § math.h): toward a
+// value between two floats it takes the next float that way, whichever float the value is nearer;
+// toward an equal value it is that value, a zero with y's sign; from a zero it is the least subnormal
+// with y's sign, and to or toward a subnormal or zero, or past FLT_MAX, ERANGE; a NaN either side is a
+// NaN.
+@test
+mth_nexttowardf_compares_with_the_long_doubles_bits()
+    mth_only(raw"""
+        int main(void) {
+            static const float X[] = { 1.0f, 1.0f, 0x1p-149f, -0.0f, 0.0f, 0x1.fffffep127f, 1.5f, -2.0f, 1.0f };
+            static const long double Y[] = { 1.0L + 0x1p-40L, 1.0L - 0x1p-40L, 0x1p-150L, 0.0L, -0x1p-1074L, 1e300L, 1.5L,
+                -2.0L - 0x1p-30L, 0.0L / 0.0L };
+            int i;
+            for (i = 0; i < 9; i++) {
+                errno = 0;
+                pfb(nexttowardf(X[i], Y[i]));
+                putchar(errno == ERANGE ? 'R' : '-');
+                nl();
+            }
+            return 0;
+        }
+        """, "3f800001 -\n3f7fffff -\n00000000 R\n00000000 -\n80000001 R\n7f800000 R\n3fc00000 -\nc0000001 -\nnan -\n")
+
 // -- exponents ----------------------------------------------------------------------------------------
 
 // frexp, ldexp, scalbn, scalbln, ilogb, logb and modf on every edge: subnormals normalized, scaling
