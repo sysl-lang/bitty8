@@ -107,8 +107,8 @@ sm_the_library_of_each_tier()
             assert(names.contains(s.name))
             assert(s.path.starts_with("src/math/small/"))
 
-    assert_eq(count, 41)
-    assert_eq(small.len(), exact.len() - 47 + 41)
+    assert_eq(count, 42)
+    assert_eq(small.len(), exact.len() - 47 + 42)
 
     var d32 = ""
     var d32small = ""

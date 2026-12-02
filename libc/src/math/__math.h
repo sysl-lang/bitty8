@@ -249,6 +249,9 @@ struct __mica_dd __mica_small_ylogx(double x, double y);
    (__mica_small_rem_pio2.c). */
 int __mica_small_rem_pio2(double x, double *r);
 
+/* The same for a finite |x| from 2^20 · π/2 on, by Payne and Hanek's method (__mica_small_rem_big.c). */
+int __mica_small_rem_big(double x, double *r);
+
 /* sin and cos of r + rl for |r| at most π/4 and rl below an ulp of r (__mica_small_sin_k.c,
    __mica_small_cos_k.c). */
 double __mica_small_sin_k(double r, double rl);

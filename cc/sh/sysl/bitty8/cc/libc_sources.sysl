@@ -483,6 +483,7 @@ libc_transcendental_sources() -> Buf[CSource]
     b.push(small("src/math/small/__mica_small_logk.c"))
     b.push(small("src/math/small/__mica_small_ylogx.c"))
     b.push(small("src/math/small/__mica_small_rem_pio2.c"))
+    b.push(small("src/math/small/__mica_small_rem_big.c"))
     b.push(small("src/math/small/__mica_small_sin_k.c"))
     b.push(small("src/math/small/__mica_small_cos_k.c"))
     b.push(small("src/math/small/__mica_small_atan.c"))

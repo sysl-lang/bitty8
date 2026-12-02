@@ -1,13 +1,11 @@
 /* cos, small tier (C99 §7.12.4.5, F.9.1.5): x reduced by __mica_small_rem_pio2 to r in [-π/4, π/4] and
-   the quadrant q, then ±cos r or ±sin r by the kernels. ±0 is 1; ±∞ is a NaN with EDOM, and so is every
-   |x| from 2^20 · π/2 on, whose reduction needs more of π than the tier carries (docs/libc.md § The small
-   math tier). */
+   the quadrant q, then ±cos r or ±sin r by the kernels. ±0 is 1; ±∞ is a NaN with EDOM (docs/libc.md
+   § The small math tier). */
 #include <math.h>
 #include <errno.h>
 #include "__math.h"
 
 #define PIO4 0x1.921fb54442d18p-1
-#define BOUND 0x1.921fb54442d18p+20
 
 double cos(double x)
 {
@@ -17,7 +15,7 @@ double cos(double x)
 
     if (x != x)
         return x;
-    if (x >= BOUND || x <= -BOUND) {
+    if (x == HUGE_VAL || x == -HUGE_VAL) {
         errno = EDOM;
         v.u = __MICA_DNAN;
         return v.d;

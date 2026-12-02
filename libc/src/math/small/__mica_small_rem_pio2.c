@@ -4,10 +4,11 @@
    difference is either exact (its operands within a factor of two) or far larger than what is still
    to come off, and the rounding error of the two that matter is kept as Dekker's fast two-sum finds
    it, so r keeps its relative precision however near x lies to a multiple of π/2 — the four parts
-   carry π/2 to 2^-150. The callers refuse a larger x (docs/libc.md § The small math tier). q mod 4 is
-   answered, and r as r[0] + r[1], r[0] rounded and r[1] the rest. */
+   carry π/2 to 2^-150. A larger finite x goes to __mica_small_rem_big (docs/libc.md § The small math
+   tier). q mod 4 is answered, and r as r[0] + r[1], r[0] rounded and r[1] the rest. */
 #include "__math.h"
 
+#define BOUND 0x1.921fb54442d18p+20
 #define INV_PIO2 0x1.45f306dc9c883p-1
 #define PIO2_1 0x1.921fb54400000p+0
 #define PIO2_2 0x1.0b4611a600000p-34
@@ -25,6 +26,8 @@ int __mica_small_rem_pio2(double x, double *r)
 {
     double q, s, e, t, w;
 
+    if (x >= BOUND || x <= -BOUND)
+        return __mica_small_rem_big(x, r);
     q = nearest(x * INV_PIO2);
     t = x - q * PIO2_1;
     w = q * PIO2_2;

@@ -2,14 +2,12 @@
    then t = tan r = r + r^3 T(r^2), T a minimax polynomial of degree 14 fitted for this library
    (relative error 2^-59.9 of the tangent), the reduction's remainder and the sum's rounding error kept
    for -1/t in an odd quadrant, which one correction step takes in. ±0 is ±0, a tiny x itself; ±∞
-   is a NaN with EDOM, and so is every |x| from 2^20 · π/2 on, whose reduction needs more of π than the
-   tier carries (docs/libc.md § The small math tier). */
+   is a NaN with EDOM (docs/libc.md § The small math tier). */
 #include <math.h>
 #include <errno.h>
 #include "__math.h"
 
 #define PIO4 0x1.921fb54442d18p-1
-#define BOUND 0x1.921fb54442d18p+20
 
 static const double T[15] = {
     0x1.5555555555558p-2, 0x1.1111111110b36p-3, 0x1.ba1ba1ba84175p-5, 0x1.664f4867e3bcdp-6,
@@ -26,7 +24,7 @@ double tan(double x)
 
     if (x != x)
         return x;
-    if (x >= BOUND || x <= -BOUND) {
+    if (x == HUGE_VAL || x == -HUGE_VAL) {
         errno = EDOM;
         v.u = __MICA_DNAN;
         return v.d;

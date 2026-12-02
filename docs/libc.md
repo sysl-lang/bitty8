@@ -926,8 +926,8 @@ Budgets: printf("%f") within 8192 bytes, strtod 7168, sin 5888, exp 4480, pow 96
 
 `b8cc --make-sysroot -mmath=small` (`math = small`) builds the library with a second, smaller form of
 the 27 double transcendental functions, for a program that keeps binary64 doubles but cannot spend
-seven kilobytes on a sine: a program calling `sin` links 2484 bytes of mica's `.text` where the exact
-tier's (§ Transcendental functions) links 7061, and the 27 functions with their cores come to 37 749
+seven kilobytes on a sine: a program calling `sin` links 3600 bytes of mica's `.text` where the exact
+tier's (§ Transcendental functions) links 7061, and the 27 functions with their cores come to 38 837
 bytes of `.text` against 63 139. Units are compiled with `-mmath=small` too (`cc.md` § The driver): the
 option predefines `__B8_MATH_SMALL__`, which the tier's `b8config.h` requires, and imports
 `__b8_math_small`, which only the tier's library defines (its member `libc/arch/bitty8/src/mathsmall/
@@ -947,23 +947,22 @@ members. Nothing else of the library changes, the float forms included.
 `hypot(3t, 4t)`, `tgamma(n)` to `n = 23`, `log 1`, `exp ±0`, `acosh 1` and `lgamma` of 1 and 2.
 `lgamma` near its zeros below -2 is held absolutely, under 2^-48 between -8 and -2 and under |x| ·
 2^-50 below. The special values and errno are the exact tier's, every one (§ Transcendental
-functions, § Range errors) — with one exception: **sin, cos and tan of an |x| from 2^20 · π/2 (about
-1.65 · 10^6) on are a NaN with EDOM**, as the infinities are. Reducing such an x needs more of π than
-the tier carries — the doubles near multiples of π/2 call for some 2^-150 of it below the bound, and up
-to 1100 bits at DBL_MAX, which is Payne and Hanek's table and loops, the 4209 bytes the tier exists to
-leave out; a value computed from a rounded reduction would be a number in [-1, 1] bearing no relation
-to x, so the tier answers that it cannot.
+functions, § Range errors): sin, cos and tan of every finite x, to ±DBL_MAX, are real results within
+the contract, and only the infinities are a NaN with EDOM.
 
 Measured once with the tier's C built on the host (whose IEEE arithmetic gives the emulator's bits —
 the suite's runs agree) over 40 000 arguments a function from a fixed seed, across each function's
 domain and around its switches, and 100 000 more where the error is largest, against a decimal
-reference carried to 60 digits, the largest errors were, in ulps:
+reference carried to 60 digits, the largest errors were, in ulps (for sin, cos and tan, the larger of
+that and the large arguments' own measure, 1.3 million x from 2^20 to DBL_MAX, uniform in exponent,
+and the 40 doubles nearest a multiple of π/2, against a reference reducing by π to 2600 bits: 0.849,
+0.865, 1.208 there):
 
 | function | max | function | max | function | max |
 | --- | --- | --- | --- | --- | --- |
-| `exp` | 0.910 | `sin` | 0.814 | `sinh` | 1.416 |
-| `exp2` | 0.947 | `cos` | 0.842 | `cosh` | 1.294 |
-| `expm1` | 1.855 | `tan` | 1.101 | `tanh` | 1.427 |
+| `exp` | 0.910 | `sin` | 0.849 | `sinh` | 1.416 |
+| `exp2` | 0.947 | `cos` | 0.865 | `cosh` | 1.294 |
+| `expm1` | 1.855 | `tan` | 1.208 | `tanh` | 1.427 |
 | `log` | 0.837 | `asin` | 0.606 | `asinh` | 1.457 |
 | `log2` | 0.942 | `acos` | 0.758 | `acosh` | 1.856 |
 | `log10` | 0.889 | `atan` | 1.497 | `atanh` | 1.483 |
@@ -973,13 +972,18 @@ reference carried to 60 digits, the largest errors were, in ulps:
 | | | | | `tgamma` | 3.941 |
 
 The suite holds fixed vectors — the exact tier's own edges and hard cases, the tier's switch points
-and a sample from a fixed seed, 2001 in all — to the contract (`tests_libc_small_vectors.sysl`).
+and a sample from a fixed seed, 2193 in all — to the contract (`tests_libc_small_vectors.sysl`); sin,
+cos and tan's include the large arguments: the twelve doubles nearest a multiple of π/2 (found by the
+continued fractions of 2^e · 2/π for every exponent; 6381956970095103 · 2^797, within 2^-60.9 of one,
+is the nearest of all binary64), the edges of the two reductions and of the range, and a sample across
+every exponent.
 
 **How.** Plain binary64 arithmetic: each function reduces its argument, evaluates a short polynomial
 whose coefficients were fitted for this library by the Remez algorithm in high precision (each member
 states its error; none is copied), and rounds a sum whose last term is far smaller than the first, so
-the last rounding is the large one. No table but pow's sixteen entries, no pair arithmetic but where
-the exponent of an exponential must be exact to 2^-65.
+the last rounding is the large one. No table but pow's sixteen entries and the bytes of 2/π that
+large trigonometric arguments need, no pair arithmetic but where the exponent of an exponential must
+be exact to 2^-65 and in the trigonometric reductions' remainder.
 
 - **exp, exp2, expm1** — x = n log 2 + r, log 2 in two parts (42 bits, so n times it and x less it are
   exact), |r| <= 0.347, e^r - 1 = r + r^2 P(r) of degree 10 (2^-58.6, `__mica_small_em1`,
@@ -996,7 +1000,15 @@ the exponent of an exponential must be exact to 2^-65.
   then lies within 2^-55 of n log 2.
 - **sin, cos, tan** — Cody and Waite's reduction below 2^20 · π/2 with π/2 in four parts, three of 33
   bits, so q times each and x less the first are exact and the rest is kept as a pair
-  (`__mica_small_rem_pio2`); sin r = r + r^3 S(r^2) (degree 5, 2^-57.7) and cos r = 1 - r^2/2 + r^4
+  (`__mica_small_rem_pio2`). From the bound on, Payne and Hanek's method in bytes
+  (`__mica_small_rem_big`, 1030 bytes of code and 162 of tables): x = m 2^e with m 2^(e mod 8) eight
+  bytes, so 2/π's bytes whose weight makes the product a multiple of 256 are skipped, and the next 25
+  of a 145-byte table of 2/π times those eight, modulo 256^25, is x · 2/π mod 256 to 2^-132 — exact
+  byte products, one routine for every multiplication; the fraction rounded to the nearest quadrant,
+  never under 2^-62, its first 12 bytes from the first nonzero one times π/2 to 2^-88, and the product's
+  first 12 bytes, two 48-bit integers each exactly a double, summed into the pair the kernels take
+  (2^-86 of r). It is called only past the bound, so a smaller x gives what it gave before, bit for bit;
+  sin(1e22) takes 102 649 instructions where sin(2.5) takes 69 211. sin r = r + r^3 S(r^2) (degree 5, 2^-57.7) and cos r = 1 - r^2/2 + r^4
   C(r^2) (degree 5, 2^-63.3), each taking the reduction's remainder; tan r = r + r^3 T(r^2) of degree
   14 (2^-59.9), -1/t in an odd quadrant with one correction.
 - **asin, acos** — x + x^3 A(x^2) to 1/2 (degree 12, 2^-59.7); beyond, from s = sqrt((1 - |x|)/2) as
@@ -1039,9 +1051,10 @@ call, in the exact tier, the small tier, and under `-mdouble=32` (`sm_sizes_and_
 | `pow(2.5, 0.75)` | 18 086 | 9603 | 8876 | 163 010 → 170 724 |
 | `cbrt(2.5)` | 4575 | 4575 | 2888 | 61 754 → 61 754 |
 | `hypot(2.5, 0.75)` | 11 829 | 5957 | 6048 | 80 514 → 67 607 |
-| `sin(2.5)` | 10 787 | 5351 | 5436 | 79 073 → 69 021 |
-| `cos(2.5)` | 10 657 | 5221 | 5310 | 93 837 → 78 403 |
-| `tan(0.75)` | 12 193 | 5548 | 6967 | 116 244 → 77 583 |
+| `sin(2.5)` | 10 787 | 6664 | 5436 | 79 073 → 69 211 |
+| `sin(1e22)` | 10 787 | 6664 | 5436 | 128 245 → 102 649 |
+| `cos(2.5)` | 10 657 | 6534 | 5310 | 93 837 → 78 593 |
+| `tan(0.75)` | 12 193 | 6861 | 6967 | 116 244 → 77 603 |
 | `asin(0.75)` | 10 403 | 5413 | 5482 | 142 523 → 145 065 |
 | `acos(0.75)` | 10 725 | 5368 | 5545 | 137 875 → 143 650 |
 | `atan(0.75)` | 9047 | 4499 | 4501 | 35 122 → 75 515 |
@@ -1058,11 +1071,15 @@ call, in the exact tier, the small tier, and under `-mdouble=32` (`sm_sizes_and_
 | `tgamma(2.5)` | 27 139 | 12 597 | 13 445 | 175 059 → 99 607 |
 
 Of those bytes some 2100 to 3700 are the runtime's binary64 helpers, the same in both tiers; mica's own
-`.text` goes from 7061 to 2484 for sin, 5026 to 1908 for exp and 12 197 to 5925 for pow. The small tier is
-not faster: its polynomials are longer than the exact tier's table-driven ones, and on soft float a
-multiplication costs some 4300 instructions either way. Budgets (bytes as in the table): exp 5120, log
-4608, pow 10 240, sin 5632, tan 5888, atan2 6144, erfc 8448, tgamma 13 312, every function below the
-exact tier's, and the tier's `.text` below 40 960 bytes and two thirds of the exact tier's.
+`.text` goes from 7061 to 3600 for sin, 5026 to 1908 for exp and 12 197 to 5925 for pow. Of sin's, cos's
+and tan's, 1116 bytes of code (the large-argument reduction's 1030 and Cody and Waite's test of the
+bound), its 162 bytes of tables and the runtime's 35-byte byte multiplication are what every finite
+argument costs: 1313 bytes a program. The small tier is not faster: its polynomials are longer than
+the exact tier's table-driven ones, and on soft float a multiplication costs some 4300 instructions
+either way. Budgets (bytes as in the table): exp 5120, log 4608, pow 10 240, sin 6912, tan 7168
+(5632 and 5888 before the large-argument reduction, which they now hold), atan2 6144, erfc 8448,
+tgamma 13 312, every function below the exact tier's, and the tier's `.text` below 40 960 bytes and
+two thirds of the exact tier's.
 
 ### Range errors
 

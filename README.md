@@ -92,9 +92,9 @@ b8cc -mdouble=32 --sysroot sysroot-d32 main.c -o prog.bin
 
 `-mmath=small` keeps `double` binary64 but builds the library with the small math tier: the 27 double
 transcendental functions in plain binary64 arithmetic with short polynomials, within 2 ulps (4 for
-erfc, lgamma and tgamma), 37 749 bytes of code where the exact tier's are 63 139 — a `sin` links 2484
-bytes of mica where it linked 7061 — at the price of sin, cos and tan answering a NaN from |x| =
-2^20 · π/2 on (`docs/libc.md` § The small math tier):
+erfc, lgamma and tgamma), 38 837 bytes of code where the exact tier's are 63 139 — a `sin` links 3600
+bytes of mica where it linked 7061, its large arguments reduced to DBL_MAX by a byte-wise Payne and
+Hanek of its own (`docs/libc.md` § The small math tier):
 
 ```
 b8cc --make-sysroot sysroot-small -mmath=small
