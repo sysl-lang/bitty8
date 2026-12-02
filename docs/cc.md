@@ -374,11 +374,11 @@ which `stddef.h`'s `offsetof` is (§ The type checker).
   `int`'s bytes (a four-byte constant at 32 bits is warned of too, where clang keeps that warning
   off by default).
 - **Universal character names** (§6.4.3): `\uXXXX` and `\UXXXXXXXX`. In a string literal the
-  character is its UTF-8, as clang writes it (`"é"` is the two bytes C3 A9); in a character
-  constant a character of one UTF-8 byte is that byte (`'$'` is 36) and a longer one is refused
-  as clang refuses it (`'é' is 2 bytes in UTF-8, too many for a character constant`). A name
+  character is its UTF-8, as clang writes it (`"\u00E9"` is the two bytes C3 A9); in a character
+  constant a character of one UTF-8 byte is that byte (`'\u0024'` is 36) and a longer one is refused
+  as clang refuses it (`'\u00e9' is 2 bytes in UTF-8, too many for a character constant`). A name
   below U+00A0 but `$`, `@` and `` ` ``, a surrogate, a value past U+10FFFF and one short of its hex
-  digits are errors (`the universal character name 'A' names 'A', which C99 §6.4.3 requires to
+  digits are errors (`the universal character name '\u0041' names 'A', which C99 §6.4.3 requires to
   be written as itself`). Decoding yields the code point before it is encoded (`read_ucn`), which a
   wide literal takes as it is.
 - **Wide character constants and wide string literals** (§6.4.4.4p11, §6.4.5p5). `wchar_t` is the
@@ -409,7 +409,7 @@ which `stddef.h`'s `offsetof` is (§ The type checker).
   clang's names (it has no `__WCHAR_MIN__`) with these types.
 - **An identifier may hold universal character names and, in UTF-8, the characters Annex D lists**
   (§6.4.2.1; `annex_d.sysl`), none of Annex D's digits first. The two spellings are one identifier:
-  a token's name has its universal character names in UTF-8, so `café` and `café` are the same
+  a token's name has its universal character names in UTF-8, so `caf\u00e9` and `café` are the same
   macro and the same object, and `b8cc -E` writes `café`, as clang's does. A universal character name
   for a character Annex D does not list, or for a digit at the start, is an error (`'͸' names a
   character C99 does not allow in an identifier (Annex D)`); a UTF-8 character it does not list is a
