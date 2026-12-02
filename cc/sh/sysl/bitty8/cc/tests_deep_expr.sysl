@@ -1,0 +1,166 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// Expressions nested thousands deep (`docs/cc.md` § Translation limits): a 4095-character line of
+// `+v` terms (C99 §5.2.4.1), and every other chain the checker and the generator walk with a stack
+// of their own — each binary operator, `&&` and `||` as values and as conditions, commas,
+// comparisons, `long`, `long long`, `float`, `double` and pointer operands, a parenthesised operand
+// inside the next, `a = b = …`, `x ? a : y ? b : …`, prefix operators, and static initializers. Each
+// chain is longer than the one that overflowed the compiler's host stack before (from 188 terms for
+// a pointer to 793 for a conditional), each program small enough to load beside its stack, and every
+// literal plainly right. The programs are run as `tests_gen_support.sysl` says.
+
+// `body` after the prelude, compiled for a 16-bit `int` alone, with the peephole pass on and off:
+// both must print `out` and exit with 0. For a program whose code under a 32-bit `int` would pass the
+// 65535 bytes a section holds.
+private short_runs(body: string, out: string)
+    val t = test_file(prelude + body)
+
+    for optimize in [true, false]
+        val r = b8_run_with(t, libc_console(optimize), "", optimize)
+
+        if r.outcome != Outcome(out, 0) then panic(s"peephole pass ${optimize}:\nran:    ${r.outcome}\nwanted: ${Outcome(out, 0)}")
+end short_runs
+
+// The locals every program here starts with: `v` 1, `t` 3, `m` 100 and `f` 0x0FF0, none of them a
+// constant to the compiler.
+val locals = "    volatile int16_t one = 1;\n    int16_t v = one, t = one * 3, m = one * 100, f = one * 0x0FF0;\n    int16_t s;\n"
+
+// `main` with the locals and `body`.
+private main_with(body: string) -> string = "int main(void) {\n" + locals + body + "    return 0;\n}\n"
+
+// `main` printing `s` after `s = chain;`, run in every variant: it must print `out`.
+private chain_runs(chain: string, out: string)
+    val _ = runs(main_with("    s = " + chain + ";\n    pd(s);\n"), out)
+
+@test
+deep_a_4095_character_line_of_additions()
+    val line = "    s = 0" + repeated("+v", 2000) + ";"
+
+    assert(line.len >= 4000 && line.len <= 4095)
+
+    short_runs(main_with(line + "\n    pd(s);\n"), "2000 ")
+
+@test
+deep_additive_chains()
+    short_runs(main_with("    s = 1" + repeated(" - t * 2 + (t ^ 1) - t / 3 + t", 500) + ";\n    pd(s);\n"), "-999 ")
+    chain_runs("0" + repeated(" + v", 500), "500 ")
+    chain_runs("v" + repeated(" - 3", 500), "-1499 ")
+
+@test
+deep_multiplicative_chains()
+    chain_runs("12345" + repeated(" * v", 500), "12345 ")
+    chain_runs("12345" + repeated(" / v", 500), "12345 ")
+    chain_runs("12345" + repeated(" % m", 500), "45 ")
+
+@test
+deep_shift_and_bitwise_chains()
+    chain_runs("1" + repeated(" << v >> v", 250), "1 ")
+    chain_runs("0x1234" + repeated(" & f", 500), "560 ")
+    chain_runs("0" + repeated(" | v", 500), "1 ")
+    chain_runs("5" + repeated(" ^ v", 500), "5 ")
+
+@test
+deep_comparison_chains()
+    chain_runs("0" + repeated(" < v", 500), "0 ")
+    chain_runs("v" + repeated(" == v", 500), "1 ")
+    chain_runs("v" + repeated(" != v", 500), "1 ")
+    chain_runs("v" + repeated(" >= v", 500), "1 ")
+
+@test
+deep_logical_chains_as_values()
+    chain_runs("v" + repeated(" && v", 1000), "1 ")
+    chain_runs("!v" + repeated(" || !v", 1000), "0 ")
+    chain_runs("v" + repeated(" && v || !v", 500), "1 ")
+    chain_runs("(v" + repeated(" || v", 1000) + ") ? 7 : 8", "7 ")
+
+// `&&` and `||` as an `if`'s condition, and short-circuited: the last operand runs only where every
+// one before it let it.
+@test
+deep_logical_chains_as_conditions()
+    val _ = runs(main_with("    int16_t n = 0;\n" +
+        "    if (v" + repeated(" && v", 600) + ") n += 1;\n" +
+        "    if (!v" + repeated(" || !v", 600) + ") n += 10;\n" +
+        "    s = v" + repeated(" && v", 600) + " && (n += 100);\n" +
+        "    s = !v" + repeated(" && v", 600) + " && (n += 1000);\n" +
+        "    s = v" + repeated(" || v", 600) + " || (n += 1000);\n" +
+        "    pd(n);\n"), "101 ")
+
+@test
+deep_comma_chains_as_values_statements_and_conditions()
+    val _ = runs(main_with("    int16_t n = 0;\n" +
+        "    s = (v" + repeated(", v", 2000) + ", v + 41); pd(s);\n" +
+        "    n++" + repeated(", n++", 999) + "; pd(n);\n" +
+        "    if ((v" + repeated(", v", 2000) + ", 0)) n = 0;\n    pd(n);\n"), "42 1000 1000 ")
+
+// A parenthesised operand inside the next.
+@test
+deep_parentheses_nest_to_the_right()
+    chain_runs(repeated("(v + ", 1000) + "0" + repeated(")", 1000), "1000 ")
+    chain_runs(repeated("(v * ", 1000) + "v" + repeated(")", 1000), "1 ")
+
+// A conditional in the last operand of the one before.
+@test
+deep_conditionals_nest_to_the_right()
+    var cond = ""
+
+    for i in 0..<1000 do cond = cond + s"m == ${i} ? ${i % 7} : "
+
+    chain_runs(cond + "-1", "2 ")
+
+// `a = b = …` to locals, each stored at its place, and to array elements, each through its address.
+@test
+deep_assignment_chains()
+    var decls = ""
+    var to_locals = ""
+    var to_elements = ""
+
+    for i in 0..<1000
+        decls = decls + s"    int16_t c${i};\n"
+        to_locals = to_locals + s"c${i} = "
+        to_elements = to_elements + s"x[${i}] = "
+
+    val _ = runs(main_with(decls + "    int16_t x[1000];\n" +
+        "    " + to_locals + "v + 4;\n    pd(c0); pd(c999);\n" +
+        "    " + to_elements + "v + 6;\n    pd(x[0]); pd(x[999]);\n"), "5 5 7 7 ")
+
+// `- ~ x` is `x + 1`; an odd count of `!` is the operand's negation.
+@test
+deep_prefix_operator_chains()
+    chain_runs(repeated("- ~", 1000) + "v", "1001 ")
+    chain_runs(repeated("!", 1001) + "v", "0 ")
+    chain_runs(repeated("(int16_t)", 1000) + "t", "3 ")
+
+@test
+deep_chains_of_wider_operands()
+    val _ = runs(main_with("    long lv = v, ls = 0" + repeated(" + lv", 500) + ";\n    pd((int16_t)ls);\n"), "500 ")
+    val _ = runs(main_with("    long long qv = v, qs = 0" + repeated(" + qv", 500) + ";\n    pd((int16_t)qs);\n"), "500 ")
+    val _ = runs(main_with("    double dv = v, ds = 0.5" + repeated(" + dv", 500) + ";\n    pd((int16_t)ds);\n"), "500 ")
+    val _ = runs(main_with("    float fv = v, fs = 0.5f" + repeated(" + fv", 500) + ";\n    pd((int16_t)fs);\n"), "500 ")
+    val _ = runs(main_with("    long lv = v;\n    s = 0" + repeated(" < lv", 500) + ";\n    pd(s);\n"), "0 ")
+    val _ = runs(main_with("    double dv = v;\n    s = dv" + repeated(" == dv", 500) + ";\n    pd(s);\n"), "1 ")
+
+// A pointer moved by constants and by values in turn, and compared against its start.
+@test
+deep_pointer_chains()
+    val _ = runs(main_with("    static char buf[700];\n    char *p = buf, *q = p" + repeated(" + 1 + v", 300) + ";\n" +
+        "    pd((int16_t)(q - p)); pd(q" + repeated(" - v", 600) + " == p);\n"), "600 1 ")
+
+// A static initializer: an arithmetic constant folded, and an address constant moved and cast.
+@test
+deep_static_initializers()
+    val _ = runs("static char gbuf[8];\nstatic int16_t g = 0" + repeated(" + 1", 2000) + ";\n" +
+        "static char *gp = gbuf" + repeated(" + 1 - 1", 1000) + " + 3;\n" +
+        "static char *gq = " + repeated("(char *)", 600) + "gbuf;\n" +
+        "int main(void) { pd(g); pd((int16_t)(gp - gbuf)); pd(gq == gbuf); return 0; }\n", "2000 3 1 ")
+
+// A long chain where an argument, an index, a returned value, a `while` test and a `switch` value go.
+@test
+deep_chains_in_every_context()
+    val sum = "0" + repeated(" + v", 500)
+
+    val _ = runs("static int16_t id(int16_t x) { return x; }\nstatic int16_t total(int16_t v) { return " + sum + "; }\n" +
+        main_with("    pd(id(" + sum + ")); pd(total(v));\n"), "500 500 ")
+    val _ = runs(main_with("    int16_t a[600], n = 0;\n    a[" + sum + "] = 9;\n    pd(a[500]);\n" +
+        "    while (n < 3" + repeated(" && v", 500) + ") n++;\n    pd(n);\n"), "9 3 ")
+    val _ = runs(main_with("    switch (" + sum + ") { case 500: pd(1); break; default: pd(0); }\n"), "1 ")

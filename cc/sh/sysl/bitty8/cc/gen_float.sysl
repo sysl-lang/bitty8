@@ -156,7 +156,10 @@ impl Gen
     // (`check_float.sysl`), and loaded as the constant it becomes: no helper is called for it. Every
     // implicit conversion (§6.3.1.8, §6.5.16.1, §6.5.2.2p7, §6.8.6.4p3, §6.7.8p11) goes through here; a
     // cast already has its value from the checker.
-    gen_as(*self, e: Expr, to: CType)
+    gen_as(*self, e: Expr, to: CType) = self.run(Step.ValueAs(e, to))
+
+    // The steps of `gen_as`.
+    value_as(*self, e: Expr, to: CType, out: *Buf[Step])
         val t = unqual(to)
 
         self.float_constant_as(e, t) match
@@ -170,9 +173,8 @@ impl Gen
                 return if self.is_long(t) then self.load_long_const(v) else self.load_const(v)
             None -> ()
 
-        self.gen(e)
-        self.convert(self.rtype(e), t)
-    end gen_as
+        push_steps(out, [Step.Value(e), Step.Converted(e, t)])
+    end value_as
 
     // The arithmetic constant `e` converted to the floating type `to`: a floating one as
     // `convert_float_value` converts it, an integer one as `float_of_int` rounds it (to nearest, ties
@@ -249,14 +251,9 @@ impl Gen
     push_float(*self, t: CType)
         if self.is_float(t) then self.push_long()
 
-    // `l op r` computed in the floating type `ct`.
-    float_binary(*self, op: string, l: Expr, r: Expr, ct: CType)
-        self.gen_as(l, ct)
-        self.push_float(ct)
-        self.gen_as(r, ct)
-        self.push_float(ct)
-        self.float_apply(op, ct)
-    end float_binary
+    // The steps of `l op r` computed in the floating type `ct`.
+    float_binary(*self, op: string, l: Expr, r: Expr, ct: CType, out: *Buf[Step]) =
+        push_steps(out, [Step.ValueAs(l, ct), Step.PushFloat(ct), Step.ValueAs(r, ct), Step.PushFloat(ct), Step.FloatApply(op, ct)])
 
     // The two pushed operands of the floating type `ct` replaced by `left op right`, in its home.
     float_apply(*self, op: string, ct: CType)
@@ -274,15 +271,10 @@ impl Gen
             self.drop(8)
     end float_apply
 
-    // Code that compares `l op r` in the floating type `ct` and the condition then true: both pushed,
-    // the left first, and `__cmpsf2` or `__cmpdf2` answering -1, 0, 1 or 2 (unordered) in D, which one
+    // Code that compares `l op r` in the floating type `ct`, both pushed, the left first, and the
+    // condition then true: `__cmpsf2` or `__cmpdf2` answering -1, 0, 1 or 2 (unordered) in D, which one
     // test of B or A turns into the answer (`docs/abi.md` § Comparisons).
-    compare_float(*self, op: string, l: Expr, r: Expr, ct: CType) -> Test
-        self.gen_as(l, ct)
-        self.push_float(ct)
-        self.gen_as(r, ct)
-        self.push_float(ct)
-
+    float_compare(*self, op: string, ct: CType) -> Test
         if self.is_float(ct) then
             self.call_sym("__cmpsf2")
             self.drop(8)
@@ -309,7 +301,7 @@ impl Gen
             _ ->
                 self.alu_imm(Cmp, Reg.B, 2)
                 Test.Cc("C")
-    end compare_float
+    end float_compare
 
     // 1 of the floating type `t` in its home, pushed as an operand.
     push_float_one(*self, t: CType)

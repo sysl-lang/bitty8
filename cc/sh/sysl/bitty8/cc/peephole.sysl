@@ -404,16 +404,20 @@ impl Peephole
         p.relive()
 
         var i: usize = 0
+        // The lines' size, counted again only when a rule fires: counting it before every rule tried
+        // at every line made a function of n lines cost n² encodings.
+        var bytes = lines_bytes(p.lines)
 
         while i < p.lines.len()
             var fired = false
 
             for r in 0..<RULES.len
-                val before = lines_bytes(p.lines)
-
                 if p.apply(r, i) then
+                    val after = lines_bytes(p.lines)
+
                     self.fired[r] += 1
-                    self.saved[r] += before - lines_bytes(p.lines)
+                    self.saved[r] += bytes - after
+                    bytes = after
                     p.relive()
                     fired = true
                     break

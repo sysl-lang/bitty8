@@ -1,5 +1,6 @@
 module sh.sysl.bitty8.cc
 
+import sysl.buf.Buf
 import isa.sh.sysl.bitty8.isa.{AluOp, Inst, Ptr, Reg, Src, UnaryOp, Word, WordMem}
 
 // `long long` and `unsigned long long`, every integer type eight bytes wide (`is_llong`). **A 64-bit
@@ -156,22 +157,15 @@ impl Gen
 
     // -- arithmetic -------------------------------------------------------------------------------
 
-    // `l op r` computed in the 64-bit type `ct`: the left operand converted to it and pushed, then the
-    // right one (a shift's count converted to a word), and the operation applied.
-    llong_binary(*self, op: string, l: Expr, r: Expr, ct: CType)
-        val shift = op == "<<" || op == ">>"
+    // The steps of `l op r` computed in the 64-bit type `ct`: the left operand converted to it and
+    // pushed, then the right one (a shift's count converted to a word), and the operation applied.
+    llong_binary(*self, op: string, l: Expr, r: Expr, ct: CType, out: *Buf[Step])
+        val apply = Step.LlongApply(op, self.signed(ct))
 
-        self.gen(l)
-        self.convert(self.rtype(l), ct)
-        self.gen(r)
+        if op == "<<" || op == ">>" then
+            return push_steps(out, [Step.Value(l), Step.Converted(l, ct), Step.Value(r), Step.Converted(r, t_word()), Step.PushD, apply])
 
-        if shift then
-            self.convert(self.rtype(r), t_word())
-            self.push_d()
-        else
-            self.convert(self.rtype(r), ct)
-
-        self.llong_apply(op, self.signed(ct))
+        push_steps(out, [Step.Value(l), Step.Converted(l, ct), Step.Value(r), Step.Converted(r, ct), apply])
     end llong_binary
 
     // The left operand (eight bytes) `op` the right one on the top of it (eight bytes, or a shift
@@ -311,35 +305,28 @@ impl Gen
 
     // -- comparisons ------------------------------------------------------------------------------
 
-    // Code that sets the flags for `l op r` in the 64-bit type `ct`, and the condition then true.
-    // Both are pushed, the left first (a right operand of 0 is not); equality ORs the XOR of each pair of bytes, and an ordering
-    // subtracts one from the other a byte at a time, `>` and `<=` the left from the right with the sense
-    // turned round, so no ordering needs Z, which the loads between the bytes would spoil.
-    compare_llong(*self, op: string, l: Expr, r: Expr, ct: CType) -> Test
-        val signed = self.signed(ct)
+    // Code that sets the flags for `l == 0`, `l != 0`, `l < 0` or `l >= 0` in a 64-bit type, the left
+    // operand alone pushed, and the condition then true: equality ORs the bytes, a signed `<` or `>=`
+    // reads the sign byte, and an unsigned one is fixed; the left operand is still evaluated.
+    llong_compare_zero(*self, op: string, signed: bool) -> Test
+        if op == "==" || op == "!=" then
+            self.test_llong()
+            return Test.Cc(if op == "==" then "Z" else "NZ")
 
-        self.gen(l)
-        self.convert(self.rtype(l), ct)
+        if !signed then
+            self.drop(8)
+            return if op == "<" then Test.Never else Test.Always
 
-        // Against 0, equality ORs the bytes, a signed `<` or `>=` reads the sign byte, and an
-        // unsigned one is fixed; the left operand is still evaluated.
-        if self.value_of(r) == Some(0) then
-            if op == "==" || op == "!=" then
-                self.test_llong()
-                return Test.Cc(if op == "==" then "Z" else "NZ")
+        self.ld8(Reg.A, MemRef.Stk(7))
+        self.drop(8)
+        Test.Cc(if op == "<" then "N" else "NN")
+    end llong_compare_zero
 
-            if op == "<" || op == ">=" then
-                if !signed then
-                    self.drop(8)
-                    return if op == "<" then Test.Never else Test.Always
-
-                self.ld8(Reg.A, MemRef.Stk(7))
-                self.drop(8)
-                return Test.Cc(if op == "<" then "N" else "NN")
-
-        self.gen(r)
-        self.convert(self.rtype(r), ct)
-
+    // Code that sets the flags for `l op r` in a 64-bit type, both pushed, the left first, and the
+    // condition then true. Equality ORs the XOR of each pair of bytes, and an ordering subtracts one
+    // from the other a byte at a time, `>` and `<=` the left from the right with the sense turned
+    // round, so no ordering needs Z, which the loads between the bytes would spoil.
+    llong_compare(*self, op: string, signed: bool) -> Test
         if op == "==" || op == "!=" then
             self.ld8(Reg.B, MemRef.Stk(8))
             self.alu8(Xor, Reg.B, MemRef.Stk(0))
@@ -362,7 +349,7 @@ impl Gen
 
         self.drop(16)
         Test.Cc(if lt then (if signed then "LT" else "C") else (if signed then "GE" else "NC"))
-    end compare_llong
+    end llong_compare
 end Gen
 
 // The 64-bit runtime helper for `op` (`docs/runtime.md`).

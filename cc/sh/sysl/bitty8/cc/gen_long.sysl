@@ -1,5 +1,6 @@
 module sh.sysl.bitty8.cc
 
+import sysl.buf.Buf
 import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, Src, UnaryOp, Word, WordMem}
 
 // `long` and `unsigned long`, and with `-mint32` `int`, `unsigned int` and enumerations, every integer
@@ -148,33 +149,24 @@ impl Gen
 
     // -- arithmetic -------------------------------------------------------------------------------
 
-    // `l op r` computed in the 32-bit type `ct`: each operand converted to it (a shift's count to
-    // a word, whatever `int` is) and pushed, the right one first, so the left is at `[SP+0]` as a helper's first argument.
-    long_binary(*self, op: string, l: Expr, r: Expr, ct: CType)
+    // The steps of `l op r` computed in the 32-bit type `ct`: each operand converted to it (a shift's
+    // count to a word, whatever `int` is) and pushed, the right one first, so the left is at `[SP+0]`
+    // as a helper's first argument.
+    long_binary(*self, op: string, l: Expr, r: Expr, ct: CType, out: *Buf[Step])
         val signed = self.signed(ct)
-        val shift = op == "<<" || op == ">>"
+        val left = [Step.Value(l), Step.Converted(l, ct), Step.PushLong, Step.LongApply(op, signed)]
 
-        if shift then
+        if op == "<<" || op == ">>" then
             self.value_of(r) match
                 Some(c) ->
-                    if c == 0 || (c >= 16 && c < 32) then
-                        self.gen(l)
-                        self.convert(self.rtype(l), ct)
-                        return self.shift_long_words(op, c, signed)
+                    if c == 0 || (c >= 16 && c < 32) then return push_steps(out, [Step.Value(l), Step.Converted(l, ct), Step.LongShift(op, c, signed)])
                 None -> ()
 
-            self.gen(r)
-            self.convert(self.rtype(r), t_word())
-            self.push_d()
-        else
-            self.gen(r)
-            self.convert(self.rtype(r), ct)
-            self.push_long()
+            push_steps(out, left)
+            return push_steps(out, [Step.Value(r), Step.Converted(r, t_word()), Step.PushD])
 
-        self.gen(l)
-        self.convert(self.rtype(l), ct)
-        self.push_long()
-        self.long_apply(op, signed)
+        push_steps(out, left)
+        push_steps(out, [Step.Value(r), Step.Converted(r, ct), Step.PushLong])
     end long_binary
 
     // X:D shifted by `n`, 0 or 16 to 31, as a move of words and a 16-bit shift of one.
@@ -341,20 +333,11 @@ impl Gen
 
     // -- comparisons ------------------------------------------------------------------------------
 
-    // Code that sets the flags for `l op r` in the 32-bit type `ct`, and the condition then true.
-    // Both are pushed; equality ORs the XOR of each pair of bytes, and an ordering subtracts one from
-    // the other a byte at a time, `>` and `<=` the right from the left with the sense turned round,
-    // so no ordering needs Z, which the loads between the bytes would spoil.
-    compare_long(*self, op: string, l: Expr, r: Expr, ct: CType) -> Test
-        val signed = self.signed(ct)
-
-        self.gen(l)
-        self.convert(self.rtype(l), ct)
-        self.push_long()
-        self.gen(r)
-        self.convert(self.rtype(r), ct)
-        self.push_long()
-
+    // Code that sets the flags for `l op r` in a 32-bit type, both pushed, the left first, and the
+    // condition then true. Equality ORs the XOR of each pair of bytes, and an ordering subtracts one
+    // from the other a byte at a time, `>` and `<=` the right from the left with the sense turned
+    // round, so no ordering needs Z, which the loads between the bytes would spoil.
+    long_compare(*self, op: string, signed: bool) -> Test
         if op == "==" || op == "!=" then
             self.ld8(Reg.B, MemRef.Stk(4))
             self.alu8(Xor, Reg.B, MemRef.Stk(0))
@@ -377,7 +360,7 @@ impl Gen
 
         self.drop(8)
         Test.Cc(if lt then (if signed then "LT" else "C") else (if signed then "GE" else "NC"))
-    end compare_long
+    end long_compare
 end Gen
 
 // The 32-bit runtime helper for `op` (`docs/runtime.md`).

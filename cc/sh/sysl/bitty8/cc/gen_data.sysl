@@ -586,38 +586,44 @@ impl Gen
     end static_value
 
     // `e` as an address constant (§6.6p9): a label and an offset, or the label `""` and a number.
+    //
+    // A cast, or a `+` or `-` of a constant, is followed down to the pointer under it by a loop, its
+    // offset summed on the way, so `p + 1 + 1 + …` with thousands of terms needs no recursion.
     addr_const(*self, e: Expr) -> Option[(string, i64)]
-        // An array is the address of its first element.
-        if is_array(self.type_of(e)) then return self.lvalue_const(e)
+        var at = e
+        var offset: i64 = 0
 
-        e.kind match
-            Name(name) ->
-                if !is_func(self.type_of(e)) then return None
+        loop
+            // An array is the address of its first element.
+            if is_array(self.type_of(at)) then return offset_by(self.lvalue_const(at), offset)
 
-                self.note_function_use(name)
-                Some((name, 0))
-            Unary(op, x) -> if op == "&" then self.lvalue_const(x) else None
-            Cast(_, x) ->
-                if is_integer(self.rtype(x)) then
-                    return self.value_of(x) match
-                        Some(v) -> Some(("", v))
-                        None -> None
+            at.kind match
+                Name(name) ->
+                    if !is_func(self.type_of(at)) then return None
 
-                self.addr_const(x)
-            Binary(op, l, r) ->
-                if op != "+" && op != "-" then return None
+                    self.note_function_use(name)
+                    return Some((name, offset))
+                Unary(op, x) -> return if op == "&" then offset_by(self.lvalue_const(x), offset) else None
+                Cast(_, x) ->
+                    if is_integer(self.rtype(x)) then
+                        return self.value_of(x) match
+                            Some(v) -> Some(("", v + offset))
+                            None -> None
 
-                val (p, n) = if is_ptr(self.rtype(l)) then (l, r) else (r, l)
-                val k = self.value_of(n) match
-                    Some(k) -> k
-                    None -> return None
-                val step = k * self.size(pointee(self.rtype(p)))
+                    at = x
+                Binary(op, l, r) ->
+                    if op != "+" && op != "-" then return None
 
-                self.addr_const(p) match
-                    Some((lab, v)) -> Some((lab, if op == "+" then v + step else v - step))
-                    None -> None
-            CompoundLit(_, _) -> self.lvalue_const(e)
-            _ -> None
+                    val (p, n) = if is_ptr(self.rtype(l)) then (l, r) else (r, l)
+                    val k = self.value_of(n) match
+                        Some(k) -> k
+                        None -> return None
+                    val step = k * self.size(pointee(self.rtype(p)))
+
+                    offset += if op == "+" then step else -step
+                    at = p
+                CompoundLit(_, _) -> return offset_by(self.lvalue_const(at), offset)
+                _ -> return None
     end addr_const
 
     // The address of the object `e` designates, as a constant.
@@ -682,3 +688,8 @@ byte_lines(bytes: []const u8) -> string
 
     b.finish()
 end byte_lines
+
+// The address constant `a` moved by `k` bytes.
+private offset_by(a: Option[(string, i64)], k: i64) -> Option[(string, i64)] = a match
+    Some((lab, v)) -> Some((lab, v + k))
+    None -> None

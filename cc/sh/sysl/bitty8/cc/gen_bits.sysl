@@ -62,12 +62,21 @@ impl Gen
 
     // The bit-field whose value `e` is, as clang reads one for its promotion: a member access naming
     // it, an assignment to it, a prefix `++` or `--` of it, or a comma whose right side is one.
-    bit_source(self, e: Expr) -> Option[Member] = e.kind match
-        Member(_, _, _) -> self.bit_member(e)
-        Assign(_, target, _) -> self.bit_member(target)
-        Unary(op, x) -> if op == "++" || op == "--" then self.bit_member(x) else None
-        Binary(op, _, r) -> if op == "," then self.bit_source(r) else None
-        _ -> None
+    // A comma's right side is followed by a loop, however many commas nest there.
+    bit_source(self, e: Expr) -> Option[Member]
+        var at = e
+
+        loop
+            at.kind match
+                Binary(op, _, r) ->
+                    if op != "," then return None
+
+                    at = r
+                Member(_, _, _) -> return self.bit_member(at)
+                Assign(_, target, _) -> return self.bit_member(target)
+                Unary(op, x) -> return if op == "++" || op == "--" then self.bit_member(x) else None
+                _ -> return None
+    end bit_source
 
     // The bit-field `m` that `e` designates, its bytes reached at a place when they are at one, else
     // through their address: pushed when `push`, which `drop_field` gives back, or else held in X.

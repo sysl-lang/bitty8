@@ -327,6 +327,32 @@ enum definitions and forward declarations, bit-fields, initializer lists nested 
 types and constants (§ Floating types). One builtin is read beside C99: `__builtin_offsetof`,
 which `stddef.h`'s `offsetof` is (§ The type checker).
 
+### Translation limits
+
+C99 §5.2.4.1 asks for a 4095-character logical line and 63 levels of parentheses; the compiler goes
+well past both. **A chain of operators costs the compiler no host stack in proportion to its
+length**: the type checker and the code generator walk binary operators (every one, `&&`, `||` and
+the comma among them), assignments, conditionals and the prefix operators `* ! - + ~` with a stack of
+their own rather than by recursion, in the order recursion would take, so the code is what it was
+for a short chain, instruction for instruction. Where the parser and the walks that are still
+recursive stop, measured on the host's 8 MB main stack (`-O0 -S`):
+
+| chain | before | now |
+|---|---|---|
+| `s = 0 + v + v + …`, and any operator, comparison, `&&`, `||` or comma chained to the left, at any operand type | 374 to 421 terms (188 of a pointer) | none met: 100000 terms of `+` or `<`, 20000 of `&&` or `,` |
+| a static initializer's constant chain, and its address chain (`gbuf + 1 - 1 + …`) | 421, and 400 to 600 | none met: 100000, and 2000 |
+| a parenthesised operand inside the next, `(v + (v + (…)))` | 421 levels | 2515 levels |
+| `a = b = c = …` | 514 | 5039 |
+| `x ? a : y ? b : …` | 746 | 5039 |
+| prefix operators, `- ~ - ~ … v` | 560 | 5000 |
+| casts, `(int)(int)… v` | 768 | 1250 |
+| `*&*&… v` | — | 500 |
+
+The parenthesised, assignment, conditional and prefix chains end in the parser's recursion, which
+reads a nested operand by descending into it; a cast and `&` are still checked by recursion. A long
+chain at `-O1` takes the peephole pass time in proportion to its rewrites times the function's
+length (a chain of 20000 `&&` terms some 60 s; 2000 under a second).
+
 ## The type checker
 
 Types are those of `docs/abi.md`, as the target description gives them (§ The target): `char` 8

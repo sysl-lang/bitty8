@@ -69,15 +69,72 @@ private truth(v: EInfo) -> Option[bool]
         None -> None
 end truth
 
-impl Checker
-    // `e` checked, its type recorded against its span.
-    expr(*self, e: Expr) -> EInfo
-        val r = self.expr_kind(e)
+// Operand `k` of a binary operator, an assignment, a conditional or a prefix `* ! - + ~`, counting in
+// the order they are checked; `None` past the last, and for every other node.
+private operand(e: Expr, k: usize) -> Option[Expr] = e.kind match
+    Binary(_, l, r) -> if k == 0 then Some(l) elif k == 1 then Some(r) else None
+    Assign(_, t, v) -> if k == 0 then Some(t) elif k == 1 then Some(v) else None
+    Cond(c, y, n) -> if k == 0 then Some(c) elif k == 1 then Some(y) elif k == 2 then Some(n) else None
+    Unary(op, x) -> if k == 0 && op != "&" && op != "++" && op != "--" then Some(x) else None
+    _ -> None
 
+// A node waiting for its operands: the values of those checked so far.
+private struct Pending
+    e: Expr
+    done: Buf[EInfo]
+
+impl Checker
+    // `e` checked, the type of each node in it recorded against the node, an operand's before the
+    // node's holding it.
+    //
+    // **Operators are walked with a stack of this function's own, not by recursion** (`operand`
+    // names which), in the order recursion would take — each operand in turn, then the operator —
+    // so `s = 0 + v + v + …` with thousands of terms, `a = b = c = …`, `x ? a : y ? b : …`,
+    // `- - - v`, or a parenthesised operand nested inside the next, needs no more host stack than
+    // one term does.
+    expr(*self, e: Expr) -> EInfo
+        var pending: Buf[Pending] = buf()
+        var at = e
+
+        loop
+            loop
+                operand(at, 0) match
+                    Some(x) ->
+                        pending.push(Pending(at, buf()))
+                        at = x
+                    None -> break
+
+            var v = self.record(at, self.expr_kind(at))
+
+            loop
+                var p = pending.pop() match
+                    Some(p) -> p
+                    None -> return v
+
+                p.done.push(v)
+
+                operand(p.e, p.done.len()) match
+                    Some(x) ->
+                        pending.push(p)
+                        at = x
+                        break
+                    None -> v = self.record(p.e, self.chained(p.e, p.done))
+    end expr
+
+    // `r`, the value of `e`, recorded against the node.
+    private record(*self, e: Expr, r: EInfo) -> EInfo
         self.nodes.put(e.kind, self.typed.len())
         self.typed.push(Typed(e.span, r.ty, r.value, r.sym, r.fval))
         r
-    end expr
+    end record
+
+    // The node `e` over its operands' values as checked (`v`).
+    private chained(*self, e: Expr, v: Buf[EInfo]) -> EInfo = e.kind match
+        Binary(op, _, _) -> self.binary(op, self.convert(v[0]), self.convert(v[1]), e.span)
+        Assign(op, _, _) -> self.assign(op, v[0], self.convert(v[1]), e.span)
+        Cond(test, _, _) -> self.conditional(test, self.convert(v[0]), self.convert(v[1]), self.convert(v[2]), e.span)
+        Unary(op, _) -> self.unary_of(op, self.convert(v[0]), e.span)
+        _ -> bad()
 
     // `e` checked and converted as an operand is (§6.3.2.1): an lvalue becomes its value with no
     // qualifiers, an array a pointer to its first element, a function a pointer to it.
@@ -147,9 +204,10 @@ impl Checker
             EInfo(t, lvalue = true, stat = true)
         Unary(op, x) -> self.unary(op, x, e.span)
         Postfix(op, x) -> self.incdec(op, x, false, e.span)
-        Binary(op, l, r) -> self.binary(op, l, r, e.span)
-        Assign(op, t, v) -> self.assign(op, t, v, e.span)
-        Cond(t, y, n) -> self.conditional(t, y, n, e.span)
+        // `expr` walks these itself, and a prefix operator but `& ++ --`.
+        Binary(_, _, _) -> bad()
+        Assign(_, _, _) -> bad()
+        Cond(_, _, _) -> bad()
         Cast(tn, x) -> self.cast(tn, x, e.span)
         SizeofExpr(x) -> self.size_of_value(self.expr(x), e.span)
         SizeofType(tn) -> self.size_of_value(einfo(self.type_name(tn)), e.span)
@@ -250,8 +308,11 @@ impl Checker
 
             return EInfo(ptr_to(v.ty), addr = v.stat)
 
-        val v = self.rvalue(x)
+        self.unary_of(op, self.rvalue(x), at)
+    end unary
 
+    // `op v` for `op` one of `* ! - + ~`, the operand checked and converted.
+    private unary_of(*self, op: string, v: EInfo, at: Span) -> EInfo
         if is_error(v.ty) then return bad()
 
         if op == "*" then
@@ -296,7 +357,7 @@ impl Checker
         v.value match
             Some(n) -> int_result(t, self.tables.target.wrap(k, if op == "-" then 0 -% n elif op == "~" then ~n else n), v.arith)
             None -> einfo(t)
-    end unary
+    end unary_of
 
     // Whether `v`, the left side of `op`, may be assigned to; reports why not.
     private modifiable(*self, v: EInfo, op: string, at: Span) -> bool
@@ -335,10 +396,8 @@ impl Checker
         bit_read(unqual(v.ty), if prefix then v.bits else None)
     end incdec
 
-    private binary(*self, op: string, l: Expr, r: Expr, at: Span) -> EInfo
-        val a = self.rvalue(l)
-        val b = self.rvalue(r)
-
+    // `a op b`, the operands checked and converted.
+    private binary(*self, op: string, a: EInfo, b: EInfo, at: Span) -> EInfo
         if is_error(a.ty) || is_error(b.ty) then return bad()
 
         if op == "," then return bit_read(b.ty, b.bits)
@@ -490,10 +549,8 @@ impl Checker
         bad()
     end compare_pointers
 
-    private assign(*self, op: string, target: Expr, value: Expr, at: Span) -> EInfo
-        val t = self.expr(target)
-        val v = self.rvalue(value)
-
+    // `t op v`, the target checked and the value checked and converted.
+    private assign(*self, op: string, t: EInfo, v: EInfo, at: Span) -> EInfo
         if is_error(t.ty) || is_error(v.ty) then return bad()
 
         if !self.modifiable(t, op, at) then return bad()
@@ -548,11 +605,8 @@ impl Checker
         false
     end assignable
 
-    private conditional(*self, test: Expr, yes: Expr, no: Expr, at: Span) -> EInfo
-        val c = self.rvalue(test)
-        val y = self.rvalue(yes)
-        val n = self.rvalue(no)
-
+    // `test ? yes : no`, the operands' values checked and converted.
+    private conditional(*self, test: Expr, c: EInfo, y: EInfo, n: EInfo, at: Span) -> EInfo
         if is_error(c.ty) || is_error(y.ty) || is_error(n.ty) then return bad()
 
         if !is_scalar(c.ty) then
