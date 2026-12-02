@@ -131,10 +131,11 @@ show_decl(d: Decl) -> string = d.kind match
 
         if prototype && params.is_empty() && !variadic then b.push("void")
 
+        // An identifier list shows its names; the definition shows their declarations.
         for i in 0..<params.len()
             if i > 0 then b.push(", ")
 
-            b.push(show_param(params[i]))
+            b.push(if prototype then show_param(params[i]) else decl_name(params[i].decl))
 
         if variadic then b.push(", ...")
 
@@ -392,7 +393,18 @@ show_unit(u: Unit) -> string
                     Compound(items) -> items
                     _ -> buf()
 
-                line(&b, 0, s"${show_specs(f.specs, 0)} ${show_decl(f.decl)} {")
+                if has_identifier_list(f.decl) then
+                    val params = function_params(f.decl)
+
+                    line(&b, 0, s"${show_specs(f.specs, 0)} ${show_decl(f.decl)}")
+
+                    for k in 0..<params.len()
+                        line(&b, 0, s"${show_param(params[k])};")
+
+                    line(&b, 0, "{")
+                else
+                    line(&b, 0, s"${show_specs(f.specs, 0)} ${show_decl(f.decl)} {")
+
                 block_rest(&b, body, 1)
 
     b.finish()

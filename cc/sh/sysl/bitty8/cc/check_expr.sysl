@@ -924,6 +924,26 @@ impl Checker
 
                     for i in 0..<params.len()
                         self.assignable(params[i], vs[i], s"argument ${i + 1} of ${who}", args[i].span)
+                else
+                    // A function an old-style definition gives: each argument converted to its
+                    // parameter's promotion as by assignment, any past them promoted (clang's reading
+                    // of §6.5.2.2p6), and a count other than the definition's warned of, as clang does
+                    // where the definition is seen, but not inside it.
+                    f.sym match
+                        Some(k) ->
+                            val g = self.syms[k]
+                            val inside = self.func match
+                                Some(c) -> c == k
+                                None -> false
+
+                            if g.kind == SymKind.Function && g.defined && !inside && vs.len() != params.len() then
+                                val how = if vs.len() > params.len() then "many" else "few"
+
+                                self.warn(Span(at.end - 1, at.end), s"too ${how} arguments in call to '${g.name}'")
+                        None -> ()
+
+                    for i in 0..<params.len()
+                        if i < vs.len() then self.assignable(params[i], vs[i], s"argument ${i + 1} of ${who}", args[i].span)
 
                 for i in 0..<vs.len()
                     if is_void(vs[i].ty) then self.err(args[i].span, s"argument ${i + 1} of ${who} has the type 'void'")

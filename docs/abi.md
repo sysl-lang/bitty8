@@ -78,6 +78,16 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
   `short` become `int`, and `float` becomes `double`) to a variadic argument and to every argument of
   a call through a declaration without a prototype, and requires a prototype for every variadic
   call; `va_arg(ap, double)` steps 8 bytes.
+- **An old-style definition** (`int f(c, x) char c; float x; { … }`, `cc.md` § Old-style
+  definitions) takes each parameter as its default argument promotion — a `char`, `short` or `_Bool`
+  as an `int`, a `float` as a `double` — which is what a call through a declaration without a
+  prototype pushes, and what a prototype naming the promotions (`int f(int, double);`) pushes too.
+  The callee makes each its declared type on entry, in its own slot: the narrower integer is the low
+  bytes already, a `_Bool` keeps the low bit, and a `float` is narrowed into the slot's low four bytes.
+  At `-mint32` a `char` parameter so takes 4 bytes, not the 2 of a prototype's `char`; at
+  `-mdouble=32` a `float` parameter takes 4, as a `double` does. Where an earlier prototype with as
+  many parameters declares the function, the definition takes the prototype's types and each
+  parameter travels as the prototype says.
 - Return values:
   - `char`, `int`, pointers: in D. A `char` result is zero- or sign-extended to the full D.
   - `long` and `float`: low word in D, high word in X.
@@ -381,7 +391,8 @@ from the archive.
   (C99 §6.3.1.8). `int` arithmetic wraps at 32 bits.
 - **Calls.** An `int` argument takes 4 bytes, low word first, as a `long` does; a `char` or `short`
   travels as such an `int` (its value in the low bytes), so `va_arg(ap, int)` steps 4 bytes and
-  `va_arg` of a pointer 2. Named parameters of type `char` or `short` still take 2. An `int` is
+  `va_arg` of a pointer 2. Named parameters of type `char` or `short` still take 2 (4 in an
+  old-style definition, which takes them as `int`s). An `int` is
   returned in X:D, high word in X, as a `long` is; `char`, `short` and pointers in D.
 - **Conditions** test all 32 bits; `!`, `&&`, `||` and the comparisons answer an `int` 0 or 1 in X:D.
 - **Bit-fields** of `int` and `unsigned int` are up to 32 bits wide; one of 31 bits or fewer promotes

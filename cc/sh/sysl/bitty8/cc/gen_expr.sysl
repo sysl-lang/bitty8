@@ -988,9 +988,11 @@ impl Gen
                     return
             _ -> ()
 
-        val (params, prototype) = pointee(self.rtype(callee)).kind match
-            TFunc(_, ps, _, proto) -> (ps, proto)
-            _ -> (buf(), false)
+        // A prototype's parameters, or an old-style definition's promoted ones (`docs/abi.md` § Calls):
+        // an argument for one is converted to its type, any other promoted.
+        val params = pointee(self.rtype(callee)).kind match
+            TFunc(_, ps, _, _) -> ps
+            _ -> buf()
         val result = if is_record(ret) then self.alloc(self.size(ret)) else -1
         var pushed: i64 = 0
         var i = args.len()
@@ -1004,7 +1006,7 @@ impl Gen
 
             val a = args[i]
             val at = self.rtype(a)
-            val pt = if prototype && i < params.len() then unqual(params[i]) else self.arg_promote(at)
+            val pt = if i < params.len() then unqual(params[i]) else self.arg_promote(at)
 
             if is_record(at) then
                 val n = self.size(at)

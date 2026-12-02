@@ -352,7 +352,9 @@ impl Checker
             if md.items.is_empty() then
                 md.specs.base match
                     Record(_, "", _) -> self.err(md.span, "an unnamed struct or union member is not C99: give it a name")
-                    _ -> ()
+                    // An enumeration's constants alone, as clang lets them be declared here.
+                    EnumType("", _) -> ()
+                    _ -> self.warn(md.specs.span, "declaration does not declare anything")
 
             for j in 0..<md.items.len()
                 val item = md.items[j]
@@ -625,7 +627,9 @@ impl Checker
 
                         self.declare_ordinary(s)
 
-                    types.push(pd.ty)
+                    // An old-style definition's parameter is passed as its promotion, and the
+                    // function's type says so (§6.9.1p7, as clang gives it).
+                    types.push(if prototype then pd.ty else self.tables.arg_promoted(pd.ty))
                     infos.push(ParamInfo(pd.name, pd.ty, if pd.name == "" then params[i].span else pd.span, pd.node))
 
                 self.tags.close()
@@ -649,6 +653,8 @@ impl Checker
         if d.specs.inline && (storage == "typedef" || d.items.is_empty()) then
             self.err(d.specs.inline_span, "'inline' can only appear on functions")
 
+        if d.items.is_empty() then self.declares_no_declarator(d.specs)
+
         for i in 0..<d.items.len()
             val item = d.items[i]
             val dd = self.declarator(item.decl, base, false)
@@ -669,6 +675,30 @@ impl Checker
             else
                 self.object_decl(dd, storage, file_scope, item.init, d.specs.storage_span)
     end declaration
+
+    // A declaration of specifiers `s` alone must declare a tag or an enumeration's constants
+    // (§6.7p2); a storage class or a qualifier then says nothing. clang's warnings: at the declaration,
+    // or at the word.
+    private declares_no_declarator(*self, s: Specs)
+        if s.storage == "typedef" then
+            self.warn(s.span, "typedef requires a name")
+            return
+
+        val declares = s.base match
+            Record(_, tag, _) -> tag != ""
+            EnumType(_, _) -> true
+            _ -> false
+
+        if !declares then
+            self.warn(s.span, "declaration does not declare anything")
+            return
+
+        if s.storage != "" then self.warn(s.storage_span, s"'${s.storage}' ignored on this declaration")
+
+        if s.is_const then self.warn(s.const_span, "'const' ignored on this declaration")
+
+        if s.is_volatile then self.warn(s.volatile_span, "'volatile' ignored on this declaration")
+    end declares_no_declarator
 
     // The linkage a declaration with storage `storage` gets: `static` at file scope is internal; an
     // `extern`, and a function with no storage class, take the linkage of a visible earlier
@@ -699,7 +729,8 @@ impl Checker
         if specs.inline && dd.name == "main" then self.err(specs.inline_span, "'main' is not allowed to be declared inline")
 
         val linkage = self.linkage_of(dd.name, storage, file_scope, true)
-        val s: &Sym = Sym(dd.name, SymKind.Function, dd.ty, 0, dd.span, linkage, defined, true, false)
+        val ty = if defined then self.old_style_type(dd) else dd.ty
+        val s: &Sym = Sym(dd.name, SymKind.Function, ty, 0, dd.span, linkage, defined, true, false)
         val idx = self.declare_ordinary(s)
 
         if idx < self.syms.len() && self.syms[idx].kind == SymKind.Function then
@@ -709,6 +740,83 @@ impl Checker
 
         idx
     end func_decl
+
+    // The type the definition `dd` gives its function. An old-style one after a prototype with as many
+    // parameters takes the prototype's type, its `...` too, where each parameter's promotion is
+    // compatible with the prototype's type or, failing that, its declared type is: clang's GNU
+    // extension, warned of in the second case, which keeps the prototype's type for the parameter.
+    // Otherwise its own, which `merge` judges.
+    private old_style_type(*self, dd: Declared) -> CType
+        val (ret, ps, prototype) = dd.ty.kind match
+            TFunc(r, p, _, pr) -> (r, p, pr)
+            _ -> return dd.ty
+
+        if prototype || dd.params.len() != ps.len() then return dd.ty
+
+        val prior = self.visible_function(dd.name) match
+            Some(i) -> self.syms[i]
+            None -> return dd.ty
+        val (ops, variadic, has_proto) = prior.ty.kind match
+            TFunc(_, p, v, pr) -> (p, v, pr)
+            _ -> return dd.ty
+
+        if !has_proto || ops.len() != ps.len() then return dd.ty
+
+        var loose: Buf[usize] = buf()
+
+        for i in 0..<ps.len()
+            val want = unqual(ops[i])
+
+            if self.tables.compatible(want, ps[i]) then continue
+
+            if !self.tables.compatible(want, unqual(dd.params[i].ty)) then return dd.ty
+
+            loose.push(i)
+
+        for i in loose
+            self.warn(dd.params[i].span,
+                s"promoted type '${self.show(ps[i])}' of K&R function parameter is not compatible with the parameter type '${self.show(unqual(ops[i]))}' declared in a previous prototype")
+
+        CType(TFunc(ret, ops, variadic, true), dd.ty.q)
+    end old_style_type
+
+    // The function `name` an earlier declaration in scope, or one with linkage in another block,
+    // declares.
+    private visible_function(self, name: string) -> Option[usize]
+        self.names.lookup(name) match
+            Some(i) -> return if self.syms[i].kind == SymKind.Function then Some(i) else None
+            None -> ()
+
+        for i in 0..<self.linked.len()
+            val o = self.syms[self.linked[i]]
+
+            if o.name == name && o.kind == SymKind.Function then return Some(self.linked[i])
+
+        None
+    end visible_function
+
+    // §6.7.5.3p15 for an old-style definition and a prototype of the same function, either first: as
+    // many parameters, no `...`, and each of the prototype's compatible with the promotion of the
+    // definition's.
+    private old_style_agrees(self, o: &Sym, s: &Sym) -> bool
+        val (def, other) = old_style_params(o.ty, o.defined) match
+            Some(ps) -> (ps, s.ty)
+            None -> old_style_params(s.ty, s.defined) match
+                Some(ps) -> (ps, o.ty)
+                None -> return true
+
+        other.kind match
+            TFunc(_, ps, variadic, prototype) ->
+                if !prototype then return true
+
+                if variadic || ps.len() != def.len() then return false
+
+                for i in 0..<ps.len()
+                    if !self.tables.compatible(unqual(ps[i]), def[i]) then return false
+
+                true
+            _ -> true
+    end old_style_agrees
 
     // An object declared with the storage class `storage`, written at `storage_span`.
     private object_decl(*self, dd: Declared, storage: string, file_scope: bool, init: Option[Init], storage_span: Span)
@@ -804,11 +912,24 @@ impl Checker
 
     // The later declaration `s` folded into the earlier `o` of the same entity.
     private merge(*self, o: &Sym, s: &Sym)
+        // A prototype after an old-style definition with parameters: clang's warning that C23 reads
+        // the definition otherwise, at the earlier declaration.
+        // Not for `(void)`, as clang.
+        val later_prototype = s.ty.kind match
+            TFunc(_, ps, variadic, prototype) -> prototype && (!ps.is_empty() || variadic)
+            _ -> false
+
+        old_style_params(o.ty, o.defined) match
+            Some(ps) ->
+                if !ps.is_empty() && later_prototype then
+                    self.warn(o.span, "a function declaration without a prototype is deprecated in all versions of C and is not supported in C23")
+            None -> ()
+
         if o.linkage == Linkage.Internal && s.linkage == Linkage.External then
             self.err(s.span, s"'${s.name}' is not 'static' here, but an earlier declaration is")
         elif o.linkage == Linkage.External && s.linkage == Linkage.Internal then
             self.err(s.span, s"'${s.name}' is 'static' here, but an earlier declaration is not")
-        elif !self.tables.compatible(o.ty, s.ty) then
+        elif !self.tables.compatible(o.ty, s.ty) || !self.old_style_agrees(o, s) then
             self.err(s.span, s"conflicting types for '${s.name}': '${self.show(o.ty)}' and '${self.show(s.ty)}'")
         elif o.defined && s.defined then
             self.err(s.span, s"redefinition of '${s.name}'")
@@ -885,6 +1006,12 @@ impl Checker
         self.names.close()
     end func_def
 end Checker
+
+// The parameters of an old-style definition's type `t`, `defined` saying it is a definition's: they
+// are passed as their promotions. `()` defines one with none.
+private old_style_params(t: CType, defined: bool) -> Option[Buf[CType]] = t.kind match
+    TFunc(_, ps, _, prototype) -> if defined && !prototype then Some(ps) else None
+    _ -> None
 
 // Whether an object of type `t` is const-qualified: an array's elements are (§6.7.3p8).
 private const_object(t: CType) -> bool = t.kind match

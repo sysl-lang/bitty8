@@ -205,6 +205,16 @@ struct TypeTables
     // A floating type is its own: `float` is not promoted (C99 §6.3.1.8, `FLT_EVAL_METHOD` 0).
     promote(self, t: CType) -> CType = if is_floating(t) then unqual(t) else t_int_of(self.target.promote(self.int_kind(t)))
 
+    // The default argument promotions (§6.5.2.2p6): an integer's promotion, `double` for a `float`,
+    // any other type itself, unqualified.
+    arg_promoted(self, t: CType) -> CType
+        if t.kind is TFloat(Float) then return t_double()
+
+        if is_integer(t) then return self.promote(t)
+
+        unqual(t)
+    end arg_promoted
+
     // The promotion of a bit-field of type `t` and `width` bits, as clang gives it (§6.3.1.1p2): one
     // narrower than `int`, or as wide and signed, is an `int`, one as wide and unsigned an `unsigned
     // int`, whatever its declared type; a wider one, which only a `long` may be, promotes as its type.
@@ -329,7 +339,7 @@ struct TypeTables
         for i in 0..<ps.len()
             val p = unqual(ps[i])
 
-            if is_integer(p) && !self.compatible(p, self.promote(p)) then return false
+            if !self.compatible(p, self.arg_promoted(p)) then return false
 
         true
     end compatible_funcs
@@ -349,6 +359,9 @@ struct TypeTables
                 _ -> return a
             TFunc(r1, p1, v1, pr1) -> b.kind match
                 TFunc(r2, p2, v2, pr2) ->
+                    // Of two without a prototype, an old-style definition's parameters are kept.
+                    if !pr1 && !pr2 && p2.is_empty() then return CType(TFunc(self.composite(r1, r2), p1, v1, pr1), a.q)
+
                     if !pr1 then return CType(TFunc(self.composite(r1, r2), p2, v2, pr2), a.q)
                     if !pr2 then return CType(TFunc(self.composite(r1, r2), p1, v1, pr1), a.q)
 

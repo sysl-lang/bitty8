@@ -441,6 +441,60 @@ internal linkage named in an inline function with external linkage, inline defin
 `'inline' can only appear on functions`, on an object `'inline' on 'x', which is not a function`,
 and on `main` `'main' is not allowed to be declared inline`.
 
+### Old-style definitions
+
+A definition may name its parameters in an identifier list and declare them in a declaration list
+before its body (C99 §6.9.1p6), `long scale(c, f, l) signed char c; float f; long l; { … }`: any
+order, `register` allowed, an array parameter a pointer and a function parameter a pointer to a
+function, as in a prototype. Every such definition draws clang's warning `a function definition
+without a prototype is deprecated in all versions of C and is not supported in C23`, at its name.
+The declaration list's constraints are clang's errors, at clang's places: a parameter left undeclared,
+`parameter 'b' was not declared, defaults to 'int'; ISO C99 and later do not support implicit int`
+(an error in clang since 16, so C89's implicit `int` is refused); a name not in the list, `parameter
+named 'z' is missing`; a parameter declared twice or named twice, `redefinition of parameter 'a'`; a
+storage class but `register`, `invalid storage class specifier in function declarator`; `inline`,
+`'inline' can only appear on functions`; an initializer, `expected ';' at end of declaration`; a
+declaration with no declarator, `declaration does not declare a parameter`. An identifier list
+anywhere but a definition's own declarator is `a parameter list without types is only allowed in a
+function definition`; a declaration list after a prototype or `()` is `expected ';' after top level
+declarator`; a list mixing names and types is `expected identifier`, `unknown type name 'T'` or `type
+specifier missing, defaults to 'int'; …`.
+
+The function has no prototype, and its type records each parameter's default argument promotion
+(§6.5.2.2p6: a `char`, `short` or `_Bool` an `int` — an `unsigned short` an `unsigned int` at a 16-bit
+`int` — a `float` a `double`). Each parameter arrives as that promotion (`abi.md` § Calls) and is made
+its declared type on entry: a narrower integer is its low bytes already, a `_Bool` keeps the low bit
+as clang truncates it (`b(2)` is 0), and a `float` is narrowed from the `double` — no code at all at
+`-mdouble=32`. A call where the definition is seen converts each argument to that promotion as by
+assignment, as clang does (`half(7)` passes `7.0`), promotes any argument past them, and warns of a
+count other than the definition's, `too many arguments in call to 'g'` (or `too few`), at its `)` — but
+not inside the definition itself, nor through a pointer or an earlier `()` declaration, which promote
+every argument.
+
+A prototype after the definition must have as many parameters, no `...`, and each compatible with the
+promotion (§6.7.5.3p15), or the types conflict; one with parameters draws clang's warning `a function
+declaration without a prototype is deprecated in all versions of C and is not supported in C23`, at the
+definition. A prototype before it with as many parameters gives the function its type, its `...`
+too, when each parameter of it is compatible with the promotion, or failing that with the declared
+type — clang's GNU extension, warned of at the parameter, `promoted type 'int' of K&R function
+parameter is not compatible with the parameter type 'char' declared in a previous prototype`; the
+parameter then travels as the prototype says. Otherwise the types conflict. A prototype after a `()`
+declaration must likewise name promotions: `int f(); int f(float);` conflicts.
+
+Not given: clang's other `-Wdeprecated-non-prototype` warnings — on a `()` declaration a definition
+or prototype follows, and on a call passing arguments to a function without a prototype — which do not
+concern old-style definitions alone; and clang's notes, as b8cc gives none.
+
+### Declarations that declare nothing
+
+A declaration must declare a declarator, a tag or an enumeration's constants (§6.7p2). One that does
+not is clang's warning at its start, at file scope, in a block or as a member: `int;`, `static int;`,
+`T;` of a typedef name, an untagged `struct { int a; };`, a member `int;` or `struct Q;` —
+`declaration does not declare anything` (a member that is an untagged enumeration's constants
+excepted, as clang). A `typedef` with no declarator, whatever it also declares, is `typedef requires a
+name`. On a declaration of a tag or of enumeration constants alone, a storage class or a `const` or
+`volatile` is ignored: `'static' ignored on this declaration`, at the word, the storage class first.
+
 ### Translation limits
 
 C99 §5.2.4.1 asks for a 4095-character logical line and 63 levels of parentheses; the compiler goes
@@ -918,8 +972,6 @@ Each of these is a diagnostic, never a misreading.
 | --- | --- |
 | an unknown directive (`#warning`, `# 33 "x.c"`) | `unknown preprocessing directive '#warning'` |
 | a variable-length array parameter `[*]` | `variable-length array declarators '[*]' are not supported` |
-| an old-style parameter list, `int f(a, b)` | `old-style parameter lists are not supported: give each parameter a type` |
-| an old-style definition, `int f() int a; { … }` | `old-style function definitions are not supported: declare the parameters in the parentheses` |
 | `_Complex`, `_Imaginary` | `'_Complex' types are not supported` |
 | the GNU designator range `[a ... b] =` | `designator ranges '[a ... b]' are not supported` |
 | the GNU case range `case a ... b:` | `case ranges 'case a ... b:' are not supported` |

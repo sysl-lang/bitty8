@@ -758,13 +758,23 @@ impl Gen
         else
             self.hidden = -1
 
+        // Each parameter arrives as the function's type says, which for an old-style definition is
+        // its promotion (`docs/abi.md` § Calls); one declared otherwise is converted on entry, in place.
+        val passed = self.c.lookup(name) match
+            Some(fs) -> fs.ty.kind match
+                TFunc(_, ps, _, _) -> ps
+                _ -> buf()
+            None -> buf()
+
         for i in 0..<params.len()
             self.c.sym_declared(params[i].decl) match
                 Some(s) ->
                     val t = self.c.sym(s).ty
+                    val p = if passed.len() == params.len() then unqual(passed[i]) else t
 
                     self.locals.put(s, at)
-                    at += self.slot(t)
+                    self.demote(at, p, t)
+                    at += self.slot(p)
                 None -> at += 2
 
         self.va_area = at
@@ -784,6 +794,28 @@ impl Gen
 
         self.label(self.ret_label)
     end body
+
+    // The parameter at `at` in the frame, passed as a `p`, made the `t` it is declared. A `_Bool` keeps
+    // its argument's low bit, as clang truncates it; a `float` passed as an 8-byte `double` is
+    // narrowed. Any other integer's value is in its low bytes already, at the lower address, and a
+    // `float` passed as a binary32 `double` (`-mdouble=32`) is the same bits.
+    demote(*self, at: i64, p: CType, t: CType)
+        if t.kind is TInt(Bool) then
+            if p.kind is TInt(Bool) then return
+
+            val m = self.place_mem(Place.Frame(at))
+
+            self.ld8(Reg.B, m)
+            self.alu_imm(And, Reg.B, 1)
+            self.st8(m, Reg.B)
+            return
+
+        if !is_floating(t) || self.size(p) == self.size(t) then return
+
+        self.load_place(Place.Frame(at), p)
+        self.convert(p, t)
+        self.store_place(Place.Frame(at), t)
+    end demote
 
     // -- statements -------------------------------------------------------------------------------
 

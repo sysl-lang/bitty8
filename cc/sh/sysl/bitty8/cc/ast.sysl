@@ -86,9 +86,12 @@ struct Specs
     is_volatile: bool
     is_restrict: bool
     base: BaseType
-    // Where the storage class and `inline` were written, when they were.
+    // Where the storage class, `inline`, the first `const` and the first `volatile` were written,
+    // when they were.
     storage_span: Span
     inline_span: Span
+    const_span: Span
+    volatile_span: Span
 end Specs
 
 // `const`, `volatile` and `restrict` on a pointer or an array parameter.
@@ -116,13 +119,16 @@ enum DeclKind
     // `inner [ static quals size ]`; `size` is absent for `[]`.
     DArray(inner: Decl, quals: Quals, is_static: bool, size: Option[Expr])
     // `inner ( params )`. `prototype` is false for `()`, which says nothing about the parameters;
-    // `(void)` is a prototype with no parameters.
+    // `(void)` is a prototype with no parameters. Parameters with `prototype` false are an identifier
+    // list (§6.7.5.3p3): each an `int` named as written until a definition's declaration list gives it
+    // its specifiers and declarator (§6.9.1p6).
     DFunc(inner: Decl, params: Buf[Param], variadic: bool, prototype: bool)
 end DeclKind
 
 decl(span: Span, kind: DeclKind) -> Decl = Decl(span, kind)
 
-// One parameter of a prototype: `const char *s`, or `int` with no name.
+// One parameter of a prototype: `const char *s`, or `int` with no name; or a name of an identifier
+// list, with the declaration that gives it its type.
 struct Param
     span: Span
     specs: Specs
