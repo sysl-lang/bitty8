@@ -5,14 +5,14 @@ import sysl.buf.{Buf, buf}
 
 // The files mica is built from (`libc_sources.sysl`, `docs/libc.md` § Porting): every file under
 // `libc/`'s directories is read by some configuration of the library — a header, a C source, an
-// internal header or a member of the port — and read once, so a file nobody lists turns the suite red,
-// and a listed path with no file panics naming it (`mica_text`).
+// internal header or a member of the port, of either math tier — and read once, so a file nobody lists
+// turns the suite red, and a listed path with no file panics naming it (`mica_text`).
 
 // Every path under `libc/` some configuration of the library reads, as many times as the lists name
 // it: the installed headers, every C source with the core's C for the members a port may supply (the
-// portable library, binary64 sources and all), the internal headers, the port's members for a 16-bit
-// `int` and binary64 `double` and for a 32-bit `int` and binary32 `double`, and the port's members in
-// place of the core's.
+// portable library, binary64 sources and all, and the small math tier's own), the internal headers,
+// the port's members for a 16-bit `int` and binary64 `double` and for a 32-bit `int` and binary32
+// `double`, the small tier's mark, and the port's members in place of the core's.
 private libc_files_read() -> Buf[string]
     var p: Buf[string] = buf()
 
@@ -21,10 +21,16 @@ private libc_files_read() -> Buf[string]
 
     for s in libc_c_sources(true, false) do p.push(s.path)
 
+    for s in libc_c_sources(true, false, small_math_target())
+        if s.tier == MathTier.Small then p.push(s.path)
+
     for h in LIBC_INTERNAL_HEADERS do p.push(h)
 
     for t in [default_target(), variant_target(4, false, 4)]
         for a in libc_port_required_paths(t) do p.push(a)
+
+    for a in libc_port_required_paths(small_math_target())
+        if a.contains("/mathsmall/") then p.push(a)
 
     for a in libc_port_override_paths() do p.push(a)
 
@@ -79,6 +85,14 @@ files_member_and_header_names_are_unique()
     assert_eq(repeated(c), "")
     assert_eq(repeated(h), "")
 
+    var small: Buf[string] = buf()
+
+    for s in libc_c_sources(true, false, small_math_target()) do small.push(asm_name_of(s.name))
+
+    for a in libc_port_required(small_math_target()) do small.push(a.name)
+
+    assert_eq(repeated(small), "")
+
 @test
 files_a_source_is_named_by_its_file_and_read_from_its_path()
     val c = libc_c_sources()
@@ -103,4 +117,15 @@ files_a_source_is_named_by_its_file_and_read_from_its_path()
         "arch/bitty8/src/double32/__b8_double32.s")
     assert_eq(libc_port_required_paths(double32_target()).join(" "),
         "arch/bitty8/src/setjmp.s arch/bitty8/src/longjmp.s arch/bitty8/src/double32/__b8_double32.s")
+    assert_eq(libc_port_required_paths(small_math_target()).join(" "),
+        "arch/bitty8/src/setjmp.s arch/bitty8/src/longjmp.s arch/bitty8/src/mathsmall/__b8_math_small.s")
+    assert_eq(libc_port_required_paths(small_math_target(double32_target())).join(" "),
+        "arch/bitty8/src/setjmp.s arch/bitty8/src/longjmp.s arch/bitty8/src/double32/__b8_double32.s")
+
+    var paths = ""
+
+    for s in libc_c_sources(true, true, small_math_target())
+        if s.name == "sin.c" then paths = paths + s" ${s.path}"
+
+    assert_eq(paths, " src/math/small/sin.c")
 end files_a_source_is_named_by_its_file_and_read_from_its_path

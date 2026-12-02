@@ -16,9 +16,10 @@ b8emu prog.bin
 ```
 b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g]
      [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64]
-     [-T map] [--base] [-nostdlib] [--sysroot dir] [-v] file…
+     [-mmath=small|-mmath=exact] [-T map] [--base] [-nostdlib] [--sysroot dir] [-v] file…
 b8cc --make-sysroot dir [--config file] [-D key=value] [--host emu|none] [-O0|-O1]
-     [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64] [-v]
+     [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64]
+     [-mmath=small|-mmath=exact] [-v]
 ```
 
 A `.c` file is compiled, a `.s` file assembled, and `.b8o` objects and `.b8a` archives go to the
@@ -47,6 +48,7 @@ information, as `b8ld` does (`object-format.md` § Outputs).
 | `-fsigned-char`, `-funsigned-char` | plain `char` signed, or unsigned (the default), for every `.c` input (§ The target); the last of them wins. `--make-sysroot` builds `libc.b8a` with it |
 | `-mint32`, `-mint16` | `int` 32 bits, with `size_t` and `ptrdiff_t` `unsigned short` and `short`, or 16 (the default), for every `.c` input (§ The target, `abi.md` § The 32-bit int); the last of them wins. `--make-sysroot` builds its whole library for it, and the sysroot must then be one built with the same option |
 | `-mdouble=32`, `-mdouble=64` | `double` and `long double` binary32, four bytes, or binary64 (the default), for every `.c` input (§ The 32-bit double, `abi.md` § The 32-bit double); the last of them wins, and it composes with `-mint32`. `--make-sysroot` builds its whole library for it (`libc.md` § The 32-bit double), and the sysroot must then be one built with the same option |
+| `-mmath=small`, `-mmath=exact` | the C library's small math tier, or its exact one (the default): the `double` transcendental functions in plain binary64 arithmetic, some 60% of the exact tier's code, within 2 ulps (4 for erfc, lgamma and tgamma) (`libc.md` § The small math tier); the last of them wins, and it composes with `-mint32`. A unit compiled with it predefines `__B8_MATH_SMALL__` and imports `__b8_math_small`, which only a library of the tier defines; `--make-sysroot` builds its library for it, and the sysroot must then be one built with the same option. Under `-mdouble=32` it is accepted and changes nothing: every `double` function is already its `float` one |
 | `--config file`, `-D key=value`, `--host emu\|none` | `--make-sysroot` only: the sysroot's configuration file, one setting of it, and its system stubs (§ The sysroot, `libc.md` § Configuration); `--config` and `--host` anywhere else are errors naming `--make-sysroot` |
 | `-T map`, `--base` | the linker's memory map and stored-range image, as `b8ld` takes them; `--base` prints `base 0xNNNN` |
 | `-nostdlib` | a bare link: no `crt0.b8o` and no archive, so the inputs bring their own start code (and a `-T` map) |
@@ -93,7 +95,7 @@ name with no file is refused naming its path. The archives are built by the code
 `b8ar c` makes of their sources.
 
 The sysroot is built for its **configuration** (`libc.md` § Configuration, `sysroot_config.sysl`):
-the defaults, then `--config`'s file, then the command line's `-O`, `-f…-char`, `-mint…`, `--host`
+the defaults, then `--config`'s file, then the command line's `-O`, `-f…-char`, `-mint…`, `-mdouble=…`, `-mmath=…`, `--host`
 and `-D key=value` settings in the order given, so an option beats the file wherever it stands and
 of two options the later wins. A refused setting is an error naming the file and line, or the
 option, and writes nothing; `-v` names the options and every setting that is not the default
@@ -102,6 +104,13 @@ option, and writes nothing; `-v` names the options and every setting that is not
 `sys/hosted/int32/` (`abi.md` § The 32-bit int). With `-mdouble=32` (`double = 32`), `libc.b8a` leaves
 out every binary64 source, holds each double and `l` function as its float one under a second name,
 and takes `__b8_double32` from `libc/arch/bitty8/src/double32/` (`libc.md` § The 32-bit double).
+With `-mmath=small` (`math = small`), `libc.b8a` takes the double transcendental functions and their
+cores from `libc/src/math/small/` in place of the exact tier's, members of the same names, and
+`__b8_math_small` from `libc/arch/bitty8/src/mathsmall/`; `sysroot.conf` says `math = small` and
+`b8config.h` defines `__B8_CONFIG_MATH_SMALL` and refuses a unit not compiled with the option
+(`libc.md` § The small math tier). An exact sysroot's two files are what they were before the key: the
+eight default sysroots and `-mdouble=32`'s are byte for byte those of the compiler before it. Under
+`-mdouble=32` the key changes no file but `sysroot.conf`.
 `crt0.b8o` and `libb8rt.b8a` are the same for every configuration. `libb8host.b8a`'s `_sbrk` is written with the configuration's `sbrk_margin` (emu) or
 `heap_top` (none) in its `.equ` line.
 

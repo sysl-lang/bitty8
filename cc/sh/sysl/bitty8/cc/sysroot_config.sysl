@@ -4,7 +4,7 @@ import sysl.buf.{Buf, buf}
 import sysl.text.str_builder
 
 // A sysroot's configuration (`docs/libc.md` § Configuration): everything `b8cc --make-sysroot` builds
-// by. The target's `int`, `double` and `char`, the peephole pass, the system stubs (`host`) and the C library's
+// by. The target's `int`, `double` and `char`, the math tier, the peephole pass, the system stubs (`host`) and the C library's
 // tunables, read from a `--config` file, then from the command line, over the defaults. A sysroot
 // carries it twice: `sysroot.conf`, which builds the same sysroot again, and `include/b8config.h`,
 // which the library's sources read their tunables from.
@@ -105,6 +105,10 @@ apply_setting(c: SysrootConfig, key: string, value: string) -> Result[SysrootCon
             if value != "32" && value != "64" then return Err(s"'double' must be 32 or 64, not '${value}'")
 
             r.target = with_double_size(r.target, if value == "32" then 4 else 8)
+        "math" ->
+            if value != "small" && value != "exact" then return Err(s"'math' must be small or exact, not '${value}'")
+
+            r.target.small_math = value == "small"
         "char" ->
             if value != "signed" && value != "unsigned" then return Err(s"'char' must be signed or unsigned, not '${value}'")
 
@@ -215,7 +219,8 @@ config_note(c: SysrootConfig) -> string
 end config_note
 
 // `sysroot.conf`: every setting of `c`, each on its line in a fixed order, which `parse_config` reads
-// back as `c`.
+// back as `c`. `math` is written only when it is `small`, so a sysroot of the exact tier records what it
+// did before the key existed.
 config_text(c: SysrootConfig) -> string
     var b = str_builder()
     val keys = num_keys()
@@ -225,6 +230,9 @@ config_text(c: SysrootConfig) -> string
     b.push(s"optimize = ${if c.optimize then 1 else 0}\n")
     b.push(s"int = ${c.target.int_size * 8}\n")
     b.push(s"double = ${c.target.double_size * 8}\n")
+
+    if c.target.small_math then b.push("math = small\n")
+
     b.push(s"char = ${if c.target.char_signed then "signed" else "unsigned"}\n")
     b.push(s"host = ${c.host}\n")
 
@@ -244,7 +252,9 @@ value_text(key: string, v: u64) -> string = if key == "heap_top" then f"0x${v}%0
 // read their tunables from, and a check that a unit including it is compiled for the `int` the
 // sysroot was built for — with the other, every limit and type the headers wrote in would be wrong —
 // and for its `double`, whose every function in the library takes and answers the format it was
-// built for.
+// built for. A sysroot of the small math tier also says so, `__B8_CONFIG_MATH_SMALL`, and refuses a
+// unit not compiled with `-mmath=small` (which predefines `__B8_MATH_SMALL__`); the exact tier's
+// header is what it was before the tiers.
 config_header(c: SysrootConfig) -> string
     var b = str_builder()
     val keys = num_keys()
@@ -258,6 +268,9 @@ config_header(c: SysrootConfig) -> string
     b.push(s"#define __B8_CONFIG_OPTIMIZE ${if c.optimize then 1 else 0}\n")
     b.push(s"#define __B8_CONFIG_INT ${bits}\n")
     b.push(s"#define __B8_CONFIG_DOUBLE ${dbits}\n")
+
+    if c.target.small_math_tier() then b.push("#define __B8_CONFIG_MATH_SMALL 1\n")
+
     b.push(s"#define __B8_CONFIG_CHAR_SIGNED ${if c.target.char_signed then 1 else 0}\n")
     b.push(s"#define __B8_CONFIG_HOST_NONE ${if c.host == "none" then 1 else 0}\n")
 
@@ -269,6 +282,13 @@ config_header(c: SysrootConfig) -> string
     b.push("#endif\n")
     b.push(s"\n#if __SIZEOF_DOUBLE__ != ${c.target.double_size}\n")
     b.push(s"#error \"this sysroot is built for a ${dbits}-bit double: compile with -mdouble=${dbits}, or use a sysroot built for the other\"\n")
-    b.push("#endif\n\n#endif\n")
+    b.push("#endif\n")
+
+    if c.target.small_math_tier() then
+        b.push("\n#ifndef __B8_MATH_SMALL__\n")
+        b.push("#error \"this sysroot is built for the small math tier: compile with -mmath=small, or use a sysroot of the exact tier\"\n")
+        b.push("#endif\n")
+
+    b.push("\n#endif\n")
     b.finish()
 end config_header

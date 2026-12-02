@@ -90,6 +90,17 @@ b8cc --make-sysroot sysroot-d32 -mdouble=32
 b8cc -mdouble=32 --sysroot sysroot-d32 main.c -o prog.bin
 ```
 
+`-mmath=small` keeps `double` binary64 but builds the library with the small math tier: the 27 double
+transcendental functions in plain binary64 arithmetic with short polynomials, within 2 ulps (4 for
+erfc, lgamma and tgamma), 37 749 bytes of code where the exact tier's are 63 139 — a `sin` links 2484
+bytes of mica where it linked 7061 — at the price of sin, cos and tan answering a NaN from |x| =
+2^20 · π/2 on (`docs/libc.md` § The small math tier):
+
+```
+b8cc --make-sysroot sysroot-small -mmath=small
+b8cc -mmath=small --sysroot sysroot-small main.c -o prog.bin
+```
+
 A sysroot is built for a configuration (`docs/libc.md` § Configuration): a `key = value` file and
 `-D key=value` settings over the defaults give `FOPEN_MAX`, `BUFSIZ`, the stream and `printf`
 buffers, the heap's limits and the target, and `--host none` swaps the emulator's system stubs for

@@ -84,6 +84,13 @@ int32_target() -> Target = with_int_size(default_target(), 4)
 // The default target with `double` and `long double` binary32 (`-mdouble=32`).
 double32_target() -> Target = with_double_size(default_target(), 4)
 
+// `t` compiled for the small math tier (`-mmath=small`, `docs/libc.md` § The small math tier).
+small_math_target(t: Target = default_target()) -> Target
+    var r = t
+
+    r.small_math = true
+    r
+
 // The default target with `int` `int_size` bytes wide, `double` `double_size`, and plain `char` signed
 // when `signed_char`.
 variant_target(int_size: u64, signed_char: bool, double_size: u64 = 8) -> Target

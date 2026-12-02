@@ -1,0 +1,190 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{read_text, remove_dir_all}
+import e2e.sh.sysl.bitty8.e2e.run_program
+
+// The small math tier (`docs/libc.md` § The small math tier, `docs/cc.md` § The driver, § The sysroot):
+// `-mmath=small` and the sysroot key `math = small` choose the C library whose double transcendental
+// functions are `libc/src/math/small/`'s, marked so a unit and a library of different tiers do not
+// link; the exact tier is the default and its sysroot is what it was before the option. The functions
+// themselves are `libccheck`'s (`tests_libc_small.sysl`).
+
+// `-mmath=small` and `-mmath=exact`, the last winning, composing with `-mint32`; any other spelling is
+// refused. Under `-mdouble=32` the option is kept but is no tier: every `double` function is already
+// its `float` one. The tier predefines `__B8_MATH_SMALL__`, nothing else does.
+@test
+sm_the_option_and_the_target()
+    assert_eq(parse_args(["b8cc", "-mmath=small", "t.c"]).unwrap().target, small_math_target())
+    assert_eq(parse_args(["b8cc", "-mmath=small", "-mmath=exact", "t.c"]).unwrap().target, default_target())
+    assert_eq(parse_args(["b8cc", "-mmath=exact", "-mmath=small", "t.c"]).unwrap().target, small_math_target())
+    assert_eq(parse_args(["b8cc", "-mint32", "-mmath=small", "t.c"]).unwrap().target, small_math_target(int32_target()))
+    assert_eq(parse_args(["b8cc", "-mmath=fast", "t.c"]).unwrap_err(), "unknown option '-mmath=fast'")
+    assert_eq(parse_args(["b8cc", "-mmath", "t.c"]).unwrap_err(), "unknown option '-mmath'")
+    assert(small_math_target().small_math_tier())
+    assert(small_math_target(int32_target()).small_math_tier())
+    assert(!small_math_target(double32_target()).small_math_tier())
+    assert(!default_target().small_math_tier())
+    assert(small_math_target().predefined().ends_with("#define __B8_MATH_SMALL__ 1\n"))
+    assert(!default_target().predefined().contains("__B8_MATH_SMALL__"))
+    assert(!small_math_target(double32_target()).predefined().contains("__B8_MATH_SMALL__"))
+    assert_eq(small_math_target(double32_target()).predefined(), double32_target().predefined())
+end sm_the_option_and_the_target
+
+// A unit compiled for the small tier imports `__b8_math_small`, which only a library of that tier
+// defines: linked with the exact library it is refused, naming the symbol; with the small one it runs.
+// A unit of the exact tier, or of the small one under `-mdouble=32`, imports nothing of the kind; with
+// `-mint32` both marks are imported, the tier's last.
+@test
+sm_a_unit_will_not_link_with_the_exact_library()
+    var t = test_files()
+
+    t.add("t.c", "int main(void) { return 0; }\n")
+
+    val small = b8_compile_named(t, "t.c", true, small_math_target())
+    val plain = b8_compile_named(t, "t.c")
+
+    assert(small.text.contains("        .global __b8_math_small\n"))
+    assert(!plain.text.contains("__b8_math_small"))
+    assert(!b8_compile_named(t, "t.c", true, small_math_target(double32_target())).text.contains("__b8_math_small"))
+
+    run_program(pieces_with(small.text, libc_console()).view(), STEPS, "".bytes) match
+        Ok(_) -> panic("a small-tier unit linked with the exact library")
+        Err(f) -> if !f.message.contains("'__b8_math_small' is undefined; it is used by t.b8o") then panic(f.message)
+
+    run_program(pieces_with(small.text, libc_console(true, small_math_target()), small_math_target()).view(), STEPS, "".bytes) match
+        Ok(r) -> assert_eq(r.status, 0)
+        Err(f) -> panic(f.message)
+
+    val both = small_math_target(int32_target())
+
+    assert(b8_compile_named(t, "t.c", true, both).text.contains("        .global __b8_abi_int32\n        .global __b8_math_small\n"))
+
+    var names: Buf[string] = buf()
+
+    for m in libc_console(true, both) do names.push(m.name)
+
+    assert(names.join(" ").ends_with("__b8_int32.s __b8_math_small.s"))
+end sm_a_unit_will_not_link_with_the_exact_library
+
+// The small tier's library: no source of the exact tier's transcendental code, every source of the
+// small tier's, each member name once; the exact library has none of the small tier's and is the list
+// it was; under `-mdouble=32` the tier changes nothing.
+@test
+sm_the_library_of_each_tier()
+    val small = libc_c_sources(true, true, small_math_target())
+    val exact = libc_c_sources()
+    var names: Buf[string] = buf()
+    var tiers = ""
+
+    for s in small
+        names.push(s.name)
+
+        if s.tier == MathTier.Exact then tiers = tiers + s" exact:${s.path}"
+
+    for s in exact
+        if s.tier == MathTier.Small then tiers = tiers + s" small:${s.path}"
+
+    assert_eq(tiers, "")
+
+    var seen: Buf[string] = buf()
+    var twice = ""
+
+    for n in names
+        if seen.contains(n) then twice = twice + s" ${n}"
+
+        seen.push(n)
+
+    assert_eq(twice, "")
+
+    var count = 0
+
+    for s in libc_transcendental_sources()
+        if s.tier == MathTier.Small then
+            count += 1
+
+            assert(names.contains(s.name))
+            assert(s.path.starts_with("src/math/small/"))
+
+    assert_eq(count, 41)
+    assert_eq(small.len(), exact.len() - 47 + 41)
+
+    var d32 = ""
+    var d32small = ""
+
+    for s in libc_c_sources(true, true, double32_target()) do d32 = d32 + s" ${s.path}"
+
+    for s in libc_c_sources(true, true, small_math_target(double32_target())) do d32small = d32small + s" ${s.path}"
+
+    assert_eq(d32small, d32)
+end sm_the_library_of_each_tier
+
+// The configuration's `math` key: `small` or `exact`, written to `sysroot.conf` only when `small` (an
+// exact sysroot's file is what it was before the key) and read back; `b8config.h` of the small tier
+// says so and refuses a unit not compiled for it; under `-mdouble=32` the header has neither.
+@test
+sm_the_configuration_key()
+    val small = parse_config("math = small", "t.conf").unwrap()
+
+    assert_eq(small.target, small_math_target())
+    assert_eq(parse_config("math = exact", "t.conf").unwrap().target, default_target())
+    assert_eq(parse_config("math = fast", "t.conf").unwrap_err(), "t.conf:1: 'math' must be small or exact, not 'fast'")
+    assert_eq(parse_config("math = Small", "t.conf").unwrap_err(), "t.conf:1: 'math' must be small or exact, not 'Small'")
+    assert(!config_text(default_config()).contains("math"))
+    assert(config_text(small).contains("\ndouble = 64\nmath = small\nchar = unsigned\n"))
+    assert_eq(parse_config(config_text(small), "sysroot.conf").unwrap(), small)
+
+    val h = config_header(small)
+
+    assert(h.contains("#define __B8_CONFIG_DOUBLE 64\n#define __B8_CONFIG_MATH_SMALL 1\n#define __B8_CONFIG_CHAR_SIGNED 0\n"))
+    assert(h.ends_with("#endif\n\n#ifndef __B8_MATH_SMALL__\n#error \"this sysroot is built for the small math tier: compile with " +
+        "-mmath=small, or use a sysroot of the exact tier\"\n#endif\n\n#endif\n"))
+    assert(!config_header(default_config()).contains("MATH"))
+
+    var d32 = default_config()
+
+    d32.target = small_math_target(double32_target())
+
+    assert(!config_header(d32).contains("MATH"))
+    assert(config_text(d32).contains("\ndouble = 32\nmath = small\n"))
+end sm_the_configuration_key
+
+// `b8cc --make-sysroot -mmath=small` builds the small tier's library and says so with `-v`; a program
+// built with `-mmath=small` over it runs; the same source compiled without the option over it is
+// refused by `b8config.h`, and its object, compiled for the tier, linked over the exact sysroot is
+// refused at the link. With `-mdouble=32` the library is `-mdouble=32`'s.
+@test
+sm_the_driver_options_and_sysroot()
+    val dir = scratch()
+    val root = s"${dir}/root"
+    val made = b8cc_ok(["--make-sysroot", root, "-mmath=small", "-v"])
+
+    assert(made.err.contains(s"b8cc: build the sysroot ${root} (-O1 -mmath=small)\n"))
+    assert(same_bytes(bytes_of(s"${root}/libc.b8a"), archive_bytes(libc_members(true, small_math_target()))))
+    assert(read_text(s"${root}/sysroot.conf").unwrap().contains("\ndouble = 64\nmath = small\nchar = unsigned\n"))
+
+    val src = put(dir, "t.c", "#include <stdio.h>\n#include <math.h>\nint main(void) { printf(\"%.17g %.17g\\n\", sin(1.0), exp(1.0)); return 0; }\n")
+    val _ = b8cc_ok(["-mmath=small", "--sysroot", root, "-o", s"${dir}/t.bin", src])
+
+    assert_eq(run_bin(s"${dir}/t.bin").output, "0.8414709848078965 2.7182818284590455\n")
+
+    val wrong = b8cc(["--sysroot", root, "-c", "-o", s"${dir}/w.b8o", src])
+
+    assert(wrong.status != 0)
+    assert(wrong.err.contains("this sysroot is built for the small math tier: compile with -mmath=small, or use a sysroot of the exact tier"))
+
+    val plain = sysroot_in(dir)
+    val _ = b8cc_ok(["-mmath=small", "--sysroot", root, "-c", "-o", s"${dir}/t.b8o", src])
+    val refused = b8cc(["--sysroot", plain, "-o", s"${dir}/u.bin", s"${dir}/t.b8o"])
+
+    assert(refused.status != 0)
+    assert(refused.err.contains("'__b8_math_small' is undefined"))
+
+    val narrow = s"${dir}/narrow"
+    val n = b8cc_ok(["--make-sysroot", narrow, "-mdouble=32", "-mmath=small", "-v"])
+
+    assert(n.err.contains(s"b8cc: build the sysroot ${narrow} (-O1 -mdouble=32)\n"))
+    assert(same_bytes(bytes_of(s"${narrow}/libc.b8a"), archive_bytes(libc_members(true, double32_target()))))
+    remove_dir_all(dir).unwrap()
+end sm_the_driver_options_and_sysroot

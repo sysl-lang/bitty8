@@ -31,18 +31,35 @@ mica_text(path: string) -> string = embedded_text(MICA, "libc", path)
 // core only they reach, strtod, binary64's packing and unpacking, nexttowardf over a binary64 `long
 // double` — and the path under `libc/` it is read from, empty for one written from the configuration
 // (`b8config.h`). A library built for `-mdouble=32` leaves each binary64 source out and defines its
-// function as the float one under a second name (`double32_aliases`).
+// function as the float one under a second name (`double32_aliases`). The `tier` is the math tier the
+// source is a member of (`MathTier`).
 struct CSource
     name: string
     text: string
     binary64: bool = false
     path: string = ""
+    tier: MathTier = MathTier.Both
+
+// Which libraries of a binary64 `double` a source is a member of: both tiers', only the exact tier's —
+// a double transcendental function of `libc/src/math/` or a core only they reach — or only the small
+// tier's, `libc/src/math/small/`'s (`docs/libc.md` § The small math tier). The two tiers' functions
+// have the same member names; a library has one or the other.
+enum MathTier
+    Both
+    Exact
+    Small
 
 // The core source at `path` under `libc/`, named by its file name.
 private core(path: string) -> CSource = CSource(file_name(path).unwrap(), mica_text(path), false, path)
 
 // The same for a source that is a member only beside a binary64 `double`.
 private wide(path: string) -> CSource = CSource(file_name(path).unwrap(), mica_text(path), true, path)
+
+// The same for a source that is a member only of the exact tier's library.
+private exact(path: string) -> CSource = CSource(file_name(path).unwrap(), mica_text(path), true, path, MathTier.Exact)
+
+// The same for a source that is a member only of the small tier's library.
+private small(path: string) -> CSource = CSource(file_name(path).unwrap(), mica_text(path), true, path, MathTier.Small)
 
 // The port's assembly member at `path` under `libc/`, named by its file name.
 private port(path: string) -> AsmFile = AsmFile(file_name(path).unwrap(), mica_text(path))
@@ -192,7 +209,7 @@ end libc_console_sources
 // port supplies (`libc_port_overrides`) is left out, unless not `overrides`: then the core's C stands
 // in for all of them, as it does for a port with none. For a `target` whose `double` is binary32
 // (`-mdouble=32`) every source that is a member only beside a binary64 one is left out too
-// (`CSource.binary64`).
+// (`CSource.binary64`); for a binary64 one, the sources of the other math tier (`CSource.tier`).
 libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Target = default_target()) -> Buf[CSource]
     var all = libc_console_sources()
 
@@ -297,9 +314,11 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
 
     var b: Buf[CSource] = buf()
     val single = target.single(Double)
+    val tier = if target.small_math_tier() then MathTier.Small else MathTier.Exact
 
     for s in all
-        if !supplied.contains(asm_name_of(s.name)) && !(single && s.binary64) then b.push(s)
+        if !supplied.contains(asm_name_of(s.name)) && !(single && s.binary64) && (s.tier == MathTier.Both || s.tier == tier) then
+            b.push(s)
 
     b
 end libc_c_sources
@@ -399,62 +418,105 @@ end libc_math_sources
 
 // `math.h`'s transcendental functions (`docs/libc.md` § Transcendental functions): the internal members
 // they share first — the arithmetic of pairs, the scalings, the exponential and logarithm cores, the
-// reductions and kernels — then the double functions, then the float ones (the long double ones are
-// `ALIASES`).
+// reductions and kernels — then the double functions, then the small tier's cores and double
+// functions (`docs/libc.md` § The small math tier), then the float ones (the long double ones are
+// `ALIASES`). Horner's rule, the exact scaling, the tiny result and cbrt, which use no pair, are both
+// tiers' members.
 libc_transcendental_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(wide("src/math/__mica_mul_dd.c"))
-    b.push(wide("src/math/__mica_div_dd.c"))
+    b.push(exact("src/math/__mica_mul_dd.c"))
+    b.push(exact("src/math/__mica_div_dd.c"))
     b.push(wide("src/math/__mica_poly.c"))
     b.push(wide("src/math/__mica_scale2.c"))
-    b.push(wide("src/math/__mica_scaled.c"))
+    b.push(exact("src/math/__mica_scaled.c"))
     b.push(wide("src/math/__mica_tiny.c"))
-    b.push(wide("src/math/__mica_expk.c"))
-    b.push(wide("src/math/__mica_logk.c"))
-    b.push(wide("src/math/__mica_log_dd.c"))
-    b.push(wide("src/math/__mica_rem_pio2.c"))
-    b.push(wide("src/math/__mica_sin_k.c"))
-    b.push(wide("src/math/__mica_cos_k.c"))
-    b.push(wide("src/math/__mica_atan_k.c"))
-    b.push(wide("src/math/__mica_asin_k.c"))
-    b.push(wide("src/math/__mica_sqrt_dd.c"))
-    b.push(wide("src/math/__mica_ehalf.c"))
-    b.push(wide("src/math/__mica_log_root.c"))
-    b.push(wide("src/math/__mica_erf_small.c"))
-    b.push(wide("src/math/__mica_erfc_core.c"))
-    b.push(wide("src/math/__mica_rgam.c"))
-    b.push(wide("src/math/__mica_gamma_small.c"))
-    b.push(wide("src/math/__mica_lgamma_big.c"))
-    b.push(wide("src/math/__mica_sinpi.c"))
-    b.push(wide("src/math/__mica_lgamma_neg.c"))
-    b.push(wide("src/math/exp.c"))
-    b.push(wide("src/math/exp2.c"))
-    b.push(wide("src/math/expm1.c"))
-    b.push(wide("src/math/log.c"))
-    b.push(wide("src/math/log2.c"))
-    b.push(wide("src/math/log10.c"))
-    b.push(wide("src/math/log1p.c"))
-    b.push(wide("src/math/pow.c"))
+    b.push(exact("src/math/__mica_expk.c"))
+    b.push(exact("src/math/__mica_logk.c"))
+    b.push(exact("src/math/__mica_log_dd.c"))
+    b.push(exact("src/math/__mica_rem_pio2.c"))
+    b.push(exact("src/math/__mica_sin_k.c"))
+    b.push(exact("src/math/__mica_cos_k.c"))
+    b.push(exact("src/math/__mica_atan_k.c"))
+    b.push(exact("src/math/__mica_asin_k.c"))
+    b.push(exact("src/math/__mica_sqrt_dd.c"))
+    b.push(exact("src/math/__mica_ehalf.c"))
+    b.push(exact("src/math/__mica_log_root.c"))
+    b.push(exact("src/math/__mica_erf_small.c"))
+    b.push(exact("src/math/__mica_erfc_core.c"))
+    b.push(exact("src/math/__mica_rgam.c"))
+    b.push(exact("src/math/__mica_gamma_small.c"))
+    b.push(exact("src/math/__mica_lgamma_big.c"))
+    b.push(exact("src/math/__mica_sinpi.c"))
+    b.push(exact("src/math/__mica_lgamma_neg.c"))
+    b.push(exact("src/math/exp.c"))
+    b.push(exact("src/math/exp2.c"))
+    b.push(exact("src/math/expm1.c"))
+    b.push(exact("src/math/log.c"))
+    b.push(exact("src/math/log2.c"))
+    b.push(exact("src/math/log10.c"))
+    b.push(exact("src/math/log1p.c"))
+    b.push(exact("src/math/pow.c"))
     b.push(wide("src/math/cbrt.c"))
-    b.push(wide("src/math/hypot.c"))
-    b.push(wide("src/math/sin.c"))
-    b.push(wide("src/math/cos.c"))
-    b.push(wide("src/math/tan.c"))
-    b.push(wide("src/math/asin.c"))
-    b.push(wide("src/math/acos.c"))
-    b.push(wide("src/math/atan.c"))
-    b.push(wide("src/math/atan2.c"))
-    b.push(wide("src/math/sinh.c"))
-    b.push(wide("src/math/cosh.c"))
-    b.push(wide("src/math/tanh.c"))
-    b.push(wide("src/math/asinh.c"))
-    b.push(wide("src/math/acosh.c"))
-    b.push(wide("src/math/atanh.c"))
-    b.push(wide("src/math/erf.c"))
-    b.push(wide("src/math/erfc.c"))
-    b.push(wide("src/math/lgamma.c"))
-    b.push(wide("src/math/tgamma.c"))
+    b.push(exact("src/math/hypot.c"))
+    b.push(exact("src/math/sin.c"))
+    b.push(exact("src/math/cos.c"))
+    b.push(exact("src/math/tan.c"))
+    b.push(exact("src/math/asin.c"))
+    b.push(exact("src/math/acos.c"))
+    b.push(exact("src/math/atan.c"))
+    b.push(exact("src/math/atan2.c"))
+    b.push(exact("src/math/sinh.c"))
+    b.push(exact("src/math/cosh.c"))
+    b.push(exact("src/math/tanh.c"))
+    b.push(exact("src/math/asinh.c"))
+    b.push(exact("src/math/acosh.c"))
+    b.push(exact("src/math/atanh.c"))
+    b.push(exact("src/math/erf.c"))
+    b.push(exact("src/math/erfc.c"))
+    b.push(exact("src/math/lgamma.c"))
+    b.push(exact("src/math/tgamma.c"))
+    b.push(small("src/math/small/__mica_small_scaled.c"))
+    b.push(small("src/math/small/__mica_small_sqrt.c"))
+    b.push(small("src/math/small/__mica_small_em1.c"))
+    b.push(small("src/math/small/__mica_small_expk.c"))
+    b.push(small("src/math/small/__mica_small_logk.c"))
+    b.push(small("src/math/small/__mica_small_ylogx.c"))
+    b.push(small("src/math/small/__mica_small_rem_pio2.c"))
+    b.push(small("src/math/small/__mica_small_sin_k.c"))
+    b.push(small("src/math/small/__mica_small_cos_k.c"))
+    b.push(small("src/math/small/__mica_small_atan.c"))
+    b.push(small("src/math/small/__mica_small_asin_k.c"))
+    b.push(small("src/math/small/__mica_small_erfc_k.c"))
+    b.push(small("src/math/small/__mica_small_rgam.c"))
+    b.push(small("src/math/small/__mica_small_lgamma_big.c"))
+    b.push(small("src/math/small/__mica_small_sinpi.c"))
+    b.push(small("src/math/small/exp.c"))
+    b.push(small("src/math/small/exp2.c"))
+    b.push(small("src/math/small/expm1.c"))
+    b.push(small("src/math/small/log.c"))
+    b.push(small("src/math/small/log2.c"))
+    b.push(small("src/math/small/log10.c"))
+    b.push(small("src/math/small/log1p.c"))
+    b.push(small("src/math/small/pow.c"))
+    b.push(small("src/math/small/hypot.c"))
+    b.push(small("src/math/small/sin.c"))
+    b.push(small("src/math/small/cos.c"))
+    b.push(small("src/math/small/tan.c"))
+    b.push(small("src/math/small/asin.c"))
+    b.push(small("src/math/small/acos.c"))
+    b.push(small("src/math/small/atan.c"))
+    b.push(small("src/math/small/atan2.c"))
+    b.push(small("src/math/small/sinh.c"))
+    b.push(small("src/math/small/cosh.c"))
+    b.push(small("src/math/small/tanh.c"))
+    b.push(small("src/math/small/asinh.c"))
+    b.push(small("src/math/small/acosh.c"))
+    b.push(small("src/math/small/atanh.c"))
+    b.push(small("src/math/small/erf.c"))
+    b.push(small("src/math/small/erfc.c"))
+    b.push(small("src/math/small/lgamma.c"))
+    b.push(small("src/math/small/tgamma.c"))
     b.push(core("src/math/__mica_scaledf.c"))
     b.push(core("src/math/__mica_tinyf.c"))
     b.push(core("src/math/__mica_kindf.c"))
@@ -524,7 +586,8 @@ libc_replaceable_sources() -> Buf[CSource]
 end libc_replaceable_sources
 
 // The paths of the members defining the marks a library built for `target` defines: `INT32_MARK`'s
-// for a 32-bit `int`, then `DOUBLE32_MARK`'s for a binary32 `double`.
+// for a 32-bit `int`, then `DOUBLE32_MARK`'s for a binary32 `double`, then `MATH_SMALL_MARK`'s for the
+// small math tier.
 private mark_paths(target: Target) -> Buf[string]
     var p: Buf[string] = buf()
 
@@ -532,13 +595,15 @@ private mark_paths(target: Target) -> Buf[string]
 
     if target.single(Double) then p.push("arch/bitty8/src/double32/__b8_double32.s")
 
+    if target.small_math_tier() then p.push("arch/bitty8/src/mathsmall/__b8_math_small.s")
+
     p
 end mark_paths
 
 // The paths under `libc/` of the Bitty8 port's members the core has no C for: `setjmp.h`'s two
 // functions, which no C can write — they read and set SP and the return address (`docs/libc.md`
 // § Non-local jumps). For a 32-bit `int` the two are `libc/arch/bitty8/src/int32/`'s, which answer in
-// X:D. Then the members defining the marks of `target`'s `int` and `double` (`mark_paths`).
+// X:D. Then the members defining the marks of `target`'s `int`, `double` and math tier (`mark_paths`).
 libc_port_required_paths(target: Target = default_target()) -> Buf[string]
     var p: Buf[string] = buf()
 
@@ -612,7 +677,7 @@ double32_aliases() -> Buf[(string, string)]
         for s in list
             val stem = s.name[0..<s.name.len - 2]
 
-            if s.binary64 && (!stem.starts_with("__mica_") || stem == "__mica_fpclassify" || stem == "__mica_signbit") then
+            if s.binary64 && s.tier != MathTier.Small && (!stem.starts_with("__mica_") || stem == "__mica_fpclassify" || stem == "__mica_signbit") then
                 dropped.push(stem)
 
     val narrow = (n: string) -> if n == "strtod" then "strtof" elif n == "nexttowardf" then "nextafterf" elif dropped.contains(n) then n + "f" else n

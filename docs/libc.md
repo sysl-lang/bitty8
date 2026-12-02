@@ -922,6 +922,148 @@ bytes and 5891; strtod's (with its packing and big-integer loops) 7257 and 5502.
 Budgets: printf("%f") within 8192 bytes, strtod 7168, sin 5888, exp 4480, pow 9600, the library within
 65 536.
 
+### The small math tier
+
+`b8cc --make-sysroot -mmath=small` (`math = small`) builds the library with a second, smaller form of
+the 27 double transcendental functions, for a program that keeps binary64 doubles but cannot spend
+seven kilobytes on a sine: a program calling `sin` links 2484 bytes of mica's `.text` where the exact
+tier's (§ Transcendental functions) links 7061, and the 27 functions with their cores come to 37 749
+bytes of `.text` against 63 139. Units are compiled with `-mmath=small` too (`cc.md` § The driver): the
+option predefines `__B8_MATH_SMALL__`, which the tier's `b8config.h` requires, and imports
+`__b8_math_small`, which only the tier's library defines (its member `libc/arch/bitty8/src/mathsmall/
+__b8_math_small.s`), so a program never gets the other tier by mistake (§ Configuration). It composes
+with `-mint32`; under `-mdouble=32` it is accepted and changes nothing, every double function being
+its float one already, which is smaller still. The exact tier stays the default, and its sysroots are
+byte for byte what they were before the tier existed.
+
+The tier's sources are `libc/src/math/small/`: a member for each function, named as the exact tier's
+(`sin.c` is `sin`), and cores named `__mica_small_…`; Horner's rule (`__mica_poly`), the exact scaling
+(`__mica_scale2`), the tiny result (`__mica_tiny`) and `cbrt`, which use no pair, are both tiers'
+members. Nothing else of the library changes, the float forms included.
+
+**The contract.** A result within **2 ulps** of the exact value — **4** for `erfc`, `lgamma` and
+`tgamma` — and the value itself where the exact tier gives it exactly: `log2(2^k)`, `exp2(k)` and
+`pow(2, k)` (with no ERANGE for an exact subnormal), `pow(k, n)` while it is a double, `cbrt(n^3)`,
+`hypot(3t, 4t)`, `tgamma(n)` to `n = 23`, `log 1`, `exp ±0`, `acosh 1` and `lgamma` of 1 and 2.
+`lgamma` near its zeros below -2 is held absolutely, under 2^-48 between -8 and -2 and under |x| ·
+2^-50 below. The special values and errno are the exact tier's, every one (§ Transcendental
+functions, § Range errors) — with one exception: **sin, cos and tan of an |x| from 2^20 · π/2 (about
+1.65 · 10^6) on are a NaN with EDOM**, as the infinities are. Reducing such an x needs more of π than
+the tier carries — the doubles near multiples of π/2 call for some 2^-150 of it below the bound, and up
+to 1100 bits at DBL_MAX, which is Payne and Hanek's table and loops, the 4209 bytes the tier exists to
+leave out; a value computed from a rounded reduction would be a number in [-1, 1] bearing no relation
+to x, so the tier answers that it cannot.
+
+Measured once with the tier's C built on the host (whose IEEE arithmetic gives the emulator's bits —
+the suite's runs agree) over 40 000 arguments a function from a fixed seed, across each function's
+domain and around its switches, and 100 000 more where the error is largest, against a decimal
+reference carried to 60 digits, the largest errors were, in ulps:
+
+| function | max | function | max | function | max |
+| --- | --- | --- | --- | --- | --- |
+| `exp` | 0.910 | `sin` | 0.814 | `sinh` | 1.416 |
+| `exp2` | 0.947 | `cos` | 0.842 | `cosh` | 1.294 |
+| `expm1` | 1.855 | `tan` | 1.101 | `tanh` | 1.427 |
+| `log` | 0.837 | `asin` | 0.606 | `asinh` | 1.457 |
+| `log2` | 0.942 | `acos` | 0.758 | `acosh` | 1.856 |
+| `log10` | 0.889 | `atan` | 1.497 | `atanh` | 1.483 |
+| `log1p` | 0.827 | `atan2` | 1.557 | `erf` | 1.142 |
+| `pow` | 0.950 | `cbrt` | 0.500 | `erfc` | 3.727 |
+| `hypot` | 1.110 | | | `lgamma` | 2.813 |
+| | | | | `tgamma` | 3.941 |
+
+The suite holds fixed vectors — the exact tier's own edges and hard cases, the tier's switch points
+and a sample from a fixed seed, 2001 in all — to the contract (`tests_libc_small_vectors.sysl`).
+
+**How.** Plain binary64 arithmetic: each function reduces its argument, evaluates a short polynomial
+whose coefficients were fitted for this library by the Remez algorithm in high precision (each member
+states its error; none is copied), and rounds a sum whose last term is far smaller than the first, so
+the last rounding is the large one. No table but pow's sixteen entries, no pair arithmetic but where
+the exponent of an exponential must be exact to 2^-65.
+
+- **exp, exp2, expm1** — x = n log 2 + r, log 2 in two parts (42 bits, so n times it and x less it are
+  exact), |r| <= 0.347, e^r - 1 = r + r^2 P(r) of degree 10 (2^-58.6, `__mica_small_em1`,
+  `__mica_small_expk`); scaled once by `__mica_small_scaled`, which rounds a subnormal result by one
+  multiplication from an exact one. exp2 takes the integer part apart; expm1 sums (2^n - 1) + 2^n e.
+- **log, log2, log10, log1p** — z = x 2^-m in [√½, √2), f = z - 1 exact, s = f/(2 + f), log(1 + f) =
+  f - s (f - s^2 W(s^2)) with W of degree 6 (2^-59.3, `__mica_small_logk`), subtracted last with the
+  caller's small terms. log2 and log10 multiply by 1/log 2 or 1/log 10 split at 21 bits, so the first
+  product is exact; log1p takes the rounding of 1 + x in as e/u.
+- **pow** — e^(y log |x|) with y log x a pair (`__mica_small_ylogx`): Tang's method with sixteen 21-bit
+  reciprocals and their logarithms as pairs, u = z c - 1 exact from z's 21-bit split, log(1 + u) with
+  its leading terms exact and P of degree 8, the sum carried to 2^-65 and multiplied by y split; then
+  `__mica_small_expk` of the pair. A power of two to an integer power comes out exact because the pair
+  then lies within 2^-55 of n log 2.
+- **sin, cos, tan** — Cody and Waite's reduction below 2^20 · π/2 with π/2 in four parts, three of 33
+  bits, so q times each and x less the first are exact and the rest is kept as a pair
+  (`__mica_small_rem_pio2`); sin r = r + r^3 S(r^2) (degree 5, 2^-57.7) and cos r = 1 - r^2/2 + r^4
+  C(r^2) (degree 5, 2^-63.3), each taking the reduction's remainder; tan r = r + r^3 T(r^2) of degree
+  14 (2^-59.9), -1/t in an odd quadrant with one correction.
+- **asin, acos** — x + x^3 A(x^2) to 1/2 (degree 12, 2^-59.7); beyond, from s = sqrt((1 - |x|)/2) as
+  its top 21 bits and an exact remainder, π/2 - 2 asin s with π/2 - 2f exact.
+- **atan, atan2** — atan(n/d) without rounding n/d alone: below tan(π/8) t = n/d, to tan(3π/8) π/4 +
+  atan((n - d)/(n + d)), beyond π/2 + atan(-d/n), atan t = t + t^3 T(t^2) of degree 10 (2^-59.3,
+  `__mica_small_atan`); atan2 passes |y| and |x| themselves, scaled at the extremes.
+- **sinh, cosh, tanh** — sinh below 1 a polynomial of degree 6 in x^2 (2^-61.2), tanh below 0.55 one
+  of degree 10 (2^-60.4); to 22, (e ∓ 1/e)/2 from e^|x| and E/(E + 2) from E = expm1(2|x|); beyond, e^|x|/2
+  scaled once, or ±1.
+- **asinh, acosh, atanh** — log1p(a + a^2/(1 + sqrt(1 + a^2))) below 2, log(2a + 1/(a + sqrt(a^2 + 1)))
+  to 2^28, log a + log 2 beyond; acosh likewise from t = x - 1; atanh log1p(2a/(1 - a))/2.
+- **erf, erfc** — erf below 0.75 x + x E(x^2) (degree 10, 2^-56.1); from 0.75, erfc = e^-x^2 t Q(t -
+  0.4) with t = 1/(1 + x/2), Q one polynomial of degree 21 over [0.75, 27.3] (2^-54.2,
+  `__mica_small_erfc_k`), x^2 an exact pair for the exponential, t's rounding taken in at first order.
+- **lgamma, tgamma** — 1/Γ(1 + t) = 1 + t (γ + t P(t)) (degree 15) and 1/Γ(2 + t) = 1 + t V(t) (degree
+  16) on |t| <= 1/2 (`__mica_small_rgam`): near 1 and 2 lgamma is -log1p of the small part, so it
+  keeps its relative precision at the zeros; between them and -8 the few factors x + j; from 3,
+  Stirling's series as a pair with its remainder a polynomial of degree 11 in 1/x^2 (2^-59.7 absolutely,
+  `__mica_small_lgamma_big`), and tgamma its exponential; below, the reflection formula with
+  `__mica_small_sinpi`.
+
+Square roots are `__mica_small_sqrt`: three Newton steps from a quadratic, then f + (w - f^2)/(s + f)
+with f the estimate's top 21 bits, correctly rounded but in the rarest cases — `sqrt` itself is
+integer arithmetic over binary64's packing, 4.6 kilobytes with it.
+
+**Sizes and costs**, at a 16-bit `int` with the peephole pass: what a program calling the one function
+links of `libc.b8a` and `libb8rt.b8a` (code, read-only and initialized data), and the instructions of the
+call, in the exact tier, the small tier, and under `-mdouble=32` (`sm_sizes_and_costs_against_the_exact_tier`):
+
+| call | exact | small | `-mdouble=32` | instructions, exact → small |
+| --- | --- | --- | --- | --- |
+| `exp(0.75)` | 8985 | 4767 | 4123 | 60 642 → 76 332 |
+| `exp2(0.75)` | 9829 | 4883 | 4625 | 58 333 → 75 961 |
+| `expm1(0.75)` | 6050 | 4427 | 4667 | 65 176 → 76 927 |
+| `log(2.5)` | 8861 | 4439 | 4519 | 86 571 → 64 344 |
+| `log2(2.5)` | 9334 | 4693 | 4908 | 101 162 → 72 177 |
+| `log10(2.5)` | 9703 | 4763 | 4908 | 116 969 → 81 722 |
+| `log1p(0.75)` | 9368 | 4975 | 5045 | 88 184 → 67 209 |
+| `pow(2.5, 0.75)` | 18 086 | 9603 | 8876 | 163 010 → 170 724 |
+| `cbrt(2.5)` | 4575 | 4575 | 2888 | 61 754 → 61 754 |
+| `hypot(2.5, 0.75)` | 11 829 | 5957 | 6048 | 80 514 → 67 607 |
+| `sin(2.5)` | 10 787 | 5351 | 5436 | 79 073 → 69 021 |
+| `cos(2.5)` | 10 657 | 5221 | 5310 | 93 837 → 78 403 |
+| `tan(0.75)` | 12 193 | 5548 | 6967 | 116 244 → 77 583 |
+| `asin(0.75)` | 10 403 | 5413 | 5482 | 142 523 → 145 065 |
+| `acos(0.75)` | 10 725 | 5368 | 5545 | 137 875 → 143 650 |
+| `atan(0.75)` | 9047 | 4499 | 4501 | 35 122 → 75 515 |
+| `atan2(2.5, 0.75)` | 13 050 | 6068 | 5305 | 127 561 → 75 055 |
+| `sinh(0.75)` | 11 379 | 5735 | 5705 | 108 348 → 37 228 |
+| `cosh(0.75)` | 11 695 | 5282 | 5408 | 107 982 → 88 126 |
+| `tanh(0.75)` | 8883 | 5611 | 4427 | 107 593 → 86 391 |
+| `asinh(0.75)` | 16 627 | 7168 | 8162 | 95 265 → 81 913 |
+| `acosh(2.5)` | 16 405 | 7082 | 8015 | 197 418 → 133 193 |
+| `atanh(0.75)` | 11 114 | 5819 | 6295 | 116 007 → 81 821 |
+| `erf(0.75)` | 13 749 | 7283 | 6949 | 233 594 → 251 844 |
+| `erfc(2.5)` | 14 481 | 8059 | 7090 | 238 165 → 250 825 |
+| `lgamma(2.5)` | 25 173 | 14 007 | 13 805 | 282 649 → 212 602 |
+| `tgamma(2.5)` | 27 139 | 12 597 | 13 445 | 175 059 → 99 607 |
+
+Of those bytes some 2100 to 3700 are the runtime's binary64 helpers, the same in both tiers; mica's own
+`.text` goes from 7061 to 2484 for sin, 5026 to 1908 for exp and 12 197 to 5925 for pow. The small tier is
+not faster: its polynomials are longer than the exact tier's table-driven ones, and on soft float a
+multiplication costs some 4300 instructions either way. Budgets (bytes as in the table): exp 5120, log
+4608, pow 10 240, sin 5632, tan 5888, atan2 6144, erfc 8448, tgamma 13 312, every function below the
+exact tier's, and the tier's `.text` below 40 960 bytes and two thirds of the exact tier's.
+
 ### Range errors
 
 `math_errhandling` is `MATH_ERRNO`: with no `fenv.h`, errors are reported in errno alone, Annex F's
@@ -1077,6 +1219,7 @@ written. An empty file is the defaults.
 | `optimize` | 1 | 0, 1 | `libc.b8a` with the peephole pass (`-O1`) or without (`-O0`) |
 | `int` | 16 | 16, 32 | `int`'s width (`-mint32`, `abi.md` § The 32-bit int) |
 | `double` | 64 | 32, 64 | `double`'s and `long double`'s width (`-mdouble=32`, § The 32-bit double) |
+| `math` | exact | exact, small | the double transcendental functions' tier (`-mmath=small`, § The small math tier); none under `-mdouble=32` |
 | `char` | unsigned | signed, unsigned | plain `char` as the library is compiled (`-fsigned-char`) |
 | `host` | emu | emu, none | the stubs of `libb8host.b8a` (`abi.md` § Stubs, § The none host) |
 | `fopen_max` | 8 | 3–255 | `FOPEN_MAX`, the stream table's slots; stdin, stdout and stderr take three |
@@ -1089,7 +1232,8 @@ written. An empty file is the defaults.
 
 `RAND_MAX` is not a key: it is the 15 bits `rand`'s 16-bit state gives (§ Pseudo-random numbers).
 `sbrk_margin` is read only by the emulator's stubs and `heap_top` only by `none`'s; both are kept in
-every configuration, so a `sysroot.conf` always holds every key.
+every configuration, so a `sysroot.conf` always holds every key — but `math`, which it holds only
+when it is `small`, so an exact sysroot's files are what they were before the key.
 
 **What the sysroot records.** `DIR/sysroot.conf` is every setting, one a line in the table's order
 (`heap_top` in four hexadecimal digits); `b8cc --make-sysroot OTHER --config DIR/sysroot.conf`
@@ -1109,6 +1253,11 @@ and `b8cc --sysroot DIR` takes both from `DIR`. What could tell them apart acros
 - **`double`**: every floating function's argument and result. `b8config.h` stops a unit compiled for
   the other `double` the same way, and an object compiled with `-mdouble=32` will not link with a
   binary64 library (`__b8_abi_double32`, § The 32-bit double).
+- **`math`**: nothing crosses the boundary — `sin` is called the same way in either tier — but which
+  library a program gets is marked as `double` is, so a choice is never silently lost: the small tier's
+  `b8config.h` defines `__B8_CONFIG_MATH_SMALL` and stops a unit not compiled with `-mmath=small` (which
+  predefines `__B8_MATH_SMALL__`) with `#error "this sysroot is built for the small math tier: …"`, and
+  an object compiled with it will not link with an exact library (`__b8_math_small`).
 - **`FILE`**: its layout does not depend on any tunable — `buf` is a pointer and `size` a field — so
   a stream is the same object to every unit. `FOPEN_MAX` sizes only the table the library defines;
   a unit reaches `stdin`, `stdout` and `stderr`, slots 0 to 2, which every table has.

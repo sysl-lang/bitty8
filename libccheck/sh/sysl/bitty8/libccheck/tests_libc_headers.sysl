@@ -238,7 +238,11 @@ lib_function_sizes_and_the_budgets()
     val console = libc_console_sources()
     val float_count = libc_float_sources().len()
     val math_count = libc_math_sources().len()
-    val trans_count = libc_transcendental_sources().len()
+    var trans_count = 0
+
+    for s in libc_transcendental_sources()
+        if s.tier != MathTier.Small then trans_count += 1
+
     val exp_set = ["exp.c", "__mica_expk.c", "__mica_poly.c", "__mica_scaled.c", "__mica_scale2.c"]
     val sin_set = ["sin.c", "__mica_rem_pio2.c", "__mica_sin_k.c", "__mica_cos_k.c", "__mica_mul_dd.c", "__mica_poly.c", "__mica_tiny.c"]
     val pow_set = ["pow.c", "__mica_log_dd.c", "__mica_logk.c", "__mica_expk.c", "__mica_mul_dd.c", "__mica_poly.c", "__mica_scaled.c",
@@ -354,7 +358,11 @@ end lib_function_sizes_and_the_budgets
 @test
 lib_the_peephole_pass_shrinks_the_library()
     val sources = libc_c_sources()
-    val floating = libc_float_sources().len() + libc_math_sources().len() + libc_transcendental_sources().len()
+    var floating = libc_float_sources().len() + libc_math_sources().len()
+
+    for s in libc_transcendental_sources()
+        if s.tier != MathTier.Small then floating += 1
+
     var p = new_peephole()
     var off: i64 = 0
     var on: i64 = 0

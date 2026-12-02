@@ -219,4 +219,54 @@ struct __mica_ff __mica_gammaf_small(float x);
 struct __mica_ff __mica_lgammaf_big(float x);
 struct __mica_ff __mica_lgammaf_neg(float x);
 
+/* The small tier's own members (docs/libc.md § The small math tier, libc/src/math/small/): the double
+   transcendental functions of a sysroot built with -mmath=small, in plain binary64 arithmetic with
+   short polynomials and no table, but for pow's and the gamma functions' logarithm. */
+
+/* y · 2^n rounded once into binary64, subnormals included; ERANGE on overflow, and on a subnormal or
+   zero result that is inexact — always when `inexact`, else when the scaling loses bits
+   (__mica_small_scaled.c). */
+double __mica_small_scaled(double y, int n, int inexact);
+
+/* sqrt(w) for w positive and normal (__mica_small_sqrt.c). */
+double __mica_small_sqrt(double w);
+
+/* e^r - 1 = r + r^2 P(r) for |r| <= 0.3474 (__mica_small_em1.c). */
+double __mica_small_em1(double r);
+
+/* e^(hi + lo) = (1 + result) · 2^n for |hi| at most 746 and |lo| at most 2^-40 |hi|; the result in
+   [-0.293, 0.415] (__mica_small_expk.c). */
+double __mica_small_expk(double hi, double lo, int *n);
+
+/* log(z) = f - (result) for x = z · 2^m, z in [√½, √2), f = z - 1 in *f, x positive and finite
+   (__mica_small_logk.c). */
+double __mica_small_logk(double x, int *m, double *f);
+
+/* y · log(x) as a pair to some 2^-64 of it, for x positive and finite (__mica_small_ylogx.c). */
+struct __mica_dd __mica_small_ylogx(double x, double y);
+
+/* x = q · π/2 + r, |r| at most π/4 or a little more: q mod 4, r as r[0] + r[1], r[0] rounded
+   (__mica_small_rem_pio2.c). */
+int __mica_small_rem_pio2(double x, double *r);
+
+/* sin and cos of r + rl for |r| at most π/4 and rl below an ulp of r (__mica_small_sin_k.c,
+   __mica_small_cos_k.c). */
+double __mica_small_sin_k(double r, double rl);
+double __mica_small_cos_k(double r, double rl);
+
+/* atan(n/d) for n >= 0 and d > 0 below 2^1022 (__mica_small_atan.c); asin(s) - s for s^2 = z at most
+   1/4 (__mica_small_asin_k.c). */
+double __mica_small_atan(double n, double d);
+double __mica_small_asin_k(double s, double z);
+
+/* erfc x = (result) · 2^n for 0.75 <= x < 27.3 (__mica_small_erfc_k.c). */
+double __mica_small_erfc_k(double x, int *n);
+
+/* w with 1/Γ(1 + t) = 1 + t w, or with `two` 1/Γ(2 + t) = 1 + t w, for |t| <= 1/2 (__mica_small_rgam.c);
+   log Γ(x) · sc as a pair for x >= 8 (__mica_small_lgamma_big.c); |sin(π x)| for x not an integer below
+   2^52 (__mica_small_sinpi.c). */
+double __mica_small_rgam(double t, int two);
+struct __mica_dd __mica_small_lgamma_big(double x, double sc);
+double __mica_small_sinpi(double x);
+
 #endif
