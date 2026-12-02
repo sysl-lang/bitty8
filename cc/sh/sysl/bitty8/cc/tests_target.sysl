@@ -606,14 +606,15 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by the float functions' own binary32 members
+// numbers, made on purpose. Each was last moved by `exp` and `expm1` leaving errno alone at +∞ (C99
+// Annex F; those two members alone changed). Before that, by the float functions' own binary32 members
 // (`docs/libc.md` § The float forms): every member of the eight sysroots (`-O0` and `-O1`, `-mint16` and
 // `-mint32`, either `char`) was compared with the previous compiler's, byte for byte, and every one but
 // the float functions' 47 is the same, in the same order; `__mica_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 5838187504839843244)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 7573095949298804851)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 4707029096443178385)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 8678368594767097546)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain

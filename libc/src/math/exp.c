@@ -13,7 +13,8 @@ double exp(double x)
     if (x != x)
         return x;
     if (x > 709.782712893384) {
-        errno = ERANGE;
+        if (x != HUGE_VAL)
+            errno = ERANGE;
         return HUGE_VAL;
     }
     if (x < -745.1332191019412) {
