@@ -1,15 +1,13 @@
-; __addsf3, __subsf3: float a + b, a - b. Float convention: a pushed first, then b, so on entry b is
-; at [SP+2..5] and a at [SP+6..9]; the result in X:D; the caller drops both.
 ; __adddf3, __subdf3: double a + b, a - b. 64-bit convention: a pushed first, then b, so on entry b is
-; at [SP+2..9] and a at [SP+10..17]; the result replaces a and the caller drops b.
-; Each clobbers A, B, X, F and its operands' slots, and preserves Y and SP.
+; at [SP+2..9] and a at [SP+10..17]; the result replaces a and the caller drops b. Each clobbers A,
+; B, X, F and its operands' slots, and preserves Y and SP. The float forms are sfadd.s's.
 ;
 ; IEEE 754 addition, rounded to nearest, ties to even: each operand unpacked into a slot of a frame
-; (fpcore.s), the smaller magnitude's significand shifted right to the larger's exponent with what
+; (dfcore.s), the smaller magnitude's significand shifted right to the larger's exponent with what
 ; it loses jammed into its bit 0, the significands added or subtracted, the result normalized and
 ; rounded once. A NaN operand or inf - inf gives the canonical NaN; x - x is +0, and -0 + -0 is -0.
 
-        .global __addsf3, __subsf3, __adddf3, __subdf3, __fp_add
+        .global __adddf3, __subdf3, __fp_add
 
 S       .equ 0
 C       .equ 1
@@ -22,32 +20,6 @@ BM      .equ 20
 FLIP    .equ 31          ; the sign flipped into b: 0x80 to subtract
 FRAME   .equ 48
 ARGS    .equ 52          ; the first argument byte, from Y: the frame, the saved Y, the return
-
-__subsf3: LD   A, #0x80
-          JMP  adds
-__addsf3: CLR  A
-adds:     PUSH Y
-          ADD  SP, #-FRAME
-          ST   [SP+FLIP], A
-          MOV  X, SP
-          MOV  D, X
-          MOV  Y, D
-          ADD  X, #ARGS+4    ; a
-          CALL __fp_unpack_s
-          MOV  D, Y
-          MOV  X, D
-          ADD  X, #ARGS      ; b
-          ADD  Y, #BS
-          CALL __fp_unpack_s
-          ADD  Y, #-BS
-          CALL flip
-          CALL __fp_add
-          CALL __fp_pack_s
-          LD   D, [Y+M+0]
-          LD   X, [Y+M+2]
-          ADD  SP, #FRAME
-          POP  Y
-          RET
 
 __subdf3: LD   A, #0x80
           JMP  addd

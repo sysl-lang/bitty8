@@ -1,5 +1,5 @@
-; __mulsf3: float a * b (float convention, as __addsf3). __muldf3: double a * b (64-bit convention,
-; as __adddf3). Each clobbers A, B, X, F and its operands' slots, and preserves Y and SP.
+; __muldf3: double a * b (64-bit convention, as __adddf3). Clobbers A, B, X, F and its operands'
+; slots, and preserves Y and SP. The float form is sfmul.s's.
 ;
 ; IEEE 754 multiplication, rounded to nearest, ties to even: the signs XORed, the exponents added,
 ; the significands multiplied into a 128-bit product whose high half is the result's significand
@@ -8,10 +8,9 @@
 ;
 ; The product P (Y+32..47, little-endian) starts as b's significand in its low half; each step adds
 ; a's significand to the high half when P's bit 0 is set and shifts all of P right through the carry.
-; A significand's low zero bytes are skipped first, eight steps each, so a float takes 24 steps and
-; a double 56.
+; A significand's low zero bytes are skipped first, eight steps each, so a double takes 56 steps.
 
-        .global __mulsf3, __muldf3
+        .global __muldf3
 
 S       .equ 0
 C       .equ 1
@@ -24,27 +23,6 @@ BM      .equ 20
 P       .equ 32
 FRAME   .equ 48
 ARGS    .equ 52
-
-__mulsf3: PUSH Y
-          ADD  SP, #-FRAME
-          MOV  X, SP
-          MOV  D, X
-          MOV  Y, D
-          ADD  X, #ARGS+4    ; a
-          CALL __fp_unpack_s
-          MOV  D, Y
-          MOV  X, D
-          ADD  X, #ARGS      ; b
-          ADD  Y, #BS
-          CALL __fp_unpack_s
-          ADD  Y, #-BS
-          CALL mul
-          CALL __fp_pack_s
-          LD   D, [Y+M+0]
-          LD   X, [Y+M+2]
-          ADD  SP, #FRAME
-          POP  Y
-          RET
 
 __muldf3: PUSH Y
           ADD  SP, #-FRAME

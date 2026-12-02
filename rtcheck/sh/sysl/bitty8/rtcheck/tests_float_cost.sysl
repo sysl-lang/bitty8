@@ -1,0 +1,120 @@
+module sh.sysl.bitty8.rtcheck
+@tests
+
+// What the soft-float helpers cost: the instructions one call runs at an ordinary operand, and the
+// bytes each member of the runtime holds (`docs/runtime.md` § Soft float, its cost and size tables).
+
+import sysl.buf.{Buf, buf}
+import sysl.text.str_builder
+import ld.sh.sysl.bitty8.ld.default_map
+
+// The words a call pushes for `values`, in order: each value's `words` 16-bit words from the high one
+// down, the first value first.
+private pushed(values: []const u64, words: int) -> Buf[u16]
+    var out: Buf[u16] = buf()
+
+    for v in values
+        for w in 0..<words do out.push(u16.wrap(v >> u64(16 * (words - 1 - w))))
+
+    out
+
+// A program pushing `words`, calling `target` and dropping them; `nothing` is a bare `RET`.
+private caller(target: string, words: []const u16) -> string
+    var s = str_builder()
+
+    s.push("        .global main\nmain:\n")
+
+    for w in words do s.push(s"        LD   D, #${w}\n        PUSH D\n")
+
+    s.push(s"        CALL ${target}\n        ADD  SP, #${words.len * 2}\n        LD   D, #0\n        RET\n")
+    s.push("nothing: RET\n")
+    s.finish()
+
+// The instructions `helper` runs for one call on `words`, its first instruction to its `RET`.
+helper_cost(helper: string, words: []const u16) -> u64
+    val run = run_linked(linked(caller(helper, words), default_map()), [], 1_000_000).steps
+    val bare = run_linked(linked(caller("nothing", words), default_map()), [], 1_000_000).steps
+
+    run - bare + 1
+
+// The bytes of every section of the member `name` of the runtime.
+member_bytes(name: string) -> u64
+    val o = member_object(library(), "libb8rt.b8a", name)
+    var n: u64 = 0
+
+    for s in o.sections do n += u64(s.size)
+
+    n
+
+// 1.1f and 2.7f, 1.1 and 2.7: operands with full significands and nearby exponents.
+val F_A: u64 = 0x3F8C_CCCD
+val F_B: u64 = 0x402C_CCCD
+val D_A: u64 = 0x3FF1_9999_9999_999A
+val D_B: u64 = 0x4005_9999_9999_999A
+
+// 123456, 1234567890123 and 12345.679f, 12345.678: integers and a value with a fraction to convert.
+val I32: u64 = 123_456
+val I64: u64 = 1_234_567_890_123
+val F_X: u64 = 0x4640_E6B7
+val D_X: u64 = 0x40C8_1CD6_C8B4_3958
+
+// `helper`'s cost on `words`, printed, held under `budget`.
+private within(helper: string, words: Buf[u16], budget: u64)
+    val n = helper_cost(helper, words.view())
+
+    print(s"${helper}: ${n} instructions")
+    assert(n < budget)
+
+// The float helpers on the narrow core, each within its budget at an ordinary operand; when every
+// helper worked on the 64-bit significand they cost add 370, sub 407, mul 1922, div 6741, floatsisf
+// 445, floatdisf 382, fixsfsi 296 and fixsfdi 302 (`docs/runtime.md` § Soft float, the cost table).
+@test
+rt_float_helpers_within_their_instruction_budgets()
+    within("__addsf3", pushed([F_A, F_B], 2), 240)
+    within("__subsf3", pushed([F_A, F_B], 2), 256)
+    within("__mulsf3", pushed([F_A, F_B], 2), 704)
+    within("__divsf3", pushed([F_A, F_B], 2), 768)
+    within("__cmpsf2", pushed([F_A, F_B], 2), 64)
+    within("__floatsisf", pushed([I32], 2), 192)
+    within("__floatunsisf", pushed([I32], 2), 192)
+    within("__floatdisf", pushed([I64], 4), 240)
+    within("__floatundisf", pushed([I64], 4), 240)
+    within("__fixsfsi", pushed([F_X], 2), 160)
+    within("__fixunssfsi", pushed([F_X], 2), 160)
+    within("__fixsfdi", pushed([F_X], 4), 168)
+    within("__fixunssfdi", pushed([F_X], 4), 168)
+end rt_float_helpers_within_their_instruction_budgets
+
+// The double helpers' code is what it was before the float helpers were split from them, so each
+// costs exactly the instructions it did; the conversions between the formats moved to the narrow
+// core's float side and cost two more.
+@test
+rt_double_helpers_cost_what_they_did()
+    assert_eq(helper_cost("__adddf3", pushed([D_A, D_B], 4).view()), 662)
+    assert_eq(helper_cost("__subdf3", pushed([D_A, D_B], 4).view()), 711)
+    assert_eq(helper_cost("__muldf3", pushed([D_A, D_B], 4).view()), 4274)
+    assert_eq(helper_cost("__divdf3", pushed([D_A, D_B], 4).view()), 7050)
+    assert_eq(helper_cost("__cmpdf2", pushed([D_A, D_B], 4).view()), 86)
+    assert_eq(helper_cost("__floatsidf", pushed([I32], 4).view()), 567)
+    assert_eq(helper_cost("__floatdidf", pushed([I64], 4).view()), 492)
+    assert_eq(helper_cost("__fixdfsi", pushed([D_X], 4).view()), 386)
+    assert_eq(helper_cost("__fixdfdi", pushed([D_X], 4).view()), 392)
+    assert_eq(helper_cost("__extendsfdf2", pushed([F_A], 4).view()), 211)
+    assert_eq(helper_cost("__truncdfsf2", pushed([D_A], 4).view()), 193)
+end rt_double_helpers_cost_what_they_did
+
+// The float members together — everything a program of floats can pull — within 2048 bytes (1887);
+// the members holding both formats were 3157 together.
+@test
+rt_float_members_within_their_byte_budget()
+    var n: u64 = 0
+
+    for m in ["sfcore.b8o", "sfadd.b8o", "sfmul.b8o", "sfdiv.b8o", "sfcmp.b8o", "sffloat.b8o", "sffix.b8o"]
+        val b = member_bytes(m)
+
+        print(s"${m}: ${b} bytes")
+        n += b
+
+    print(s"together: ${n} bytes")
+    assert(n < 2048)
+end rt_float_members_within_their_byte_budget

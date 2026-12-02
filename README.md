@@ -135,7 +135,9 @@ compiler reads C99 — preprocessor included — type-checks it at Bitty8's widt
 assembly for it: integers up to `long long` (64 bits, held on the stack, with its multiply, divide and
 shifts in `libb8rt.b8a`), `float`, `double` and `long double` (IEEE binary32 and binary64, every
 operation and conversion an IEEE soft-float helper in `libb8rt.b8a`, written in Bitty8 assembly and
-checked bit for bit against results captured once from the host's arithmetic), pointers, arrays, structs, unions and bit-fields,
+checked bit for bit against results captured once from the host's arithmetic; the `float` helpers
+work on a 24-bit significand of their own, in members a program of floats links without any
+binary64 code), pointers, arrays, structs, unions and bit-fields,
 static data, every statement and
 calls by value and through pointers, variadic definitions, every program held to host clang's output, captured once,
 and to itself compiled without the peephole pass, which makes the code a sixth smaller. The C

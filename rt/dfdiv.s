@@ -1,5 +1,5 @@
-; __divsf3: float a / b (float convention, as __addsf3). __divdf3: double a / b (64-bit convention,
-; as __adddf3). Each clobbers A, B, X, F and its operands' slots, and preserves Y and SP.
+; __divdf3: double a / b (64-bit convention, as __adddf3). Clobbers A, B, X, F and its operands'
+; slots, and preserves Y and SP. The float form is sfdiv.s's.
 ;
 ; IEEE 754 division, rounded to nearest, ties to even: the signs XORed, the exponents subtracted, the
 ; significands divided by restoring division into a 64-bit quotient, a nonzero remainder jammed into
@@ -11,7 +11,7 @@
 ; quotient (in a's significand), takes b's significand from R when it fits, setting the quotient's
 ; low bit, and doubles R.
 
-        .global __divsf3, __divdf3
+        .global __divdf3
 
 S       .equ 0
 C       .equ 1
@@ -24,27 +24,6 @@ BM      .equ 20
 R       .equ 32
 FRAME   .equ 48
 ARGS    .equ 52
-
-__divsf3: PUSH Y
-          ADD  SP, #-FRAME
-          MOV  X, SP
-          MOV  D, X
-          MOV  Y, D
-          ADD  X, #ARGS+4    ; a
-          CALL __fp_unpack_s
-          MOV  D, Y
-          MOV  X, D
-          ADD  X, #ARGS      ; b
-          ADD  Y, #BS
-          CALL __fp_unpack_s
-          ADD  Y, #-BS
-          CALL div
-          CALL __fp_pack_s
-          LD   D, [Y+M+0]
-          LD   X, [Y+M+2]
-          ADD  SP, #FRAME
-          POP  Y
-          RET
 
 __divdf3: PUSH Y
           ADD  SP, #-FRAME

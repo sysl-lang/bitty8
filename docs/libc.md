@@ -717,10 +717,13 @@ Every `f` function of `math.h` is its own binary32 implementation, done in float
 integers (`libc/src/math/`, the cores `__mica_…f`, `__mica_…f_k` and `__mica_…_ff`), so a program that
 uses only floats calls no double arithmetic: no double member of mica is linked and no linked member
 calls a binary64 helper of the runtime (`trnf_float_functions_link_no_double_arithmetic`). The
-runtime's soft-float members — `fadd`, `fmul`, `fdiv`, `fcmp` and `fconv`, over `fpcore` — each hold a
-helper's float and double entry points side by side (`runtime.md` § Soft float), so the float helpers
-a program calls still bring their double twins' bytes along; splitting those members is the
-runtime's to do. The exact functions are § math.h's; this section is the transcendental ones.
+runtime's float helpers are members of their own over a narrow core of their own (`sfadd`, `sfmul`,
+`sfdiv`, `sfcmp`, `sffloat` and `sffix` over `sfcore`, `runtime.md` § Soft float), so such a program
+links no binary64 code of the runtime either: no double member and no double symbol in its link map
+(both tests check it; `trnf_float_programs_link_no_double_runtime` also holds a program of the four
+operations, comparisons and every integer conversion to 1887 bytes of soft float, where the members
+holding both formats came to 3157). The exact functions are § math.h's; this section is the
+transcendental ones.
 
 **The contract** is the double functions': a result within 1 ulp of the exact value, and the value
 itself whenever that is a float (`log2f(2^k)`, `exp2f(k)`, `powf(2, k)`, `powf(3, 2)`, `cbrtf(n^3)`,
@@ -815,11 +818,15 @@ with one difference: e^+∞ is +∞ with no error (Annex F), from expf and expm1
 sets ERANGE but where it is exact — exp2f of an integer, powf of ±2^k to a power making k y an integer
 — and hypotf only when the remainder of its root is not 0.
 
-**Cost.** A float multiplication takes some 1900 instructions, an addition 260, a division 6800 (the
-quotient is found a bit at a time, 64 steps whatever the format): a float multiplication costs under
-half a double's 4300. One call at an ordinary argument, at a 16-bit `int`, against the float form
-before it (the double function and the narrowing), in instructions, and the bytes of mica's `.text`
-a program calling only that function links:
+**Cost.** A float multiplication takes some 640 instructions, an addition 210, a division 700, on
+the runtime's narrow float helpers (`runtime.md` § Soft float); a double multiplication takes 4300.
+The table was measured when the float helpers still worked on the double's 64-bit significand (a
+multiplication 1900, a division 6800): one call at an ordinary argument, at a 16-bit `int`, against
+the float form before it (the double function and the narrowing), in instructions, and the bytes of
+mica's `.text` a program calling only that function links. On the narrow helpers the same calls cost
+roughly half as much — `expf(0.75)` 9356, `logf(2.5)` 13 960, `powf(2.5, 0.75)` 28 078, `sinf(2.5)`
+25 235 (45 218 in the table), `tanf(0.75)` 44 636, `erfcf(2.5)` 59 123, `lgammaf(2.5)` 64 832 — while
+`sqrtf`, all integer work, is the same 8735; the bytes of mica are unchanged.
 
 | function | instructions | bytes | function | instructions | bytes |
 | --- | --- | --- | --- | --- | --- |

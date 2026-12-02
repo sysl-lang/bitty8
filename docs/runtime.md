@@ -19,12 +19,20 @@ has no instruction for. Its sources are the assembly files under `rt/`, one arch
 | `udiv64.b8o` | `__udiv64`, `__umod64` (pulls `udiv32`) |
 | `div64.b8o` | `__div64`, `__mod64` (pulls `udiv64`) |
 | `shift64.b8o` | `__shl64`, `__shr64`, `__sar64` |
-| `fpcore.b8o` | the soft-float core every floating helper calls: `__fp_unpack_s`, `__fp_unpack_d`, `__fp_pack_s`, `__fp_pack_d`, `__fp_norm`, `__fp_shr`, `__fp_shrj`, `__fp_shl1`, `__fp_shr1`, `__fp_mzero`, `__fp_from_int`, `__fp_fix` |
-| `fadd.b8o` | `__addsf3`, `__subsf3`, `__adddf3`, `__subdf3` (pulls `fpcore`) |
-| `fmul.b8o` | `__mulsf3`, `__muldf3` (pulls `fpcore`) |
-| `fdiv.b8o` | `__divsf3`, `__divdf3` (pulls `fpcore`) |
-| `fcmp.b8o` | `__cmpsf2`, `__cmpdf2` |
-| `fconv.b8o` | `__extendsfdf2`, `__truncdfsf2`, `__floatsisf`, `__floatunsisf`, `__floatdisf`, `__floatundisf`, `__floatsidf`, `__floatunsidf`, `__floatdidf`, `__floatundidf`, `__fixsfsi`, `__fixunssfsi`, `__fixdfsi`, `__fixunsdfsi`, `__fixsfdi`, `__fixunssfdi`, `__fixdfdi`, `__fixunsdfdi` (pulls `fpcore`) |
+| `sfcore.b8o` | the narrow soft-float core every `float` helper calls: `__sf_unpack`, `__sf_pack`, `__sf_norm`, `__sf_shrj` |
+| `sfadd.b8o` | `__addsf3`, `__subsf3` (pulls `sfcore`) |
+| `sfmul.b8o` | `__mulsf3` (pulls `sfcore`) |
+| `sfdiv.b8o` | `__divsf3` (pulls `sfcore`) |
+| `sfcmp.b8o` | `__cmpsf2` |
+| `sffloat.b8o` | `__floatsisf`, `__floatunsisf`, `__floatdisf`, `__floatundisf` (pulls `sfcore`) |
+| `sffix.b8o` | `__fixsfsi`, `__fixunssfsi`, `__fixsfdi`, `__fixunssfdi` (pulls `sfcore`) |
+| `dfcore.b8o` | the wide soft-float core every `double` helper calls: `__fp_unpack_d`, `__fp_pack_d`, `__fp_norm`, `__fp_shr`, `__fp_shrj`, `__fp_shl1`, `__fp_shr1`, `__fp_mzero`, `__fp_from_int`, `__fp_fix` |
+| `dfadd.b8o` | `__adddf3`, `__subdf3`, `__fp_add` (pulls `dfcore`) |
+| `dfmul.b8o` | `__muldf3` (pulls `dfcore`) |
+| `dfdiv.b8o` | `__divdf3` (pulls `dfcore`) |
+| `dfcmp.b8o` | `__cmpdf2` |
+| `dfconv.b8o` | `__floatsidf`, `__floatunsidf`, `__floatdidf`, `__floatundidf`, `__fixdfsi`, `__fixunsdfsi`, `__fixdfdi`, `__fixunsdfdi` (pulls `dfcore`) |
+| `sfdf.b8o` | `__extendsfdf2`, `__truncdfsf2` (pulls `sfcore` and `dfcore`) |
 
 Build it with the toolchain:
 
@@ -222,36 +230,86 @@ words whatever `int` is.
 ## Soft float
 
 `float` (IEEE binary32) and `double` (binary64, which `long double` is too) are computed by the
-helpers of `fadd`, `fmul`, `fdiv`, `fcmp` and `fconv`, written from scratch in Bitty8 assembly over
-the core in `fpcore`. They give IEEE 754's results in round to nearest, ties to even, with
+helpers of the `sf*` members (`float`, over the narrow core in `sfcore`) and the `df*` members
+(`double`, over the wide core in `dfcore`), with `sfdf` converting between them, all written from
+scratch in Bitty8 assembly. They give IEEE 754's results in round to nearest, ties to even, with
 subnormals in and out, signed zeros and infinities. There is no other rounding mode and no exception
 flag (`abi.md` § Data types). Every NaN they make is the **canonical quiet NaN** — `0x7FC00000`,
 `0x7FF8000000000000`, sign clear — whatever NaN they were given; a NaN operand's payload is not
 propagated.
 
-**One working form for both formats.** Each helper makes a 48-byte frame and points Y at it; an
-operand is unpacked into a 16-byte slot of it: the sign (`0x00` or `0x80`), a class (zero, finite,
-infinite, NaN), a signed 16-bit exponent E and a 64-bit significand M with the value M × 2^(E−63).
-A finite value is normalized, M's bit 63 set, a subnormal included (its exponent goes below the
-format's). A `float`'s 24 significant bits and a `double`'s 53 sit at the top of M, so the bits
-under them are room for the guard, round and sticky bits; whenever an operation shifts a 1 out of
-M, it ORs a 1 into M's bit 0 (**jamming**), which is all the rounding needs of what was lost.
-Everything after the unpacking is the same code for `float` and `double`; only the packing rounds
-to the format.
+**Two working forms, one per format.** Each helper makes a frame and points Y at it; an operand is
+unpacked into a slot of it: the sign (`0x00` or `0x80`), a class (zero, finite, infinite, NaN), a
+signed 16-bit exponent E and a significand M — 32 bits for a `float` (a 12-byte slot, the value
+M × 2^(E−31)), 64 bits for a `double` (a 16-byte slot, M × 2^(E−63)). A finite value is normalized,
+M's top bit set, a subnormal included (its exponent goes below the format's). The 24 or 53
+significant bits sit at the top of M, so the bits under them are room for the guard, round and
+sticky bits — a whole byte under a `float`'s, whose round bit is M's bit 7; whenever an operation
+shifts a 1 out of M, it ORs a 1 into M's bit 0 (**jamming**), which is all the rounding needs of
+what was lost. The two slots put S, C and E at the same places and the narrow M is the wide one's
+top half, so `sfdf` converts by moving four bytes (and jamming the low four, narrowing).
+
+**A program of floats links no binary64 code.** No `sf*` member refers to a `df*` one or to
+`sfdf`, so `__mulsf3` pulls `sfmul` and `sfcore` and nothing of `__muldf3`; a program of doubles
+pulls the `df*` members alone. A program calling the four operations, comparisons, every conversion
+between `float` and the integers and a few of `math.h`'s float functions links 1887 bytes of soft
+float (it was 3157 when each member held a helper's float and double forms side by side); one doing
+the same in `double` links 2501 (3157). libccheck's `trnf_float_programs_link_no_double_runtime`
+holds both, and rtcheck's `rt_float_members_within_their_byte_budget` holds the float members under
+2048 bytes.
 
 | Routine | Algorithm |
 | --- | --- |
-| `__fp_unpack_s`, `__fp_unpack_d` | The pattern's significand moved to the top of M (a `float`'s three bytes into M's top three, a `double`'s shifted left 11), the exponent field read: all ones an infinity or a NaN, zero a zero or a subnormal (normalized, with E counting down from −126 or −1022), else E = field − bias and the implicit bit set. |
-| `__fp_norm` | M shifted left a byte while its top byte is zero, then a bit at a time until bit 63 is set, E counting down. |
-| `__fp_shr`, `__fp_shrj` | M shifted right by a 16-bit count, a byte then a bit at a time (64 or more clears it), the lost bits collected; `__fp_shrj` jams them. |
-| `__fp_pack_s`, `__fp_pack_d` | The biased exponent e = E + bias; e at the format's all-ones or past it is an infinity. e ≤ 0 shifts M right by 1 − e, jammed, to the subnormal position first, so the value is rounded once. The kept bits (M >> 40, or M >> 11) are rounded up when the round bit is set and either the bits under it or the kept bits' lowest are; then the field e − 1 (0 for a subnormal) is added in at the exponent's place, so a rounding carry out of the significand steps the exponent, and one out of the largest finite value makes the infinity's pattern. |
-| `__fp_add` (`fadd`) | NaNs, infinities (inf − inf is NaN) and zeros (−0 + −0 is −0, every other sum of zeros +0) answered first. Otherwise the larger magnitude (exponent, then significand) is made a: b's M is shifted right by the exponents' difference, jammed. The same signs add, a carry out shifted back in at the top with its lost bit jammed; different signs subtract b from a, an exact zero being +0 (x − x), else normalized. A shift of 2 or more cancels at most one bit, and one of 0 or 1 loses nothing, so the jammed bit never reaches the round bit. `__subsf3` and `__subdf3` flip b's sign first. |
-| `__mulsf3`, `__muldf3` | The signs XORed, inf × 0 a NaN. The exponents added, plus one; the significands multiplied into a 128-bit product by shift-and-add, the product starting as b's M in its low half: each step adds a's M to the high half when the product's bit 0 is set and shifts the 128 bits right through the carry. b's low zero bytes are skipped first, eight steps each (24 steps for a `float`, 56 for a `double`). The high half is the result, the low half jammed into it, then one normalizing step. |
-| `__divsf3`, `__divdf3` | x ÷ 0 an infinity, 0 ÷ 0 and inf ÷ inf a NaN, x ÷ inf a zero. Restoring division of the significands: a remainder R of nine bytes starts as a's M (doubled, with E one less, when it is under b's), and each of 64 steps doubles the quotient, subtracts b's M from R when it fits (setting the quotient's bit) and doubles R. The first bit is always 1, so the quotient is normalized; a remainder left is jammed. |
+| `__sf_unpack`, `__fp_unpack_d` | The pattern's significand moved to the top of M (a `float`'s three bytes into M's top three, a `double`'s shifted left 11), the exponent field read: all ones an infinity or a NaN, zero a zero or a subnormal (normalized, with E counting down from −126 or −1022), else E = field − bias and the implicit bit set. |
+| `__sf_norm`, `__fp_norm` | M shifted left a byte while its top byte is zero, then a bit at a time until its top bit is set, E counting down. |
+| `__sf_shrj`, `__fp_shr`, `__fp_shrj` | M shifted right by a 16-bit count, a byte then a bit at a time (the width or more leaves nothing), the lost bits collected; the `j` forms jam them. |
+| `__sf_pack`, `__fp_pack_d` | The biased exponent e = E + bias; e at the format's all-ones or past it is an infinity. e ≤ 0 shifts M right by 1 − e, jammed, to the subnormal position first, so the value is rounded once. The kept bits (M >> 8, or M >> 11) are rounded up when the round bit is set and either the bits under it or the kept bits' lowest are; then the field e − 1 (0 for a subnormal) is added in at the exponent's place, so a rounding carry out of the significand steps the exponent, and one out of the largest finite value makes the infinity's pattern. |
+| `__addsf3`, `__fp_add` (`dfadd`) | NaNs, infinities (inf − inf is NaN) and zeros (−0 + −0 is −0, every other sum of zeros +0) answered first. Otherwise the larger magnitude (exponent, then significand) is made a: b's M is shifted right by the exponents' difference, jammed. The same signs add, a carry out shifted back in at the top with its lost bit jammed; different signs subtract b from a, an exact zero being +0 (x − x), else normalized. A shift of 2 or more cancels at most one bit, and one of 0 or 1 loses nothing (nor does a `float`'s shift up to 8, its M's low byte being zeros), so the jammed bit never reaches the round bit. `__subsf3` and `__subdf3` flip b's sign first. |
+| `__mulsf3` | The signs XORed, inf × 0 a NaN. The exponents added, plus one. The 24-bit significands multiplied by shift-and-add into a 32-bit accumulator: for each of b's 24 bits, low first (b's three bytes in turn), a's significand is added to the accumulator's top three bytes when the bit is set, and the accumulator shifted right through the carry; the bits it shifts out are the product's low 16, kept only as nonzero and jammed. The accumulator is the significand, then one normalizing step. |
+| `__muldf3` | As `__mulsf3`, over a 128-bit product: it starts as b's M in its low half; each step adds a's M to the high half when the product's bit 0 is set and shifts the 128 bits right through the carry. b's low zero byte is skipped first, so 56 steps. The high half is the result, the low half jammed into it. |
+| `__divsf3` | x ÷ 0 an infinity, 0 ÷ 0 and inf ÷ inf a NaN, x ÷ inf a zero. Restoring division of the 24-bit significands: when a's is under b's it counts double (E one less), so the quotient's first bit is 1 and the remainder R, three bytes, starts as their difference (2a − b taken modulo 2^24). Each of 24 steps doubles R — a bit carried out of it means it is past b — subtracts b when it fits and records the quotient bit, eight to a byte (a marker bit shifted out of the byte ends it). M is the leading 1 and the 24 bits, shifted so the last is the round bit; a remainder left is jammed. |
+| `__divdf3` | The same cases. A remainder R of nine bytes starts as a's M (doubled, with E one less, when it is under b's), and each of 64 steps doubles the quotient, subtracts b's M from R when it fits (setting the quotient's bit) and doubles R. |
 | `__cmpsf2`, `__cmpdf2` | No unpacking: either operand a NaN answers 2; two zeros of any sign are equal; different signs order by sign; the same signs order by the magnitudes as unsigned integers (a `SUB`/`SBC` chain over the stack bytes, the sign bits cleared in place), turned round for two negatives. |
-| `__extendsfdf2`, `__truncdfsf2` | Unpacked from one format and packed to the other: exact one way, rounded once the other. |
-| `__float*` | The integer sign- or zero-extended to 64 bits in M, negated to its magnitude when negative, given E = 63 and normalized, then packed: a 64-bit integer rounds to either format, a 32-bit one to `float`. |
-| `__fix*` | Truncation toward zero: a value under 1 in magnitude (E < 0) is 0, otherwise M is shifted right by 63 − E. A value out of the type's range **saturates**: past the largest the largest, under the smallest the smallest (0 for an unsigned type), and a NaN gives 0. C leaves the conversion undefined there; the compiler's constant folding gives the same answers (`cc.md` § Floating types). |
+| `__extendsfdf2`, `__truncdfsf2` | Unpacked from one format and packed to the other: exact one way, rounded once the other. The narrow M becomes the wide one's top half, or the wide one's top half becomes the narrow M with its low half jammed. |
+| `__float*sf` | A 32-bit integer's magnitude is the narrow M, E = 31, normalized. A 64-bit one's is normalized a byte at a time over eight bytes; its top four are M, normalized by at most 7 bits (which shift zeros in only under the round bit), with the low four jammed. Then packed. |
+| `__float*df` | The integer sign- or zero-extended to 64 bits in M, negated to its magnitude when negative, given E = 63 and normalized, then packed. |
+| `__fix*` | Truncation toward zero: a value under 1 in magnitude (E < 0) is 0, otherwise the significand is shifted right to the integer's place (a `float`'s M put in the high half of a 64-bit result and shifted right by 63 − E; a `double`'s M by 63 − E). A value out of the type's range **saturates**: past the largest the largest, under the smallest the smallest (0 for an unsigned type), and a NaN gives 0. C leaves the conversion undefined there; the compiler's constant folding gives the same answers (`cc.md` § Floating types). |
+
+What one call costs at an ordinary operand (1.1 and 2.7, 123 456 and 1 234 567 890 123, 12 345.68),
+in instructions, from the helper's first instruction to its `RET`; the `float` helpers before the
+narrow core worked on the 64-bit significand:
+
+| Helper | Instructions | Before | | Helper | Instructions |
+| --- | --- | --- | --- | --- | --- |
+| `__addsf3` | 209 | 370 | | `__adddf3` | 662 |
+| `__subsf3` | 230 | 407 | | `__subdf3` | 711 |
+| `__mulsf3` | 644 | 1922 | | `__muldf3` | 4274 |
+| `__divsf3` | 695 | 6741 | | `__divdf3` | 7050 |
+| `__cmpsf2` | 58 | 58 | | `__cmpdf2` | 86 |
+| `__floatsisf` | 174 | 445 | | `__floatsidf` | 567 |
+| `__floatdisf` | 214 | 382 | | `__floatdidf` | 492 |
+| `__fixsfsi` | 144 | 296 | | `__fixdfsi` | 386 |
+| `__fixsfdi` | 150 | 302 | | `__fixdfdi` | 392 |
+| `__extendsfdf2` | 211 | 209 | | `__truncdfsf2` | 193 |
+
+The unsigned forms cost a few instructions fewer. The `double` helpers cost what they did; the two
+conversions between the formats, now over both cores, cost two more than before (209 and 191). rtcheck's
+`rt_float_helpers_within_their_instruction_budgets` holds each `float` helper under a budget about a
+tenth above its cost, and `rt_double_helpers_cost_what_they_did` holds the `double` helpers to these
+exact counts, their code being what it was.
+
+The members' bytes (`.text`):
+
+| Member | Bytes | | Member | Bytes |
+| --- | --- | --- | --- | --- |
+| `sfcore` | 396 | | `dfcore` | 929 |
+| `sfadd` | 277 | | `dfadd` | 387 |
+| `sfmul` | 205 | | `dfmul` | 363 |
+| `sfdiv` | 251 | | `dfdiv` | 387 |
+| `sfcmp` | 168 | | `dfcmp` | 236 |
+| `sffloat` | 267 | | `dfconv` | 199 |
+| `sffix` | 323 | | `sfdf` | 103 |
+| **float, together** | **1887** | | **double, together** | **2501** |
 
 `rtcheck` holds every helper bit for bit to results captured once from the host's `f32` and `f64`
 arithmetic (sysl's, which is IEEE's: it was probed first for ties to even into the subnormals, signed

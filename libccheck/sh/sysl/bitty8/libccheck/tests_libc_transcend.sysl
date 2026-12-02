@@ -4,6 +4,7 @@ module sh.sysl.bitty8.libccheck
 import sysl.buf.{Buf, buf}
 import cc.sh.sysl.bitty8.cc.*
 import e2e.sh.sysl.bitty8.e2e.{AsmFile, linked_program}
+import ld.sh.sysl.bitty8.ld.Linked
 
 // `math.h`'s transcendental functions (`docs/libc.md` § Transcendental functions), held to fixed
 // vectors (`tests_libc_transcend_vectors.sysl`): each function's edges, its hard cases and a few
@@ -463,10 +464,9 @@ trnf_errno_is_left_alone()
 
 // Every float function of math.h linked into one program, which then holds no double arithmetic: none
 // of `libc.b8a`'s double members (`math.h`'s, the decimal conversions', `__mica_pack` and
-// `__mica_unpack`) is linked, and no linked member of `libc.b8a` calls a binary64 helper of the runtime.
-// The runtime's soft-float members each hold a helper's float and double forms side by side, so the
-// float helpers a program calls bring their double twins' code along (`docs/libc.md` § The float
-// forms); the members linked are printed.
+// `__mica_unpack`) is linked, no linked member of `libc.b8a` calls a binary64 helper of the runtime,
+// and none of the runtime's double members is linked either (`no_double_runtime`); the members linked
+// are printed.
 @test
 trnf_float_functions_link_no_double_arithmetic()
     val text = raw"""
@@ -515,3 +515,92 @@ trnf_float_functions_link_no_double_arithmetic()
             for m in members
                 if m.name == member then
                     for h in helpers do assert(!m.text.contains(s"CALL ${h}\n"))
+
+    no_double_runtime(l)
+
+// Whether `name` belongs to the runtime's binary64 code alone: a double helper's entry point, or a
+// routine of the wide core (`dfcore`, every one named `__fp_`).
+private is_double_symbol(name: string) -> bool =
+    name.starts_with("__fp_") || ["__adddf3", "__subdf3", "__muldf3", "__divdf3", "__cmpdf2", "__extendsfdf2",
+        "__truncdfsf2", "__floatsidf", "__floatunsidf", "__floatdidf", "__floatundidf", "__fixdfsi", "__fixunsdfsi",
+        "__fixdfdi", "__fixunsdfdi"].contains(name)
+
+// The link `l` holds no binary64 code of the runtime: no double member (`df*`, `sfdf`) and no double
+// symbol in its link map.
+private no_double_runtime(l: Linked)
+    for u in l.units
+        assert(!u.name.starts_with("libb8rt.b8a(df") && u.name != "libb8rt.b8a(sfdf.b8o)")
+
+    for s in l.symbols do assert(!is_double_symbol(s.name))
+
+// The soft-float members of `libb8rt.b8a` the link `l` pulled, in order, each printed with the bytes
+// it takes, and their bytes together.
+private soft_float_members(l: Linked) -> (string, u64)
+    var names: Buf[string] = buf()
+    var n: u64 = 0
+
+    for g in l.groups
+        for p in g.members
+            val name = l.units[p.unit].name
+
+            if name.starts_with("libb8rt.b8a(sf") || name.starts_with("libb8rt.b8a(df")
+                print(s"${name}: ${p.size} bytes")
+                n += u64(p.size)
+
+    for u in l.units
+        if u.name.starts_with("libb8rt.b8a(sf") || u.name.starts_with("libb8rt.b8a(df")
+            names.push(u.name[12..<u.name.len - 5])
+
+    (names.join(" "), n)
+end soft_float_members
+
+// A program of floats — the four operations, comparisons, conversions both ways to every integer type
+// and a few of math.h's float functions — links the runtime's narrow float members alone: no double
+// member, no double symbol in its link map, its soft float within 2048 bytes (1887; it was 3157 when
+// every member held both formats, `docs/runtime.md` § Soft float). A program of doubles links the
+// double members alone (2501 bytes).
+@test
+trnf_float_programs_link_no_double_runtime()
+    val text = raw"""
+        #include <math.h>
+        volatile float a = 1.5f, b = 2.25f, r;
+        volatile int i = 7, c;
+        volatile unsigned u = 7u;
+        volatile long l = 70000L;
+        volatile unsigned long ul = 70000UL;
+        volatile long long ll = 5000000000LL;
+        volatile unsigned long long ull = 5000000000ULL;
+        int main(void) {
+            r = a + b; r = a - b; r = a * b; r = a / b;
+            c = a < b; c = a == b; c = a >= b;
+            r = (float)i + (float)u + (float)l + (float)ul + (float)ll + (float)ull;
+            i = (int)a; u = (unsigned)a; l = (long)a; ul = (unsigned long)a; ll = (long long)a; ull = (unsigned long long)a;
+            r = sqrtf(a) + expf(a) + sinf(a) + floorf(a);
+            return 0;
+        }
+        """
+    val l = linked_program(pieces_with(b8_compile(text).text, libc_members()).view()).unwrap()
+    val (floats, float_bytes) = soft_float_members(l)
+
+    no_double_runtime(l)
+    assert_eq(floats, "sfadd sfmul sfdiv sfcmp sffloat sffix sfcore")
+    assert(float_bytes < 2048)
+
+    val d = raw"""
+        volatile double a = 1.5, b = 2.25, r;
+        volatile int i = 7, c;
+        volatile long long ll = 5000000000LL;
+        int main(void) {
+            r = a + b; r = a - b; r = a * b; r = a / b;
+            c = a < b; c = a == b; c = a >= b;
+            r = (double)i + (double)ll;
+            i = (int)a; ll = (long long)a;
+            return 0;
+        }
+        """
+    val dl = linked_program(pieces_with(b8_compile(d).text, libc_members()).view()).unwrap()
+    val (doubles, double_bytes) = soft_float_members(dl)
+
+    assert_eq(doubles, "dfadd dfmul dfdiv dfcmp dfconv dfcore")
+    assert_eq(double_bytes, 2501)
+end trnf_float_programs_link_no_double_runtime

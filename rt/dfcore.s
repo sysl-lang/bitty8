@@ -1,5 +1,7 @@
-; The soft-float core every float and double helper is built on: an operand unpacked into a slot of
-; the helper's frame, worked on there, and rounded once into the format of the result.
+; The wide soft-float core every double helper is built on: a double unpacked into a slot of the
+; helper's frame, worked on there, and rounded once into a double. The float helpers have a narrow
+; core of their own (sfcore.s), which the conversions between float and double (sfdf.s) use for the
+; float side, widening or narrowing the significand between the two slots.
 ;
 ; A slot is 16 bytes, addressed through Y (each routine here takes Y pointing at the slot):
 ;   S  +0      the sign, 0x00 or 0x80
@@ -7,15 +9,16 @@
 ;   E  +2..3   the exponent, a signed word
 ;   M  +4..11  the significand, 64 bits little-endian
 ;   T  +12     scratch
-; A finite value is M * 2^(E-63), normalized so that M's bit 63 is set: 1.f * 2^E. A float's 24
-; significant bits and a double's 53 lie at the top of M, so the bits under them are room for the
-; guard, round and sticky bits of an operation; a value made inexact keeps a 1 in M's bit 0 (it is
-; "jammed"), which is all the rounding needs to know about what was lost.
+; A finite value is M * 2^(E-63), normalized so that M's bit 63 is set: 1.f * 2^E. A double's 53
+; significant bits lie at the top of M, so the bits under them are room for the guard, round and
+; sticky bits of an operation; a value made inexact keeps a 1 in M's bit 0 (it is "jammed"), which
+; is all the rounding needs to know about what was lost. A 64-bit integer converted to or from a
+; double goes through M whole (__fp_from_int, __fp_fix).
 ;
 ; Every routine clobbers A, B, X and F and preserves Y; none changes the I flag.
 
-        .global __fp_unpack_s, __fp_unpack_d, __fp_norm, __fp_shl1, __fp_shr1, __fp_shr, __fp_shrj
-        .global __fp_pack_s, __fp_pack_d, __fp_from_int, __fp_fix, __fp_mzero
+        .global __fp_unpack_d, __fp_norm, __fp_shl1, __fp_shr1, __fp_shr, __fp_shrj
+        .global __fp_pack_d, __fp_from_int, __fp_fix, __fp_mzero
 
 S       .equ 0
 C       .equ 1
@@ -25,50 +28,9 @@ T       .equ 12
 
 ; -- unpacking ----------------------------------------------------------------------------------
 
-; The float at X unpacked into the slot. M is the 32-bit pattern shifted left 40: bytes 0..2 of the
-; pattern become M's bytes 5..7, so M's bit 63 holds the exponent's low bit until it is replaced by
-; the implicit bit (normal) or cleared (zero, subnormal, infinity, NaN).
-__fp_unpack_s:
-          LD   A, [X+3]
-          AND  A, #0x80
-          ST   [Y+S], A
-          CLR  A
-          ST   [Y+M+0], A
-          ST   [Y+M+1], A
-          ST   [Y+M+2], A
-          ST   [Y+M+3], A
-          ST   [Y+M+4], A
-          LD   A, [X+0]
-          ST   [Y+M+5], A
-          LD   A, [X+1]
-          ST   [Y+M+6], A
-          LD   A, [X+2]
-          ST   [Y+M+7], A
-          SHL  A             ; C = the exponent's low bit
-          LD   A, [X+3]
-          ROL  A             ; A = the biased exponent (the sign shifted out)
-          LD   B, A
-          CLR  A             ; D = the biased exponent
-          CMP  B, #0xFF
-          JZ   .special
-          CMP  B, #0
-          JZ   .small
-          ADD  B, #lo(-127)  ; E = e - 127
-          ADC  A, #hi(-127)
-          ST   [Y+E], D
-          LD   A, [Y+M+7]
-          OR   A, #0x80
-          ST   [Y+M+7], A
-          LD   A, #1
-          ST   [Y+C], A
-          RET
-.small:   LD   D, #-126      ; a subnormal is 0.f * 2^-126
-          ST   [Y+E], D
-          JMP  __fp_unpack_small
-.special: JMP  __fp_unpack_special
-
 ; The double at X unpacked into the slot. M is the 64-bit pattern shifted left 11 (a byte, then
-; three bits), so M's bit 63 holds the exponent's low bit until it is replaced as for a float.
+; three bits), so M's bit 63 holds the exponent's low bit until it is replaced by the implicit bit
+; (normal) or cleared (zero, subnormal, infinity, NaN).
 __fp_unpack_d:
           LD   A, [X+7]
           AND  A, #0x80
@@ -328,97 +290,9 @@ __fp_norm:
 
 ; -- packing ------------------------------------------------------------------------------------
 
-; The slot rounded to the nearest float, ties to even, and packed: the 32-bit pattern in M's bytes
-; 0..3. A NaN is the canonical 0x7FC00000; past the largest finite value is an infinity; under the
-; smallest normal the significand is shifted to the subnormal position first, so it is rounded once.
-__fp_pack_s:
-          LD   A, [Y+C]
-          CMP  A, #1
-          JZ   .finite
-          CLR  B
-          ST   [Y+M+0], B
-          ST   [Y+M+1], B
-          ST   [Y+M+2], B
-          JC   .zero
-          CMP  A, #2
-          JZ   .inf
-          LD   A, #0xC0      ; NaN
-          ST   [Y+M+2], A
-          LD   A, #0x7F
-          ST   [Y+M+3], A
-          RET
-.zero:    LD   A, [Y+S]
-          ST   [Y+M+3], A
-          RET
-.inf:     LD   A, #0x80
-          ST   [Y+M+2], A
-          LD   A, [Y+S]
-          OR   A, #0x7F
-          ST   [Y+M+3], A
-          RET
-.finite:  LD   D, [Y+E]      ; D = the biased exponent, E + 127
-          ADD  B, #127
-          ADC  A, #0
-          JN   .tiny
-          CMP  A, #0
-          JNZ  .inf_r
-          CMP  B, #0xFF
-          JZ   .inf_r
-          CMP  B, #0
-          JZ   .tiny
-          ADD  B, #0xFF      ; the field under the implicit bit: e - 1
-          ST   [Y+T], B
-          JMP  .round
-.inf_r:   LD   A, #2
-          ST   [Y+C], A
-          JMP  __fp_pack_s
-.tiny:    NOT  A             ; shift right by 1 - e, the field 0
-          NOT  B
-          ADD  B, #2
-          ADC  A, #0
-          CALL __fp_shrj
-          CLR  A
-          ST   [Y+T], A
-.round:   LD   A, [Y+M+4]    ; round bit: M bit 39; sticky: bits 38..0; even: bit 40
-          AND  A, #0x80
-          JZ   .move
-          LD   A, [Y+M+4]
-          AND  A, #0x7F
-          OR   A, [Y+M+3]
-          OR   A, [Y+M+2]
-          OR   A, [Y+M+1]
-          OR   A, [Y+M+0]
-          ST   [Y+M+4], A    ; nonzero: above half way
-          LD   A, [Y+M+5]
-          AND  A, #1
-          OR   A, [Y+M+4]
-          JZ   .move         ; exactly half way to an even significand: down
-          LD   A, #1         ; up
-          JMP  .add
-.move:    CLR  A
-.add:     ADD  A, [Y+M+5]    ; the significand M >> 40, plus the rounding
-          ST   [Y+M+0], A
-          LD   A, [Y+M+6]
-          ADC  A, #0
-          ST   [Y+M+1], A
-          LD   A, [Y+M+7]
-          ADC  A, #0
-          ST   [Y+M+2], A
-          CLR  A
-          ADC  A, #0
-          ST   [Y+M+3], A
-          LD   A, [Y+T]      ; + field << 23
-          CLR  B
-          SHR  A
-          ROR  B
-          ADD  B, [Y+M+2]
-          ADC  A, [Y+M+3]
-          OR   A, [Y+S]
-          ST   [Y+M+2], D
-          RET
-
 ; The slot rounded to the nearest double, ties to even, and packed: the 64-bit pattern in M. A NaN
-; is the canonical 0x7FF8000000000000; overflow and underflow as for a float.
+; is the canonical 0x7FF8000000000000; past the largest finite value is an infinity; under the
+; smallest normal the significand is shifted to the subnormal position first, so it is rounded once.
 __fp_pack_d:
           LD   A, [Y+C]
           CMP  A, #1
