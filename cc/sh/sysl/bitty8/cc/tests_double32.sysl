@@ -1,0 +1,247 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.{read_text, remove_dir_all}
+import e2e.sh.sysl.bitty8.e2e.run_program
+import sh.sysl.parsing.Span
+
+// A binary32 `double` (`-mdouble=32`, `docs/abi.md` § The 32-bit double, `docs/cc.md` § The 32-bit
+// double): `double` and `long double` four bytes, binary32, held, passed and computed as a `float` is.
+// The programs here are compiled for it alone, at both widths of `int`, with the peephole pass on and
+// off, over the C library built the same way (`narrow_runs`), and held to literals: plainly right, or
+// host clang's captured once by a throwaway program doing the same in `float`, whose values are the
+// same binary32 values. A program whose output is the same either way runs through `expect_run` with
+// `d32`, the default's runs and these together.
+
+// -- the types -------------------------------------------------------------------------------------
+
+// `double` and `long double` are four bytes; a `double` constant is the binary32 nearest it, so
+// `0.1 == 0.1f`; and the bits of each are binary32's, a constant folded or a value computed alike.
+@test
+d32_sizes_and_bits()
+    narrow_runs(raw"""
+        volatile float f = 2.5f;
+        volatile double d = 0.1;
+        volatile long double ld = 1.0L / 3.0L;
+        static double sd = 1.0 / 3.0;
+        static long double sld = 16777217;
+        int main(void) {
+            double x;
+            long double y;
+            pu(sizeof(double)); pu(sizeof(long double)); pu(sizeof(float)); pu(sizeof 1.0); pu(sizeof(f + 1.0)); pu(sizeof(f * 1.0L)); nl();
+            pu(d == 0.1f); pu(0.1 == 0.1f); pu(1.0L / 3 == 1.0f / 3); pu(d < 0.1); pu(ld == (float)ld); pu(sd == ld); nl();
+            x = d; bits(&x, sizeof x); x = 1.0 / 3.0; bits(&x, sizeof x); y = ld; bits(&y, sizeof y); x = f; bits(&x, sizeof x); bits(&sd, 4); bits(&sld, 4); nl();
+            x = -0.0; bits(&x, sizeof x); x = 16777217.0; bits(&x, sizeof x); x = 1e-45; bits(&x, sizeof x); y = 3.4028234e38L; bits(&y, sizeof y); nl();
+            x = d * 3; bits(&x, 4); x = d + d + d; bits(&x, 4); x = (double)f / 3; bits(&x, 4); x = -d; bits(&x, 4); x = d - 1; bits(&x, 4); nl();
+            return 0;
+        }
+        """, "4 4 4 4 4 4 \n1 1 1 0 1 1 \n3DCCCCCD 3EAAAAAB 3EAAAAAB 40200000 3EAAAAAB 4B800000 \n" +
+        "80000000 4B800000 00000001 7F7FFFFF \n3E99999A 3E99999A 3F555555 BDCCCCCD BF666666 \n")
+end d32_sizes_and_bits
+
+// Conversions in every direction: from every integer type to `double`, rounded once to binary32
+// (16777217 to 16777216, 2^64 - something to 0x5F79CCD9); from `double` to every integer type,
+// truncated; to `_Bool`, a NaN true and a zero false; and between the three floating types, which
+// share one format and convert by doing nothing. Host clang's results in `float`, captured once.
+@test
+d32_conversions_every_way()
+    narrow_runs(raw"""
+        volatile int i = -7;
+        volatile unsigned u = 40000u;
+        volatile long l = -100000L, odd = 16777217L;
+        volatile unsigned long ul = 4000000000UL;
+        volatile long long ll = -5000000000LL;
+        volatile unsigned long long ull = 18000000000000000000ULL;
+        volatile double v = -2.75, big = 3e9, half = 0.5, nan = 0.0 / 0.0;
+        volatile float f = 0.1f;
+        volatile long double ld = 1e38L;
+        int main(void) {
+            double x;
+            float g;
+            long double y;
+            x = i; bits(&x, 4); x = u; bits(&x, 4); x = l; bits(&x, 4); x = ul; bits(&x, 4); x = ll; bits(&x, 4); x = ull; bits(&x, 4); x = odd; bits(&x, 4); nl();
+            printf("%d %u %ld %lu %lld %llu %llu\n", (int)v, (unsigned)-v, (long)v, (unsigned long)big, (long long)(v * 1e9),
+                (unsigned long long)(big * 1e9), (unsigned long long)big);
+            printf("%d %d %d %ld\n", (int)(_Bool)half, (int)(_Bool)nan, (int)(_Bool)(v - v), (long)(v * 10));
+            x = f; bits(&x, 4); g = ld; bits(&g, 4); y = v; bits(&y, 4); x = ld; bits(&x, 4); y = f; bits(&y, 4); g = big; bits(&g, 4); nl();
+            return 0;
+        }
+        """, "C0E00000 471C4000 C7C35000 4F6E6B28 CF9502F9 5F79CCD9 4B800000 \n" +
+        "-2 2 -2 3000000000 -2750000128 2999999884200771584 3000000000\n1 1 0 -27\n" +
+        "3DCCCCCD 7E967699 C0300000 7E967699 3DCCCCCD 4F32D05E \n")
+end d32_conversions_every_way
+
+// Variadic arguments: a `float` is promoted to the four-byte `double`, and `va_arg(ap, double)` and
+// `va_arg(ap, long double)` read four bytes each, so what follows one is read where it is; an
+// unprototyped call promotes the same way; and printf's floating conversions read the same four
+// bytes.
+@test
+d32_variadic_reads()
+    narrow_runs(raw"""
+        #include <stdarg.h>
+        static double sum(int n, ...) { va_list ap; double s = 0; va_start(ap, n); while (n--) s += va_arg(ap, double); va_end(ap); return s; }
+        static long double lsum(int n, ...) { va_list ap; long double s = 0; va_start(ap, n); while (n--) s += va_arg(ap, long double); va_end(ap); return s; }
+        static long after(int n, ...) { va_list ap; long r; double d; va_start(ap, n); d = va_arg(ap, double); r = va_arg(ap, long); va_end(ap); return r + (long)d; }
+        double twice();
+        double twice(double x) { return x + x; }
+        volatile float f = 2.5f;
+        int main(void) {
+            double x;
+            long double y;
+            x = sum(3, f, 1.25, 7.0); bits(&x, 4); x = sum(2, 0.1f, 0.2); bits(&x, 4); y = lsum(2, 1.5L, 2.25L); bits(&y, 4); x = twice(f); bits(&x, 4); nl();
+            printf("%ld %ld\n", after(7, 0.5f, 1234L), after(7, -3.75, -5L));
+            printf("%f %g %Lf %e %d\n", f, 1.0 / 8, 3.0L, (double)f, 77);
+            return 0;
+        }
+        """, "412C0000 3E99999A 40700000 40A00000 \n1234 -8\n2.500000 0.125 3.000000 2.500000e+00 77\n")
+end d32_variadic_reads
+
+// The checker under `-mdouble=32` keeps the three floating types apart, as clang does for avr: the
+// usual arithmetic conversions rank them, a `long double *` is not a `double *`, and a constant past
+// binary32's range draws clang's warning naming the type.
+@test
+d32_the_types_stay_three()
+    val t = double32_target()
+    val typed = (decls: string, expr: string) ->
+        val text = s"${decls}\nvoid probe__(void)\n{\n    ${expr};\n}\n"
+        val c = check_text("t.c", text, t)
+
+        if !c.report().is_empty() then panic(s"the checker refused:\n${c.rendered()}")
+
+        val start = decls.len + "\nvoid probe__(void)\n{\n    ".len
+
+        c.show(c.checker.convert(einfo(c.typed_at(Span(start, start + expr.len)).unwrap().ty)).ty)
+
+    assert_eq(typed("float f;", "f + 1.0"), "double")
+    assert_eq(typed("double d; long double l;", "d + l"), "long double")
+    assert_eq(typed("float f;", "f * 2"), "float")
+    assert_eq(typed("", "1.0L"), "long double")
+
+    val c = check_text("t.c", "long double l;\ndouble *p = &l;\ndouble a = 1e39;\nlong double b = 1e39L;\ndouble z = 1e-46;\n", t)
+
+    assert_eq(c.rendered().contains("incompatible pointer types in initialization: 'double *' from 'long double *'"), true)
+    assert(c.rendered().contains("magnitude of floating-point constant too large for type 'double'; maximum is 3.40282347E+38"))
+    assert(c.rendered().contains("magnitude of floating-point constant too large for type 'long double'; maximum is 3.40282347E+38"))
+    assert(c.rendered().contains("magnitude of floating-point constant too small for type 'double'; minimum is 1.40129846E-45"))
+    assert(!check_text("t.c", "double a = 1e39;\n").rendered().contains("magnitude"))
+end d32_the_types_stay_three
+
+// A floating constant takes the format of its type on the target: `float_constant` rounds a `double`
+// or `long double` spelling once to binary32 under `-mdouble=32`, ties to even, into the subnormals.
+@test
+d32_constants_round_once_to_binary32()
+    val t = double32_target()
+
+    assert_eq(float_constant("0.1", t).1.bits(), real(f32(0.1)).bits())
+    assert_eq(f32(float_constant("0.1", t).1).bits(), 0x3DCCCCCD)
+    assert_eq(f32(float_constant("1.00000005960464477539062500", t).1).bits(), 0x3F800000)
+    assert_eq(f32(float_constant("1.000000059604644775390625001L", t).1).bits(), 0x3F800001)
+    assert_eq(f32(float_constant("0x1.8p-149", t).1).bits(), 2)
+    assert_eq(float_constant("1e39", t).1.bits(), 0x7FF0_0000_0000_0000)
+    assert_eq(float_constant("1e39L", t).1.bits(), 0x7FF0_0000_0000_0000)
+    assert_eq(float_constant("1e39").1.bits(), 0x4807_8287_F49C_4A1D)
+    assert_eq(float_constant("0x1p-150", t).1.bits(), 0)
+end d32_constants_round_once_to_binary32
+
+
+// `<float.h>`'s `DBL_` and `LDBL_` values are `FLT_`'s, and `<math.h>` follows: `HUGE_VAL` and
+// `HUGE_VALL` are the binary32 infinity, `double_t` is four bytes, and the classification macros take
+// a `double` by its binary32 bits — 1e-40 is subnormal.
+@test
+d32_float_h_and_math_h()
+    narrow_runs(raw"""
+        #include <math.h>
+        volatile double tiny = 1e-40, neg = -0.0;
+        int main(void) {
+            double h = HUGE_VAL;
+            printf("%d %d %d %d %d %d %d %d %d\n", DBL_MANT_DIG, LDBL_MANT_DIG, DBL_DIG, LDBL_DIG, DBL_MIN_EXP, DBL_MAX_EXP, DBL_MIN_10_EXP, DBL_MAX_10_EXP, DECIMAL_DIG);
+            pu(DBL_MAX == FLT_MAX); pu(DBL_MIN == FLT_MIN); pu(DBL_EPSILON == FLT_EPSILON); pu(LDBL_MAX == FLT_MAX); pu(LDBL_EPSILON == FLT_EPSILON); pu(LDBL_MIN == FLT_MIN); nl();
+            pu(HUGE_VAL == INFINITY); pu(HUGE_VALL == INFINITY); pu(sizeof(double_t)); pu(sizeof(float_t)); pu(FLT_EVAL_METHOD); bits(&h, sizeof h); nl();
+            pu(isinf(h)); pu(isnan(h - h)); pu(signbit(neg) != 0); pu(fpclassify(tiny)); pu(fpclassify(FLT_MIN / 2)); pu(isnormal(DBL_MIN)); nl();
+            return 0;
+        }
+        """, "24 24 6 6 -125 128 -37 38 9\n1 1 1 1 1 1 \n1 1 4 4 0 7F800000 \n1 1 1 3 3 1 \n")
+end d32_float_h_and_math_h
+
+// -- the toolchain ---------------------------------------------------------------------------------
+
+// A unit compiled for a binary32 `double` imports `__b8_abi_double32`, which only a library built for
+// one defines: linked with the default library it is refused, naming the symbol; with a library built
+// for it, it runs. A unit compiled for the default imports nothing of the kind.
+@test
+d32_a_unit_will_not_link_with_a_binary64_library()
+    var t = test_files()
+
+    t.add("t.c", "int main(void) { return 0; }\n")
+
+    val narrow = b8_compile_named(t, "t.c", true, double32_target())
+    val plain = b8_compile_named(t, "t.c")
+
+    assert(narrow.text.contains("        .global __b8_abi_double32\n"))
+    assert(!plain.text.contains("__b8_abi_double32"))
+
+    run_program(pieces_with(narrow.text, libc_console()).view(), STEPS, "".bytes) match
+        Ok(_) -> panic("a double32 unit linked with the binary64 library")
+        Err(f) -> if !f.message.contains("'__b8_abi_double32' is undefined; it is used by t.b8o") then panic(f.message)
+
+    run_program(pieces_with(narrow.text, libc_console(true, double32_target()), double32_target()).view(), STEPS, "".bytes) match
+        Ok(r) -> assert_eq(r.status, 0)
+        Err(f) -> panic(f.message)
+
+    // Both marks for both options, in the order the options' members are listed.
+    val both = with_int_size(double32_target(), 4)
+
+    assert(b8_compile_named(t, "t.c", true, both).text.contains("        .global __b8_abi_int32\n        .global __b8_abi_double32\n"))
+
+    var names: Buf[string] = buf()
+
+    for m in libc_console(true, both) do names.push(m.name)
+
+    assert(names.join(" ").ends_with("__b8_int32.s __b8_double32.s"))
+end d32_a_unit_will_not_link_with_a_binary64_library
+
+// `b8cc -mdouble=32` and `-mdouble=64`, the last winning, composing with `-mint32`; `--make-sysroot`
+// builds its library for the target the options give and says so with `-v`, its `sysroot.conf` saying
+// `double = 32`; a program built with `-mdouble=32` over that sysroot runs; the same source compiled
+// for the default over it is refused by `b8config.h`; and its object linked over the default sysroot
+// is refused at the link.
+@test
+d32_the_driver_options_and_sysroot()
+    assert_eq(parse_args(["b8cc", "-mdouble=32", "t.c"]).unwrap().target, double32_target())
+    assert_eq(parse_args(["b8cc", "-mdouble=32", "-mdouble=64", "t.c"]).unwrap().target, default_target())
+    assert_eq(parse_args(["b8cc", "-mint32", "-mdouble=32", "t.c"]).unwrap().target, with_int_size(double32_target(), 4))
+    assert_eq(parse_args(["b8cc", "-mdouble=16", "t.c"]).unwrap_err(), "unknown option '-mdouble=16'")
+    assert_eq(parse_args(["b8cc", "-mdouble", "t.c"]).unwrap_err(), "unknown option '-mdouble'")
+
+    val dir = scratch()
+    val root = s"${dir}/root"
+    val both = with_int_size(double32_target(), 4)
+    val made = b8cc_ok(["--make-sysroot", root, "-mint32", "-mdouble=32", "-v"])
+
+    assert(made.err.contains(s"b8cc: build the sysroot ${root} (-O1 -mint32 -mdouble=32)\n"))
+    assert(same_bytes(bytes_of(s"${root}/libc.b8a"), archive_bytes(libc_members(true, both))))
+    assert(read_text(s"${root}/sysroot.conf").unwrap().contains("\nint = 32\ndouble = 32\nchar = unsigned\n"))
+
+    val src = put(dir, "t.c", "#include <stdio.h>\n#include <math.h>\nint main(void) { double x = 2.0; printf(\"%d %.9g %a\\n\", (int)sizeof x, sqrt(x), x / 3); return 0; }\n")
+    val _ = b8cc_ok(["-mint32", "-mdouble=32", "--sysroot", root, "-o", s"${dir}/t.bin", src])
+
+    assert_eq(run_bin(s"${dir}/t.bin").output, "4 1.41421354 0x1.555556p-1\n")
+
+    val wrong = b8cc(["-mint32", "--sysroot", root, "-c", "-o", s"${dir}/w.b8o", src])
+
+    assert(wrong.status != 0)
+    assert(wrong.err.contains("this sysroot is built for a 32-bit double: compile with -mdouble=32, or use a sysroot built for the other"))
+
+    val plain = sysroot_in(dir)
+    val _ = b8cc_ok(["-mint32", "-mdouble=32", "--sysroot", root, "-c", "-o", s"${dir}/t.b8o", src])
+    val refused = b8cc(["--sysroot", plain, "-o", s"${dir}/u.bin", s"${dir}/t.b8o"])
+
+    assert(refused.status != 0)
+    assert(refused.err.contains("'__b8_abi_double32' is undefined"))
+
+    val over_default = b8cc(["-mdouble=32", "--sysroot", plain, "-c", "-o", s"${dir}/v.b8o", src])
+
+    assert(over_default.err.contains("this sysroot is built for a 64-bit double: compile with -mdouble=64, or use a sysroot built for the other"))
+    remove_dir_all(dir).unwrap()
+end d32_the_driver_options_and_sysroot

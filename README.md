@@ -79,6 +79,17 @@ b8cc --make-sysroot sysroot32 -mint32
 b8cc -mint32 --sysroot sysroot32 main.c -o prog.bin
 ```
 
+`-mdouble=32` makes `double` and `long double` binary32, as avr-gcc's option does, for programs where
+size matters: a third ABI (`docs/abi.md` § The 32-bit double) whose library holds each double function
+as its float one and prints and reads binary32, so a program of doubles links no binary64 code — a
+`sin` links half the bytes and runs in a third of the instructions (`docs/libc.md` § The 32-bit
+double). It composes with `-mint32`:
+
+```
+b8cc --make-sysroot sysroot-d32 -mdouble=32
+b8cc -mdouble=32 --sysroot sysroot-d32 main.c -o prog.bin
+```
+
 A sysroot is built for a configuration (`docs/libc.md` § Configuration): a `key = value` file and
 `-D key=value` settings over the defaults give `FOPEN_MAX`, `BUFSIZ`, the stream and `printf`
 buffers, the heap's limits and the target, and `--host none` swaps the emulator's system stubs for
@@ -137,7 +148,8 @@ shifts in `libb8rt.b8a`), `float`, `double` and `long double` (IEEE binary32 and
 operation and conversion an IEEE soft-float helper in `libb8rt.b8a`, written in Bitty8 assembly and
 checked bit for bit against results captured once from the host's arithmetic; the `float` helpers
 work on a 24-bit significand of their own, in members a program of floats links without any
-binary64 code), pointers, arrays, structs, unions and bit-fields,
+binary64 code; under `-mdouble=32`, `double` and `long double` are binary32 too, with a library of
+their own whose whole `.text` is 60 488 bytes against the default's 149 323), pointers, arrays, structs, unions and bit-fields,
 static data, every statement and
 calls by value and through pointers, variadic definitions, every program held to host clang's output, captured once,
 and to itself compiled without the peephole pass, which makes the code a sixth smaller. The C

@@ -6,18 +6,25 @@
    reported through errno alone: EDOM for a domain error, ERANGE for a range error (math_errhandling
    is MATH_ERRNO). long double is binary64, so each l function is its double one; each f function is
    its own, in float arithmetic and 32-bit integers, so a program using only floats does no double
-   arithmetic. */
+   arithmetic. With -mdouble=32 double and long double are binary32, and each double and l function
+   is its f one (docs/libc.md § The 32-bit double). */
 #ifndef _MATH_H
 #define _MATH_H
 
-/* FLT_EVAL_METHOD is 0: each type is evaluated in itself. */
+/* FLT_EVAL_METHOD is 0: each type is evaluated in itself, double_t in double's format whichever
+   that is. */
 typedef float float_t;
 typedef double double_t;
 
 /* Positive infinities and a quiet NaN, as constant expressions folded by the compiler. */
+#if __SIZEOF_DOUBLE__ == 4
+#define HUGE_VAL (1e30 * 1e30)
+#define HUGE_VALL (1e30L * 1e30L)
+#else
 #define HUGE_VAL (1e300 * 1e300)
-#define HUGE_VALF (1e30f * 1e30f)
 #define HUGE_VALL (1e300L * 1e300L)
+#endif
+#define HUGE_VALF (1e30f * 1e30f)
 #define INFINITY HUGE_VALF
 #define NAN (0.0f / 0.0f)
 

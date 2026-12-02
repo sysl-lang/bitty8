@@ -280,6 +280,76 @@ target_predefined_macros_are_clangs()
     assert_eq(msp430_macros.split("\n").len, 69)
 end target_predefined_macros_are_clangs
 
+// The lines of `clang --target=avr -mdouble=32 -dM -E -x c /dev/null` that name `double` or `long
+// double` — sizes and characteristics, binary32's — captured once, in the target's order.
+private val avr_double32_macros = raw"""
+    #define __SIZEOF_DOUBLE__ 4
+    #define __SIZEOF_LONG_DOUBLE__ 4
+    #define __DBL_MANT_DIG__ 24
+    #define __DBL_DIG__ 6
+    #define __DBL_DECIMAL_DIG__ 9
+    #define __DBL_MIN_EXP__ (-125)
+    #define __DBL_MIN_10_EXP__ (-37)
+    #define __DBL_MAX_EXP__ 128
+    #define __DBL_MAX_10_EXP__ 38
+    #define __DBL_MAX__ 3.40282347e+38
+    #define __DBL_NORM_MAX__ 3.40282347e+38
+    #define __DBL_MIN__ 1.17549435e-38
+    #define __DBL_EPSILON__ 1.19209290e-7
+    #define __DBL_DENORM_MIN__ 1.40129846e-45
+    #define __DBL_HAS_DENORM__ 1
+    #define __DBL_HAS_INFINITY__ 1
+    #define __DBL_HAS_QUIET_NAN__ 1
+    #define __LDBL_MANT_DIG__ 24
+    #define __LDBL_DIG__ 6
+    #define __LDBL_DECIMAL_DIG__ 9
+    #define __LDBL_MIN_EXP__ (-125)
+    #define __LDBL_MIN_10_EXP__ (-37)
+    #define __LDBL_MAX_EXP__ 128
+    #define __LDBL_MAX_10_EXP__ 38
+    #define __LDBL_MAX__ 3.40282347e+38L
+    #define __LDBL_NORM_MAX__ 3.40282347e+38L
+    #define __LDBL_MIN__ 1.17549435e-38L
+    #define __LDBL_EPSILON__ 1.19209290e-7L
+    #define __LDBL_DENORM_MIN__ 1.40129846e-45L
+    #define __LDBL_HAS_DENORM__ 1
+    #define __LDBL_HAS_INFINITY__ 1
+    #define __LDBL_HAS_QUIET_NAN__ 1
+    #define __DECIMAL_DIG__ __LDBL_DECIMAL_DIG__
+    """
+
+// The lines of `text` that do (`want`) or do not name `double` or `long double`.
+private double_lines(text: string, want: bool) -> string
+    var b: Buf[string] = buf()
+
+    for line in text.split("\n")
+        if (line.contains("DBL") || line.contains("DOUBLE") || line.contains("DECIMAL_DIG__ __")) == want then b.push(line)
+
+    b.join("\n")
+end double_lines
+
+// Under `-mdouble=32` the `double` and `long double` macros are avr's for its 32-bit double, line
+// for line, and every other line is as without it; `-mint32` and plain `char` change nothing of them.
+@test
+target_double32_predefines_avrs_double_macros()
+    val d32 = with_double_size(with_char(true), 4)
+
+    assert_eq(double_lines(d32.predefined(), true) + "\n", avr_double32_macros)
+    assert_eq(double_lines(d32.predefined(), false), double_lines(msp430_macros, false))
+    assert_eq(double_lines(with_int_size(with_double_size(with_char(false), 4), 4).predefined(), true) + "\n", avr_double32_macros)
+    assert(target_problem(d32).is_none())
+    assert(target_problem(with_int_size(d32, 4)).is_none())
+
+    var t = default_target()
+
+    t.double_size = 2
+    t.long_double_size = 2
+    assert_eq(target_problem(t).unwrap(), "16-bit double is not supported: double is IEEE binary64, or binary32 with -mdouble=32")
+    t = default_target()
+    t.long_double_size = 4
+    assert_eq(target_problem(t).unwrap(), "32-bit long double is not supported: long double is the same format as double")
+end target_double32_predefines_avrs_double_macros
+
 // The preprocessor reads them before the command line, which may undefine or redefine one, and
 // before the file; a character constant in `#if` has the value the program gives it.
 @test

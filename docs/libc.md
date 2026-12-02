@@ -820,39 +820,90 @@ sets ERANGE but where it is exact — exp2f of an integer, powf of ±2^k to a po
 
 **Cost.** A float multiplication takes some 640 instructions, an addition 210, a division 700, on
 the runtime's narrow float helpers (`runtime.md` § Soft float); a double multiplication takes 4300.
-The table was measured when the float helpers still worked on the double's 64-bit significand (a
-multiplication 1900, a division 6800): one call at an ordinary argument, at a 16-bit `int`, against
-the float form before it (the double function and the narrowing), in instructions, and the bytes of
-mica's `.text` a program calling only that function links. On the narrow helpers the same calls cost
-roughly half as much — `expf(0.75)` 9356, `logf(2.5)` 13 960, `powf(2.5, 0.75)` 28 078, `sinf(2.5)`
-25 235 (45 218 in the table), `tanf(0.75)` 44 636, `erfcf(2.5)` 59 123, `lgammaf(2.5)` 64 832 — while
-`sqrtf`, all integer work, is the same 8735; the bytes of mica are unchanged.
+The table is one call at the argument shown, at a 16-bit `int` with the peephole pass, on the current
+runtime, in instructions, and the bytes of mica's `.text` the call adds to a program; in parentheses
+the same call made through the double function and narrowed (`(float)sin(a)`), measured the same way
+(`trnf_costs_on_the_narrow_helpers` prints every row and holds each float form to be cheaper).
 
 | function | instructions | bytes | function | instructions | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `expf` | 20 951 (61 430) | 2094 (5467) | `asinf` | 50 027 (145 806) | 3194 (7495) |
-| `exp2f` | 14 404 (61 092) | 2596 (8033) | `acosf` | 47 605 (141 128) | 3257 (7830) |
-| `expm1f` | 22 812 (66 433) | 2638 (2823) | `atanf` | 46 446 (85 392) | 2245 (5929) |
-| `logf` | 25 650 (87 578) | 1932 (4617) | `atan2f` | 40 293 (131 617) | 3049 (10 099) |
-| `log2f` | 40 077 (102 063) | 2321 (5090) | `sinhf` | 50 111 (110 346) | 3425 (7510) |
-| `log10f` | 40 413 (118 220) | 2321 (5459) | `coshf` | 49 871 (109 837) | 3128 (7819) |
-| `log1pf` | 26 469 (90 647) | 2199 (5120) | `tanhf` | 50 459 (110 238) | 2147 (5278) |
-| `powf` | 54 476 (165 688) | 5715 (12 973) | `asinhf` | 74 489 (198 735) | 4993 (12 085) |
-| `cbrtf` | 27 336 (63 382) | 835 (1917) | `acoshf` | 76 587 (200 692) | 4846 (11 859) |
-| `hypotf` | 38 512 (80 310) | 3760 (9004) | `atanhf` | 43 930 (118 548) | 3198 (6908) |
-| `sinf` | 12 765 (38 298) below π/4, 45 218 (80 313) at 2.5, 49 005 (131 292) at 10^30 | 3019 (7615) | `erff` | 131 471 (235 080) | 4613 (9456) |
-| `cosf` | 49 378 (95 691) | 2893 (7483) | `erfcf` | 129 328 (229 767) | 4754 (10 202) |
-| `tanf` | 131 887 (183 542) | 4299 (8634) | `lgammaf` | 138 625 (305 379), 59 221 (162 555) at 10 | 10 656 (20 631) |
-| | | | `tgammaf` | 97 120 (186 913), 79 465 (224 938) at 10 | 10 232 (21 748) |
+| `expf(0.75)` | 9360 (61 337) | 2094 (5109) | `asinf(0.75)` | 26 235 (145 713) | 3194 (7106) |
+| `exp2f(0.75)` | 7724 (60 034) | 2596 (5959) | `acosf(0.75)` | 24 561 (141 035) | 3257 (7441) |
+| `expm1f(0.75)` | 10 660 (66 350) | 2638 (2465) | `atanf(0.75)` | 21 633 (36 836) | 2245 (5540) |
+| `logf(2.5)` | 13 964 (87 880) | 1932 (4228) | `atan2f(2.5, 0.75)` | 23 597 (129 324) | 3049 (9696) |
+| `log2f(2.5)` | 20 283 (102 473) | 2321 (4701) | `sinhf(0.75)` | 21 978 (110 317) | 3425 (7121) |
+| `log10f(2.5)` | 20 436 (118 278) | 2321 (5070) | `coshf(0.75)` | 21 807 (109 850) | 3128 (7430) |
+| `log1pf(0.75)` | 15 061 (90 556) | 2199 (4731) | `tanhf(0.75)` | 22 461 (110 155) | 2147 (4889) |
+| `powf(2.5, 0.75)` | 28 082 (165 594) | 5715 (12 571) | `asinhf(0.75)` | 26 051 (97 338) | 4993 (11 696) |
+| `cbrtf(2.5)` | 10 464 (62 526) | 835 (1528) | `acoshf(2.5)` | 41 570 (200 601) | 4846 (11 470) |
+| `hypotf(2.5, 0.75)` | 24 475 (81 793) | 3760 (8602) | `atanhf(0.75)` | 23 261 (118 467) | 3198 (6519) |
+| `sinf(0.5)` | 6127 (37 649) | 3019 (7226) | `erff(0.75)` | 61 533 (234 987) | 4613 (9067) |
+| `sinf(2.5)` | 25 239 (80 230) | 3019 (7226) | `erfcf(2.5)` | 59 127 (239 549) | 4754 (9813) |
+| `sinf(10^30)` | 27 644 (131 199) | 3019 (7226) | `lgammaf(2.5)` | 64 836 (285 780) | 10 656 (20 242) |
+| `cosf(2.5)` | 27 614 (95 608) | 2893 (7094) | `lgammaf(10)` | 28 553 (162 474) | 10 656 (20 242) |
+| `tanf(0.75)` | 44 640 (118 554) | 4299 (8245) | `tgammaf(2.5)` | 46 445 (177 503) | 10 232 (21 359) |
+| | | | `tgammaf(10)` | 37 458 (224 854) | 10 232 (21 359) |
 
 At a 32-bit `int` the instructions are within a few percent of these and the bytes some 30% more.
-The exact functions changed the same way: `floorf` and its kin 311 instructions (1146) and 854 bytes
-(1613), `fmodf` 1649 (5501) and 2225 bytes (4746), `sqrtf` 8735 (35 692) and 1725 bytes (4647),
-`fmaf` 8701 (19 507) and 2997 bytes (9195), `frexpf` 540 bytes (1059), `scalbnf` 1408 (2959), `modff`
-1029 (2187); `nexttowardf`, which now compares in 64-bit integers instead of calling the double
-compare, grew to 1587 bytes (632) and 2248 instructions (1525). Every one of them linked the double
-helpers before — the conversions, the double compare and, for the transcendental ones, double
-multiplication and division — and none calls one now.
+The exact functions, measured the same way: `floorf(2.5)` 315 instructions (1181) and 854 bytes
+(1628), `fmodf(2.5, 0.75)` 1706 (5599) and 2225 bytes (4696), `sqrtf(2.5)` 8739 (35 693) and 1725
+bytes (4611), `fmaf(2.5, 0.75, 2.5)` 8654 (19 588) and 2997 bytes (9232). None of the float forms calls
+a double helper — the conversions, the double compare, double multiplication or division — which every
+one of them linked before they were written in float arithmetic.
+
+### The 32-bit double
+
+`b8cc --make-sysroot -mdouble=32` builds the library for a binary32 `double` and `long double`
+(`cc.md` § The 32-bit double, `abi.md` § The 32-bit double): its own sysroot, from the same sources,
+which `b8config.h` refuses a unit compiled for the other `double` and whose member `__b8_double32.s`
+defines the symbol every `-mdouble=32` unit imports. It composes with `-mint32`. Programs that matter
+for size — a `printf("%f")`, an `atof`, a `sin` — then link no binary64 code at all: no double member
+of mica, no `df*` or `sfdf` member of the runtime, no binary64 entry point in the link map
+(`d32_a_program_of_doubles_links_no_binary64_code`).
+
+- **math.h.** No double function or core is compiled (each source marked binary64 in
+  `libc_sources.sysl` is left out). Each double function is its float one under a second name, a
+  one-instruction jump as `ALIASES` writes the long double forms (`sin` is `sinf`, `modf` is `modff`),
+  each `l` function too (`sinl` is `sinf`), and `nexttowardf`, `nexttoward`, `ldexp`, `nearbyint` and the
+  classification cores `__mica_fpclassify` and `__mica_signbit` likewise (`double32_aliases`). A double
+  function therefore answers exactly what the float one does, bits and errno
+  (`d32_transcendental_functions_are_their_float_ones`, `d32_exact_functions_are_their_float_ones`).
+  `HUGE_VAL` and `HUGE_VALL` are binary32's infinity; `double_t` is the four-byte `double`, and
+  `FLT_EVAL_METHOD` stays 0; `float.h`'s `DBL_` and `LDBL_` values are `FLT_`'s, from the predefined
+  macros.
+- **printf.** The floating conversions read a four-byte argument and expand a binary32 exactly, the
+  same code as § Floating conversions configured by `__SIZEOF_DOUBLE__`: the significand is 32 bits,
+  `%a` writes the 23 fraction bits and a zero as six hexadecimal digits (as a float widened to a double
+  prints), and `__mica_fpwork` is 128 bytes instead of 784 — at most 112 significant digits
+  (2^-149 · (2^23 - 1)) and twelve in hand, the limbs past an integer's 39 digits. The weak hook is
+  unchanged, so a program printing no floating value links none of it. Every binary32 edge prints as
+  under the default (`d32_printf_binary32_edges` runs one program both ways against host printf).
+- **strtod.** `strtod` and `strtold` are `strtof`; `atof` is its own member calling strtod. The core
+  keeps 120 significant digits (a float or a halfway point between two has at most 113), gathers a
+  32-bit significand — the quotient's 31 or 32 bits, eight hexadecimal digits — and rounds it once
+  with `__mica_packf`, so the decimal conversion does no 64-bit arithmetic; the subject sequence is
+  C99's as before (`d32_strtod_reads_binary32`, `d32_strtod_past_the_digits_it_keeps`).
+- **Everything else** compiles at four bytes as it is; nothing outside math.h and the conversions read a
+  double's bytes. `__mica_unpack` and `__mica_pack`, binary64's, are left out.
+
+**Sizes and costs**, the default against `-mdouble=32`, at a 16-bit `int` with the peephole pass: what
+a program calling the one thing links of `libc.b8a` and `libb8rt.b8a` (code, read-only and initialized
+data; `.bss` apart), and the instructions of the call (`d32_sizes_and_costs_against_the_default`, which
+holds each within its budget):
+
+| call | bytes | `.bss` | instructions |
+| --- | --- | --- | --- |
+| `printf("%f\n", 3.14159)` | 9110 → 7630 | 1055 → 399 | 39 966 → 12 471 |
+| `strtod("3.14159")` | 8413 → 6623 | 1049 → 393 | 28 889 → 11 124 |
+| `sin(2.5)` | 10 952 → 5436 | 257 → 257 | 79 837 → 25 240 |
+| `exp(0.75)` | 9068 → 4123 | 257 → 257 | 60 942 → 9361 |
+| `pow(2.5, 0.75)` | 18 460 → 8876 | 257 → 257 | 164 988 → 28 083 |
+
+printf's own floating members (`printf`, `vfprintf`, `__format`, the formatter and its loops) are 7336
+bytes and 5891; strtod's (with its packing and big-integer loops) 7257 and 5502. The whole library's
+`.text` is 149 323 bytes by default and 60 488 under `-mdouble=32`; with `-mint32`, 193 494 and 92 934.
+Budgets: printf("%f") within 8192 bytes, strtod 7168, sin 5888, exp 4480, pow 9600, the library within
+65 536.
 
 ### Range errors
 
@@ -988,10 +1039,10 @@ checksum — to what host clang's library gave, captured once, and where each bl
 
 ## Configuration
 
-A sysroot is built for one **configuration** (`cc.md` § The sysroot): the target's `int` and plain
-`char`, the peephole pass, the system stubs and the library's tunables. `b8cc --make-sysroot DIR`
+A sysroot is built for one **configuration** (`cc.md` § The sysroot): the target's `int`, `double`
+and plain `char`, the peephole pass, the system stubs and the library's tunables. `b8cc --make-sysroot DIR`
 takes it from the defaults, then a `--config FILE`, then the command line in its order: `-O0`/`-O1`,
-`-fsigned-char`/`-funsigned-char`, `-mint16`/`-mint32`, `--host emu|none` and `-D key=value`. **An
+`-fsigned-char`/`-funsigned-char`, `-mint16`/`-mint32`, `-mdouble=32`/`-mdouble=64`, `--host emu|none` and `-D key=value`. **An
 option beats the file wherever it stands, and of two options the later wins** (`-D int=32 -mint16`
 is a 16-bit `int`).
 
@@ -1008,6 +1059,7 @@ written. An empty file is the defaults.
 | --- | --- | --- | --- |
 | `optimize` | 1 | 0, 1 | `libc.b8a` with the peephole pass (`-O1`) or without (`-O0`) |
 | `int` | 16 | 16, 32 | `int`'s width (`-mint32`, `abi.md` § The 32-bit int) |
+| `double` | 64 | 32, 64 | `double`'s and `long double`'s width (`-mdouble=32`, § The 32-bit double) |
 | `char` | unsigned | signed, unsigned | plain `char` as the library is compiled (`-fsigned-char`) |
 | `host` | emu | emu, none | the stubs of `libb8host.b8a` (`abi.md` § Stubs, § The none host) |
 | `fopen_max` | 8 | 3–255 | `FOPEN_MAX`, the stream table's slots; stdin, stdout and stderr take three |
@@ -1025,7 +1077,7 @@ every configuration, so a `sysroot.conf` always holds every key.
 **What the sysroot records.** `DIR/sysroot.conf` is every setting, one a line in the table's order
 (`heap_top` in four hexadecimal digits); `b8cc --make-sysroot OTHER --config DIR/sysroot.conf`
 builds the same sysroot byte for byte. `DIR/include/b8config.h` is the same as macros,
-`__B8_CONFIG_OPTIMIZE`, `__B8_CONFIG_INT`, `__B8_CONFIG_CHAR_SIGNED`, `__B8_CONFIG_HOST_NONE` and
+`__B8_CONFIG_OPTIMIZE`, `__B8_CONFIG_INT`, `__B8_CONFIG_DOUBLE`, `__B8_CONFIG_CHAR_SIGNED`, `__B8_CONFIG_HOST_NONE` and
 `__B8_CONFIG_<KEY>` for each tunable; the library's sources read `stream_buffer` and `sink_buffer`
 from it (`__B8_BUF` and `__SINK_BUFFER` in `__stdio.h`), and `FOPEN_MAX` and `BUFSIZ` from
 `stdio.h`, where they are written in.
@@ -1037,6 +1089,9 @@ and `b8cc --sysroot DIR` takes both from `DIR`. What could tell them apart acros
   stops a unit compiled for the other `int` with `#error "this sysroot is built for a 16-bit int:
   …"`, and an object compiled with `-mint32` will not link with a 16-bit library
   (`__b8_abi_int32`, `abi.md` § The 32-bit int).
+- **`double`**: every floating function's argument and result. `b8config.h` stops a unit compiled for
+  the other `double` the same way, and an object compiled with `-mdouble=32` will not link with a
+  binary64 library (`__b8_abi_double32`, § The 32-bit double).
 - **`FILE`**: its layout does not depend on any tunable — `buf` is a pointer and `size` a field — so
   a stream is the same object to every unit. `FOPEN_MAX` sizes only the table the library defines;
   a unit reaches `stdin`, `stdout` and `stderr`, slots 0 to 2, which every table has.

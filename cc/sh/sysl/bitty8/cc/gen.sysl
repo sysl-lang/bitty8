@@ -618,6 +618,9 @@ impl Gen
         // with a 16-bit `int` one is refused (`docs/abi.md` § The 32-bit int).
         if self.target().int_size == 4 then b.push(s"        .global ${INT32_MARK}\n")
 
+        // The same for a 4-byte `double` (`docs/abi.md` § The 32-bit double).
+        if self.target().double_size == 4 then b.push(s"        .global ${DOUBLE32_MARK}\n")
+
         // A unit that may print a floating value imports the formatter, which `__format` reaches only
         // through a weak import (`docs/libc.md` § Floating conversions).
         if self.float_format then b.push(s"        .global ${FLOAT_FORMAT}\n")

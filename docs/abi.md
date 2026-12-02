@@ -33,6 +33,8 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
   target). These sizes and choices are the compiler's target description (`cc.md` § The target).
 - `b8cc -mint32` makes `int` 32 bits, with `size_t` and `ptrdiff_t` `unsigned short` and `short`:
   § The 32-bit int. The table above is the default, `-mint16`.
+- `b8cc -mdouble=32` makes `double` and `long double` binary32, four bytes, passed and returned as a
+  `float` is: § The 32-bit double. The table above is the default, `-mdouble=64`.
 - Floating arithmetic rounds to nearest, ties to even, in the type of its operands
   (`FLT_EVAL_METHOD` 0): `float` arithmetic is done in `float`. There is no other rounding mode and
   no exception flag, so there is no `fenv.h`. Subnormals, signed zeros and infinities are IEEE's;
@@ -388,6 +390,32 @@ from the archive.
   defined only by the 32-bit library's member `__b8_int32.s`, so such a unit linked with a 16-bit
   library is an undefined-symbol error naming it. A 16-bit unit carries no mark (its objects are
   what they always were), so one linked with a 32-bit library is not caught: do not mix them.
+
+## The 32-bit double
+
+`b8cc -mdouble=32` compiles for a third ABI, as avr-gcc and clang give `-mdouble=32` for avr, the
+default's (or `-mint32`'s, with which it composes) in every respect but these:
+
+| C type | Size (bytes) | Notes |
+| --- | --- | --- |
+| `double`, `long double` | 4 | IEEE 754 binary32, as `float`: little-endian, low word first; still types of their own |
+
+- **Calls.** A `double` or `long double` argument takes 4 bytes, as a `float` does, and is returned in
+  X:D, high word in X — no hidden pointer. A `float` passed where no prototype says, or among a
+  variadic call's arguments, is promoted to `double`, so it travels as itself, and `va_arg(ap, double)`
+  and `va_arg(ap, long double)` step 4 bytes.
+- **Arithmetic** in `double` is binary32's: every operation, comparison and conversion calls the `sf*`
+  helpers (`__addsf3`, `__cmpsf2`, `__fixsfdi`, …), and a conversion between two of the floating types
+  is no code at all. No `df*` member of the runtime, `sfdf` among them, is linked.
+- **The predefined macros and `<float.h>`**: `__SIZEOF_DOUBLE__` and `__SIZEOF_LONG_DOUBLE__` are 4,
+  `DBL_*` and `LDBL_*` are `FLT_*`'s; `FLT_EVAL_METHOD` stays 0.
+- **The library** is built for it as a whole (`b8cc --make-sysroot <dir> -mdouble=32`, `libc.md`
+  § The 32-bit double): each double and long double function is its float one under a second name,
+  printf and strtod read and write binary32. `libb8rt.b8a`, `libb8host.b8a` and `crt0.b8o` are the
+  same.
+- **Mixing is refused one way**, as for `int`: every unit compiled with `-mdouble=32` imports
+  `__b8_abi_double32`, defined only by the library's member `__b8_double32.s`; and the sysroot's
+  `b8config.h` stops a unit compiled for the other `double` with `#error`.
 
 ## Interrupt handlers
 

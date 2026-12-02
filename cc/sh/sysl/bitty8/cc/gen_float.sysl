@@ -6,7 +6,8 @@ import isa.sh.sysl.bitty8.isa.{AluOp, Inst, Ptr, Reg, Src, Word, WordMem}
 // `float`, `double` and `long double`. **A `float` is held as a `long` is, in X:D** (the high word,
 // with the sign and the exponent, in X), and is loaded, stored, passed and returned exactly as one;
 // **a `double` (and a `long double`, the same binary64) is held as a `long long` is, on the top of the
-// stack**, and returned through a hidden pointer. Only what a value means differs: every arithmetic
+// stack**, and returned through a hidden pointer. Under `-mdouble=32` a `double` and a `long double`
+// are binary32 and everything here treats them as a `float`. Only what a value means differs: every arithmetic
 // operation, comparison and conversion calls a soft-float helper of `docs/runtime.md`, written to take
 // its operands where these homes leave them.
 //
@@ -16,10 +17,12 @@ import isa.sh.sysl.bitty8.isa.{AluOp, Inst, Ptr, Reg, Src, Word, WordMem}
 // zero ORs the bytes with the sign masked off, so `-0.0` is false and a NaN true; neither calls anything.
 
 impl Gen
-    // Whether `t` is `float`, held in X:D.
-    is_float(self, t: CType) -> bool = t.kind is TFloat(Float)
+    // Whether `t` is a binary32 floating type, held in X:D: `float`, and under `-mdouble=32` `double`
+    // and `long double` too, which are then held, passed, returned and computed exactly as a `float`
+    // is, by the same helpers.
+    is_float(self, t: CType) -> bool = is_floating(t) && self.target().single(float_kind(t))
 
-    // Whether `t` is `double` or `long double`, held on the top of the stack.
+    // Whether `t` is a binary64 floating type, `double` or `long double`, held on the top of the stack.
     is_double(self, t: CType) -> bool = is_floating(t) && !self.is_float(t)
 
     // Whether a value of `t` is held in X:D: a 32-bit integer or a `float`.
@@ -71,7 +74,7 @@ impl Gen
 
     // The floating constant `x` of type `t` in its home.
     load_float_const(*self, t: CType, x: real)
-        val bits = float_bits(float_kind(t), x)
+        val bits = float_bits(self.is_float(t), x)
 
         if self.is_float(t) then self.load_long_const(i64.wrap(bits)) else self.push_llong_const(i64.wrap(bits))
 

@@ -13,10 +13,10 @@ import sh.sysl.parsing.source_of
 // the program so the suite can run it.
 //
 //     b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g]
-//          [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-T map] [--base] [-nostdlib]
-//          [--sysroot dir] [-v] file…
+//          [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64]
+//          [-T map] [--base] [-nostdlib] [--sysroot dir] [-v] file…
 //     b8cc --make-sysroot dir [--config file] [-D key=value] [--host emu|none] [-O0|-O1]
-//          [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-v]
+//          [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64] [-v]
 //
 // A `.c` file is compiled, a `.s` file assembled, and `.b8o` and `.b8a` files go to the linker as they
 // are. C sources are compiled for one target description (`target.sysl`), the default with plain
@@ -26,10 +26,10 @@ import sh.sysl.parsing.source_of
 // `-E`), and only once every stage has succeeded, so an error leaves nothing behind.
 
 val USAGE = "usage: b8cc [-c|-S|-E] [-o <out>] [-I <dir>] [-D <name>[=<value>]] [-U <name>] [-O0|-O1] [-g]\n" +
-    "            [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-T <map>] [--base] [-nostdlib]\n" +
-    "            [--sysroot <dir>] [-v] <file.c|file.s|file.b8o|file.b8a>...\n" +
+    "            [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64]\n" +
+    "            [-T <map>] [--base] [-nostdlib] [--sysroot <dir>] [-v] <file.c|file.s|file.b8o|file.b8a>...\n" +
     "       b8cc --make-sysroot <dir> [--config <file>] [-D <key>=<value>] [--host emu|none] [-O0|-O1]\n" +
-    "            [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-v]"
+    "            [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64] [-v]"
 
 // The image a link writes when `-o` names none.
 val DEFAULT_IMAGE = "a.out.bin"
@@ -70,13 +70,14 @@ struct Invocation
     debug: bool
     // The target C sources are preprocessed and compiled for, and `--make-sysroot`'s library built
     // for: the default, with plain `char` signed after `-fsigned-char` and unsigned after
-    // `-funsigned-char`, and `int` 32 bits after `-mint32` and 16 after `-mint16`, the last of each
-    // pair winning.
+    // `-funsigned-char`, `int` 32 bits after `-mint32` and 16 after `-mint16`, and `double` and `long
+    // double` binary32 after `-mdouble=32` and binary64 after `-mdouble=64`, the last of each pair
+    // winning.
     target: Target
     // `--config`'s file, or `""`.
     config_file: string
     // The options that set a sysroot's configuration, in the order given: `-O`, `-f…-char`, `-mint…`,
-    // `--host` and `-D` (`make_sysroot`).
+    // `-mdouble=…`, `--host` and `-D` (`make_sysroot`).
     settings: Buf[Setting]
 end Invocation
 
@@ -165,6 +166,9 @@ parse_args(args: []const string) -> Result[Invocation, string]
         elif a == "-mint32" || a == "-mint16"
             inv.target = with_int_size(inv.target, if a == "-mint32" then 4 else 2)
             inv.settings.push(Setting(a, "int", if a == "-mint32" then "32" else "16"))
+        elif a == "-mdouble=32" || a == "-mdouble=64"
+            inv.target = with_double_size(inv.target, if a == "-mdouble=32" then 4 else 8)
+            inv.settings.push(Setting(a, "double", a[9..]))
         elif a == "-v"
             inv.verbose = true
         elif a == "-h" || a == "--help"
@@ -598,8 +602,9 @@ private make_sysroot(d: *Driver, inv: Invocation) -> int
             return 1
     val signed = if c.target.char_signed then " -fsigned-char" else ""
     val int32 = if c.target.int_size == 4 then " -mint32" else ""
+    val double32 = if c.target.double_size == 4 then " -mdouble=32" else ""
 
-    d.step(s"build the sysroot ${inv.make_sysroot} (-O${if c.optimize then 1 else 0}${signed}${int32}${config_note(c)})")
+    d.step(s"build the sysroot ${inv.make_sysroot} (-O${if c.optimize then 1 else 0}${signed}${int32}${double32}${config_note(c)})")
 
     val files = sysroot_files(c)
 

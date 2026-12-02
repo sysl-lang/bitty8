@@ -14,13 +14,21 @@ import e2e.sh.sysl.bitty8.e2e.AsmFile
 // of the core's of the same name (`libc_members`); both the tests and the sysroot build the archive
 // from that list.
 
-// One source of the library: its file name (a header's relative to `include/`) and its text.
+// One source of the library: its file name (a header's relative to `include/`) and its text, and
+// whether it is a member only of a library whose `double` is binary64 — a `double` function of
+// `math.h` or a core only they reach, strtod, binary64's packing and unpacking, nexttowardf over a binary64 `long
+// double`. A library built for `-mdouble=32` leaves each such source out and defines its function as
+// the float one under a second name (`double32_aliases`).
 struct CSource
     name: string
     text: string
+    binary64: bool = false
 
 // The core source `name`, whose bytes are `text`.
 private core(name: string, text: []const u8) -> CSource = CSource(name, from_utf8_lossy(text))
+
+// The same for a source that is a member only beside a binary64 `double`.
+private wide(name: string, text: []const u8) -> CSource = CSource(name, from_utf8_lossy(text), true)
 
 // The port's assembly member `name`, whose bytes are `text`.
 private port(name: string, text: []const u8) -> AsmFile = AsmFile(name, from_utf8_lossy(text))
@@ -156,8 +164,10 @@ end libc_console_sources
 // leaves them out, the library's costliest members to compile, and links the same), then the core's
 // own C for the members a port may supply (`libc_replaceable_sources`). Each source whose member the
 // port supplies (`libc_port_overrides`) is left out, unless not `overrides`: then the core's C stands
-// in for all of them, as it does for a port with none.
-libc_c_sources(transcendental: bool = true, overrides: bool = true) -> Buf[CSource]
+// in for all of them, as it does for a port with none. For a `target` whose `double` is binary32
+// (`-mdouble=32`) every source that is a member only beside a binary64 one is left out too
+// (`CSource.binary64`).
+libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Target = default_target()) -> Buf[CSource]
     var all = libc_console_sources()
 
     all.push(core("memcpy.c", embed("../../../../../libc/src/string/memcpy.c")))
@@ -260,9 +270,10 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true) -> Buf[CSour
         for m in libc_port_overrides() do supplied.push(m.name)
 
     var b: Buf[CSource] = buf()
+    val single = target.single(Double)
 
     for s in all
-        if !supplied.contains(asm_name_of(s.name)) then b.push(s)
+        if !supplied.contains(asm_name_of(s.name)) && !(single && s.binary64) then b.push(s)
 
     b
 end libc_c_sources
@@ -275,10 +286,10 @@ libc_float_sources() -> Buf[CSource]
 
     b.push(core("__mica_format_float.c", embed("../../../../../libc/src/stdio/__mica_format_float.c")))
     b.push(core("__mica_fpwork.c", embed("../../../../../libc/src/internal/__mica_fpwork.c")))
-    b.push(core("__mica_unpack.c", embed("../../../../../libc/src/internal/__mica_unpack.c")))
-    b.push(core("__mica_pack.c", embed("../../../../../libc/src/internal/__mica_pack.c")))
+    b.push(wide("__mica_unpack.c", embed("../../../../../libc/src/internal/__mica_unpack.c")))
+    b.push(wide("__mica_pack.c", embed("../../../../../libc/src/internal/__mica_pack.c")))
     b.push(core("__mica_strtod.c", embed("../../../../../libc/src/stdlib/__mica_strtod.c")))
-    b.push(core("strtod.c", embed("../../../../../libc/src/stdlib/strtod.c")))
+    b.push(wide("strtod.c", embed("../../../../../libc/src/stdlib/strtod.c")))
     b.push(core("strtof.c", embed("../../../../../libc/src/stdlib/strtof.c")))
     b.push(core("atof.c", embed("../../../../../libc/src/stdlib/atof.c")))
     b
@@ -289,42 +300,42 @@ end libc_float_sources
 libc_math_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(core("__mica_integral.c", embed("../../../../../libc/src/math/__mica_integral.c")))
-    b.push(core("__mica_remainder.c", embed("../../../../../libc/src/math/__mica_remainder.c")))
-    b.push(core("__mica_fma.c", embed("../../../../../libc/src/math/__mica_fma.c")))
-    b.push(core("__mica_fpclassify.c", embed("../../../../../libc/src/math/__mica_fpclassify.c")))
+    b.push(wide("__mica_integral.c", embed("../../../../../libc/src/math/__mica_integral.c")))
+    b.push(wide("__mica_remainder.c", embed("../../../../../libc/src/math/__mica_remainder.c")))
+    b.push(wide("__mica_fma.c", embed("../../../../../libc/src/math/__mica_fma.c")))
+    b.push(wide("__mica_fpclassify.c", embed("../../../../../libc/src/math/__mica_fpclassify.c")))
     b.push(core("__mica_fpclassifyf.c", embed("../../../../../libc/src/math/__mica_fpclassifyf.c")))
-    b.push(core("__mica_signbit.c", embed("../../../../../libc/src/math/__mica_signbit.c")))
+    b.push(wide("__mica_signbit.c", embed("../../../../../libc/src/math/__mica_signbit.c")))
     b.push(core("__mica_signbitf.c", embed("../../../../../libc/src/math/__mica_signbitf.c")))
     b.push(core("__mica_islessgreater.c", embed("../../../../../libc/src/math/__mica_islessgreater.c")))
     b.push(core("__mica_isunordered.c", embed("../../../../../libc/src/math/__mica_isunordered.c")))
-    b.push(core("fabs.c", embed("../../../../../libc/src/math/fabs.c")))
-    b.push(core("floor.c", embed("../../../../../libc/src/math/floor.c")))
-    b.push(core("ceil.c", embed("../../../../../libc/src/math/ceil.c")))
-    b.push(core("trunc.c", embed("../../../../../libc/src/math/trunc.c")))
-    b.push(core("round.c", embed("../../../../../libc/src/math/round.c")))
-    b.push(core("lround.c", embed("../../../../../libc/src/math/lround.c")))
-    b.push(core("llround.c", embed("../../../../../libc/src/math/llround.c")))
-    b.push(core("rint.c", embed("../../../../../libc/src/math/rint.c")))
-    b.push(core("lrint.c", embed("../../../../../libc/src/math/lrint.c")))
-    b.push(core("llrint.c", embed("../../../../../libc/src/math/llrint.c")))
-    b.push(core("fmod.c", embed("../../../../../libc/src/math/fmod.c")))
-    b.push(core("remainder.c", embed("../../../../../libc/src/math/remainder.c")))
-    b.push(core("remquo.c", embed("../../../../../libc/src/math/remquo.c")))
-    b.push(core("sqrt.c", embed("../../../../../libc/src/math/sqrt.c")))
-    b.push(core("frexp.c", embed("../../../../../libc/src/math/frexp.c")))
-    b.push(core("scalbln.c", embed("../../../../../libc/src/math/scalbln.c")))
-    b.push(core("scalbn.c", embed("../../../../../libc/src/math/scalbn.c")))
-    b.push(core("ilogb.c", embed("../../../../../libc/src/math/ilogb.c")))
-    b.push(core("logb.c", embed("../../../../../libc/src/math/logb.c")))
-    b.push(core("modf.c", embed("../../../../../libc/src/math/modf.c")))
-    b.push(core("copysign.c", embed("../../../../../libc/src/math/copysign.c")))
-    b.push(core("nan.c", embed("../../../../../libc/src/math/nan.c")))
-    b.push(core("nextafter.c", embed("../../../../../libc/src/math/nextafter.c")))
-    b.push(core("fdim.c", embed("../../../../../libc/src/math/fdim.c")))
-    b.push(core("fmax.c", embed("../../../../../libc/src/math/fmax.c")))
-    b.push(core("fmin.c", embed("../../../../../libc/src/math/fmin.c")))
-    b.push(core("fma.c", embed("../../../../../libc/src/math/fma.c")))
+    b.push(wide("fabs.c", embed("../../../../../libc/src/math/fabs.c")))
+    b.push(wide("floor.c", embed("../../../../../libc/src/math/floor.c")))
+    b.push(wide("ceil.c", embed("../../../../../libc/src/math/ceil.c")))
+    b.push(wide("trunc.c", embed("../../../../../libc/src/math/trunc.c")))
+    b.push(wide("round.c", embed("../../../../../libc/src/math/round.c")))
+    b.push(wide("lround.c", embed("../../../../../libc/src/math/lround.c")))
+    b.push(wide("llround.c", embed("../../../../../libc/src/math/llround.c")))
+    b.push(wide("rint.c", embed("../../../../../libc/src/math/rint.c")))
+    b.push(wide("lrint.c", embed("../../../../../libc/src/math/lrint.c")))
+    b.push(wide("llrint.c", embed("../../../../../libc/src/math/llrint.c")))
+    b.push(wide("fmod.c", embed("../../../../../libc/src/math/fmod.c")))
+    b.push(wide("remainder.c", embed("../../../../../libc/src/math/remainder.c")))
+    b.push(wide("remquo.c", embed("../../../../../libc/src/math/remquo.c")))
+    b.push(wide("sqrt.c", embed("../../../../../libc/src/math/sqrt.c")))
+    b.push(wide("frexp.c", embed("../../../../../libc/src/math/frexp.c")))
+    b.push(wide("scalbln.c", embed("../../../../../libc/src/math/scalbln.c")))
+    b.push(wide("scalbn.c", embed("../../../../../libc/src/math/scalbn.c")))
+    b.push(wide("ilogb.c", embed("../../../../../libc/src/math/ilogb.c")))
+    b.push(wide("logb.c", embed("../../../../../libc/src/math/logb.c")))
+    b.push(wide("modf.c", embed("../../../../../libc/src/math/modf.c")))
+    b.push(wide("copysign.c", embed("../../../../../libc/src/math/copysign.c")))
+    b.push(wide("nan.c", embed("../../../../../libc/src/math/nan.c")))
+    b.push(wide("nextafter.c", embed("../../../../../libc/src/math/nextafter.c")))
+    b.push(wide("fdim.c", embed("../../../../../libc/src/math/fdim.c")))
+    b.push(wide("fmax.c", embed("../../../../../libc/src/math/fmax.c")))
+    b.push(wide("fmin.c", embed("../../../../../libc/src/math/fmin.c")))
+    b.push(wide("fma.c", embed("../../../../../libc/src/math/fma.c")))
     b.push(core("__mica_packf.c", embed("../../../../../libc/src/math/__mica_packf.c")))
     b.push(core("__mica_unpackf.c", embed("../../../../../libc/src/math/__mica_unpackf.c")))
     b.push(core("__mica_integralf.c", embed("../../../../../libc/src/math/__mica_integralf.c")))
@@ -352,7 +363,7 @@ libc_math_sources() -> Buf[CSource]
     b.push(core("copysignf.c", embed("../../../../../libc/src/math/copysignf.c")))
     b.push(core("nanf.c", embed("../../../../../libc/src/math/nanf.c")))
     b.push(core("nextafterf.c", embed("../../../../../libc/src/math/nextafterf.c")))
-    b.push(core("nexttowardf.c", embed("../../../../../libc/src/math/nexttowardf.c")))
+    b.push(wide("nexttowardf.c", embed("../../../../../libc/src/math/nexttowardf.c")))
     b.push(core("fdimf.c", embed("../../../../../libc/src/math/fdimf.c")))
     b.push(core("fmaxf.c", embed("../../../../../libc/src/math/fmaxf.c")))
     b.push(core("fminf.c", embed("../../../../../libc/src/math/fminf.c")))
@@ -367,57 +378,57 @@ end libc_math_sources
 libc_transcendental_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(core("__mica_mul_dd.c", embed("../../../../../libc/src/math/__mica_mul_dd.c")))
-    b.push(core("__mica_div_dd.c", embed("../../../../../libc/src/math/__mica_div_dd.c")))
-    b.push(core("__mica_poly.c", embed("../../../../../libc/src/math/__mica_poly.c")))
-    b.push(core("__mica_scale2.c", embed("../../../../../libc/src/math/__mica_scale2.c")))
-    b.push(core("__mica_scaled.c", embed("../../../../../libc/src/math/__mica_scaled.c")))
-    b.push(core("__mica_tiny.c", embed("../../../../../libc/src/math/__mica_tiny.c")))
-    b.push(core("__mica_expk.c", embed("../../../../../libc/src/math/__mica_expk.c")))
-    b.push(core("__mica_logk.c", embed("../../../../../libc/src/math/__mica_logk.c")))
-    b.push(core("__mica_log_dd.c", embed("../../../../../libc/src/math/__mica_log_dd.c")))
-    b.push(core("__mica_rem_pio2.c", embed("../../../../../libc/src/math/__mica_rem_pio2.c")))
-    b.push(core("__mica_sin_k.c", embed("../../../../../libc/src/math/__mica_sin_k.c")))
-    b.push(core("__mica_cos_k.c", embed("../../../../../libc/src/math/__mica_cos_k.c")))
-    b.push(core("__mica_atan_k.c", embed("../../../../../libc/src/math/__mica_atan_k.c")))
-    b.push(core("__mica_asin_k.c", embed("../../../../../libc/src/math/__mica_asin_k.c")))
-    b.push(core("__mica_sqrt_dd.c", embed("../../../../../libc/src/math/__mica_sqrt_dd.c")))
-    b.push(core("__mica_ehalf.c", embed("../../../../../libc/src/math/__mica_ehalf.c")))
-    b.push(core("__mica_log_root.c", embed("../../../../../libc/src/math/__mica_log_root.c")))
-    b.push(core("__mica_erf_small.c", embed("../../../../../libc/src/math/__mica_erf_small.c")))
-    b.push(core("__mica_erfc_core.c", embed("../../../../../libc/src/math/__mica_erfc_core.c")))
-    b.push(core("__mica_rgam.c", embed("../../../../../libc/src/math/__mica_rgam.c")))
-    b.push(core("__mica_gamma_small.c", embed("../../../../../libc/src/math/__mica_gamma_small.c")))
-    b.push(core("__mica_lgamma_big.c", embed("../../../../../libc/src/math/__mica_lgamma_big.c")))
-    b.push(core("__mica_sinpi.c", embed("../../../../../libc/src/math/__mica_sinpi.c")))
-    b.push(core("__mica_lgamma_neg.c", embed("../../../../../libc/src/math/__mica_lgamma_neg.c")))
-    b.push(core("exp.c", embed("../../../../../libc/src/math/exp.c")))
-    b.push(core("exp2.c", embed("../../../../../libc/src/math/exp2.c")))
-    b.push(core("expm1.c", embed("../../../../../libc/src/math/expm1.c")))
-    b.push(core("log.c", embed("../../../../../libc/src/math/log.c")))
-    b.push(core("log2.c", embed("../../../../../libc/src/math/log2.c")))
-    b.push(core("log10.c", embed("../../../../../libc/src/math/log10.c")))
-    b.push(core("log1p.c", embed("../../../../../libc/src/math/log1p.c")))
-    b.push(core("pow.c", embed("../../../../../libc/src/math/pow.c")))
-    b.push(core("cbrt.c", embed("../../../../../libc/src/math/cbrt.c")))
-    b.push(core("hypot.c", embed("../../../../../libc/src/math/hypot.c")))
-    b.push(core("sin.c", embed("../../../../../libc/src/math/sin.c")))
-    b.push(core("cos.c", embed("../../../../../libc/src/math/cos.c")))
-    b.push(core("tan.c", embed("../../../../../libc/src/math/tan.c")))
-    b.push(core("asin.c", embed("../../../../../libc/src/math/asin.c")))
-    b.push(core("acos.c", embed("../../../../../libc/src/math/acos.c")))
-    b.push(core("atan.c", embed("../../../../../libc/src/math/atan.c")))
-    b.push(core("atan2.c", embed("../../../../../libc/src/math/atan2.c")))
-    b.push(core("sinh.c", embed("../../../../../libc/src/math/sinh.c")))
-    b.push(core("cosh.c", embed("../../../../../libc/src/math/cosh.c")))
-    b.push(core("tanh.c", embed("../../../../../libc/src/math/tanh.c")))
-    b.push(core("asinh.c", embed("../../../../../libc/src/math/asinh.c")))
-    b.push(core("acosh.c", embed("../../../../../libc/src/math/acosh.c")))
-    b.push(core("atanh.c", embed("../../../../../libc/src/math/atanh.c")))
-    b.push(core("erf.c", embed("../../../../../libc/src/math/erf.c")))
-    b.push(core("erfc.c", embed("../../../../../libc/src/math/erfc.c")))
-    b.push(core("lgamma.c", embed("../../../../../libc/src/math/lgamma.c")))
-    b.push(core("tgamma.c", embed("../../../../../libc/src/math/tgamma.c")))
+    b.push(wide("__mica_mul_dd.c", embed("../../../../../libc/src/math/__mica_mul_dd.c")))
+    b.push(wide("__mica_div_dd.c", embed("../../../../../libc/src/math/__mica_div_dd.c")))
+    b.push(wide("__mica_poly.c", embed("../../../../../libc/src/math/__mica_poly.c")))
+    b.push(wide("__mica_scale2.c", embed("../../../../../libc/src/math/__mica_scale2.c")))
+    b.push(wide("__mica_scaled.c", embed("../../../../../libc/src/math/__mica_scaled.c")))
+    b.push(wide("__mica_tiny.c", embed("../../../../../libc/src/math/__mica_tiny.c")))
+    b.push(wide("__mica_expk.c", embed("../../../../../libc/src/math/__mica_expk.c")))
+    b.push(wide("__mica_logk.c", embed("../../../../../libc/src/math/__mica_logk.c")))
+    b.push(wide("__mica_log_dd.c", embed("../../../../../libc/src/math/__mica_log_dd.c")))
+    b.push(wide("__mica_rem_pio2.c", embed("../../../../../libc/src/math/__mica_rem_pio2.c")))
+    b.push(wide("__mica_sin_k.c", embed("../../../../../libc/src/math/__mica_sin_k.c")))
+    b.push(wide("__mica_cos_k.c", embed("../../../../../libc/src/math/__mica_cos_k.c")))
+    b.push(wide("__mica_atan_k.c", embed("../../../../../libc/src/math/__mica_atan_k.c")))
+    b.push(wide("__mica_asin_k.c", embed("../../../../../libc/src/math/__mica_asin_k.c")))
+    b.push(wide("__mica_sqrt_dd.c", embed("../../../../../libc/src/math/__mica_sqrt_dd.c")))
+    b.push(wide("__mica_ehalf.c", embed("../../../../../libc/src/math/__mica_ehalf.c")))
+    b.push(wide("__mica_log_root.c", embed("../../../../../libc/src/math/__mica_log_root.c")))
+    b.push(wide("__mica_erf_small.c", embed("../../../../../libc/src/math/__mica_erf_small.c")))
+    b.push(wide("__mica_erfc_core.c", embed("../../../../../libc/src/math/__mica_erfc_core.c")))
+    b.push(wide("__mica_rgam.c", embed("../../../../../libc/src/math/__mica_rgam.c")))
+    b.push(wide("__mica_gamma_small.c", embed("../../../../../libc/src/math/__mica_gamma_small.c")))
+    b.push(wide("__mica_lgamma_big.c", embed("../../../../../libc/src/math/__mica_lgamma_big.c")))
+    b.push(wide("__mica_sinpi.c", embed("../../../../../libc/src/math/__mica_sinpi.c")))
+    b.push(wide("__mica_lgamma_neg.c", embed("../../../../../libc/src/math/__mica_lgamma_neg.c")))
+    b.push(wide("exp.c", embed("../../../../../libc/src/math/exp.c")))
+    b.push(wide("exp2.c", embed("../../../../../libc/src/math/exp2.c")))
+    b.push(wide("expm1.c", embed("../../../../../libc/src/math/expm1.c")))
+    b.push(wide("log.c", embed("../../../../../libc/src/math/log.c")))
+    b.push(wide("log2.c", embed("../../../../../libc/src/math/log2.c")))
+    b.push(wide("log10.c", embed("../../../../../libc/src/math/log10.c")))
+    b.push(wide("log1p.c", embed("../../../../../libc/src/math/log1p.c")))
+    b.push(wide("pow.c", embed("../../../../../libc/src/math/pow.c")))
+    b.push(wide("cbrt.c", embed("../../../../../libc/src/math/cbrt.c")))
+    b.push(wide("hypot.c", embed("../../../../../libc/src/math/hypot.c")))
+    b.push(wide("sin.c", embed("../../../../../libc/src/math/sin.c")))
+    b.push(wide("cos.c", embed("../../../../../libc/src/math/cos.c")))
+    b.push(wide("tan.c", embed("../../../../../libc/src/math/tan.c")))
+    b.push(wide("asin.c", embed("../../../../../libc/src/math/asin.c")))
+    b.push(wide("acos.c", embed("../../../../../libc/src/math/acos.c")))
+    b.push(wide("atan.c", embed("../../../../../libc/src/math/atan.c")))
+    b.push(wide("atan2.c", embed("../../../../../libc/src/math/atan2.c")))
+    b.push(wide("sinh.c", embed("../../../../../libc/src/math/sinh.c")))
+    b.push(wide("cosh.c", embed("../../../../../libc/src/math/cosh.c")))
+    b.push(wide("tanh.c", embed("../../../../../libc/src/math/tanh.c")))
+    b.push(wide("asinh.c", embed("../../../../../libc/src/math/asinh.c")))
+    b.push(wide("acosh.c", embed("../../../../../libc/src/math/acosh.c")))
+    b.push(wide("atanh.c", embed("../../../../../libc/src/math/atanh.c")))
+    b.push(wide("erf.c", embed("../../../../../libc/src/math/erf.c")))
+    b.push(wide("erfc.c", embed("../../../../../libc/src/math/erfc.c")))
+    b.push(wide("lgamma.c", embed("../../../../../libc/src/math/lgamma.c")))
+    b.push(wide("tgamma.c", embed("../../../../../libc/src/math/tgamma.c")))
     b.push(core("__mica_scaledf.c", embed("../../../../../libc/src/math/__mica_scaledf.c")))
     b.push(core("__mica_tinyf.c", embed("../../../../../libc/src/math/__mica_tinyf.c")))
     b.push(core("__mica_kindf.c", embed("../../../../../libc/src/math/__mica_kindf.c")))
@@ -489,19 +500,37 @@ end libc_replaceable_sources
 // The member defining `INT32_MARK`, which the port supplies to a library built for a 32-bit `int`.
 private int32_mark() -> AsmFile = port("__b8_int32.s", embed("../../../../../libc/arch/bitty8/src/int32/__b8_int32.s"))
 
+// The member defining `DOUBLE32_MARK`, which the port supplies to a library built for a binary32
+// `double`.
+private double32_mark() -> AsmFile = port("__b8_double32.s", embed("../../../../../libc/arch/bitty8/src/double32/__b8_double32.s"))
+
+// The marks a library built for `target` defines: `INT32_MARK`'s member for a 32-bit `int`, then
+// `DOUBLE32_MARK`'s for a binary32 `double`.
+private marks(target: Target) -> Buf[AsmFile]
+    var m: Buf[AsmFile] = buf()
+
+    if target.int_size == 4 then m.push(int32_mark())
+
+    if target.single(Double) then m.push(double32_mark())
+
+    m
+end marks
+
 // The Bitty8 port's members the core has no C for: `setjmp.h`'s two functions, which no C can write —
 // they read and set SP and the return address (`docs/libc.md` § Non-local jumps). For a 32-bit `int`
-// the two are `libc/arch/bitty8/src/int32/`'s, which answer in X:D, and a member defines `INT32_MARK`.
+// the two are `libc/arch/bitty8/src/int32/`'s, which answer in X:D. Then the members defining the
+// marks of `target`'s `int` and `double` (`marks`).
 libc_port_required(target: Target = default_target()) -> Buf[AsmFile]
     var m: Buf[AsmFile] = buf()
 
     if target.int_size == 4 then
         m.push(port("setjmp.s", embed("../../../../../libc/arch/bitty8/src/int32/setjmp.s")))
         m.push(port("longjmp.s", embed("../../../../../libc/arch/bitty8/src/int32/longjmp.s")))
-        m.push(int32_mark())
     else
         m.push(port("setjmp.s", embed("../../../../../libc/arch/bitty8/src/setjmp.s")))
         m.push(port("longjmp.s", embed("../../../../../libc/arch/bitty8/src/longjmp.s")))
+
+    for a in marks(target) do m.push(a)
 
     m
 end libc_port_required
@@ -526,17 +555,49 @@ libc_port_overrides() -> Buf[AsmFile]
 end libc_port_overrides
 
 // The library's assembly members: the port's (`libc_port_required`, then `libc_port_overrides` unless
-// not `overrides`) and the functions that are another under a second name (`ALIASES`).
+// not `overrides`) and the functions that are another under a second name (`ALIASES`, or for a binary32
+// `double` `double32_aliases`).
 libc_asm_members(target: Target = default_target(), overrides: bool = true) -> Buf[AsmFile]
     var m = libc_port_required(target)
 
     if overrides then
         for a in libc_port_overrides() do m.push(a)
 
-    for (name, target_name) in ALIASES do m.push(alias_member(name, target_name))
+    if target.single(Double)
+        for (name, target_name) in double32_aliases() do m.push(alias_member(name, target_name))
+    else
+        for (name, target_name) in ALIASES do m.push(alias_member(name, target_name))
 
     m
 end libc_asm_members
+
+// The functions a library built for a binary32 `double` (`-mdouble=32`) defines as a float one under a
+// second name, each with that one, the binary64 sources left out (`CSource.binary64`): each `double`
+// function of `math.h` is its `f` one (`sin` is `sinf`) and `strtod` is `strtof`, a binary32 `double`
+// being passed and returned as a `float` is; `__mica_fpclassify` and `__mica_signbit`, which
+// `math.h`'s macros no longer reach, are their float ones; `nexttowardf` is `nextafterf`, the `long
+// double` being binary32 too; and every name of `ALIASES` is the float function its target becomes
+// (`sinl` is `sinf`, `ldexp` `scalbnf`, `strtold` `strtof`).
+double32_aliases() -> Buf[(string, string)]
+    var dropped: Buf[string] = buf()
+    val sources = [libc_float_sources(), libc_math_sources(), libc_transcendental_sources()]
+
+    for list in sources
+        for s in list
+            val stem = s.name[0..<s.name.len - 2]
+
+            if s.binary64 && (!stem.starts_with("__mica_") || stem == "__mica_fpclassify" || stem == "__mica_signbit") then
+                dropped.push(stem)
+
+    val narrow = (n: string) -> if n == "strtod" then "strtof" elif n == "nexttowardf" then "nextafterf" elif dropped.contains(n) then n + "f" else n
+    var a: Buf[(string, string)] = buf()
+
+    for n in dropped do a.push((n, narrow(n)))
+
+    for (name, target_name) in ALIASES do a.push((name, narrow(target_name)))
+
+    a
+end double32_aliases
 
 // The functions the library defines as another one under a second name, each with that one: every
 // `long double` function of `math.h` and `strtold` are their `double` ones, `long double` being
@@ -609,18 +670,18 @@ asm_name_of(c_name: string) -> string = s"${c_name[0..<c_name.len - 2]}.s"
 // suite runs to show the core needs nothing more of a port).
 libc_members(optimize: bool = true, target: Target = default_target(), tunables: Tunables = default_tunables(),
         transcendental: bool = true, overrides: bool = true) -> Buf[AsmFile]
-    var m = compiled_members(libc_c_sources(transcendental, overrides), optimize, target, tunables)
+    var m = compiled_members(libc_c_sources(transcendental, overrides, target), optimize, target, tunables)
 
     for a in libc_asm_members(target, overrides) do m.push(a)
 
     m
 
 // The console members alone, which is what a program that calls nothing else links of `libc.b8a`,
-// with the member defining `INT32_MARK` for a 32-bit `int`.
+// with the members defining the marks of `target`'s `int` and `double` (`marks`).
 libc_console(optimize: bool = true, target: Target = default_target(), tunables: Tunables = default_tunables()) -> Buf[AsmFile]
     var m = compiled_members(libc_console_sources(), optimize, target, tunables)
 
-    if target.int_size == 4 then m.push(int32_mark())
+    for a in marks(target) do m.push(a)
 
     m
 

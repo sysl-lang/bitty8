@@ -567,7 +567,10 @@ impl Gen
 
         self.fvalue_of(e) match
             Some(x) ->
-                if is_floating(ty) then return Some(i64.wrap(float_bits(float_kind(ty), round_float(float_kind(ty), x))))
+                if is_floating(ty) then
+                    val single = target.single(float_kind(ty))
+
+                    return Some(i64.wrap(float_bits(single, round_float(single, x))))
 
                 if is_ptr(ty) then return None
 
@@ -578,9 +581,9 @@ impl Gen
 
         if !is_floating(ty) then return Some(v)
 
-        val k = float_kind(ty)
+        val single = target.single(float_kind(ty))
 
-        Some(i64.wrap(float_bits(k, float_of_int(target, self.c.checker.tables.int_kind(self.rtype(e)), v, k))))
+        Some(i64.wrap(float_bits(single, float_of_int(target, self.c.checker.tables.int_kind(self.rtype(e)), v, single))))
     end static_value
 
     // `e` as an address constant (§6.6p9): a label and an offset, or the label `""` and a number.

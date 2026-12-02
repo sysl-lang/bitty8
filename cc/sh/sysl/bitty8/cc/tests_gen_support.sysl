@@ -11,6 +11,7 @@ module sh.sysl.bitty8.cc
 // (`docs/cc.md` § Testing); none of these tests runs a host compiler.
 
 // `body` after the prelude, run in every variant over the console members, reading `input`: each run
-// must print `out` and exit with `exit`. Answers the run with a 16-bit `int` and the pass on.
-runs(body: string, out: string, exit: u16 = 0, input: string = "") -> B8Run =
-    expect_run(prelude + body, out, exit, input = input, library = Library.Console)
+// must print `out` and exit with `exit`, and with `d32` the same variants again under `-mdouble=32`,
+// each printing `d32`. Answers the run with a 16-bit `int` and the pass on.
+runs(body: string, out: string, exit: u16 = 0, input: string = "", d32: Option[string] = None) -> B8Run =
+    expect_run(prelude + body, out, exit, input = input, library = Library.Console, d32 = d32)

@@ -1,7 +1,51 @@
 module sh.sysl.bitty8.libccheck
 
-import cc.sh.sysl.bitty8.cc.{B8Run, Library, STEPS, expect_run, prelude}
-import e2e.sh.sysl.bitty8.e2e.{AsmFile, assembled}
+import sysl.buf.Buf
+import cc.sh.sysl.bitty8.cc.{B8Run, Library, STEPS, Target, TestFiles, b8_compile_named, b8_run_with, expect_run, pieces_with, prelude,
+    test_file}
+import e2e.sh.sysl.bitty8.e2e.{AsmFile, assembled, linked_program}
+import ld.sh.sysl.bitty8.ld.Linked
+
+// What a program linking one thing takes and costs: of `libc.b8a` and `libb8rt.b8a` its code, read-only
+// and initialized data (`bytes`) and apart from them its `.bss`; of mica's `.text` what the thing adds
+// (`text`); and how many instructions the thing runs (`steps`).
+struct Cost
+    bytes: u64
+    bss: u64
+    text: u64
+    steps: u64
+
+// The bytes of the link `l` from the two archives outside `.bss`, in `.bss`, and of `libc.b8a`'s `.text`.
+private archive_bytes_of(l: Linked) -> (u64, u64, u64)
+    var bytes: u64 = 0
+    var bss: u64 = 0
+    var text: u64 = 0
+
+    for g in l.groups
+        for p in g.members
+            val name = l.units[p.unit].name
+
+            if name.starts_with("libc.b8a(") || name.starts_with("libb8rt.b8a(")
+                if g.name == ".bss" then bss += u64(p.size) else bytes += u64(p.size)
+
+                if g.name == ".text" && name.starts_with("libc.b8a(") then text += u64(p.size)
+
+    (bytes, bss, text)
+end archive_bytes_of
+
+// The cost of `call` in a program of the prelude, `decls` and a `main` doing it, against the same
+// without it, compiled for `target` with the peephole pass over `members` built the same way.
+cost_of(decls: string, call: string, members: Buf[AsmFile], target: Target) -> Cost
+    val with = test_file(prelude + decls + s"int main(void) {\n    ${call}\n    return 0;\n}\n")
+    val without = test_file(prelude + decls + "int main(void) {\n    return 0;\n}\n")
+    val linked = (t: TestFiles) -> linked_program(pieces_with(b8_compile_named(t, "t.c", true, target).text, members, target).view()).unwrap()
+    val (bytes, bss, text) = archive_bytes_of(linked(with))
+    val (_, _, base) = archive_bytes_of(linked(without))
+    val a = b8_run_with(with, members, "", true, target)
+    val b = b8_run_with(without, members, "", true, target)
+
+    Cost(bytes, bss, text - base, a.steps - b.steps)
+end cost_of
 
 // `libc.b8a` as the toolchain builds it (`libc_members`, `cc/…/libc_sources.sysl`): every C source of
 // mica's core under `libc/src/` compiled by the compiler, assembled and stored as one member each, and
@@ -51,7 +95,8 @@ val PORTABLE_STEPS: u64 = 200_000_000
 // `body` after the preludes, run by `expect_run` over `libc.b8a` without the transcendental functions
 // (which no such program calls), or over the other members `library` names: with the peephole pass on
 // and off and `int` 16 and 32 bits, each run must print `out` and exit with `exit` (at a 32-bit `int`,
-// `out32` and `exit32` where given).
+// `out32` and `exit32` where given); with `d32`, the four again with `double` binary32 (`-mdouble=32`),
+// each printing `d32`.
 libc_expect(body: string, out: string, exit: u16 = 0, out32: Option[string] = None, exit32: Option[u16] = None,
-        input: string = "", steps: u64 = STEPS, library: Library = Library.Core) -> B8Run =
-    expect_run(prelude + libc_prelude + body, out, exit, out32, exit32, input, library, steps = steps)
+        input: string = "", steps: u64 = STEPS, library: Library = Library.Core, d32: Option[string] = None) -> B8Run =
+    expect_run(prelude + libc_prelude + body, out, exit, out32, exit32, input, library, steps = steps, d32 = d32)

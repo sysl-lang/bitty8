@@ -15,10 +15,10 @@ b8emu prog.bin
 
 ```
 b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g]
-     [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-T map] [--base] [-nostdlib]
-     [--sysroot dir] [-v] file…
+     [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64]
+     [-T map] [--base] [-nostdlib] [--sysroot dir] [-v] file…
 b8cc --make-sysroot dir [--config file] [-D key=value] [--host emu|none] [-O0|-O1]
-     [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-v]
+     [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64] [-v]
 ```
 
 A `.c` file is compiled, a `.s` file assembled, and `.b8o` objects and `.b8a` archives go to the
@@ -46,6 +46,7 @@ information, as `b8ld` does (`object-format.md` § Outputs).
 | `-g` | line entries and function ranges for every `.c` input (§ Debug information), which `-S` shows as directives, `-c` keeps in the object's debug section and a link gathers into `prog.dbg`; the instructions are the same as without it. `.s` inputs keep whatever `.loc` directives they hold. `--make-sysroot` builds `libc.b8a` without it |
 | `-fsigned-char`, `-funsigned-char` | plain `char` signed, or unsigned (the default), for every `.c` input (§ The target); the last of them wins. `--make-sysroot` builds `libc.b8a` with it |
 | `-mint32`, `-mint16` | `int` 32 bits, with `size_t` and `ptrdiff_t` `unsigned short` and `short`, or 16 (the default), for every `.c` input (§ The target, `abi.md` § The 32-bit int); the last of them wins. `--make-sysroot` builds its whole library for it, and the sysroot must then be one built with the same option |
+| `-mdouble=32`, `-mdouble=64` | `double` and `long double` binary32, four bytes, or binary64 (the default), for every `.c` input (§ The 32-bit double, `abi.md` § The 32-bit double); the last of them wins, and it composes with `-mint32`. `--make-sysroot` builds its whole library for it (`libc.md` § The 32-bit double), and the sysroot must then be one built with the same option |
 | `--config file`, `-D key=value`, `--host emu\|none` | `--make-sysroot` only: the sysroot's configuration file, one setting of it, and its system stubs (§ The sysroot, `libc.md` § Configuration); `--config` and `--host` anywhere else are errors naming `--make-sysroot` |
 | `-T map`, `--base` | the linker's memory map and stored-range image, as `b8ld` takes them; `--base` prints `base 0xNNNN` |
 | `-nostdlib` | a bare link: no `crt0.b8o` and no archive, so the inputs bring their own start code (and a `-T` map) |
@@ -94,8 +95,10 @@ of two options the later wins. A refused setting is an error naming the file and
 option, and writes nothing; `-v` names the options and every setting that is not the default
 (`(-O1 --host none bufsiz=64)`). With `-mint32`, `libc.b8a` takes its `setjmp`, `longjmp` and
 `__b8_int32` members from `libc/arch/bitty8/src/int32/` and `libb8host.b8a` its `__b8_errno` and `_sbrk` from
-`sys/hosted/int32/` (`abi.md` § The 32-bit int); `crt0.b8o` and `libb8rt.b8a` are the same for every
-configuration. `libb8host.b8a`'s `_sbrk` is written with the configuration's `sbrk_margin` (emu) or
+`sys/hosted/int32/` (`abi.md` § The 32-bit int). With `-mdouble=32` (`double = 32`), `libc.b8a` leaves
+out every binary64 source, holds each double and `l` function as its float one under a second name,
+and takes `__b8_double32` from `libc/arch/bitty8/src/double32/` (`libc.md` § The 32-bit double).
+`crt0.b8o` and `libb8rt.b8a` are the same for every configuration. `libb8host.b8a`'s `_sbrk` is written with the configuration's `sbrk_margin` (emu) or
 `heap_top` (none) in its `.equ` line.
 
 **The headers are written in, not switched.** `limits.h`, `stdint.h`, `stddef.h`, `stdio.h`,
@@ -108,7 +111,8 @@ value; `limits.h` still tests `__CHAR_UNSIGNED__` for `CHAR_MIN` and `CHAR_MAX`,
 is the unit's choice and the library works with either (§ The target). `b8config.h` holds every
 setting as a `__B8_CONFIG_` macro, which the port's `libc/arch/bitty8/src/__port.h` hands the library
 its buffer sizes from (`libc.md` § Porting), and
-refuses with `#error` a unit compiled for the other `int` than the sysroot's. The library is compiled
+refuses with `#error` a unit compiled for the other `int` or the other `double` than the sysroot's
+(`math.h` alone tests `__SIZEOF_DOUBLE__`, for `HUGE_VAL`). The library is compiled
 over the same generated headers it is installed with, in the suite as in `--make-sysroot`.
 
 With no configuration, every option combination (`-O0`/`-O1`, `-mint16`/`-mint32`,
@@ -192,18 +196,37 @@ to it.
 | `short_align`, `int_align`, `long_align`, `long_long_align`, `ptr_align` | 1, 1, 1, 1, 1 | held for layout to come; anything but 1 is refused |
 | `size_type`, `ptrdiff_type` | `unsigned int`, `int` | the type of `sizeof` and `__builtin_offsetof`, and of a pointer difference; the comparison of two pointers. `-mint32` makes them `unsigned short` and `short` |
 | `arg_slot` | 2 | an argument's slot on the stack, named or variadic (its size rounded up to it), and `va_arg`'s step (the size of the type's promotion, rounded up) |
-| `float_size`, `double_size`, `long_double_size` | 4, 8, 8 | IEEE binary32, binary64 and binary64 again (clang's MSP430 `long double`); `sizeof`, layout, and the generator's homes (§ Floating types) |
+| `float_size`, `double_size`, `long_double_size` | 4, 8, 8 | IEEE binary32, binary64 and binary64 again (clang's MSP430 `long double`); `-mdouble=32` makes the last two 4 (`with_double_size`). A floating type of four bytes is binary32 whichever it is (`Target.single`): `sizeof`, layout, a constant's rounding and folding, the predefined `__DBL_*__` and `__LDBL_*__`, and the generator's homes and helpers (§ Floating types, § The 32-bit double) |
 | `float_align`, `double_align`, `long_double_align` | 1, 1, 1 | as the integer alignments |
 
 `target_problem(t)` says why the compiler cannot generate for `t`, naming the first field it refuses,
 and `check_parsed` gives a unit with such a target that one diagnostic, `this target is refused: …`,
 and generates nothing. Today it refuses: `int` of any size but 2 or 4; `short` other than 2,
 `long` other than 4 and `long long` other than 8; pointers other than 2 (`the address space is 16 bits`); a `float` other
-than 4, a `double` or `long double` other than 8 (`float is IEEE binary32`, …); any alignment but 1; a
+than 4, a `double` other than 8 or 4, a `long double` of another size than `double`'s (`float is IEEE
+binary32`, …); any alignment but 1; a
 `size_t` that is not the unsigned type, or a `ptrdiff_t` that is not the signed type, as wide as a
 pointer (so a 4-byte `int` beside the default's `unsigned int` `size_t` is refused); an argument slot
-other than 2. The driver's options are plain `char`'s sign and `int`'s width, `with_int_size(t, n)`
-setting `int_size` and the `size_t` and `ptrdiff_t` that go with it; every combination is allowed.
+other than 2. The driver's options are plain `char`'s sign, `int`'s width and `double`'s,
+`with_int_size(t, n)` setting `int_size` and the `size_t` and `ptrdiff_t` that go with it and
+`with_double_size(t, n)` both `double` sizes; every combination is allowed.
+
+**A 32-bit `double` (`-mdouble=32`)** is `abi.md` § The 32-bit double, as avr-gcc and clang give
+`-mdouble=32` for avr. `double` and `long double` are binary32, four bytes, and stay types of their own
+(a `long double *` is not a `double *`; the usual arithmetic conversions still rank them). The
+generator needed no new path: `is_float` is "a binary32 floating type", so a `double` is held in X:D,
+passed, returned and computed exactly as a `float` is, by the `sf*` helpers, and a conversion between
+two binary32 types does nothing; `float`'s default argument promotion is still to `double`, now four
+bytes, and `va_arg(ap, double)` reads four. Constants are rounded once to binary32
+(`float_constant(text, target)`), folding is in `f32`, and a constant past binary32's range draws
+clang's warning naming the type (`magnitude of floating-point constant too large for type 'double';
+maximum is 3.40282347E+38`). The predefined `__SIZEOF_DOUBLE__` and `__SIZEOF_LONG_DOUBLE__` are 4
+and the `__DBL_*__` and `__LDBL_*__` families binary32's, each line what `clang --target=avr
+-mdouble=32 -dM -E` gives (`target_double32_predefines_avrs_double_macros`). Each unit compiled with
+it imports `__b8_abi_double32`, which only a library built for it defines (`__b8_double32.s`), so it
+will not link with a binary64 library; with `-mint32` it imports both marks. The default target's
+output is byte for byte what it was: every member of the eight default sysroots was compared before
+and after. A program of doubles then links no binary64 code (`libc.md` § The 32-bit double).
 
 **A 32-bit `int` (`-mint32`)** is `abi.md` § The 32-bit int. `short` stays 16 bits, `long` 32 and
 pointers 16, so `int` and `long` have one width: `unsigned int` meeting `long` is `unsigned long`
@@ -764,7 +787,9 @@ emulator.
   (`-mint32`), each with the peephole pass on and off over a library built the same way — `library`
   is `Console` (the console members alone), `Core` (every member but the transcendental functions)
   or `Whole` — and with plain `char` signed when `signed_char`. Every run must print `out` and exit
-  with `exit`; at a 32-bit `int`, `out32` and `exit32` where the test gives them. A test whose output
+  with `exit`; at a 32-bit `int`, `out32` and `exit32` where the test gives them. With `d32` the four
+  variants run again under `-mdouble=32`, program and library alike, each printing `d32` (a program of
+  floats prints the same both ways; `narrow_runs` runs one under `-mdouble=32` alone). A test whose output
   depends on plain `char` calls it once for each, with each literal. `expect_run_files` takes a
   `TestFiles` instead.
 - **`expect_files(body, fixtures, names, want)`** runs a program beneath a scratch root holding

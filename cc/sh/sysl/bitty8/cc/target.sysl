@@ -9,9 +9,10 @@ import sysl.text.{StrBuilder, str_builder}
 //
 // **`default_target()` is the ABI as it stands**: `char` 8 bits and unsigned, `short` and `int` 16,
 // `long` 32, `long long` 64, pointers 16, `float` 32 and `double` and `long double` 64, every
-// alignment 1, `size_t` `unsigned int`, `ptrdiff_t` `int`, a variadic argument in a slot of whole words. `-fsigned-char` makes plain `char` signed and `-mint32` makes
-// `int` 32 bits (`with_int_size`); every other field is there for the options to come, and
-// `target_problem` refuses a value the compiler does not handle yet.
+// alignment 1, `size_t` `unsigned int`, `ptrdiff_t` `int`, a variadic argument in a slot of whole words. `-fsigned-char` makes plain `char` signed, `-mint32` makes
+// `int` 32 bits (`with_int_size`) and `-mdouble=32` makes `double` and `long double` binary32
+// (`with_double_size`); every other field is there for the options to come, and `target_problem`
+// refuses a value the compiler does not handle yet.
 struct Target derives Eq
     // Whether plain `char` is signed (`-fsigned-char`) or unsigned (`-funsigned-char`, the default).
     char_signed: bool
@@ -36,7 +37,9 @@ struct Target derives Eq
     // many bytes, and `va_arg` steps by the same.
     arg_slot: u64
     // The size in bytes of `float`, `double` and `long double` (IEEE binary32, binary64 and, as clang
-    // has it for msp430, binary64 again), and their alignments.
+    // has it for msp430, binary64 again; under `-mdouble=32` all three binary32, as avr-gcc and clang
+    // have it for avr), and their alignments. A floating type of four bytes is binary32 and of eight
+    // binary64, whichever type it is.
     float_size: u64
     double_size: u64
     long_double_size: u64
@@ -49,6 +52,10 @@ end Target
 // defines (its member `__b8_int32.s`): a link of such a unit with a 16-bit `int` library names it as
 // undefined.
 val INT32_MARK = "__b8_abi_int32"
+
+// The same for a 4-byte `double` (`-mdouble=32`): defined only by a C library built for one, by its
+// member `__b8_double32.s`.
+val DOUBLE32_MARK = "__b8_abi_double32"
 
 // The ABI of `docs/abi.md`.
 default_target() -> Target = Target(false, 2, 2, 4, 8, 2, 1, 1, 1, 1, 1, UInt, IInt, 2, 4, 8, 8, 1, 1, 1)
@@ -65,6 +72,16 @@ with_int_size(t: Target, n: u64) -> Target
     r
 end with_int_size
 
+// `t` with `double` and `long double` `n` bytes wide: binary32 for 4 (`-mdouble=32`), binary64 for 8
+// (`-mdouble=64`, the default). `float` is binary32 either way (`docs/abi.md` § The 32-bit double).
+with_double_size(t: Target, n: u64) -> Target
+    var r = t
+
+    r.double_size = n
+    r.long_double_size = n
+    r
+end with_double_size
+
 // Why the compiler cannot generate for `t`, or `None` when it can. Every field is checked, the first
 // refused named; a value C allows but this compiler does not handle yet says so.
 target_problem(t: Target) -> Option[string]
@@ -74,10 +91,11 @@ target_problem(t: Target) -> Option[string]
     if t.long_long_size != 8 then return Some(s"${t.long_long_size * 8}-bit long long is not supported")
     if t.ptr_size != 2 then return Some(s"${t.ptr_size * 8}-bit pointers are not supported: the address space is 16 bits")
     if t.float_size != 4 then return Some(s"${t.float_size * 8}-bit float is not supported: float is IEEE binary32")
-    if t.double_size != 8 then return Some(s"${t.double_size * 8}-bit double is not supported: double is IEEE binary64")
+    if t.double_size != 8 && t.double_size != 4 then
+        return Some(s"${t.double_size * 8}-bit double is not supported: double is IEEE binary64, or binary32 with -mdouble=32")
 
-    if t.long_double_size != 8 then
-        return Some(s"${t.long_double_size * 8}-bit long double is not supported: long double is IEEE binary64")
+    if t.long_double_size != t.double_size then
+        return Some(s"${t.long_double_size * 8}-bit long double is not supported: long double is the same format as double")
 
     val aligns = [("short", t.short_align), ("int", t.int_align), ("long", t.long_align), ("long long", t.long_long_align),
         ("a pointer", t.ptr_align), ("float", t.float_align), ("double", t.double_align), ("long double", t.long_double_align)]
@@ -163,6 +181,13 @@ impl Target
         Float -> self.float_size
         Double -> self.double_size
         LDouble -> self.long_double_size
+
+    // Whether the floating type `k` is IEEE binary32: `float` always, `double` and `long double` under
+    // `-mdouble=32`. A value of such a type is held, passed and computed exactly as a `float` is.
+    single(self, k: FloatKind) -> bool = self.float_size_of(k) == 4
+
+    // The limits of `k`'s format as `<float.h>` names them.
+    limits_of(self, k: FloatKind) -> FloatLimits = if self.single(k) then binary32_limits() else binary64_limits()
 
     // The size of `k` in bytes.
     size(self, k: IntKind) -> u64 = k match
@@ -272,9 +297,9 @@ impl Target
         b.push(s"#define __SIZEOF_LONG_DOUBLE__ ${self.long_double_size}\n")
         b.push("#define __FLT_EVAL_METHOD__ 0\n")
         b.push("#define __FLT_RADIX__ 2\n")
-        float_macros(&b, "FLT", "F", binary32_limits())
-        float_macros(&b, "DBL", "", binary64_limits())
-        float_macros(&b, "LDBL", "L", binary64_limits())
+        float_macros(&b, "FLT", "F", self.limits_of(Float))
+        float_macros(&b, "DBL", "", self.limits_of(Double))
+        float_macros(&b, "LDBL", "L", self.limits_of(LDouble))
         b.push("#define __DECIMAL_DIG__ __LDBL_DECIMAL_DIG__\n")
         b.finish()
     end predefined

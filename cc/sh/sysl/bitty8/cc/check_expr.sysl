@@ -116,12 +116,14 @@ impl Checker
 
     // The value of the arithmetic constant `v` converted to the floating type `k`, when it is one.
     private as_float(self, v: EInfo, k: FloatKind) -> Option[real]
+        val single = self.tables.target.single(k)
+
         v.fval match
-            Some(x) -> return Some(round_float(k, x))
+            Some(x) -> return Some(round_float(single, x))
             None -> ()
 
         v.value match
-            Some(n) -> Some(float_of_int(self.tables.target, self.tables.int_kind(v.ty), n, k))
+            Some(n) -> Some(float_of_int(self.tables.target, self.tables.int_kind(v.ty), n, single))
             None -> None
     end as_float
 
@@ -129,9 +131,9 @@ impl Checker
         Name(name) -> self.name(name, e.span)
         IntLit(text, value) -> self.int_literal(text, value, e.span)
         FloatLit(text) ->
-            val (k, v) = float_constant(text)
+            val (k, v) = float_constant(text, self.tables.target)
 
-            float_range_warning(k, text, v) match
+            float_range_warning(k, self.tables.target.single(k), text, v) match
                 Some(w) -> self.warn(e.span, w)
                 None -> ()
 
@@ -360,7 +362,7 @@ impl Checker
             val k = float_kind(t)
 
             return (self.as_float(a, k), self.as_float(b, k)) match
-                (Some(x), Some(y)) -> float_value(t, fold_float(k, op, x, y))
+                (Some(x), Some(y)) -> float_value(t, fold_float(self.tables.target.single(k), op, x, y))
                 _ -> einfo(t)
 
         val arith = a.arith || b.arith

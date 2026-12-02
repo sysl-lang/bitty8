@@ -80,6 +80,11 @@ config_the_word_keys()
     assert_eq(conf("optimize = 1").optimize, true)
     assert_eq(conf("int = 32").target, with_int_size(default_target(), 4))
     assert_eq(conf("int = 16").target, default_target())
+    assert_eq(conf("double = 32").target, with_double_size(default_target(), 4))
+    assert_eq(conf("double = 64").target, default_target())
+    assert_eq(conf("int = 32\ndouble = 32").target, with_int_size(with_double_size(default_target(), 4), 4))
+    assert_eq(refused("double = 16"), "t.conf:1: 'double' must be 32 or 64, not '16'")
+    assert_eq(refused("double = float"), "t.conf:1: 'double' must be 32 or 64, not 'float'")
     assert_eq(conf("char = signed").target.char_signed, true)
     assert_eq(conf("char = unsigned").target.char_signed, false)
     assert_eq(conf("host = none").host, "none")
@@ -158,6 +163,7 @@ config_text_reads_back()
         // builds it again, byte for byte (docs/libc.md § Configuration).
         optimize = 1
         int = 16
+        double = 64
         char = unsigned
         host = emu
         fopen_max = 8
@@ -169,7 +175,7 @@ config_text_reads_back()
         heap_top = 0xF000
         """)
 
-    val odd = conf("optimize = 0\nint = 32\nchar = signed\nhost = none\nfopen_max = 3\nbufsiz = 1\nfilename_max = 32767\n" +
+    val odd = conf("optimize = 0\nint = 32\ndouble = 32\nchar = signed\nhost = none\nfopen_max = 3\nbufsiz = 1\nfilename_max = 32767\n" +
         "stream_buffer = 8192\nsink_buffer = 1\nsbrk_margin = 0\nheap_top = 0x00ff\n")
 
     assert(parse_config(config_text(odd), "sysroot.conf").unwrap() == odd)
@@ -303,6 +309,7 @@ config_the_default_headers_pinned()
 
         #define __B8_CONFIG_OPTIMIZE 1
         #define __B8_CONFIG_INT 16
+        #define __B8_CONFIG_DOUBLE 64
         #define __B8_CONFIG_CHAR_SIGNED 0
         #define __B8_CONFIG_HOST_NONE 0
         #define __B8_CONFIG_FOPEN_MAX 8
@@ -315,6 +322,10 @@ config_the_default_headers_pinned()
 
         #if __SIZEOF_INT__ != 2
         #error "this sysroot is built for a 16-bit int: compile with -mint16, or use a sysroot built for the other"
+        #endif
+
+        #if __SIZEOF_DOUBLE__ != 8
+        #error "this sysroot is built for a 64-bit double: compile with -mdouble=64, or use a sysroot built for the other"
         #endif
 
         #endif
@@ -405,7 +416,7 @@ end config_the_default_headers_pinned
 // others.
 @test
 config_the_headers_of_another_configuration_pinned()
-    val c = conf("optimize = 0\nint = 32\nchar = signed\nhost = none\nfopen_max = 3\nbufsiz = 16\nfilename_max = 64\n" +
+    val c = conf("optimize = 0\nint = 32\ndouble = 32\nchar = signed\nhost = none\nfopen_max = 3\nbufsiz = 16\nfilename_max = 64\n" +
         "stream_buffer = 8\nsink_buffer = 4\nsbrk_margin = 512\nheap_top = 0x8000\n")
 
     assert_eq(header(c, "b8config.h"), raw"""
@@ -417,6 +428,7 @@ config_the_headers_of_another_configuration_pinned()
 
         #define __B8_CONFIG_OPTIMIZE 0
         #define __B8_CONFIG_INT 32
+        #define __B8_CONFIG_DOUBLE 32
         #define __B8_CONFIG_CHAR_SIGNED 1
         #define __B8_CONFIG_HOST_NONE 1
         #define __B8_CONFIG_FOPEN_MAX 3
@@ -429,6 +441,10 @@ config_the_headers_of_another_configuration_pinned()
 
         #if __SIZEOF_INT__ != 4
         #error "this sysroot is built for a 32-bit int: compile with -mint32, or use a sysroot built for the other"
+        #endif
+
+        #if __SIZEOF_DOUBLE__ != 4
+        #error "this sysroot is built for a 32-bit double: compile with -mdouble=32, or use a sysroot built for the other"
         #endif
 
         #endif

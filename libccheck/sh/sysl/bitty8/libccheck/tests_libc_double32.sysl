@@ -1,0 +1,411 @@
+module sh.sysl.bitty8.libccheck
+@tests
+
+import sysl.buf.{Buf, buf}
+import cc.sh.sysl.bitty8.cc.*
+import e2e.sh.sysl.bitty8.e2e.{AsmFile, linked_program}
+import ld.sh.sysl.bitty8.ld.Linked
+
+// The C library built for a binary32 `double` (`-mdouble=32`, `docs/libc.md` § The 32-bit double): its
+// own sysroot variant from the same sources, with printf's floating conversions and strtod reading and
+// writing binary32, every `double` and `long double` function of math.h its float one under a second
+// name, and no binary64 code anywhere in a program linked over it. A program printing or reading only
+// binary32 values prints the same under either `double`, and runs both ways through `libc_expect` with
+// `d32`; one that only `-mdouble=32` can run goes through `narrow_runs`. Every expected value is host
+// clang's printf or strtof on the same binary32 value, captured once, or the text's where the host
+// departs from C99 (`tests_libc_printf_float.sysl`).
+
+// -- printf ----------------------------------------------------------------------------------------
+
+// The floating conversions over binary32's edges, the same under either `double`: the least subnormal's
+// 105 significant digits in full and as all 149 of its decimals, the largest subnormal's 112, FLT_MAX's
+// 39-digit integer, decimal ties to even, `%a` of a normal, a subnormal (normalized) and FLT_MAX with
+// its rounding (ties to even, which the host does not do), inf and nan with the flags, and `%g`.
+@test
+d32_printf_binary32_edges()
+    val _ = libc_expect(raw"""
+        #include <float.h>
+        #include <math.h>
+        volatile float tiny = 0x1p-149f, big = FLT_MAX, tenth = 0.1f, third = 1.0f / 3.0f, sub = 0x1.fffffcp-127f, least = FLT_MIN;
+        volatile float inf = INFINITY, qnan = NAN, f = 2.75f, one5 = 1.5f, e38 = 1e38f, near2 = 1.999999f, h = 0x1.18p0f, top = 0x1.fffffep0f;
+        int main(void) {
+            printf("%.104e\n", tiny);
+            printf("%.149f\n", tiny);
+            printf("%.111e\n", sub);
+            printf("%.0f\n%f\n%e\n", big, big, big);
+            printf("%a %A %.2a %.0a %a %a %a %.8a\n", tenth, big, tenth, one5, tiny, sub, least, tenth);
+            printf("%.0f %.0f %.0f %.0f %.1f %.2f %.2f %.0e %.3e\n", 0.5f, 1.5f, 2.5f, 3.5f, 0.25f, 0.125f, 0.375f, 2.5f, 1.0625f);
+            printf("[%+f] [%08.2f] [%-6F] [% e] [%+G] [%010a] [%5.1f]\n", inf, -inf, qnan, inf, qnan, -inf, inf);
+            printf("%g %g %g %g %#g %e %f %+.3f\n", 100000.0f, 1e6f, 1e-4f, 1e-5f, 1.0f, 0.0f, -0.0f, 0.0f);
+            printf("%f %e %g %.9g\n", tenth, third, third, tenth);
+            printf("%.10g %f %e\n", 16777216.0f, tenth, e38);
+            printf("%f %e %08.3f %-9.2e|\n", f, f, -f, f);
+            printf("%.3a %.1a %.5a\n", near2, h, top);
+            return 0;
+        }
+        """, d32_printf_out, d32 = Some(d32_printf_out))
+
+private val d32_printf_out = lines_text([
+    "1.40129846432481707092372958328991613128026194187651577175706828388979108268586060148663818836212158203125e-45",
+    "0.00000000000000000000000000000000000000000000140129846432481707092372958328991613128026194187651577175706828388979108268586060148663818836212158203125",
+    "1.175494210692441075487029444849287348827052428745893333857174530571588870475618904265502351336181163787841796875e-38",
+    "340282346638528859811704183484516925440",
+    "340282346638528859811704183484516925440.000000",
+    "3.402823e+38",
+    "0x1.99999ap-4 0X1.FFFFFEP+127 0x1.9ap-4 0x2p+0 0x1p-149 0x1.fffffcp-127 0x1p-126 0x1.99999a00p-4",
+    "0 2 2 4 0.2 0.12 0.38 2e+00 1.062e+00",
+    "[+inf] [    -inf] [NAN   ] [ inf] [+NAN] [      -inf] [  inf]",
+    "100000 1e+06 0.0001 1e-05 1.00000 0.000000e+00 -0.000000 +0.000",
+    "0.100000 3.333333e-01 0.333333 0.100000001",
+    "16777216 0.100000 1.000000e+38",
+    "2.750000 2.750000e+00 -002.750 2.75e+00 |",
+    "0x2.000p+0 0x1.2p+0 0x2.00000p+0"])
+
+// -- strtod ----------------------------------------------------------------------------------------
+
+// The inputs `d32_strtod_reads_binary32` reads, and what host strtof made of each — bits, ERANGE, the
+// characters read — captured once: halfway cases between floats either side of a tie (ties to even), the
+// least subnormal and exactly half of it, the edge between the subnormals and FLT_MIN, the halfway point
+// between FLT_MAX and 2^128 (an overflow) and just below it, overflow and underflow, Paxson-style hard
+// cases for binary32, a halfway case decided by its 136th digit, past the 120 the variant keeps,
+// hexadecimal ties, and the subject sequence's edges.
+private val d32_strtod_in = [
+    "16777217", "16777219", "1.00000005960464477539062500", "1.000000059604644775390625001",
+    "0.99999997019767761230468750", "0.999999970197677612304687499", "1.4012984643248170709e-45",
+    "7.00649232162408535461864791644958065640130970938257885878534141944895541342930300743319094181060791015625e-46",
+    "7.006492321624085354618647916449580656401309709382578858785341419448955413429303007433190941810607910156251e-46",
+    "1.1754942807573642917e-38", "1.17549428075736429e-38", "340282356779733661637539395458142568448",
+    "340282356779733661637539395458142568447.999", "1e39", "-1e39", "1e-50", "-0", "7.038531e-26", "8.589973e9",
+    "1.00000017881393432617187499", "3.4028234664e38",
+    "1.000000059604644775390625000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+    "0x1.000001p0", "0x1.000003p0", "0x1p-150", "0x1.8p-149", "inf", "-nan", "  +2.5e+0x", ".e1", "1e", "0.1", "3.14159265358979",
+    "1.17549435082228750796873653722224568e-38",
+    "5.87747175411143753984368268611122838909894502185063954410141475110931099e-39"]
+
+private val d32_strtod_out = [
+    "4B800000 0 8", "4B800002 0 8", "3F800000 0 28", "3F800001 0 29", "3F800000 0 28", "3F7FFFFF 0 29", "00000001 1 25",
+    "00000000 1 110", "00000001 1 111", "007FFFFF 1 25", "007FFFFF 1 23", "7F800000 1 39", "7F7FFFFF 0 43", "7F800000 1 4",
+    "FF800000 1 5", "00000000 1 5", "80000000 0 2", "15AE43FD 0 12", "50000026 0 10", "3F800001 0 28", "7F7FFFFF 0 15",
+    "3F800001 0 137", "3F800000 0 12", "3F800002 0 12", "00000000 1 8", "00000002 1 10", "7F800000 0 3", "FFC00000 0 4",
+    "40200000 0 9", "00000000 0 0", "3F800000 0 1", "3DCCCCCD 0 3", "40490FDB 0 16", "00800000 0 41", "00400000 1 77"]
+
+// strtof reads every input of `d32_strtod_in` to the binary32 host strtof gave, correctly rounded once,
+// with ERANGE and the end where it put them, under either `double`; under `-mdouble=32` strtod, strtold
+// and atof answer the same bits (the program says when one does not).
+@test
+d32_strtod_reads_binary32()
+    var b = "#include <errno.h>\nstatic const char *in[] = {\n"
+
+    for s in d32_strtod_in do b = b + s"    \"${s}\",\n"
+
+    b = b + raw"""
+            0 };
+        int main(void) {
+            int i;
+            for (i = 0; in[i]; i++) {
+                char *end;
+                float f;
+                unsigned long u;
+                errno = 0;
+                f = strtof(in[i], &end);
+                memcpy(&u, &f, 4);
+                printf("%08lX %d %d\n", u, errno == ERANGE, (int)(end - in[i]));
+        #if __SIZEOF_DOUBLE__ == 4
+                {
+                    double d = strtod(in[i], 0), a = atof(in[i]);
+                    long double l = strtold(in[i], 0);
+                    if (memcmp(&d, &f, 4) || memcmp(&a, &f, 4) || memcmp(&l, &f, 4))
+                        printf("strtod, strtold or atof differs\n");
+                }
+        #endif
+            }
+            return 0;
+        }
+        """
+
+    val want = lines_text(d32_strtod_out)
+    val _ = libc_expect(b, want, d32 = Some(want))
+end d32_strtod_reads_binary32
+
+// The binary32 strtod keeps 120 significant digits and jams the rest into a final 1: a halfway point
+// between two floats followed by zeros out to the 200th digit stays a tie (to even), and a 1 there
+// decides it upward; the same for a long run of nines below a float.
+@test
+d32_strtod_past_the_digits_it_keeps()
+    val zeros = repeated("0", 170)
+    val nines = repeated("9", 170)
+
+    val head = raw"""
+        static void show(const char *s) { float f = strtof(s, 0); double d = strtod(s, 0); unsigned long u; memcpy(&u, &d, 4); printf("%08lX %d\n", u, memcmp(&f, &d, 4) == 0); }
+        int main(void) {
+        """
+
+    narrow_runs(head + "show(\"1.000000059604644775390625" + zeros + "\");\n" +
+        "show(\"1.000000059604644775390625" + zeros + "1\");\n" +
+        "show(\"1.000000178813934326171875" + zeros + "\");\n" +
+        "show(\"1.000000178813934326171874" + nines + "\");\n" +
+        "show(\"0." + zeros + "1e170\");\n" +
+        "return 0;\n}\n", "3F800000 1\n3F800001 1\n3F800002 1\n3F800001 1\n3DCCCCCD 1\n")
+end d32_strtod_past_the_digits_it_keeps
+
+// -- math.h ------------------------------------------------------------------------------------------
+
+// What the math.h programs below call: `one` and `two` run a function of one or two arguments in its
+// float, double and long double forms at each of `xs` and count each answer — bits or errno — that is
+// not the float one's, naming the function.
+private val same_prelude = raw"""
+    #include <math.h>
+    #include <errno.h>
+    static int bad;
+    volatile double xs[] = { 0.75, -2.5, 1e-40, 100.0, 0.0, -0.0, 3.0e38, HUGE_VAL };
+    static void one(const char *name, float (*f)(float), double (*d)(double), long double (*l)(long double)) {
+        int i, ea, eb, ec;
+        for (i = 0; i < 8; i++) {
+            float a; double b; long double c;
+            errno = 0; a = f((float)xs[i]); ea = errno;
+            errno = 0; b = d(xs[i]); eb = errno;
+            errno = 0; c = l(xs[i]); ec = errno;
+            if (memcmp(&a, &b, 4) || memcmp(&a, &c, 4) || ea != eb || ea != ec) { bad++; printf("%s differs at %d\n", name, i); }
+        }
+    }
+    static void two(const char *name, float (*f)(float, float), double (*d)(double, double), long double (*l)(long double, long double), double y) {
+        int i, ea, eb, ec;
+        for (i = 0; i < 8; i++) {
+            float a; double b; long double c;
+            errno = 0; a = f((float)xs[i], (float)y); ea = errno;
+            errno = 0; b = d(xs[i], y); eb = errno;
+            errno = 0; c = l(xs[i], y); ec = errno;
+            if (memcmp(&a, &b, 4) || memcmp(&a, &c, 4) || ea != eb || ea != ec) { bad++; printf("%s differs at %d\n", name, i); }
+        }
+    }
+    #define ONE(fn) one(#fn, fn##f, fn, fn##l)
+    #define TWO(fn, y) two(#fn, fn##f, fn, fn##l, y)
+    """ + "\n"
+
+// Every `double` and `long double` transcendental function of math.h answers exactly what its float one
+// does, bit for bit and errno alike, at ordinary arguments and at edges: each is the `f` member under a
+// second name. Two programs, each within the address space.
+@test
+d32_transcendental_functions_are_their_float_ones()
+    narrow_runs(same_prelude + raw"""
+        int main(void) {
+            ONE(sin); ONE(cos); ONE(tan); ONE(asin); ONE(acos); ONE(atan); ONE(sinh); ONE(cosh); ONE(tanh); ONE(asinh); ONE(acosh);
+            ONE(atanh); TWO(atan2, -1.5);
+            printf("%d %.9g\n", bad, sin(0.75));
+            return 0;
+        }
+        """, "0 0.681638777\n", Library.Whole)
+    narrow_runs(same_prelude + raw"""
+        int main(void) {
+            ONE(exp); ONE(exp2); ONE(expm1); ONE(log); ONE(log2); ONE(log10); ONE(log1p); ONE(cbrt); ONE(erf); ONE(erfc);
+            ONE(lgamma); ONE(tgamma); TWO(pow, 2.5); TWO(hypot, 3.0);
+            printf("%d %.9g %.9g\n", bad, exp(0.75), pow(0.75, 2.5));
+            return 0;
+        }
+        """, "0 2.1170001 0.487139285\n", Library.Whole)
+end d32_transcendental_functions_are_their_float_ones
+
+// The same for the exact functions, the ones with integer results or pointer arguments compared
+// directly.
+@test
+d32_exact_functions_are_their_float_ones()
+    narrow_runs(same_prelude + raw"""
+        int main(void) {
+            int i, q1, q2, e1, e2;
+            double ip;
+            float ipf;
+            ONE(sqrt); ONE(fabs); ONE(floor); ONE(ceil); ONE(trunc); ONE(round); ONE(rint); ONE(nearbyint); ONE(logb);
+            TWO(fmod, 0.7); TWO(remainder, 0.7); TWO(copysign, -2.0); TWO(fdim, 1.0); TWO(fmax, 1.0); TWO(fmin, 1.0); TWO(nextafter, 1.0);
+            for (i = 0; i < 6; i++) {
+                double x = xs[i];
+                if (lround(x) != lroundf((float)x) || llrint(x) != llrintf((float)x) || ilogb(x) != ilogbf((float)x) || lrintl(x) != lrintf((float)x)) bad++;
+                if (fma(x, x, 1.0) != fmaf((float)x, (float)x, 1.0f) || ldexp(x, 3) != ldexpf((float)x, 3) || scalbln(x, 4L) != scalblnf((float)x, 4L)) bad++;
+                if (nexttoward(x, 0.0L) != nexttowardf((float)x, 0.0L) || remquo(x, 0.7, &q1) != remquof((float)x, 0.7f, &q2) || q1 != q2) bad++;
+                if (frexp(x, &e1) != frexpf((float)x, &e2) || e1 != e2 || modf(x, &ip) != modff((float)x, &ipf) || ip != ipf) bad++;
+            }
+            printf("%d %.9g %a\n", bad, sqrtl(2.0L), nextafter(1.0, 2.0));
+            return 0;
+        }
+        """, "0 1.41421354 0x1.000002p+0\n", Library.Whole)
+end d32_exact_functions_are_their_float_ones
+
+// The library's member list under `-mdouble=32`: no `double` function or core of its own, each the
+// float one under a second name, a jump; strtod, strtold, nexttowardf, nearbyint, ldexp and the
+// classification cores included.
+@test
+d32_the_library_aliases_its_double_functions()
+    var aliases = ""
+
+    for (name, target) in double32_aliases() do aliases = aliases + s"${name}=${target} "
+
+    for want in ["sin=sinf ", "exp=expf ", "pow=powf ", "modf=modff ", "erf=erff ", "strtod=strtof ", "nexttowardf=nextafterf ",
+        "__mica_fpclassify=__mica_fpclassifyf ", "__mica_signbit=__mica_signbitf ", "sinl=sinf ", "strtold=strtof ", "ldexp=scalbnf ",
+        "nearbyint=rintf ", "nearbyintl=rintf ", "nexttoward=nextafterf ", "ldexpf=scalbnf ", "fmal=fmaf "]
+        assert(aliases.contains(want))
+
+    var compiled: Buf[string] = buf()
+    var narrow: Buf[string] = buf()
+    var wide: Buf[string] = buf()
+
+    for s in libc_c_sources(target = double32_target()) do compiled.push(s.name)
+
+    for m in libc_asm_members(double32_target()) do narrow.push(m.name)
+
+    for m in libc_asm_members() do wide.push(m.name)
+
+    for gone in ["sin.c", "floor.c", "modf.c", "erf.c", "strtod.c", "__mica_unpack.c", "__mica_pack.c", "__mica_expk.c", "nexttowardf.c",
+        "__mica_fpclassify.c"]
+        assert(!compiled.contains(gone))
+
+    for kept in ["sinf.c", "floorf.c", "modff.c", "erff.c", "strtof.c", "atof.c", "__mica_strtod.c", "__mica_packf.c", "__mica_format_float.c",
+        "__mica_fpwork.c", "__mica_islessgreater.c", "__mica_isunordered.c", "qsort.c"]
+        assert(compiled.contains(kept))
+
+    for alias in ["sin.s", "floor.s", "strtod.s", "nexttowardf.s", "__mica_fpclassify.s", "sinl.s", "__b8_double32.s"]
+        assert(narrow.contains(alias))
+
+    assert(!wide.contains("__b8_double32.s") && !wide.contains("sin.s"))
+
+    // The library defines every name a program may call that the default one does: each public C
+    // member or alias is still one; only the binary64 cores no program names are gone.
+    var all_narrow: Buf[string] = buf()
+
+    for n in compiled do all_narrow.push(asm_name_of(n))
+
+    for n in narrow do all_narrow.push(n)
+
+    for s in libc_c_sources()
+        val public = !s.name.starts_with("__mica_") || s.name == "__mica_fpclassify.c" || s.name == "__mica_signbit.c"
+
+        assert(!public || all_narrow.contains(asm_name_of(s.name)))
+        assert(public || !s.binary64 || !all_narrow.contains(asm_name_of(s.name)))
+
+    for n in wide do assert(all_narrow.contains(n))
+end d32_the_library_aliases_its_double_functions
+
+// -- what a program links --------------------------------------------------------------------------
+
+// A program of doubles under `-mdouble=32` — the four operations, comparisons, conversions both ways,
+// `long double`, sin, exp, pow, sqrt and floor called as double and long double, strtod, strtold and
+// atof, and printf's every floating conversion — links no binary64 code: no double member or `sfdf` of
+// the runtime and no binary64 entry point in its map (`no_double_runtime`), its soft float the narrow
+// members alone, and no member of `libc.b8a` calling a binary64 helper. `sin` is linked as the alias it
+// is, with `sinf` behind it.
+@test
+d32_a_program_of_doubles_links_no_binary64_code()
+    val text = prelude + raw"""
+        #include <math.h>
+        volatile double a = 1.5, b = 2.25, r;
+        volatile long double ld = 0.5L;
+        volatile int i = 7, c;
+        volatile long long ll = 5000000000LL;
+        volatile unsigned long ul = 70000UL;
+        volatile float f = 0.5f;
+        int main(void) {
+            char buf[64];
+            r = a + b; r = a - b; r = a * b; r = a / b; c = a < b; c = a == b; c = a >= b;
+            r = i; r = ll; r = ul; i = (int)a; ll = (long long)a; ul = (unsigned long)a; r = f; f = (float)a; ld = a * ld;
+            r = sin(a) + exp(a) + pow(a, b) + sqrt(a) + floor(a) + sinl(ld);
+            r = strtod("2.5", 0) + atof("1e3") + strtold("3", 0);
+            sprintf(buf, "%f %e %g %a %Lf", a, b, (double)r, a, ld);
+            printf("%s\n", buf);
+            return 0;
+        }
+        """
+    val target = double32_target()
+    val members = libc_members(true, target)
+    val l = linked_program(pieces_with(b8_compile_named(test_file(text), "t.c", true, target).text, members, target).view()).unwrap()
+    val (floats, _) = soft_float_members(l)
+    var names: Buf[string] = buf()
+
+    no_double_runtime(l)
+
+    for u in l.units
+        names.push(u.name)
+
+        if u.name.starts_with("libc.b8a(") then
+            val member = s"${u.name[9..<u.name.len - 5]}.s"
+
+            for m in members
+                if m.name == member then
+                    for h in ["__adddf3", "__subdf3", "__muldf3", "__divdf3", "__cmpdf2", "__extendsfdf2", "__truncdfsf2", "__floatsidf",
+                        "__floatunsidf", "__floatdidf", "__floatundidf", "__fixdfsi", "__fixunsdfsi", "__fixdfdi", "__fixunsdfdi"]
+                        assert(!m.text.contains(s"CALL ${h}\n"))
+
+    for want in ["libc.b8a(sin.b8o)", "libc.b8a(sinf.b8o)", "libc.b8a(strtod.b8o)", "libc.b8a(strtof.b8o)", "libc.b8a(__mica_format_float.b8o)",
+        "libc.b8a(__b8_double32.b8o)", "libc.b8a(sinl.b8o)"]
+        assert(names.contains(want))
+
+    assert(!names.contains("libc.b8a(__mica_unpack.b8o)") && !names.contains("libc.b8a(__mica_pack.b8o)"))
+    assert(names.contains("libc.b8a(__mica_packf.b8o)"))
+
+    for m in floats.split(" ") do assert(["sfadd", "sfmul", "sfdiv", "sfcmp", "sffloat", "sffix", "sfcore"].contains(m))
+end d32_a_program_of_doubles_links_no_binary64_code
+
+// The bytes of `.text` the members `m` assemble to, together.
+private library_text(m: Buf[AsmFile]) -> i64
+    var n: i64 = 0
+
+    for f in m do n += asm_text_bytes(f)
+
+    n
+end library_text
+
+// The default against `-mdouble=32`: what `printf("%f")`, `strtod`, and `sin`, `exp` and `pow` called
+// as double link and cost at an ordinary argument, and the whole library's `.text` in each variant,
+// printed for `docs/libc.md` § The 32-bit double. Each is smaller and cheaper under `-mdouble=32`, and
+// stays within its budget of what a program calling it links of the two archives: printf("%f") within
+// 8192 bytes (7630), strtod within 7168 (6623), sin within 5888 (5436), exp within 4480 (4123) and pow
+// within 9600 (8876); the whole library's `.text` within 65536 (60488, where the default's is 149323),
+// and printf's floating members and strtod's smaller than the default's.
+@test
+d32_sizes_and_costs_against_the_default()
+    val wide = libc_members()
+    val narrow = libc_members(true, double32_target())
+    val decls = "#include <math.h>\nvolatile double x = 3.14159, y = 0.75, z = 2.5, r;\n"
+    val calls = [("printf(\"%f\")", "printf(\"%f\\n\", x);"), ("strtod", "r = strtod(\"3.14159\", 0);"), ("sin(2.5)", "r = sin(z);"),
+        ("exp(0.75)", "r = exp(y);"), ("pow(2.5, 0.75)", "r = pow(z, y);")]
+    var narrow_costs: Buf[Cost] = buf()
+
+    for (name, call) in calls
+        val w = cost_of(decls, call, wide, default_target())
+        val n = cost_of(decls, call, narrow, double32_target())
+
+        print(s"d32 cost: ${name}: ${w.bytes} bytes (${w.bss} bss, mica .text ${w.text}), ${w.steps} instructions; " +
+            s"-mdouble=32 ${n.bytes} bytes (${n.bss} bss, mica .text ${n.text}), ${n.steps} instructions")
+        assert(n.bytes < w.bytes && n.steps < w.steps && n.bss <= w.bss)
+        narrow_costs.push(n)
+
+    val sizes = [("default", library_text(wide)), ("-mdouble=32", library_text(narrow)),
+        ("-mint32", library_text(libc_members(true, int32_target()))),
+        ("-mint32 -mdouble=32", library_text(libc_members(true, with_int_size(double32_target(), 4))))]
+
+    for (name, n) in sizes do print(s"d32 size: the library's .text, ${name}: ${n} bytes")
+
+    val printf_set = ["printf.s", "vfprintf.s", "__format.s", "__mica_format_float.s", "__mica_unpack.s", "__mica_halve12.s", "__mica_quadruple.s"]
+    val strtod_set = ["strtod.s", "strtof.s", "__mica_strtod.s", "__mica_pack.s", "__mica_packf.s", "__mica_big_mul10.s", "__mica_big_mul125.s",
+        "__mica_big_sub.s", "__mica_big_half.s"]
+    val wide_strtod = ["strtod.s", "__mica_strtod.s", "__mica_pack.s", "__mica_big_mul10.s", "__mica_big_mul125.s", "__mica_big_sub.s",
+        "__mica_big_half.s"]
+    var sets = [0i64, 0, 0, 0]
+
+    for m in wide
+        if printf_set.contains(m.name) then sets[0] += asm_text_bytes(m)
+
+        if wide_strtod.contains(m.name) then sets[2] += asm_text_bytes(m)
+
+    for m in narrow
+        if printf_set.contains(m.name) then sets[1] += asm_text_bytes(m)
+
+        if strtod_set.contains(m.name) then sets[3] += asm_text_bytes(m)
+
+    print(s"d32 size: printf with floating conversions ${sets[0]} bytes, -mdouble=32 ${sets[1]}; strtod ${sets[2]} bytes, -mdouble=32 ${sets[3]}")
+    assert(narrow_costs[0].bytes < 8192)
+    assert(narrow_costs[1].bytes < 7168)
+    assert(narrow_costs[2].bytes < 5888)
+    assert(narrow_costs[3].bytes < 4480)
+    assert(narrow_costs[4].bytes < 9600)
+    assert(sizes[1].1 < 65536)
+    assert(sizes[1].1 < sizes[0].1 && sizes[3].1 < sizes[2].1)
+    assert(sets[1] < sets[0] && sets[3] < sets[2])
+end d32_sizes_and_costs_against_the_default

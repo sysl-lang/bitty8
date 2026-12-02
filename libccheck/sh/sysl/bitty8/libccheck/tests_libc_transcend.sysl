@@ -520,14 +520,14 @@ trnf_float_functions_link_no_double_arithmetic()
 
 // Whether `name` belongs to the runtime's binary64 code alone: a double helper's entry point, or a
 // routine of the wide core (`dfcore`, every one named `__fp_`).
-private is_double_symbol(name: string) -> bool =
+is_double_symbol(name: string) -> bool =
     name.starts_with("__fp_") || ["__adddf3", "__subdf3", "__muldf3", "__divdf3", "__cmpdf2", "__extendsfdf2",
         "__truncdfsf2", "__floatsidf", "__floatunsidf", "__floatdidf", "__floatundidf", "__fixdfsi", "__fixunsdfsi",
         "__fixdfdi", "__fixunsdfdi"].contains(name)
 
 // The link `l` holds no binary64 code of the runtime: no double member (`df*`, `sfdf`) and no double
 // symbol in its link map.
-private no_double_runtime(l: Linked)
+no_double_runtime(l: Linked)
     for u in l.units
         assert(!u.name.starts_with("libb8rt.b8a(df") && u.name != "libb8rt.b8a(sfdf.b8o)")
 
@@ -535,7 +535,7 @@ private no_double_runtime(l: Linked)
 
 // The soft-float members of `libb8rt.b8a` the link `l` pulled, in order, each printed with the bytes
 // it takes, and their bytes together.
-private soft_float_members(l: Linked) -> (string, u64)
+soft_float_members(l: Linked) -> (string, u64)
     var names: Buf[string] = buf()
     var n: u64 = 0
 
@@ -604,3 +604,29 @@ trnf_float_programs_link_no_double_runtime()
     assert_eq(doubles, "dfadd dfmul dfdiv dfcmp dfconv dfcore")
     assert_eq(double_bytes, 2501)
 end trnf_float_programs_link_no_double_runtime
+
+// What each float function costs on the runtime's narrow helpers, at a 16-bit `int`: one call at an
+// ordinary argument, in instructions, and the bytes of mica's `.text` the call adds to a program,
+// against the same call made through the double function and narrowed (`(float)sin(a)`), printed for
+// `docs/libc.md` § The float forms' table. Every float form is cheaper and smaller than the double one.
+@test
+trnf_costs_on_the_narrow_helpers()
+    val members = libc_members()
+    val rows = [("expf", "0.75f", ""), ("exp2f", "0.75f", ""), ("expm1f", "0.75f", ""), ("logf", "2.5f", ""), ("log2f", "2.5f", ""),
+        ("log10f", "2.5f", ""), ("log1pf", "0.75f", ""), ("powf", "2.5f", "0.75f"), ("cbrtf", "2.5f", ""), ("hypotf", "2.5f", "0.75f"),
+        ("sinf", "0.5f", ""), ("sinf", "2.5f", ""), ("sinf", "1e30f", ""), ("cosf", "2.5f", ""), ("tanf", "0.75f", ""), ("asinf", "0.75f", ""),
+        ("acosf", "0.75f", ""), ("atanf", "0.75f", ""), ("atan2f", "2.5f", "0.75f"), ("sinhf", "0.75f", ""), ("coshf", "0.75f", ""),
+        ("tanhf", "0.75f", ""), ("asinhf", "0.75f", ""), ("acoshf", "2.5f", ""), ("atanhf", "0.75f", ""), ("erff", "0.75f", ""),
+        ("erfcf", "2.5f", ""), ("lgammaf", "2.5f", ""), ("lgammaf", "10.0f", ""), ("tgammaf", "2.5f", ""), ("tgammaf", "10.0f", ""),
+        ("sqrtf", "2.5f", ""), ("floorf", "2.5f", ""), ("fmodf", "2.5f", "0.75f"), ("fmaf", "2.5f", "0.75f")]
+
+    for (f, x, y) in rows
+        val decls = s"#include <math.h>\nvolatile float a = ${x}, b = ${if y == "" then "0.0f" else y}, r;\n"
+        val args = if f == "fmaf" then "a, b, a" elif y == "" then "a" else "a, b"
+        val double = f[0..<f.len - 1]
+        val n = cost_of(decls, s"r = ${f}(${args});", members, default_target())
+        val w = cost_of(decls, s"r = (float)${double}(${args});", members, default_target())
+
+        print(s"float cost: ${f}(${x}${if y == "" then "" else ", " + y}) ${n.steps} instructions (${w.steps}), ${n.text} bytes (${w.text})")
+        assert(n.steps < w.steps)
+end trnf_costs_on_the_narrow_helpers

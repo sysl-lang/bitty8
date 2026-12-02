@@ -9,12 +9,47 @@
    factor found by long division with s chosen to give it 63 or 64 bits, and the remainder's being
    nonzero added below Q's last bit. Either way __mica_pack rounds the exact value once. The two big
    integers live in __mica_fpwork, 392 bytes each, and their inner loops are the __mica_big_* members,
-   which a port may supply in assembly. A hexadecimal is read into 60 bits, the rest jammed into the last, and packed as well. */
+   which a port may supply in assembly. A hexadecimal is read into 60 bits, the rest jammed into the last, and packed as well.
+
+   Built for -mdouble=32 every result is a binary32 (strtod and strtold are strtof), and the work is
+   done in 32-bit integers: a float or a halfway point between two has at most 113 significant digits,
+   so N keeps 120; the significand gathered is 32 bits (a quotient of 31 or 32, eight hexadecimal
+   digits), which __mica_packf rounds; and the big integers need at most 53 bytes each of the 128-byte
+   area (docs/libc.md § The 32-bit double). */
 #include <errno.h>
 #include "__fp.h"
 
-/* The most significant decimal digits kept, and the bytes of each big integer. */
+/* The most significant decimal digits kept, and the bytes of each big integer. Past the digit count
+   BIG (nd + d) a value is beyond the largest result, below SMALL under half the least subnormal. The
+   significand's type, its bits, the hexadecimal digits it gathers, and what rounds it. */
+#if __SIZEOF_DOUBLE__ == 4
+#define KEEP 120
+#define BIG 40
+#define SMALL (-46)
+typedef unsigned long qword;
+#define WBITS 32
+#define HEXKEEP 8
+
+float __mica_packf(unsigned long q, int e, int neg);
+
+/* q · 2^e rounded once into binary32 by __mica_packf, as its bits. */
+static unsigned long pack(unsigned long q, int e, int neg)
+{
+    union __mica_fbits v;
+
+    v.f = __mica_packf(q, e, neg);
+    return v.u;
+}
+#define PACK(q, e, neg, single) pack(q, e, neg)
+#else
 #define KEEP 768
+#define BIG 310
+#define SMALL (-324)
+typedef unsigned long long qword;
+#define WBITS 64
+#define HEXKEEP 15
+#define PACK(q, e, neg, single) __mica_pack(q, e, neg, single)
+#endif
 #define HALF (__MICA_FPWORK / 2)
 
 /* The dividend, and the divisor (5^-d, shifted). */
@@ -169,7 +204,7 @@ static void exponent(const char **pp, long *k)
 unsigned long long __mica_strtod(const char *s, char **end, int single)
 {
     const char *p = s;
-    unsigned long long q = 0;
+    qword q = 0;
     unsigned long long inf = single ? __MICA_FEXP : __MICA_DEXP;
     unsigned long long nan = single ? __MICA_FNAN : __MICA_DNAN;
     unsigned long long sign = single ? __MICA_FSIGN : __MICA_DSIGN;
@@ -203,8 +238,8 @@ unsigned long long __mica_strtod(const char *s, char **end, int single)
     }
 
     if (p[0] == '0' && (p[1] | 32) == 'x' && (hexit(p[2]) >= 0 || (p[2] == '.' && hexit(p[3]) >= 0))) {
-        /* The first 15 significant hexadecimal digits, 60 bits; any digit past them that is not 0 is
-           jammed into the last bit, below at least 57 others. */
+        /* The first 15 significant hexadecimal digits, 60 bits (8, 32 bits, for a binary32 double); any
+           digit past them that is not 0 is jammed into the last bit, below at least 57 others (29). */
         for (p += 2;; p++) {
             if (*p == '.' && !after) {
                 after = 1;
@@ -213,12 +248,12 @@ unsigned long long __mica_strtod(const char *s, char **end, int single)
             v = hexit(*p);
             if (v < 0)
                 break;
-            if (nd < 15 && (q || v)) {
+            if (nd < HEXKEEP && (q || v)) {
                 q = (q << 4) | (unsigned)v;
                 nd++;
                 if (after)
                     d -= 4;
-            } else if (nd == 15) {
+            } else if (nd == HEXKEEP) {
                 sticky |= v;
                 if (!after)
                     d += 4;
@@ -231,7 +266,7 @@ unsigned long long __mica_strtod(const char *s, char **end, int single)
             d = 4000;
         if (d < -4000)
             d = -4000;
-        q = __mica_pack(q | (sticky != 0), (int)d, neg, single);
+        q = PACK(q | (sticky != 0), (int)d, neg, single);
         goto done;
     }
 
@@ -275,21 +310,21 @@ unsigned long long __mica_strtod(const char *s, char **end, int single)
         d--;
     }
     /* Past these the value is beyond the largest double, or below half the least subnormal. */
-    if (nd + d > 310) {
+    if (nd + d > BIG) {
         errno = ERANGE;
         q = sign | inf;
         goto done;
     }
-    if (nd + d < -324) {
+    if (nd + d < SMALL) {
         errno = ERANGE;
         q = sign;
         goto done;
     }
 
     if (d >= 0) {
-        /* N · 5^d · 2^d: its top 64 bits, the rest jammed into the last. */
+        /* N · 5^d · 2^d: its top 64 bits (WBITS), the rest jammed into the last. */
         times5(&r, d);
-        i = bits(&r) - 64;
+        i = bits(&r) - WBITS;
         sticky = 0;
         if (i > 0) {
             for (v = 0; v < i >> 3; v++)
@@ -300,22 +335,22 @@ unsigned long long __mica_strtod(const char *s, char **end, int single)
         }
         for (v = r.len; v > 0; v--)
             q = q << 8 | r.at[v - 1];
-        q = __mica_pack(q | (sticky != 0), (int)d, neg, single);
+        q = PACK(q | (sticky != 0), (int)d, neg, single);
         goto done;
     }
 
-    /* N · 2^s / 5^-d: the quotient's bits, from the 64th down, by long division. */
+    /* N · 2^s / 5^-d: the quotient's bits, from the 64th (WBITS-th) down, by long division. */
     t.at = __mica_fpwork + HALF;
     t.at[0] = 1;
     t.len = 1;
     times5(&t, -d);
-    s2 = 63 - (bits(&r) - bits(&t));
+    s2 = WBITS - 1 - (bits(&r) - bits(&t));
     if (s2 >= 0)
         shl(&r, s2);
     else
         shl(&t, -s2);
-    shl(&t, 63);
-    for (i = 0; i < 64; i++) {
+    shl(&t, WBITS - 1);
+    for (i = 0; i < WBITS; i++) {
         q += q;
         if (at_least(&r, &t)) {
             __mica_big_sub(&r, &t);
@@ -325,7 +360,7 @@ unsigned long long __mica_strtod(const char *s, char **end, int single)
         __mica_big_half(&t);
         trim(&t);
     }
-    q = __mica_pack(q | (r.len != 0), (int)(d - s2), neg, single);
+    q = PACK(q | (r.len != 0), (int)(d - s2), neg, single);
 
 done:
     if (end)

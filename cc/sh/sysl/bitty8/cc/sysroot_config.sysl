@@ -4,7 +4,7 @@ import sysl.buf.{Buf, buf}
 import sysl.text.str_builder
 
 // A sysroot's configuration (`docs/libc.md` § Configuration): everything `b8cc --make-sysroot` builds
-// by. The target's `int` and `char`, the peephole pass, the system stubs (`host`) and the C library's
+// by. The target's `int`, `double` and `char`, the peephole pass, the system stubs (`host`) and the C library's
 // tunables, read from a `--config` file, then from the command line, over the defaults. A sysroot
 // carries it twice: `sysroot.conf`, which builds the same sysroot again, and `include/b8config.h`,
 // which the library's sources read their tunables from.
@@ -101,6 +101,10 @@ apply_setting(c: SysrootConfig, key: string, value: string) -> Result[SysrootCon
             if value != "16" && value != "32" then return Err(s"'int' must be 16 or 32, not '${value}'")
 
             r.target = with_int_size(r.target, if value == "32" then 4 else 2)
+        "double" ->
+            if value != "32" && value != "64" then return Err(s"'double' must be 32 or 64, not '${value}'")
+
+            r.target = with_double_size(r.target, if value == "32" then 4 else 8)
         "char" ->
             if value != "signed" && value != "unsigned" then return Err(s"'char' must be signed or unsigned, not '${value}'")
 
@@ -220,6 +224,7 @@ config_text(c: SysrootConfig) -> string
     b.push("// builds it again, byte for byte (docs/libc.md § Configuration).\n")
     b.push(s"optimize = ${if c.optimize then 1 else 0}\n")
     b.push(s"int = ${c.target.int_size * 8}\n")
+    b.push(s"double = ${c.target.double_size * 8}\n")
     b.push(s"char = ${if c.target.char_signed then "signed" else "unsigned"}\n")
     b.push(s"host = ${c.host}\n")
 
@@ -237,11 +242,14 @@ value_text(key: string, v: u64) -> string = if key == "heap_top" then f"0x${v}%0
 
 // `include/b8config.h`: every setting of `c` as a `__B8_CONFIG_` macro, which the library's sources
 // read their tunables from, and a check that a unit including it is compiled for the `int` the
-// sysroot was built for: with the other, every limit and type the headers wrote in would be wrong.
+// sysroot was built for — with the other, every limit and type the headers wrote in would be wrong —
+// and for its `double`, whose every function in the library takes and answers the format it was
+// built for.
 config_header(c: SysrootConfig) -> string
     var b = str_builder()
     val keys = num_keys()
     val bits = c.target.int_size * 8
+    val dbits = c.target.double_size * 8
 
     b.push("/* The configuration this sysroot was built with (docs/libc.md § Configuration), as sysroot.conf\n")
     b.push("   beside include/ records it. The C library reads its tunables here; the other headers have\n")
@@ -249,6 +257,7 @@ config_header(c: SysrootConfig) -> string
     b.push("#ifndef _B8CONFIG_H\n#define _B8CONFIG_H\n\n")
     b.push(s"#define __B8_CONFIG_OPTIMIZE ${if c.optimize then 1 else 0}\n")
     b.push(s"#define __B8_CONFIG_INT ${bits}\n")
+    b.push(s"#define __B8_CONFIG_DOUBLE ${dbits}\n")
     b.push(s"#define __B8_CONFIG_CHAR_SIGNED ${if c.target.char_signed then 1 else 0}\n")
     b.push(s"#define __B8_CONFIG_HOST_NONE ${if c.host == "none" then 1 else 0}\n")
 
@@ -257,6 +266,9 @@ config_header(c: SysrootConfig) -> string
 
     b.push(s"\n#if __SIZEOF_INT__ != ${c.target.int_size}\n")
     b.push(s"#error \"this sysroot is built for a ${bits}-bit int: compile with -mint${bits}, or use a sysroot built for the other\"\n")
+    b.push("#endif\n")
+    b.push(s"\n#if __SIZEOF_DOUBLE__ != ${c.target.double_size}\n")
+    b.push(s"#error \"this sysroot is built for a ${dbits}-bit double: compile with -mdouble=${dbits}, or use a sysroot built for the other\"\n")
     b.push("#endif\n\n#endif\n")
     b.finish()
 end config_header

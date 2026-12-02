@@ -11,12 +11,37 @@
    area holds any of them with a division's twelve digits in hand. The digits are then rounded once, to
    nearest with ties to even, at the place the conversion and its precision ask, and written with as
    many zeros as that place lies beyond them. a is written from the bits, rounded the same way. The two
-   inner loops are __mica_halve12 and __mica_quadruple, members a port may supply in assembly. */
+   inner loops are __mica_halve12 and __mica_quadruple, members a port may supply in assembly.
+
+   Built for -mdouble=32 the argument is a binary32, read from its own bits into a 32-bit significand:
+   at most 112 significant digits (2^-149 times 2^23 - 1) and an integer at most 39, in the 128-byte
+   area; a writes its 23 fraction bits and a zero as six hexadecimal digits, as a binary32 widened to a
+   double prints (docs/libc.md § The 32-bit double). */
 #include <stdarg.h>
 #include "__stdio.h"
 #include "__fp.h"
 
 #define dig __mica_fpwork
+
+/* The significand's type and its top bit; for a, the fraction field as m holds it, its width FB in
+   bits (HEX hexadecimal digits), the leading bit above it, and the exponent bias. */
+#if __SIZEOF_DOUBLE__ == 4
+typedef unsigned long sig;
+#define TOP 31
+#define FB 24
+#define HEX 6
+#define FRAC 0xFFFFFFul
+#define HIDDEN 0x1000000ul
+#define BIAS 127
+#else
+typedef unsigned long long sig;
+#define TOP 63
+#define FB 52
+#define HEX 13
+#define FRAC __MICA_DFRAC
+#define HIDDEN __MICA_DHIDDEN
+#define BIAS 1023
+#endif
 
 /* The expansion: dig[0..n) and the point; n is 0 for zero. The limbs lie past the digits' room. */
 static struct __mica_dec dec;
@@ -90,9 +115,9 @@ static void halve(int s)
 }
 
 /* The digits of the finite nonzero magnitude m · 2^e. */
-static void expand(unsigned long long m, int e)
+static void expand(sig m, int e)
 {
-    int b = 63;
+    int b = TOP;
 
     while (!(m & 1)) {
         m >>= 1;
@@ -101,7 +126,7 @@ static void expand(unsigned long long m, int e)
     while (!((m >> b) & 1))
         b--;
     dec.at = dig;
-    dec.limb = (unsigned short *)(dig + 400);
+    dec.limb = (unsigned short *)(dig + __MICA_LIMBS);
     dec.limbs = 0;
     for (; b >= 0; b--)
         twice((unsigned)(m >> b) & 1);
@@ -172,8 +197,12 @@ static char *exponent(char *end, int k)
 
 void __mica_format_float(int c, unsigned flags, int width, int prec, __mica_va_list *ap, int ldbl, __mica_put_n *put_n)
 {
+#if __SIZEOF_DOUBLE__ == 4
+    union __mica_fbits v;
+#else
     union __mica_dbits v;
-    unsigned long long m;
+#endif
+    sig m;
     /* The sign or nothing, the conversion's letter in lowercase, and the exponent's text (with its
        letter and sign) at ts, ending at te - 1. */
     char sign, letter = (char)(c | 32);
@@ -182,6 +211,17 @@ void __mica_format_float(int c, unsigned flags, int width, int prec, __mica_va_l
     int field, e, len, pad, pre = 0, dot, x, i, k, from, to, lead, n, point;
     int finite;
 
+#if __SIZEOF_DOUBLE__ == 4
+    /* A binary32: m is the fraction field shifted up a bit, a whole number of hexadecimal digits. */
+    if (ldbl)
+        v.f = (float)va_arg(*ap, long double);
+    else
+        v.f = (float)va_arg(*ap, double);
+    sign = v.b[3] & 0x80 ? '-' : flags & __MICA_PLUS ? '+' : flags & __MICA_SPACE ? ' ' : 0;
+    field = (int)(v.u >> 23) & 0xFF;
+    m = (v.u & 0x7FFFFFul) << 1;
+    finite = field != 0xFF;
+#else
     if (ldbl)
         v.d = (double)va_arg(*ap, long double);
     else
@@ -190,6 +230,7 @@ void __mica_format_float(int c, unsigned flags, int width, int prec, __mica_va_l
     field = __MICA_DFIELD(v.u);
     m = v.u & __MICA_DFRAC;
     finite = field != 0x7FF;
+#endif
     n = point = 0;
     if (!finite) {
         /* inf or nan, in the conversion's case; 0 pads with spaces. */
@@ -202,30 +243,30 @@ void __mica_format_float(int c, unsigned flags, int width, int prec, __mica_va_l
         x = 0;
         lead = field || m;
         if (field)
-            x = field - 1023;
+            x = field - BIAS;
         else if (m) {
-            x = -1022;
-            while (!(m & __MICA_DHIDDEN)) {
+            x = 1 - BIAS;
+            while (!(m & HIDDEN)) {
                 m += m;
                 x--;
             }
-            m &= __MICA_DFRAC;
+            m &= FRAC;
         }
         if (prec < 0) {
-            prec = 13;
-            while (prec && !((m >> (4 * (13 - prec))) & 15))
+            prec = HEX;
+            while (prec && !((m >> (4 * (HEX - prec))) & 15))
                 prec--;
-        } else if (prec < 13) {
-            int drop = 4 * (13 - prec);
-            unsigned long long all = (unsigned long long)lead << 52 | m;
-            unsigned long long half = 1ull << (drop - 1);
-            unsigned long long rest = all & (half + half - 1);
+        } else if (prec < HEX) {
+            int drop = 4 * (HEX - prec);
+            sig all = (sig)lead << FB | m;
+            sig half = (sig)1 << (drop - 1);
+            sig rest = all & (half + half - 1);
 
             all >>= drop;
             if (rest > half || (rest == half && (all & 1)))
                 all++;
             lead = (int)(all >> (4 * prec));
-            m = (all << drop) & __MICA_DFRAC;
+            m = (all << drop) & FRAC;
         }
         *--ts = '\0';
         ts = exponent(te - 1, x < 0 ? -x : x);
@@ -242,8 +283,13 @@ void __mica_format_float(int c, unsigned flags, int width, int prec, __mica_va_l
         dec.n = 0;
         dec.point = 1;
         if (field || m) {
+#if __SIZEOF_DOUBLE__ == 4
+            /* A normal value is (2^24 + m) · 2^(field - 151), a subnormal m · 2^-150. */
+            expand(field ? m | HIDDEN : m, field ? field - 151 : -150);
+#else
             m = __mica_unpack(v.u, &e);
             expand(m, e);
+#endif
         }
         if (letter == 'g') {
             /* The precision is the significant digits P (0 is 1); the e style's exponent X after rounding
@@ -307,7 +353,7 @@ void __mica_format_float(int c, unsigned flags, int width, int prec, __mica_va_l
         put_n(&hex[lead], 1, 1);
         put_n(".", dot, 1);
         for (i = 1; i <= prec; i++)
-            put_n(&hex[i > 13 ? 0 : (int)(m >> (4 * (13 - i))) & 15], 1, 1);
+            put_n(&hex[i > HEX ? 0 : (int)(m >> (4 * (HEX - i))) & 15], 1, 1);
         put_n(ts, (int)(te - 1 - ts), 1);
     } else if (letter == 'f') {
         /* The integer digits, then the fraction's: zeros down to the first digit, the digits, zeros. */

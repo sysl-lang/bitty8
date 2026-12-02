@@ -1,5 +1,8 @@
 /* What the library's floating-point members share (docs/libc.md § Floating point). A double is
-   binary64 and a float binary32 (docs/abi.md § Data types); each is handled here as its bits. */
+   binary64 and a float binary32 (docs/abi.md § Data types); each is handled here as its bits. Built
+   for -mdouble=32 (__SIZEOF_DOUBLE__ 4) the library has no binary64 at all: every member that would
+   read a double's bits as binary64's is left out, and the decimal conversions read and write
+   binary32 alone (docs/libc.md § The 32-bit double). */
 #ifndef __MICA_FP_INTERNAL_H
 #define __MICA_FP_INTERNAL_H
 
@@ -42,8 +45,18 @@ unsigned long long __mica_pack(unsigned long long q, int e, int neg, int single)
 unsigned long long __mica_unpack(unsigned long long u, int *e);
 
 /* The shared work area of the decimal conversions: printf's digits and strtod's big integers, never
-   wanted at once (docs/libc.md § Floating conversions, § strtod). */
+   wanted at once (docs/libc.md § Floating conversions, § strtod), and where in it printf's base-10000
+   limbs lie, past any integer's digits. A binary64 has at most 767 significant digits and strtod's two
+   integers 392 bytes each. With a binary32 double (-mdouble=32) every format the library reads or
+   writes is binary32: at most 112 significant digits and twelve in hand, the limbs (ten at most) past
+   an integer's 39 digits, and two integers of at most 57 bytes (docs/libc.md § The 32-bit double). */
+#if __SIZEOF_DOUBLE__ == 4
+#define __MICA_FPWORK 128
+#define __MICA_LIMBS 64
+#else
 #define __MICA_FPWORK 784
+#define __MICA_LIMBS 400
+#endif
 extern unsigned char __mica_fpwork[__MICA_FPWORK];
 
 /* A decimal expansion in progress (__mica_format_float), and the integer it may start as. Pointers and

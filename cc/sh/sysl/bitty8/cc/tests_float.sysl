@@ -22,8 +22,9 @@ val fl_prelude = raw"""
     static double db(uint64_t u) { union { double d; uint64_t u; } x; x.u = u; return x.d; }
     """ + "\n"
 
-// `body` after the preludes, run in every variant over the console members; each must print `out`.
-private fl_runs(body: string, out: string) = runs(fl_prelude + body, out)
+// `body` after the preludes, run in every variant over the console members; each must print `out`, and
+// with `d32` each under `-mdouble=32` too must print `d32`.
+private fl_runs(body: string, out: string, d32: Option[string] = None) = runs(fl_prelude + body, out, d32 = d32)
 
 // `body` after the preludes, compiled by this compiler alone for both widths of `int`, with the
 // peephole pass on and off, over the whole C library built the same way: each must print `expected`
@@ -74,7 +75,8 @@ fl_the_types_and_their_arithmetic()
         """, "4 8 8 4 8 4 8 \nbf400000 40700000 c0580000 bf2aaaab bfc00000 c0100000 \n4008cccccccccccd c007333333333333 3fd3333333333334 3fa1111111111111 bfb999999999999a 3ff999999999999a 3fd0000000000000 \n41080000 40955555 4034000000000000 434a4000 \n0 1 1 0 1 0 0 1 1 1 \n")
 
 // `float` arithmetic is done in `float`, not widened: `a * b / c` rounds after each step in binary32,
-// where computing in double would give another answer.
+// where computing in double would give another answer — unless `double` is binary32 too
+// (`-mdouble=32`), where the widened product overflows as the float one does.
 @test
 fl_float_arithmetic_rounds_in_float()
     fl_runs(raw"""
@@ -83,7 +85,7 @@ fl_float_arithmetic_rounds_in_float()
             pf(a + b + b); pf(a + (b + b)); pf(b / c * c); pf(x * x / x); pf((float)((double)x * x / x)); nl();
             return 0;
         }
-        """, "4b800000 4b800001 3f800000 7f800000 7149f2ca \n")
+        """, "4b800000 4b800001 3f800000 7f800000 7149f2ca \n", Some("4b800000 4b800001 3f800000 7f800000 7f800000 \n"))
 
 // `<float.h>` and the predefined macros it is made of: every value the host's has.
 @test
@@ -474,7 +476,8 @@ end fl_the_checker_refuses_what_c99_forbids
 // -- the edges -----------------------------------------------------------------------------------
 
 // Every operator on every pair of a `float` edge set: zeros, the smallest and largest subnormals, the
-// smallest normal, ±1, the largest finite value, the infinities, a NaN, and values that round.
+// smallest normal, ±1, the largest finite value, the infinities, a NaN, and values that round; the same
+// under `-mdouble=32`, where nothing of it changes.
 @test
 fl_float_operators_on_every_pair_of_edges()
     fl_runs(raw"""
@@ -491,7 +494,7 @@ fl_float_operators_on_every_pair_of_edges()
             }
             return 0;
         }
-        """, lines_text(fl_float_operators_out))
+        """, lines_text(fl_float_operators_out), Some(lines_text(fl_float_operators_out)))
 
 // The same over a `double` edge set.
 @test

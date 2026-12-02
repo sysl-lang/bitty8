@@ -81,9 +81,13 @@ struct B8Run
 // The default target with `int` 32 bits (`-mint32`).
 int32_target() -> Target = with_int_size(default_target(), 4)
 
-// The default target with `int` `int_size` bytes wide and plain `char` signed when `signed_char`.
-variant_target(int_size: u64, signed_char: bool) -> Target
-    var t = with_int_size(default_target(), int_size)
+// The default target with `double` and `long double` binary32 (`-mdouble=32`).
+double32_target() -> Target = with_double_size(default_target(), 4)
+
+// The default target with `int` `int_size` bytes wide, `double` `double_size`, and plain `char` signed
+// when `signed_char`.
+variant_target(int_size: u64, signed_char: bool, double_size: u64 = 8) -> Target
+    var t = with_double_size(with_int_size(default_target(), int_size), double_size)
 
     t.char_signed = signed_char
     t
@@ -206,33 +210,70 @@ library_members(library: Library, optimize: bool, target: Target) -> Buf[AsmFile
 // `text` as `t.c`, as `expect_run_files` runs it.
 expect_run(text: string, out: string, exit: u16 = 0, out32: Option[string] = None, exit32: Option[u16] = None,
         input: string = "", library: Library = Library.Core, signed_char: bool = false, warned: bool = false,
-        steps: u64 = STEPS) -> B8Run =
-    expect_run_files(test_file(text), out, exit, out32, exit32, input, library, signed_char, warned, steps)
+        steps: u64 = STEPS, d32: Option[string] = None) -> B8Run =
+    expect_run_files(test_file(text), out, exit, out32, exit32, input, library, signed_char, warned, steps, d32)
 
 // `t.c` among `t` compiled here and run in every variant — `int` 16 bits and 32 (`-mint32`), each with
 // the peephole pass on and off for the program and `library` alike — with plain `char` signed when
 // `signed_char`, reading `input`: each run must print `out` and exit with `exit`, or at a 32-bit `int`
-// `out32` and `exit32` where the test gives them. Answers the run with a 16-bit `int` and the pass on.
+// `out32` and `exit32` where the test gives them. With `d32` the same four variants run again with
+// `double` binary32 (`-mdouble=32`), program and library alike, each printing `d32` and exiting with
+// `exit`. Answers the run with a 16-bit `int` and the pass on.
 expect_run_files(t: TestFiles, out: string, exit: u16 = 0, out32: Option[string] = None, exit32: Option[u16] = None,
         input: string = "", library: Library = Library.Core, signed_char: bool = false, warned: bool = false,
-        steps: u64 = STEPS) -> B8Run
+        steps: u64 = STEPS, d32: Option[string] = None) -> B8Run
     var first: Option[B8Run] = None
+    var doubles: Buf[u64] = buf()
 
-    for int_size in [2u64, 4]
-        val target = variant_target(int_size, signed_char)
-        val want = if int_size == 2 then Outcome(out, exit) else Outcome(out32.unwrap_or(out), exit32.unwrap_or(exit))
+    doubles.push(8)
 
-        for optimize in [true, false]
-            val r = b8_run_with(t, library_members(library, optimize, target), input, optimize, target, warned, steps)
+    if d32.is_some() then doubles.push(4)
 
-            if r.outcome != want then
-                panic(s"int ${int_size * 8} bits, plain char ${if signed_char then "signed" else "unsigned"}, " +
-                    s"peephole pass ${optimize}:\nran:    ${r.outcome}\nwanted: ${want}")
+    for double_size in doubles
+        for int_size in [2u64, 4]
+            val target = variant_target(int_size, signed_char, double_size)
+            val want = if double_size == 4 then
+                Outcome(d32.unwrap(), exit)
+            elif int_size == 2 then
+                Outcome(out, exit)
+            else
+                Outcome(out32.unwrap_or(out), exit32.unwrap_or(exit))
 
-            if first.is_none() then first = Some(r)
+            for optimize in [true, false]
+                val r = b8_run_with(t, library_members(library, optimize, target), input, optimize, target, warned, steps)
+
+                if r.outcome != want then
+                    panic(s"int ${int_size * 8} bits, double ${double_size * 8} bits, plain char " +
+                        s"${if signed_char then "signed" else "unsigned"}, peephole pass ${optimize}:\nran:    ${r.outcome}\nwanted: ${want}")
+
+                if first.is_none() then first = Some(r)
 
     first.unwrap()
 end expect_run_files
+
+// What every program `narrow_runs` runs may call besides the prelude's helpers: `bits` prints `n` bytes
+// at `p` as hexadecimal, the last byte first, and a space.
+val narrow_prelude = raw"""
+    #include <string.h>
+    #include <float.h>
+    static void bits(const void *p, int n) { const unsigned char *b = p; while (n--) { putchar("0123456789ABCDEF"[b[n] >> 4]); putchar("0123456789ABCDEF"[b[n] & 15]); } putchar(' '); }
+    """ + "\n"
+
+// `body` after the preludes, compiled with `double` binary32 (`-mdouble=32`) alone, at both widths of
+// `int`, with the peephole pass on and off, over `library` built the same way: each run must print
+// `out` and exit with 0. For a program only a binary32 `double` runs as the test means it.
+narrow_runs(body: string, out: string, library: Library = Library.Core)
+    val t = test_file(prelude + narrow_prelude + body)
+
+    for int_size in [2u64, 4]
+        val target = variant_target(int_size, false, 4)
+
+        for optimize in [true, false]
+            val r = b8_run_with(t, library_members(library, optimize, target), "", optimize, target)
+
+            if r.outcome != Outcome(out, 0) then
+                panic(s"-mdouble=32, int ${int_size * 8} bits, peephole pass ${optimize}:\nran:    ${r.outcome}\nwanted: ${Outcome(out, 0)}")
+end narrow_runs
 
 // -- runs with files beneath a root ---------------------------------------------------------------
 
