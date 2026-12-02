@@ -11,6 +11,11 @@
 typedef @SIZE_TYPE@ size_t;
 #endif
 
+#ifndef __MICA_WCHAR_T
+#define __MICA_WCHAR_T
+typedef @WCHAR_TYPE@ wchar_t;
+#endif
+
 #define NULL ((void *)0)
 
 #define EXIT_SUCCESS 0

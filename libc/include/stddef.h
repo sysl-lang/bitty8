@@ -14,7 +14,10 @@ typedef @SIZE_TYPE@ size_t;
 
 typedef @PTRDIFF_TYPE@ ptrdiff_t;
 
+#ifndef __MICA_WCHAR_T
+#define __MICA_WCHAR_T
 typedef @WCHAR_TYPE@ wchar_t;
+#endif
 
 #define NULL ((void *)0)
 

@@ -390,7 +390,10 @@ config_the_default_headers_pinned()
 
         typedef int ptrdiff_t;
 
+        #ifndef __MICA_WCHAR_T
+        #define __MICA_WCHAR_T
         typedef unsigned int wchar_t;
+        #endif
 
         #define NULL ((void *)0)
 
@@ -473,7 +476,7 @@ config_the_headers_of_another_configuration_pinned()
     for line in ["typedef unsigned short size_t;\n", "#define BUFSIZ 16\n", "#define FOPEN_MAX 3\n", "#define FILENAME_MAX 64\n"]
         assert(stdio.contains(line))
 
-    assert(header(c, "stddef.h").contains("typedef unsigned short size_t;\n#endif\n\ntypedef short ptrdiff_t;\n\ntypedef unsigned short wchar_t;\n"))
+    assert(header(c, "stddef.h").contains("typedef unsigned short size_t;\n#endif\n\ntypedef short ptrdiff_t;\n\n#ifndef __MICA_WCHAR_T\n#define __MICA_WCHAR_T\ntypedef unsigned short wchar_t;\n#endif\n"))
     assert(header(c, "stdlib.h").contains("typedef unsigned short size_t;\n"))
     assert(header(c, "sys/b8stubs.h").contains("typedef short __b8_word;\ntypedef unsigned short __b8_uword;\n"))
 end config_the_headers_of_another_configuration_pinned

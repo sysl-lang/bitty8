@@ -46,6 +46,42 @@ c99wide_wchar_t_and_wint_t_and_their_promotions()
     expect_run(text, "2 2 2 2 2 2\n1 1 1 1 0 1\n", out32 = Some("2 4 2 4 4 2\n1 1 1 0 65536 0\n"))
 end c99wide_wchar_t_and_wint_t_and_their_promotions
 
+// `<stdlib.h>` declares `wchar_t` itself (C99 §7.20p2): a program including it and no `<stddef.h>`
+// (the prelude's headers are `<stdint.h>`, `<stdio.h>`, `<stdlib.h>`) has the same type.
+@test
+c99wide_stdlib_h_declares_wchar_t()
+    val text = prelude + raw"""
+        int main(void) {
+            wchar_t w = L'\xFFFF';
+            printf("%u %u %d %d %ld\n", (unsigned)sizeof(wchar_t), (unsigned)sizeof(w + 0), w > 0, w == -1, (long)(w + 1));
+            return 0;
+        }
+        """
+
+    expect_run(text, "2 2 1 1 0\n", out32 = Some("2 4 1 0 65536\n"))
+end c99wide_stdlib_h_declares_wchar_t
+
+// `<stddef.h>` and `<stdlib.h>` both declare `wchar_t`, and C99 forbids a repeated typedef: either order
+// is one declaration.
+@test
+c99wide_stddef_h_and_stdlib_h_in_either_order()
+    val a = raw"""
+        #include <stddef.h>
+        #include <stdlib.h>
+        #include <stdio.h>
+        int main(void) { wchar_t w = L'a'; size_t n = sizeof w; printf("%u %u\n", (unsigned)n, (unsigned)w); return 0; }
+        """
+    val b = raw"""
+        #include <stdlib.h>
+        #include <stddef.h>
+        #include <stdio.h>
+        int main(void) { wchar_t w = L'a'; size_t n = sizeof w; printf("%u %u\n", (unsigned)n, (unsigned)w); return 0; }
+        """
+
+    expect_run(a, "2 97\n", out32 = Some("2 97\n"))
+    expect_run(b, "2 97\n", out32 = Some("2 97\n"))
+end c99wide_stddef_h_and_stdlib_h_in_either_order
+
 // `<stdint.h>`'s limits have the type their type promotes to, in a program and in `#if`, where an
 // unsigned one stays unsigned: beside a 16-bit `int` `WCHAR_MAX > -1` is false.
 @test
