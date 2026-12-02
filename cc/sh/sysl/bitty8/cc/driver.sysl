@@ -2,7 +2,8 @@ module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
 import sysl.fs.{exists, make_dir_all, read_bytes, read_text, remove_file, write_bytes}
-import sysl.text.str_builder
+import sysl.text.{parse_long, str_builder}
+import sysl.time.now
 import asm.sh.sysl.bitty8.asm.assemble
 import ld.sh.sysl.bitty8.ld.{ArchiveInput, Input, ObjectInput, debug_text, default_map, has_debug, hex4, image_bytes, link, map_text,
     parse_map, sym_text}
@@ -354,14 +355,25 @@ end Driver
 
 // The whole command line: `args` with the program name first. `out` takes `-E`'s text when no `-o`
 // names a file, `--base`'s line and `--help`; `err` takes every diagnostic and `-v`'s steps.
-// `env_sysroot` is the value of `B8_SYSROOT`, or `""`. Answers the exit status: 0, or 1 after any
-// error, in which case no file has been written.
-drive(args: []const string, out: *Writer, err: *Writer, env_sysroot: string = "") -> int
-    val inv = parse_args(args) match
+// `env_sysroot` is the value of `B8_SYSROOT`, or `""`. `source_date_epoch` is the value of
+// `SOURCE_DATE_EPOCH`, or `""`: with it `__DATE__` and `__TIME__` read that many seconds since the
+// epoch, in UTC, and without it the clock. Answers the exit status: 0, or 1 after any error, in which
+// case no file has been written.
+drive(args: []const string, out: *Writer, err: *Writer, env_sysroot: string = "", source_date_epoch: string = "") -> int
+    var inv = parse_args(args) match
         Ok(inv) -> inv
         Err(message) ->
             err.write(s"b8cc: ${message}\n${USAGE}\n".bytes)
             return 1
+
+    if source_date_epoch == "" then
+        inv.target.epoch = now().us / 1000000
+    else
+        parse_long(source_date_epoch) match
+            Ok(n) if n >= 0 -> inv.target.epoch = n
+            _ ->
+                err.write(s"b8cc: SOURCE_DATE_EPOCH '${source_date_epoch}' is not a count of seconds\n".bytes)
+                return 1
 
     if inv.help then
         out.write(s"${USAGE}\n".bytes)

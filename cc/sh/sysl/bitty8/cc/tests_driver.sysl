@@ -22,8 +22,8 @@ struct Driven
     out: string
     err: string
 
-// `b8cc args…` with `B8_SYSROOT` set to `env` (`""` for unset).
-b8cc(args: []const string, env: string = "") -> Driven
+// `b8cc args…` with `B8_SYSROOT` set to `env` and `SOURCE_DATE_EPOCH` to `epoch` (`""` for unset).
+b8cc(args: []const string, env: string = "", epoch: string = "") -> Driven
     var all: Buf[string] = buf()
     var out = bytes_writer()
     var err = bytes_writer()
@@ -32,14 +32,14 @@ b8cc(args: []const string, env: string = "") -> Driven
 
     for a in args do all.push(a)
 
-    val status = drive(all.view(), &out, &err, env)
+    val status = drive(all.view(), &out, &err, env, epoch)
 
     Driven(status, from_utf8_lossy(out.view()), from_utf8_lossy(err.view()))
 end b8cc
 
 // The same, which must succeed.
-b8cc_ok(args: []const string, env: string = "") -> Driven
-    val d = b8cc(args, env)
+b8cc_ok(args: []const string, env: string = "", epoch: string = "") -> Driven
+    val d = b8cc(args, env, epoch)
 
     if d.status != 0 then panic(s"b8cc failed (${d.status}):\n${d.err}")
 

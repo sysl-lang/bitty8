@@ -98,6 +98,11 @@ typedef unsigned long long uintmax_t;
 #define INTPTR_MAX 32767
 #define PTRDIFF_MIN (-32767 - 1)
 #define PTRDIFF_MAX 32767
+
+/* sig_atomic_t is signed char: a byte is all the CPU accesses atomically. */
+#define SIG_ATOMIC_MIN (-127 - 1)
+#define SIG_ATOMIC_MAX 127
+
 #define UINT16_MAX @UINT16_MAX@
 #define UINTPTR_MAX @UINTPTR_MAX@
 #define SIZE_MAX @SIZE_MAX@

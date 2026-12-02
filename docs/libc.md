@@ -51,9 +51,10 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | Header | Provides |
 | --- | --- |
 | `stddef.h` | `size_t`, `ptrdiff_t`, `NULL`, `offsetof` |
-| `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits, `INT8_C` … `UINTMAX_C` |
+| `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically; there is no `signal.h`), `INT8_C` … `UINTMAX_C` |
 | `inttypes.h` | `stdint.h`, the `PRI` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
+| `iso646.h` | the eleven alternative spellings: `and`, `and_eq`, `bitand`, `bitor`, `compl`, `not`, `not_eq`, `or`, `or_eq`, `xor`, `xor_eq` |
 | `limits.h` | `CHAR_BIT`, `INT_MAX`, `LONG_MAX`, `LLONG_MAX`, … |
 | `float.h` | every characteristic of C99 §5.2.4.2.2: `FLT_RADIX`, `FLT_ROUNDS`, `FLT_EVAL_METHOD`, `DECIMAL_DIG`, and `FLT_`, `DBL_` and `LDBL_` `MANT_DIG`, `DIG`, `MIN_EXP`, `MIN_10_EXP`, `MAX_EXP`, `MAX_10_EXP`, `MAX`, `EPSILON`, `MIN` (§ float.h) |
 | `stdarg.h` | `va_list` (a `char *`), `va_start`, `va_arg`, `va_end`, `va_copy` |

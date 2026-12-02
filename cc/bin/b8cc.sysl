@@ -11,7 +11,7 @@ import sysl.env.get
 import sh.sysl.bitty8.cc.{SYSROOT_VAR, drive}
 
 main(args: []string)
-    val code = drive(args, stdout(), stderr(), get(SYSROOT_VAR).unwrap_or(""))
+    val code = drive(args, stdout(), stderr(), get(SYSROOT_VAR).unwrap_or(""), get("SOURCE_DATE_EPOCH").unwrap_or(""))
 
     flush()
     exit(code)

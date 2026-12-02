@@ -1,6 +1,7 @@
 module sh.sysl.bitty8.cc
 
 import sysl.text.{StrBuilder, str_builder}
+import sysl.time.{Date, civil_from_days}
 
 // The target description: every fact of the C ABI the compiler reads rather than assumes (`docs/abi.md`,
 // `docs/cc.md` § The target). The driver makes one from its options and hands it to `preprocess`, which
@@ -51,6 +52,10 @@ struct Target derives Eq
     // is marked as `double`'s format is, so a unit and a library of different tiers do not link
     // (`small_math_tier`). Under `-mdouble=32` it has no effect.
     small_math: bool = false
+    // The translation's start, in seconds since 1970-01-01 00:00:00 UTC: what `__DATE__` and `__TIME__`
+    // read. The driver sets it from `SOURCE_DATE_EPOCH`, or from the clock; every other target says the
+    // epoch itself, so a unit's text does not depend on when it was built.
+    epoch: long = 0
 end Target
 
 // The symbol every unit compiled for a 32-bit `int` imports and only a C library built for one
@@ -284,9 +289,17 @@ impl Target
     // `__SIZEOF_*__` sizes, the `__*_MAX__` limits, `__SIZE_TYPE__` and `__PTRDIFF_TYPE__`, and the
     // floating types' characteristics `<float.h>` is made of (`__FLT_EVAL_METHOD__`, which clang keeps
     // as a built-in macro, among them); then Bitty8's own `__B8_MATH_SMALL__` for the small math tier,
-    // which `b8config.h` checks.
+    // which `b8config.h` checks. First come the macros of C99 §6.10.8 (`__STDC__`, `__STDC_VERSION__`,
+    // `__STDC_HOSTED__` 0 — a freestanding implementation — and `__DATE__` and `__TIME__` of `epoch`,
+    // in UTC).
     predefined(self) -> string
         var b = str_builder()
+
+        b.push("#define __STDC__ 1\n")
+        b.push("#define __STDC_VERSION__ 199901L\n")
+        b.push("#define __STDC_HOSTED__ 0\n")
+        b.push(s"#define __DATE__ \"${date_text(self.epoch)}\"\n")
+        b.push(s"#define __TIME__ \"${time_text(self.epoch)}\"\n")
 
         if !self.char_signed then b.push("#define __CHAR_UNSIGNED__ 1\n")
 
@@ -331,3 +344,20 @@ impl Target
         ULLong -> "ULL"
         _ -> ""
 end Target
+
+// `epoch` as `__DATE__` is written: `Mmm dd yyyy`, the day padded with a space.
+private date_text(epoch: long) -> string
+    val d = civil_from_days(Date(int(epoch / 86400)))
+    val month = "JanFebMarAprMayJunJulAugSepOctNovDec"[(d.month - 1) * 3..<d.month * 3]
+
+    s"${month} ${if d.day < 10 then " " else ""}${d.day} ${d.year}"
+end date_text
+
+// `epoch` as `__TIME__` is written: `hh:mm:ss`.
+private time_text(epoch: long) -> string
+    val secs = int(epoch % 86400)
+
+    s"${two(secs / 3600)}:${two(secs / 60 % 60)}:${two(secs % 60)}"
+end time_text
+
+private two(n: int) -> string = if n < 10 then s"0${n}" else s"${n}"

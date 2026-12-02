@@ -199,6 +199,9 @@ end target_a_refused_target_compiles_nothing
 // clang adds `#define __CHAR_UNSIGNED__ 1` and changes no other line. clang keeps
 // `__FLT_EVAL_METHOD__` as a built-in macro, which `-dM` does not list; `clang --target=msp430 -E`
 // expands it to 0, the line here.
+private val stdc_macros = "#define __STDC__ 1\n#define __STDC_VERSION__ 199901L\n#define __STDC_HOSTED__ 0\n" +
+    "#define __DATE__ \"Jan  1 1970\"\n#define __TIME__ \"00:00:00\"\n"
+
 private val msp430_macros = raw"""
     #define __CHAR_BIT__ 8
     #define __SIZEOF_SHORT__ 2
@@ -275,8 +278,8 @@ private val msp430_macros = raw"""
 // `<float.h>`'s `FLT_EVAL_METHOD` to 0.
 @test
 target_predefined_macros_are_clangs()
-    assert_eq(with_char(true).predefined(), msp430_macros)
-    assert_eq(with_char(false).predefined(), "#define __CHAR_UNSIGNED__ 1\n" + msp430_macros)
+    assert_eq(with_char(true).predefined(), stdc_macros + msp430_macros)
+    assert_eq(with_char(false).predefined(), stdc_macros + "#define __CHAR_UNSIGNED__ 1\n" + msp430_macros)
     assert_eq(msp430_macros.split("\n").len, 69)
 end target_predefined_macros_are_clangs
 
@@ -335,7 +338,7 @@ target_double32_predefines_avrs_double_macros()
     val d32 = with_double_size(with_char(true), 4)
 
     assert_eq(double_lines(d32.predefined(), true) + "\n", avr_double32_macros)
-    assert_eq(double_lines(d32.predefined(), false), double_lines(msp430_macros, false))
+    assert_eq(double_lines(d32.predefined(), false), double_lines(stdc_macros + msp430_macros, false))
     assert_eq(double_lines(with_int_size(with_double_size(with_char(false), 4), 4).predefined(), true) + "\n", avr_double32_macros)
     assert(target_problem(d32).is_none())
     assert(target_problem(with_int_size(d32, 4)).is_none())

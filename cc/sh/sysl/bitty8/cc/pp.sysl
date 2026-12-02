@@ -289,6 +289,10 @@ impl Pp
             self.fail(id.span, s"'${id.text}' cannot be defined as a macro")
             return
 
+        if self.reserved(id.text) then
+            self.fail(id.span, s"'${id.text}' cannot be defined as a macro")
+            return
+
         var params: Buf[string] = buf()
         var function_like = false
         var i = 2
@@ -387,9 +391,23 @@ impl Pp
             self.fail(if line.len() < 2 then name.span else line[1].span, "'#undef' needs a macro name")
             return
 
+        if self.reserved(line[1].text) then
+            self.fail(line[1].span, s"'${line[1].text}' cannot be undefined")
+            return
+
         self.extra(name, line, 2)
         self.macros.remove(line[1].text)
     end undef
+
+    // Whether `name` is a predefined macro of C99 §6.10.8 that the file being read may not define or
+    // undefine: only `<built-in>` and the command line's `-D` and `-U` may.
+    reserved(self, name: string) -> bool
+        if !is_standard_macro(name) || self.stack.is_empty() then return false
+
+        val file = self.sources.name(self.stack[self.stack.len() - 1])
+
+        file != built_in_file && file != command_line_file
+    end reserved
 
     include(*self, name: Token, line: Buf[Token], fi: usize)
         var rest: Buf[Token] = buf()
@@ -739,6 +757,11 @@ end Pp
 
 // Whether `name` is one of the macros the preprocessor itself answers.
 is_builtin(name: string) -> bool = name == "__FILE__" || name == "__LINE__"
+
+// Whether `name` is one of the predefined macros C99 §6.10.8 forbids a program to define or undefine.
+private is_standard_macro(name: string) -> bool =
+    name == "__STDC__" || name == "__STDC_VERSION__" || name == "__STDC_HOSTED__" || name == "__DATE__" ||
+        name == "__TIME__"
 
 private plural(n: usize) -> string = if n == 1 then "" else "s"
 

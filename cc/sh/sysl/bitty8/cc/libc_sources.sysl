@@ -93,6 +93,7 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(template("include/stdlib.h"))
     h.push(template("include/stddef.h"))
     h.push(header("include/stdbool.h"))
+    h.push(header("include/iso646.h"))
     h.push(template("include/limits.h"))
     h.push(header("include/float.h"))
     h.push(template("include/string.h"))

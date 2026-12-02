@@ -284,7 +284,16 @@ the fifteen `__FLT_MANT_DIG__` … `__FLT_HAS_QUIET_NAN__` (`_DIG`, `_DECIMAL_DI
 `_HAS_DENORM`, `_HAS_INFINITY`), spelled as clang spells them. `__FLT_EVAL_METHOD__` is 0; clang
 keeps it as a built-in macro that `-dM` does not list, and `clang --target=msp430 -E` expands it to
 0. Before the target there were none (`__FILE__` and `__LINE__` are the preprocessor's own).
-`limits.h` gives `CHAR_MIN` and `CHAR_MAX` by `__CHAR_UNSIGNED__`, and `float.h` every
+
+**The macros of C99 §6.10.8** come first in the target's list: `__STDC__` 1, `__STDC_VERSION__`
+199901L, **`__STDC_HOSTED__` 0** — b8cc claims a conforming *freestanding* implementation, not a hosted
+one — and `__DATE__` (`"Mmm dd yyyy"`, the day padded with a space) and `__TIME__` (`"hh:mm:ss"`) of
+the translation's start, `Target.epoch` in seconds since 1970-01-01 UTC. The driver sets it from
+`SOURCE_DATE_EPOCH` in the environment when that is set (UTC; a value that is not a count of seconds
+is refused), so a build is reproducible, and from the clock otherwise; every other target says the
+epoch itself. A source file or header may not `#define` or `#undef` any of the five (`'__STDC__'
+cannot be defined as a macro`, `'__STDC__' cannot be undefined`, C99 §6.10.8 p4); `-D` and `-U` may,
+as they may every predefined macro. `limits.h` gives `CHAR_MIN` and `CHAR_MAX` by `__CHAR_UNSIGNED__`, and `float.h` every
 characteristic from the floating macros (`libc.md` § float.h).
 
 **The C library is built for the sysroot's target and is right under either `char`.** The members

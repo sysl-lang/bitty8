@@ -1,0 +1,293 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.remove_dir_all
+
+// What a freestanding C99 implementation owes before its library (C99 §6.10.8, §7.9, §7.18.3):
+// `__STDC__`, `__STDC_VERSION__`, `__STDC_HOSTED__` (0), `__DATE__` and `__TIME__` — read from
+// `SOURCE_DATE_EPOCH` in UTC, or the clock — the refusal to define or undefine them, `<iso646.h>` and
+// `SIG_ATOMIC_MIN` and `SIG_ATOMIC_MAX` of `<stdint.h>` (`sig_atomic_t` is `signed char`). Every
+// expected value is a literal.
+
+// The five names a unit preprocessed by `b8cc -E` with `SOURCE_DATE_EPOCH` set to `epoch` reads, as the
+// output spells them.
+private stamped(epoch: string) -> string
+    val dir = scratch()
+
+    put(dir, "t.c", "__STDC__ __STDC_VERSION__ __STDC_HOSTED__ __DATE__ __TIME__\n")
+
+    val d = b8cc_ok(["-E", s"${dir}/t.c"], epoch = epoch)
+
+    remove_dir_all(dir).unwrap()
+    d.out.trim()
+end stamped
+
+@test
+c99_the_standard_macros_are_predefined()
+    assert_eq(stamped("1700000000"), "1 199901L 0 \"Nov 14 2023\" \"22:13:20\"")
+end c99_the_standard_macros_are_predefined
+
+@test
+c99_the_date_pads_the_day_with_a_space()
+    assert_eq(stamped("1704502861"), "1 199901L 0 \"Jan  6 2024\" \"01:01:01\"")
+end c99_the_date_pads_the_day_with_a_space
+
+@test
+c99_the_epoch_itself_and_a_leap_day()
+    assert_eq(stamped("0"), "1 199901L 0 \"Jan  1 1970\" \"00:00:00\"")
+    assert_eq(stamped("1709251199"), "1 199901L 0 \"Feb 29 2024\" \"23:59:59\"")
+    assert_eq(stamped("1709251200"), "1 199901L 0 \"Mar  1 2024\" \"00:00:00\"")
+    assert_eq(stamped("4102444799"), "1 199901L 0 \"Dec 31 2099\" \"23:59:59\"")
+end c99_the_epoch_itself_and_a_leap_day
+
+@test
+c99_the_stamp_is_one_time_for_the_whole_unit()
+    val dir = scratch()
+
+    put(dir, "t.c", "#include \"h.h\"\n__DATE__ __TIME__\n")
+    put(dir, "h.h", "__DATE__ __TIME__\n")
+
+    val d = b8cc_ok(["-E", s"${dir}/t.c"], epoch = "1700000000")
+
+    remove_dir_all(dir).unwrap()
+    assert_eq(spell(lex_text(d.out)), "\"Nov 14 2023\" \"22:13:20\" \"Nov 14 2023\" \"22:13:20\"")
+end c99_the_stamp_is_one_time_for_the_whole_unit
+
+// Without `SOURCE_DATE_EPOCH` the clock answers: what it says cannot be written down, so the shape is.
+@test
+c99_without_an_epoch_the_clock_gives_the_right_shape()
+    val dir = scratch()
+
+    put(dir, "t.c", "__DATE__\n__TIME__\n")
+
+    val d = b8cc_ok(["-E", s"${dir}/t.c"])
+    val lines = d.out.split("\n")
+
+    remove_dir_all(dir).unwrap()
+    assert_eq(lines.len, 3)
+
+    val date = lines[0].bytes
+    val time = lines[1].bytes
+
+    assert_eq(date.len, 13)
+    assert(date[0] == u8('"') && date[12] == u8('"'))
+    assert("JanFebMarAprMayJunJulAugSepOctNovDec".contains(lines[0][1..<4]))
+    assert(date[4] == u8(' ') && date[7] == u8(' '))
+    assert(date[5] == u8(' ') || (date[5] >= u8('1') && date[5] <= u8('3')))
+    assert(date[6] >= u8('0') && date[6] <= u8('9'))
+    assert(date[8] == u8('2') || date[8] == u8('1'))
+    assert_eq(time.len, 10)
+    assert(time[3] == u8(':') && time[6] == u8(':'))
+    assert(time[1] >= u8('0') && time[1] <= u8('2'))
+end c99_without_an_epoch_the_clock_gives_the_right_shape
+
+@test
+c99_a_bad_epoch_is_refused()
+    val dir = scratch()
+
+    put(dir, "t.c", "__DATE__\n")
+
+    for text in ["abc", "-1", "12x", "1.5"]
+        val d = b8cc(["-E", s"${dir}/t.c"], epoch = text)
+
+        assert_eq(d.status, 1)
+        assert_eq(d.err, s"b8cc: SOURCE_DATE_EPOCH '${text}' is not a count of seconds\n")
+        assert_eq(d.out, "")
+
+    remove_dir_all(dir).unwrap()
+end c99_a_bad_epoch_is_refused
+
+// -- the predefined macros are the translator's alone ---------------------------------------------
+
+@test
+c99_the_standard_macros_cannot_be_defined()
+    for name in ["__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__", "__DATE__", "__TIME__"]
+        assert_pp_error(s"#define ${name} 3\n", s"t.c:1:9: '${name}' cannot be defined as a macro")
+
+end c99_the_standard_macros_cannot_be_defined
+
+@test
+c99_the_standard_macros_cannot_be_undefined()
+    for name in ["__STDC__", "__STDC_VERSION__", "__STDC_HOSTED__", "__DATE__", "__TIME__"]
+        assert_pp_error(s"#undef ${name}\n", s"t.c:1:8: '${name}' cannot be undefined")
+
+end c99_the_standard_macros_cannot_be_undefined
+
+@test
+c99_a_refused_undef_leaves_the_macro()
+    var files = memory_files()
+
+    files.add("t.c", "#undef __STDC_VERSION__\n__STDC_VERSION__\n")
+
+    val pre = preprocess(&files, "t.c", buf())
+
+    assert(pre.report.has_errors())
+    assert_eq(spell(pre.tokens), "199901L")
+end c99_a_refused_undef_leaves_the_macro
+
+@test
+c99_a_header_cannot_define_them_either()
+    var files = memory_files()
+
+    files.add("t.c", "#include \"h.h\"\n")
+    files.add("h.h", "#define __STDC_HOSTED__ 1\n")
+
+    val pre = preprocess(&files, "t.c", buf())
+
+    assert(pre.report.has_errors())
+end c99_a_header_cannot_define_them_either
+
+// `-U` is the command line's, which `<built-in>`'s macros have always answered.
+@test
+c99_the_command_line_may_undefine_them()
+    var files = memory_files()
+
+    files.add("t.c", "__STDC_HOSTED__ __STDC__\n")
+
+    val pre = preprocess(&files, "t.c", buf(), "#undef __STDC_HOSTED__\n")
+
+    assert(!pre.report.has_errors())
+    assert_eq(spell(pre.tokens), "__STDC_HOSTED__ 1")
+end c99_the_command_line_may_undefine_them
+
+@test
+c99_the_names_are_defined_to_conditions()
+    var files = memory_files()
+
+    files.add("t.c", "#ifdef __DATE__\nd\n#endif\n#ifdef __TIME__\nt\n#endif\n#if defined(__STDC__) && defined(__STDC_VERSION__) && defined(__STDC_HOSTED__)\nall\n#endif\n")
+
+    assert_eq(spell(preprocess(&files, "t.c", buf()).tokens), "d t all")
+end c99_the_names_are_defined_to_conditions
+
+@test
+c99_the_stamp_follows_the_target()
+    var t = default_target()
+
+    t.epoch = 86399
+
+    assert_eq(spell(preprocess_text("t.c", "__DATE__ __TIME__\n", t).tokens), "\"Jan  1 1970\" \"23:59:59\"")
+
+    t.epoch = 86400
+
+    assert_eq(spell(preprocess_text("t.c", "__DATE__ __TIME__\n", t).tokens), "\"Jan  2 1970\" \"00:00:00\"")
+end c99_the_stamp_follows_the_target
+
+// -- in a program ---------------------------------------------------------------------------------
+
+@test
+c99_conditions_on_the_standard_macros_take_the_true_branch()
+    val text = prelude + raw"""
+        int main(void) {
+        #if __STDC_VERSION__ >= 199901L
+            ps("v ");
+        #else
+            ps("no-v ");
+        #endif
+        #if __STDC__
+            ps("s ");
+        #endif
+        #if !__STDC_HOSTED__
+            ps("f ");
+        #endif
+        #if __STDC_VERSION__ == 199901L && __STDC_HOSTED__ == 0 && __STDC__ == 1
+            ps("e ");
+        #endif
+            pd((int16_t)sizeof __DATE__); pd((int16_t)sizeof __TIME__);
+            pd(__DATE__[3]); pd(__TIME__[2]);
+            pd(__STDC_VERSION__ % 1000); pd(__STDC_HOSTED__);
+            nl();
+            return 0;
+        }
+        """
+
+    expect_run(text, "v s f e 12 9 32 58 901 0 \n", library = Library.Console)
+end c99_conditions_on_the_standard_macros_take_the_true_branch
+
+@test
+c99_iso646_spells_every_operator()
+    val text = prelude + raw"""
+        #include <iso646.h>
+        int main(void) {
+            int a = 12, b = 10, c;
+            pd(a and b); pd(a or 0); pd(not a); pd(not 0);
+            pd(a bitand b); pd(a bitor b); pd(a xor b); pd((compl a) & 15); pd(a not_eq b); pd(a not_eq 12);
+            c = a; c and_eq b; pd(c);
+            c = a; c or_eq b; pd(c);
+            c = a; c xor_eq b; pd(c);
+            nl();
+            return 0;
+        }
+        """
+
+    expect_run(text, "1 1 0 1 8 14 6 3 1 0 8 14 6 \n", library = Library.Console)
+end c99_iso646_spells_every_operator
+
+@test
+c99_iso646_names_are_not_macros_before_the_header()
+    val text = prelude + raw"""
+        int main(void) {
+        #ifdef and
+            ps("defined ");
+        #else
+            ps("plain ");
+        #endif
+            { int and = 3, or_eq = 4; pd(and + or_eq); }
+        #include <iso646.h>
+        #if defined(and) && defined(and_eq) && defined(bitand) && defined(bitor) && defined(compl) && defined(not) && \
+            defined(not_eq) && defined(or) && defined(or_eq) && defined(xor) && defined(xor_eq)
+            ps("all eleven");
+        #endif
+            nl();
+            return 0;
+        }
+        """
+
+    expect_run(text, "plain 7 all eleven\n", library = Library.Console)
+end c99_iso646_names_are_not_macros_before_the_header
+
+@test
+c99_iso646_expands_to_the_operators()
+    var files = test_file("#include <iso646.h>\nand and_eq bitand bitor compl not not_eq or or_eq xor xor_eq\n").reader()
+    val h = libc_headers()
+
+    for i in 0..<h.names.len() do files.add(h.names[i], h.texts[i])
+
+    var dirs: Buf[string] = buf()
+
+    dirs.push("include")
+
+    val pre = preprocess(&files, "t.c", dirs)
+
+    assert(!pre.report.has_errors())
+    assert_eq(spell(pre.tokens), "&& &= & | ~ ! != || |= ^ ^=")
+end c99_iso646_expands_to_the_operators
+
+@test
+c99_sig_atomic_limits_are_signed_char_in_the_form_the_standard_gives()
+    val text = prelude + raw"""
+        #if SIG_ATOMIC_MIN == -128 && SIG_ATOMIC_MAX == 127
+        static const char both[] = "range ";
+        #else
+        static const char both[] = "wrong ";
+        #endif
+        #if SIG_ATOMIC_MIN < 0 && -SIG_ATOMIC_MAX - 1 == SIG_ATOMIC_MIN && SIG_ATOMIC_MAX - 126 == 1
+        static const char arith[] = "arith ";
+        #else
+        static const char arith[] = "wrong ";
+        #endif
+        int main(void) {
+            signed char lo = SIG_ATOMIC_MIN, hi = SIG_ATOMIC_MAX;
+            ps(both); ps(arith);
+            pd(sizeof SIG_ATOMIC_MIN); pd(sizeof SIG_ATOMIC_MAX);
+            pd(lo); pd(hi); pd((signed char)(hi + 1) == SIG_ATOMIC_MIN); pd((signed char)(lo - 1) == SIG_ATOMIC_MAX);
+            pd(SIG_ATOMIC_MIN); pd(SIG_ATOMIC_MAX);
+            pd(SIG_ATOMIC_MIN < 0u);
+            nl();
+            return 0;
+        }
+        """
+
+    expect_run(text, "range arith 2 2 -128 127 1 1 -128 127 0 \n", out32 = Some("range arith 4 4 -128 127 1 1 -128 127 0 \n"),
+        library = Library.Console)
+end c99_sig_atomic_limits_are_signed_char_in_the_form_the_standard_gives
