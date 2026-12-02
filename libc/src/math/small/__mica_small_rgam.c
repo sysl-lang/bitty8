@@ -1,5 +1,6 @@
-/* __mica_small_rgam: w with 1/Γ(1 + t) = 1 + t w, or with `two` 1/Γ(2 + t) = 1 + t w, for |t| <= 1/2 —
-   1/Γ is entire, so a polynomial serves: for 1 + t, w = γ + t P(t), γ (Euler's constant) a pair and P a
+/* __mica_small_rgam: w with 1/Γ(1 + t) = 1 + t w, or with `two` 1 1/Γ(2 + t) = 1 + t w, or with `two` 2
+   the first w less γ's leading part (γ_lo + t P(t), which tgamma carries with γ_hi as a pair), for
+   |t| <= 1/2 — 1/Γ is entire, so a polynomial serves: for 1 + t, w = γ + t P(t), γ (Euler's constant) a pair and P a
    minimax polynomial of degree 15 (relative error 2^-54.4 of 1/Γ(1 + t) - 1); for 2 + t, w = V(t) of
    degree 16 (2^-56.2 of 1/Γ(2 + t) - 1), fitted apart so lgamma near 2 needs no difference of the two;
    all fitted for this library (docs/libc.md § The small math tier). */
@@ -25,7 +26,10 @@ static const double V[17] = {
 
 double __mica_small_rgam(double t, int two)
 {
-    if (two)
+    double d;
+
+    if (two == 1)
         return __mica_poly(t, V, 17);
-    return G_HI + (G_LO + t * __mica_poly(t, P, 16));
+    d = G_LO + t * __mica_poly(t, P, 16);
+    return two ? d : G_HI + d;
 }

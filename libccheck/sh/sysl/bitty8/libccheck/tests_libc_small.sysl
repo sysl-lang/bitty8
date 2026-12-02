@@ -319,7 +319,7 @@ end sm_programs_link_none_of_the_exact_cores
 // call, printed for `docs/libc.md` § The small math tier's table, with `-mdouble=32`'s beside. Every
 // function of the small tier links less than the exact tier's (cbrt is the same member in both); the
 // budgets hold the documented ones — sin's and tan's with the large-argument reduction every finite x
-// needs, sin(1e22) its cost; and the small tier's members of math.h's transcendental functions together
+// needs, sin(1e22) its cost, tgamma's with the pairs that round its quotient once; and the small tier's members of math.h's transcendental functions together
 // are within their budget, against the exact tier's.
 @test
 sm_sizes_and_costs_against_the_exact_tier()
@@ -336,7 +336,7 @@ sm_sizes_and_costs_against_the_exact_tier()
         ("erfc(2.5)", "erfc(y)"), ("lgamma(2.5)", "lgamma(y)"), ("lgamma(10)", "lgamma(z)"), ("tgamma(2.5)", "tgamma(y)"),
         ("tgamma(10)", "tgamma(z)")]
     val budgets = [("exp(0.75)", 5120u64), ("log(2.5)", 4608), ("pow(2.5, 0.75)", 10240), ("sin(2.5)", 6912), ("tan(0.75)", 7168),
-        ("atan2(2.5, 0.75)", 6144), ("erfc(2.5)", 8448), ("tgamma(2.5)", 13312)]
+        ("atan2(2.5, 0.75)", 6144), ("erfc(2.5)", 8448), ("tgamma(2.5)", 14336)]
     var over = ""
 
     for (name, call) in rows

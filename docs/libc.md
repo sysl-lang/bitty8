@@ -941,8 +941,8 @@ The tier's sources are `libc/src/math/small/`: a member for each function, named
 (`__mica_scale2`), the tiny result (`__mica_tiny`) and `cbrt`, which use no pair, are both tiers'
 members. Nothing else of the library changes, the float forms included.
 
-**The contract.** A result within **2 ulps** of the exact value — **4** for `erfc`, `lgamma` and
-`tgamma` — and the value itself where the exact tier gives it exactly: `log2(2^k)`, `exp2(k)` and
+**The contract.** A result within **2 ulps** of the exact value — **4** for `erfc` and `lgamma`, **2.5**
+for `tgamma` — and the value itself where the exact tier gives it exactly: `log2(2^k)`, `exp2(k)` and
 `pow(2, k)` (with no ERANGE for an exact subnormal), `pow(k, n)` while it is a double, `cbrt(n^3)`,
 `hypot(3t, 4t)`, `tgamma(n)` to `n = 23`, `log 1`, `exp ±0`, `acosh 1` and `lgamma` of 1 and 2.
 `lgamma` near its zeros below -2 is held absolutely, under 2^-48 between -8 and -2 and under |x| ·
@@ -956,7 +956,7 @@ domain and around its switches, and 100 000 more where the error is largest, aga
 reference carried to 60 digits, the largest errors were, in ulps (for sin, cos and tan, the larger of
 that and the large arguments' own measure, 1.3 million x from 2^20 to DBL_MAX, uniform in exponent,
 and the 40 doubles nearest a multiple of π/2, against a reference reducing by π to 2600 bits: 0.849,
-0.865, 1.208 there):
+0.865, 1.208 there; for tgamma, the measure below):
 
 | function | max | function | max | function | max |
 | --- | --- | --- | --- | --- | --- |
@@ -969,21 +969,46 @@ and the 40 doubles nearest a multiple of π/2, against a reference reducing by �
 | `log1p` | 0.827 | `atan2` | 1.557 | `erf` | 1.142 |
 | `pow` | 0.950 | `cbrt` | 0.500 | `erfc` | 3.727 |
 | `hypot` | 1.110 | | | `lgamma` | 2.813 |
-| | | | | `tgamma` | 3.941 |
+| | | | | `tgamma` | 1.798 |
+
+`tgamma` was measured on its own over 1 286 678 arguments — 43 000 from each of sixteen ranges over
+three seeds, 15 000 about each of its switches at ±0.5, ±1.5 and ±2.5 and 10 000 about ±3, and 340 000
+more below -3 — against a
+reference of this library's own: Stirling's series past 40 with exact Bernoulli numbers, and the exact
+recurrence down to x, to 80 digits. By range, in ulps, before its products were carried as pairs (its
+largest, 4.162 at -2.5051826162660915, past the 4 the contract then was) and since:
+
+| x | before | since | x | before | since |
+| --- | --- | --- | --- | --- | --- |
+| 2^-54 to 2^-10 | 2.279 | 0.500 | -2^-10 to -2^-54 | 1.860 | 0.500 |
+| 2^-10 to 0.5 | 2.321 | 0.691 | -0.5 to -2^-10 | 2.778 | 0.928 |
+| 0.5 to 1.5 | 2.191 | 0.951 | -1.5 to -0.5 | 2.765 | 0.805 |
+| 1.5 to 2.5 | 2.271 | 0.933 | -2.5 to -1.5 | 3.576 | 0.974 |
+| 2.5 to 3 | 2.145 | 0.819 | -3 to -2.5 | 4.162 | 0.696 |
+| 3 to 10 | 0.917 | 0.917 | -10 to -3 | 3.574 | 1.798 |
+| 10 to 171.7 | 0.927 | 0.927 | -171 to -10 | 3.757 | 1.679 |
+| | | | -190 to -171 | 2.866 | 1.191 |
+| | | | within 2^-10 of -n, below -1 | 3.367 | 1.597 |
+
+What is left below -3 is the sine's last rounding and that of e^r - 1 in Γ(-x) = (1 + e) 2^n, each
+relative and so up to twice as many ulps of a result whose significand lies near 2 as of one near 1:
+the contract is 2.5, not 2, for that.
 
 The suite holds fixed vectors — the exact tier's own edges and hard cases, the tier's switch points
-and a sample from a fixed seed, 2193 in all — to the contract (`tests_libc_small_vectors.sysl`); sin,
+and a sample from a fixed seed, 2292 in all — to the contract (`tests_libc_small_vectors.sysl`); sin,
 cos and tan's include the large arguments: the twelve doubles nearest a multiple of π/2 (found by the
 continued fractions of 2^e · 2/π for every exponent; 6381956970095103 · 2^797, within 2^-60.9 of one,
 is the nearest of all binary64), the edges of the two reductions and of the range, and a sample across
-every exponent.
+every exponent. tgamma's include the arguments where it erred most before and since, and four from
+each of its sixteen ranges; each must lie within 2 of the correctly rounded value, which no result
+more than 2.5 ulps from the exact one can.
 
 **How.** Plain binary64 arithmetic: each function reduces its argument, evaluates a short polynomial
 whose coefficients were fitted for this library by the Remez algorithm in high precision (each member
 states its error; none is copied), and rounds a sum whose last term is far smaller than the first, so
 the last rounding is the large one. No table but pow's sixteen entries and the bytes of 2/π that
 large trigonometric arguments need, no pair arithmetic but where the exponent of an exponential must
-be exact to 2^-65 and in the trigonometric reductions' remainder.
+be exact to 2^-65, in the trigonometric reductions' remainder, and in tgamma's products and quotient.
 
 - **exp, exp2, expm1** — x = n log 2 + r, log 2 in two parts (42 bits, so n times it and x less it are
   exact), |r| <= 0.347, e^r - 1 = r + r^2 P(r) of degree 10 (2^-58.6, `__mica_small_em1`,
@@ -1029,7 +1054,13 @@ be exact to 2^-65 and in the trigonometric reductions' remainder.
   keeps its relative precision at the zeros; between them and -8 the few factors x + j; from 3,
   Stirling's series as a pair with its remainder a polynomial of degree 11 in 1/x^2 (2^-59.7 absolutely,
   `__mica_small_lgamma_big`), and tgamma its exponential; below, the reflection formula with
-  `__mica_small_sinpi`.
+  `__mica_small_sinpi`, which carries π a as a pair (π's top 21 bits times a's two parts exact, the
+  rest some 2^-20 of the product). tgamma below 3 is a quotient of two pairs rounded once: t w with
+  w = γ_hi + (γ_lo + t P(t)) is an exact product, 1 + t w a pair, each factor t + j exact and
+  multiplied in as a pair, and below -3 |x| · |sin π x| · (1 + e) likewise, with π a pair over it —
+  each product split as a_h b_h + (a - a_h) b_h, exact, plus a (b - b_h), rounded at some 2^-73 of the
+  whole (a_h, b_h the top 21 bits); the quotient q of the leading parts is corrected once by
+  (u - q d)/d, q d again an exact product.
 
 Square roots are `__mica_small_sqrt`: three Newton steps from a quadratic, then f + (w - f^2)/(s + f)
 with f the estimate's top 21 bits, correctly rounded but in the rarest cases — `sqrt` itself is
@@ -1067,8 +1098,8 @@ call, in the exact tier, the small tier, and under `-mdouble=32` (`sm_sizes_and_
 | `atanh(0.75)` | 11 114 | 5819 | 6295 | 116 007 → 81 821 |
 | `erf(0.75)` | 13 749 | 7283 | 6949 | 233 594 → 251 844 |
 | `erfc(2.5)` | 14 481 | 8059 | 7090 | 238 165 → 250 825 |
-| `lgamma(2.5)` | 25 173 | 14 007 | 13 805 | 282 649 → 212 602 |
-| `tgamma(2.5)` | 27 139 | 12 597 | 13 445 | 175 059 → 99 607 |
+| `lgamma(2.5)` | 25 173 | 14 341 | 13 805 | 282 649 → 212 607 |
+| `tgamma(2.5)` | 27 139 | 14 141 | 13 445 | 175 059 → 136 805 |
 
 Of those bytes some 2100 to 3700 are the runtime's binary64 helpers, the same in both tiers; mica's own
 `.text` goes from 7061 to 3600 for sin, 5026 to 1908 for exp and 12 197 to 5925 for pow. Of sin's, cos's
@@ -1076,10 +1107,14 @@ and tan's, 1116 bytes of code (the large-argument reduction's 1030 and Cody and 
 bound), its 162 bytes of tables and the runtime's 35-byte byte multiplication are what every finite
 argument costs: 1313 bytes a program. The small tier is not faster: its polynomials are longer than
 the exact tier's table-driven ones, and on soft float a multiplication costs some 4300 instructions
-either way. Budgets (bytes as in the table): exp 5120, log 4608, pow 10 240, sin 6912, tan 7168
-(5632 and 5888 before the large-argument reduction, which they now hold), atan2 6144, erfc 8448,
-tgamma 13 312, every function below the exact tier's, and the tier's `.text` below 40 960 bytes and
-two thirds of the exact tier's.
+either way. tgamma's pairs cost 1544 bytes a program: 1210 of tgamma's own code (2197 to 3407 bytes),
+273 of the sine's pair (`__mica_small_sinpi`, 654 to 927, which lgamma links too: 14 007 to 14 341
+with the next) and 61 of 1/Γ's third form (`__mica_small_rgam`, 184 to 245); tgamma(2.5) takes 136 805
+instructions where it took 99 607. Budgets (bytes as in the table): exp 5120, log 4608, pow 10 240,
+sin 6912, tan 7168 (5632 and 5888 before the large-argument reduction, which they now hold), atan2
+6144, erfc 8448, tgamma 14 336 (13 312 before its pairs, which it now holds), every function below
+the exact tier's, and the tier's `.text` below 40 960 bytes (40 381 now) and two thirds of the exact
+tier's.
 
 ### Range errors
 

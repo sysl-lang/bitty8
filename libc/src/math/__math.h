@@ -265,7 +265,8 @@ double __mica_small_asin_k(double s, double z);
 /* erfc x = (result) · 2^n for 0.75 <= x < 27.3 (__mica_small_erfc_k.c). */
 double __mica_small_erfc_k(double x, int *n);
 
-/* w with 1/Γ(1 + t) = 1 + t w, or with `two` 1/Γ(2 + t) = 1 + t w, for |t| <= 1/2 (__mica_small_rgam.c);
+/* w with 1/Γ(1 + t) = 1 + t w, or with `two` 1 1/Γ(2 + t) = 1 + t w, or with `two` 2 the first w less
+   γ's leading part, for |t| <= 1/2 (__mica_small_rgam.c);
    log Γ(x) · sc as a pair for x >= 8 (__mica_small_lgamma_big.c); |sin(π x)| for x not an integer below
    2^52 (__mica_small_sinpi.c). */
 double __mica_small_rgam(double t, int two);
