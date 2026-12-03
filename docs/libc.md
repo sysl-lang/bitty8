@@ -51,16 +51,18 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | Header | Provides |
 | --- | --- |
 | `stddef.h` | `size_t`, `ptrdiff_t`, `wchar_t` (the unsigned type 16 bits wide, `abi.md` § Data types), `NULL`, `offsetof` |
-| `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically, as `signal.h` declares it; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int` with no `wchar.h` to declare it), `INT8_C` … `UINTMAX_C` |
-| `inttypes.h` | `stdint.h`, the `PRI` and `SCN` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax` |
+| `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically, as `signal.h` declares it; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int`, as `wchar.h` and `wctype.h` declare it), `INT8_C` … `UINTMAX_C` |
+| `inttypes.h` | `stdint.h`, the `PRI` and `SCN` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax`, `wcstoimax`, `wcstoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
 | `iso646.h` | the eleven alternative spellings: `and`, `and_eq`, `bitand`, `bitor`, `compl`, `not`, `not_eq`, `or`, `or_eq`, `xor`, `xor_eq` |
-| `limits.h` | `CHAR_BIT`, `INT_MAX`, `LONG_MAX`, `LLONG_MAX`, … |
+| `limits.h` | `CHAR_BIT`, `MB_LEN_MAX` (3: § Multibyte and wide characters), `INT_MAX`, `LONG_MAX`, `LLONG_MAX`, … |
 | `float.h` | every characteristic of C99 §5.2.4.2.2: `FLT_RADIX`, `FLT_ROUNDS`, `FLT_EVAL_METHOD`, `DECIMAL_DIG`, and `FLT_`, `DBL_` and `LDBL_` `MANT_DIG`, `DIG`, `MIN_EXP`, `MIN_10_EXP`, `MAX_EXP`, `MAX_10_EXP`, `MAX`, `EPSILON`, `MIN` (§ float.h) |
 | `stdarg.h` | `va_list` (a `char *`), `va_start`, `va_arg`, `va_end`, `va_copy` |
 | `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strcmp`, `strncmp`, `strcoll`, `strxfrm`, `strchr`, `strrchr`, `strstr`, `strspn`, `strcspn`, `strpbrk`, `strtok`, `strerror` |
 | `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isblank`, `iscntrl`, `isgraph`, `isprint`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
-| `stdlib.h` | `size_t`, `wchar_t`, `div_t`, `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`, `abort`, `getenv`, `system` |
+| `stdlib.h` | `size_t`, `wchar_t`, `div_t`, `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`, `abort`, `getenv`, `system`, `MB_CUR_MAX`, `mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs` (§ Multibyte and wide characters) |
+| `wchar.h` | `wchar_t`, `size_t`, `mbstate_t`, `wint_t`, `NULL`, `WCHAR_MIN`, `WCHAR_MAX`, `WEOF`; `wcstod`, `wcstof`, `wcstold`, `wcstol`, `wcstoll`, `wcstoul`, `wcstoull`; `wcscpy`, `wcsncpy`, `wmemcpy`, `wmemmove`, `wcscat`, `wcsncat`, `wcscmp`, `wcscoll`, `wcsncmp`, `wcsxfrm`, `wmemcmp`, `wcschr`, `wcscspn`, `wcspbrk`, `wcsrchr`, `wcsspn`, `wcsstr`, `wcstok`, `wmemchr`, `wcslen`, `wmemset`; `btowc`, `wctob`, `mbsinit`, `mbrlen`, `mbrtowc`, `wcrtomb`, `mbsrtowcs`, `wcsrtombs` — all of C99 §7.24 but the wide input and output and `struct tm` (§ Multibyte and wide characters) |
+| `wctype.h` | `wint_t`, `wctrans_t`, `wctype_t`, `WEOF`, `iswalnum` … `iswxdigit`, `iswctype`, `wctype`, `towlower`, `towupper`, `towctrans`, `wctrans` — ASCII alone classified and mapped, the "C" locale's (§ Multibyte and wide characters) — all of C99 §7.25 |
 | `signal.h` | `sig_atomic_t`, `SIG_DFL`, `SIG_ERR`, `SIG_IGN`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGINT`, `SIGSEGV`, `SIGTERM`, `signal`, `raise` (§ Signals) |
 | `locale.h` | `struct lconv`, `NULL`, the `LC_` macros, `setlocale`, `localeconv` — the "C" locale alone (§ Locales) |
 | `time.h` | `NULL`, `CLOCKS_PER_SEC`, `size_t`, `clock_t`, `time_t`, `struct tm`, `clock`, `difftime`, `mktime`, `time`, `asctime`, `ctime`, `gmtime`, `localtime`, `strftime` — UTC, the one time zone (§ Time) — all of C99 §7.23 |
@@ -83,8 +85,9 @@ macros, each making a constant of its type's promotion (`UINT16_C(c)` is `c ## U
 `int` takes `hh` or `h`, which its promoted argument reads the same); the `SCN` macros name each type's own
 type, which scanf stores exactly (`SCNd32` is `"ld"`; `SCNd16` and `SCNdPTR` are `"d"` beside a 16-bit
 `int`, where `int16_t` and `intptr_t` are `int`, and `"hd"` beside a 32-bit one, where they are
-`short` — written in for the width, as `UINT16_C` is); `wcstoimax` and `wcstoumax` are absent with the wide
-characters. `offsetof` is the compiler's `__builtin_offsetof` (`cc.md` § The type
+`short` — written in for the width, as `UINT16_C` is); `wcstoimax` and `wcstoumax` are declared with
+`wchar_t`'s own type, written in, so that `inttypes.h` names no `wchar_t` (C99 §7.8.2.4 has a program
+include `stddef.h` or `wchar.h` for it). `offsetof` is the compiler's `__builtin_offsetof` (`cc.md` § The type
 checker), so it is an integer constant expression, as C99 §7.17 asks.
 
 **`float.h`** describes `float` as IEEE binary32 and `double` and `long double` as binary64
@@ -154,7 +157,9 @@ is not one; no digits give 0, and a value outside `int` (`long`, `long long`) is
 `strtoll` and `strtoull` read as `strtol` and `strtoul` do, in 64 bits, through their own core,
 `__mica_strtoll`, so a program converting to `long` links no 64-bit code; out of range they answer
 `LLONG_MAX` or `LLONG_MIN` and `ULLONG_MAX`. `inttypes.h`'s `strtoimax` and `strtoumax` are calls of
-them, and `imaxabs` and `imaxdiv` are `llabs` and `lldiv` over `intmax_t`, each its own member.
+them, and `imaxabs` and `imaxdiv` are `llabs` and `lldiv` over `intmax_t`, each its own member. Both
+cores, and `strtod`'s, also read a wide string for `wchar.h`'s `wcstol` and its fellows (§ Multibyte
+and wide characters).
 `strtol` and `strtoul` share one internal member, `__mica_strto`, which reads C99 §7.20.1.4's subject
 sequence: white space, a sign, then digits of the base — base 0 reads `0x` or `0X` as 16, a leading
 `0` as 8, else 10, and base 16 may begin with `0x` — where a `0x` with no hexadecimal digit after it
@@ -168,7 +173,9 @@ numerator's sign. `qsort` is a heapsort — O(n log n)
 comparisons on any input, no recursion, no memory beyond its frame — so equal elements may end in
 any order; `bsearch` passes the key as the first argument of every comparison (C99 §7.20.5.1).
 
-Not provided: `fenv.h`, any locale but "C", wide and multibyte characters (`mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs`, `MB_CUR_MAX`), time.
+Not provided: `fenv.h`, any locale but "C", and `wchar.h`'s wide input and output (`fwprintf`,
+`fwscanf`, `fgetwc`, `fputwc`, `fwide`, `swprintf`, `wcsftime` and the rest), with `struct tm`, which
+only `wcsftime` uses; `printf`'s and `scanf`'s `l` before `c`, `s` and `[`.
 
 ## Testing
 
@@ -1356,7 +1363,8 @@ the one call of `_abort` (§ Size budget). PDCLib's `abort`, which this follows,
 answers `"C"` for a `locale` of `"C"`, of `""` (the native environment, which here is "C") or of
 `NULL` (a query), and `NULL` for any other name (`"fr"`, `"POSIX"`, `"C.UTF-8"`) or a category that is
 no `LC_` macro; nothing changes either way, there being nothing to change. The library's `ctype.h`,
-`printf`, `strtod`, `strcoll` and `strxfrm` are the "C" locale's whatever is asked.
+`printf`, `strtod`, `strcoll` and `strxfrm` are the "C" locale's whatever is asked, as are the
+multibyte encoding, UTF-8, and `wctype.h` (§ Multibyte and wide characters).
 
 **`localeconv()`** answers one static `struct lconv` with the "C" values of §7.11.2.1:
 `decimal_point` `"."`, the nine other strings `""`, and the fourteen `char` members `CHAR_MAX`. The
@@ -1367,6 +1375,72 @@ unsigned and 127 where it is signed, and a unit may be compiled either way over 
 `__mica_localeconv`, which writes it into the fourteen members on each call; the function itself, as
 `(localeconv)()` or through a pointer, gives the library's, which a unit of the other `char` reads as
 −1 or 127 against its own 127 or 255.
+
+## Multibyte and wide characters
+
+`stdlib.h`'s multibyte functions (C99 §7.20.7-8), `wchar.h` but its wide input and output (§7.24) and
+`wctype.h` (§7.25) are mica's own, written from C99's text alone, one function to a member
+(`libc/src/wchar/`, `libc/src/wctype/`, and `stdlib/` and `inttypes/` for theirs).
+
+**The encoding.** The "C" locale's multibyte characters are UTF-8, and a wide character is one
+`wchar_t` (`abi.md` § Data types: 16 bits, unsigned) holding a character of the Basic Multilingual
+Plane, U+0000 to U+FFFF but the surrogates D800-DFFF, as its value. A multibyte character is
+therefore one to three bytes, and **`MB_CUR_MAX` and `MB_LEN_MAX` are 3**: 00-7F alone; C2-DF and
+one continuation byte 80-BF; E0-EF and two, the first A0-BF after E0 and 80-9F after ED. Everything
+else is **EILSEQ**: an overlong spelling (C0 80, C1 BF, E0 80 80, E0 9F BF), an encoded surrogate
+(ED A0 80 … ED BF BF), a continuation byte with no lead, a lead whose next byte does not continue it,
+F5-FF, and **F0-F4, a character past U+FFFF**, which no `wchar_t` holds. `wcrtomb` refuses a
+surrogate `wchar_t` the same way. U+FFFF converts like any character and as a `wint_t` equals
+`WEOF` (0xFFFF, a noncharacter; `abi.md` § Data types).
+
+A character past U+FFFF is refused rather than converted to and from a surrogate pair: C99 makes a
+`wchar_t` hold every character of the locale (§3.7.3, §7.17p2), so a pair would be two wide
+characters for one multibyte one — `mbrtowc` answering half a character and keeping the other in
+`mbstate_t`, `wcrtomb` keeping a lone high surrogate across calls, and `MB_CUR_MAX` 4 — which no
+conforming caller expects. Refusing them keeps each wide character one character and the conversions
+stateless but for a character cut across calls. The cost is b8cc's `L"…"`, which writes a character
+past U+FFFF as its surrogate pair (`cc.md` § Wide character constants and wide string literals): such
+a literal holds two `wchar_t` that `wcstombs` refuses with EILSEQ. Every other wide literal converts
+to the narrow literal of the same text and back.
+
+**The state.** UTF-8 has no shift states, so `mblen`, `mbtowc` and `wctomb` with a null pointer answer
+0, and `mbsinit` is true of any state but one in the middle of a character. `mbstate_t` holds the bits
+of a character `mbrtowc` has read part of and the continuation bytes it still needs; a zeroed one is
+the initial state. `mbrtowc` and `mbrlen` answer (size_t)-2 when every byte given is a prefix of a
+character, keeping it, and the call that completes it answers the bytes it took; a byte that cannot
+continue it is EILSEQ, checked at the byte (E0 then 9F is refused at the 9F, across calls too), and
+leaves the initial state. A null `mbstate_t *` is each function's own static state: `mbrtowc`'s,
+`mbrlen`'s and `mbsrtowcs`'s are three. `wcrtomb` and `wcsrtombs` neither read nor change the state.
+`mbtowc` and `mblen` are `mbrtowc` from the initial state on every call, so a cut character is -1.
+
+**The strings.** `mbsrtowcs` and `wcsrtombs` stop at the null character, which they store and after
+which `*src` is a null pointer; at `len`, `*src` past the last character converted — `wcsrtombs` never
+storing part of a character, so a `len` that will not hold the next one stops before it; and at a bad
+sequence or a surrogate, with (size_t)-1, EILSEQ and `*src` at it. With a null `dst` neither reads
+`len` nor changes `*src`. `mbstowcs` and `wcstombs` are the two from the initial state.
+
+**Classification.** In the "C" locale `wctype.h` classifies and maps ASCII alone, as C99 permits
+(§7.25.2.1, §7.25.3.1): a wide character below 0x80 is in the classes `ctype.h` puts it in and maps as
+`tolower` and `toupper` map it; every other — é, U+00A0, WEOF — is in no class and maps to itself.
+`wctype` answers 1 to 12 for `"alnum"`, `"alpha"`, `"blank"`, `"cntrl"`, `"digit"`, `"graph"`,
+`"lower"`, `"print"`, `"punct"`, `"space"`, `"upper"` and `"xdigit"`, `wctrans` 1 and 2 for
+`"tolower"` and `"toupper"`, and each 0 for any other name, which `iswctype` and `towctrans` read as
+the class of nothing and the mapping that changes nothing. `wctype_t` and `wctrans_t` are `unsigned
+char`. `btowc` answers a byte below 0x80 as itself and WEOF for EOF and every byte from 0x80 up, which
+is never a character alone; `wctob` answers EOF for every wide character from 0x80 up.
+
+**The wide strings.** The functions of §7.24.4 compare `wchar_t` values, which are unsigned, so 0xFFFF
+is above every other; `wcscoll` is `wcscmp` and `wcsxfrm` copies, the "C" locale's order; `wcstok`
+takes C99's third argument and keeps its place there, so two strings may be split at once.
+
+**The numeric conversions.** `wcstol`, `wcstoul`, `wcstoll`, `wcstoull`, `wcstoimax`, `wcstoumax`,
+`wcstod`, `wcstof` and `wcstold` read the subject sequences of their narrow fellows through the same
+cores — `__mica_strto`, `__mica_strtoll` and `__mica_strtod`, each told whether its string is of
+`wchar_t` — so they read, round and set ERANGE exactly as `strtol` and `strtod` do (§ strtod). A wide
+character past the basic character set is in no class there either, whatever its low byte: U+0131 is
+no digit 1 and U+0120 no space. `wcstold` is `wcstod` under a second name, and with a binary32
+`double` `wcstod` and `wcstold` are `wcstof` (§ The 32-bit double). A program converting to an integer
+links none of the floating code.
 
 ## Time
 
@@ -1569,7 +1643,8 @@ outcome, captured once, for the default target, `-mint32` and `-fsigned-char`, a
 Target sizes: `crt0` under 64 bytes, `string.h` complete under 1324 bytes, `printf` under 2176
 bytes, `printf` with its floating conversions under 8128, strtod under 8064, `sscanf` under 2496 and
 scanf's floating conversions under 1088 more, the stream core under
-1136 bytes, the allocator under 768, `time.h` under 9856 and its `strftime` under 3392; of the transcendental functions' C, exp under 2752, sin under
+1136 bytes, the allocator under 768, `time.h` under 9856 and its `strftime` under 3392, the multibyte and wide characters under 4352 and
+their `mbrtowc` under 384; of the transcendental functions' C, exp under 2752, sin under
 7680, pow under 11008, and the double ones together under 73728; of the float functions' own C
 (§ The float forms), expf under 2304, sinf under 3328, powf under 6272, and every float member of
 `math.h` together under 45952. Each budget is the measurement below with about a tenth more, room for
@@ -1594,15 +1669,15 @@ pass):
 | `memset` | 32 (47) | `isalnum` | 56 (59) | `ldiv` | 79 (81) |
 | `memcmp` | 68 (93) | `isspace` | 32 (35) | `atoi` | 133 (163) |
 | `strlen` | 25 (43) | `isupper` | 24 (27) | `atol` | 232 (256) |
-| `strcpy` | 31 (47) | `islower` | 24 (27) | `__mica_strto` | 554 (612) |
-| `strncpy` | 65 (102) | `isxdigit` | 56 (59) | `strtol` | 163 (174) |
-| `strcat` | 43 (67) | `ispunct` | 72 (75) | `strtoul` | 104 (110) |
+| `strcpy` | 31 (47) | `islower` | 24 (27) | `__mica_strto` | 678 (728) |
+| `strncpy` | 65 (102) | `isxdigit` | 56 (59) | `strtol` | 166 (178) |
+| `strcat` | 43 (67) | `ispunct` | 72 (75) | `strtoul` | 107 (114) |
 | `strcmp` | 60 (81) | `toupper` | 26 (29) | `llabs`, `imaxabs` | 109 (111) each |
 | `strncmp` | 73 (101) | `tolower` | 26 (29) | `lldiv`, `imaxdiv` | 126 (128) each |
 | `strchr` | 44 (57) | `isblank` | 24 (27) | `atoll` | 400 (424) |
-| `strrchr` | 49 (61) | `iscntrl` | 28 (33) | `__mica_strtoll` | 834 (892) |
-| `strstr` | 71 (100) | `isgraph` | 24 (27) | `strtoll` | 304 (315) |
-| `strerror` | 46 (66) | `isprint` | 24 (27) | `strtoull` | 210 (216) |
+| `strrchr` | 49 (61) | `iscntrl` | 28 (33) | `__mica_strtoll` | 958 (1008) |
+| `strstr` | 71 (100) | `isgraph` | 24 (27) | `strtoll` | 307 (319) |
+| `strerror` | 46 (66) | `isprint` | 24 (27) | `strtoull` | 213 (220) |
 | `memchr` | 44 (63) | | | `strtoimax`, `strtoumax` | 48 (50) each |
 | `strncat` | 62 (97) | | | `rand` | 19 (24) |
 | `strspn` | 70 (104) | | | `srand` | 6 (6) |
@@ -1617,7 +1692,7 @@ pass):
 | | | | | `div` | 47 (51) |
 | | | | | `atexit` | 83 (96) |
 | | | | | `_Exit`, `getenv`, `system` | 8 (8), 3 (8), 12 (16) |
-| **total** | **1204 (1703)** | **total** | **480 (524)** | **total** | **5059 (5602)** |
+| **total** | **1204 (1703)** | **total** | **480 (524)** | **total** | **5319 (5850)** |
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
@@ -1673,18 +1748,37 @@ Most of it is 64-bit arithmetic, inline or in the runtime's helpers: a program c
 `asctime`'s array 49 bytes beside a 16-bit `int` (73 beside a 32-bit one), room for any field.
 `time.h` is held under 9856 bytes and `strftime` under 3392.
 
+| conversions | bytes | wide strings | bytes | numbers, `wctype.h` | bytes |
+| --- | --- | --- | --- | --- | --- |
+| `mblen`, `mbtowc`, `wctomb` | 16 (19), 58 (68), 23 (29) | `wcscpy`, `wcsncpy` | 32 (47), 105 (132) | `wcstol`, `wcstoul` | 167 (178), 108 (114) |
+| `mbstowcs`, `wcstombs` | 42 (48), 28 (35) | `wmemcpy`, `wmemmove` | 55 (71), 107 (131) | `wcstoll`, `wcstoull` | 308 (319), 214 (220) |
+| `btowc`, `wctob`, `mbsinit` | 19 (24), 15 (18), 18 (28) | `wcscat`, `wcsncat` | 46 (67), 69 (96) | `wcstoimax`, `wcstoumax` | 48 (50) each |
+| `mbrlen` | 28 (32) | `wcscmp`, `wcsncmp`, `wcscoll` | 63 (82), 72 (99), 12 (14) | `iswalnum` … `iswxdigit` | 26 (29) each |
+| `mbrtowc` | 330 (373) | `wcsxfrm`, `wmemcmp` | 36 (51), 110 (127) | `iswctype`, `wctype` | 55 (59), 64 (82) |
+| `wcrtomb` | 171 (198) | `wcschr`, `wcsrchr` | 30 (45), 39 (55) | `towlower`, `towupper` | 19 (22) each |
+| `mbsrtowcs` | 151 (178) | `wcsspn`, `wcscspn`, `wcspbrk` | 86 (108) each, 35 (41) | `towctrans`, `wctrans` | 37 (41), 43 (49) |
+| `wcsrtombs` | 182 (227) | `wcsstr`, `wcstok` | 108 (127), 133 (155) | | |
+| | | `wmemchr`, `wcslen`, `wmemset` | 33 (52), 29 (45), 42 (58) | | |
+| **total** | **1081 (1277)** | **total** | **1328 (1711)** | **total** | **1442 (1554)** |
+
+The multibyte and wide characters come to 3851 bytes (4542), and `wcstod` and `wcstof` to 135 more
+(the floating conversions' table), held together under 4352 and `mbrtowc` under 384. Their numeric
+conversions share `strtol`'s and `strtod`'s cores, which reading a wide string made 124 bytes larger
+each for `__mica_strto` and `__mica_strtoll` and 226 for `__mica_strtod`.
+
 | floating conversions | bytes | assembly | bytes |
 | --- | --- | --- | --- |
 | `__mica_format_float` | 4690 (5273) | `__mica_halve12` | 123 |
 | `__mica_unpack` | 489 (495) | `__mica_quadruple` | 77 |
 | `__mica_pack` | 2096 (2149) | `__mica_big_mul10` | 70 |
-| `__mica_strtod` | 5060 (5611) | `__mica_big_mul125` | 78 |
-| `strtod`, `strtof`, `atof` | 85 (88), 42 (47), 45 (48) | `__mica_big_sub` | 60 |
+| `__mica_strtod` | 5286 (5819) | `__mica_big_mul125` | 78 |
+| `strtod`, `strtof`, `atof` | 88 (92), 45 (51), 45 (48) | `__mica_big_sub` | 60 |
 | `__mica_fpwork` | 0 (784 bytes of `.bss`) | `__mica_big_half` | 21 |
 | `__mica_scan_float` | 985 (1045) | `__mica_float_hook` | 0 (2 bytes of `.rodata`) |
 | | | `__mica_scan_hook` | 0 (2 bytes of `.rodata`) |
 | | | each alias (`fabsl`, …) | 3 |
-| **total** | **13492 (14756)** | **total** | **429, and 108 of aliases** |
+| `wcstod`, `wcstof` | 89 (92), 46 (51) | | |
+| **total** | **13859 (15115)** | **total** | **429, and 111 of aliases** |
 
 | `math.h`: cores | bytes | `math.h`: double | bytes | `math.h`: float | bytes |
 | --- | --- | --- | --- | --- | --- |
@@ -1756,7 +1850,7 @@ pass does not touch (`jmp_setjmp_and_longjmp_sizes` holds `setjmp.h`'s). The C b
 members comes to 10976 bytes (12744), which the pass shrinks by more than a tenth; the floating
 members, nearly all 64-bit arithmetic in helper calls and memory, shrink by under a twentieth. A
 program printing a double links `printf` with its floating conversions, 7336 bytes of the 8128, and
-`libb8rt`'s 64-bit helpers; one reading one links strtod, 7257 of its 8064. `stdio.h` comes to 4799
+`libb8rt`'s 64-bit helpers; one reading one links strtod, 7699 of its 8064. `stdio.h` comes to 4799
 bytes (5716).
 Positioning — `fseek`, `ftell`, `rewind`, `fgetpos` and `fsetpos` — is 695 of them (802), linked only
 by a program that positions; `ftell` is the largest, its corrections being 32-bit arithmetic on the

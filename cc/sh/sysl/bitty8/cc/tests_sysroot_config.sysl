@@ -286,7 +286,7 @@ config_headers_are_written_in()
     for cfg in [default_config(), c]
         val h = libc_include(cfg)
 
-        assert_eq(h.len(), 21)
+        assert_eq(h.len(), 23)
 
         for i in 0..<h.len()
             assert(!h[i].text.contains("@"))
@@ -336,14 +336,16 @@ config_the_default_headers_pinned()
            (docs/libc.md § Configuration); b8config.h refuses a unit compiled for the other. Plain char is
            unsigned unless the program is compiled with -fsigned-char, which the library works with either
            way; the compiler predefines __CHAR_UNSIGNED__ when it is unsigned, as gcc and clang do. A limit of
-           a type that promotes to int is an int constant (C99 §5.2.4.2.1). */
+           a type that promotes to int is an int constant (C99 §5.2.4.2.1). A multibyte character is UTF-8 of
+           at most three bytes, the "C" locale's and the only one (docs/libc.md § Multibyte and wide
+           characters). */
         #ifndef _LIMITS_H
         #define _LIMITS_H
 
         #include <b8config.h>
 
         #define CHAR_BIT 8
-        #define MB_LEN_MAX 1
+        #define MB_LEN_MAX 3
 
         #define SCHAR_MIN (-128)
         #define SCHAR_MAX 127
@@ -997,7 +999,8 @@ config_the_default_sysroot_is_the_old_one()
 
     assert_eq(names.join(" "), "crt0.b8o libc.b8a libb8host.b8a libb8rt.b8a include/stdint.h include/inttypes.h include/stdio.h include/stdlib.h " +
         "include/stddef.h include/stdbool.h include/iso646.h include/limits.h include/float.h include/string.h include/ctype.h include/stdarg.h include/errno.h " +
-        "include/sys/b8stubs.h include/setjmp.h include/assert.h include/math.h include/signal.h include/locale.h include/time.h include/b8config.h sysroot.conf")
+        "include/sys/b8stubs.h include/setjmp.h include/assert.h include/math.h include/signal.h include/locale.h include/time.h include/wchar.h include/wctype.h " +
+        "include/b8config.h sysroot.conf")
     assert(same_bytes(files[1].bytes, archive_bytes(libc_members())))
     assert(same_bytes(files[2].bytes, write_archive(host_library())))
 

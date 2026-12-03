@@ -3,14 +3,16 @@
    (docs/libc.md § Configuration); b8config.h refuses a unit compiled for the other. Plain char is
    unsigned unless the program is compiled with -fsigned-char, which the library works with either
    way; the compiler predefines __CHAR_UNSIGNED__ when it is unsigned, as gcc and clang do. A limit of
-   a type that promotes to int is an int constant (C99 §5.2.4.2.1). */
+   a type that promotes to int is an int constant (C99 §5.2.4.2.1). A multibyte character is UTF-8 of
+   at most three bytes, the "C" locale's and the only one (docs/libc.md § Multibyte and wide
+   characters). */
 #ifndef _LIMITS_H
 #define _LIMITS_H
 
 #include <@CONFIG_HEADER@>
 
 #define CHAR_BIT 8
-#define MB_LEN_MAX 1
+#define MB_LEN_MAX 3
 
 #define SCHAR_MIN (-128)
 #define SCHAR_MAX 127

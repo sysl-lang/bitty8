@@ -5,12 +5,12 @@
 #include <limits.h>
 #include <errno.h>
 
-unsigned long long __mica_strtoll(const char *s, char **end, int base, int *state);
+unsigned long long __mica_strtoll(const char *s, char **end, int base, int *state, int wide);
 
 unsigned long long strtoull(const char *s, char **end, int base)
 {
     int state;
-    unsigned long long n = __mica_strtoll(s, end, base, &state);
+    unsigned long long n = __mica_strtoll(s, end, base, &state, 0);
 
     if (state & 2) {
         errno = ERANGE;

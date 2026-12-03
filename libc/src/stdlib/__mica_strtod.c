@@ -1,8 +1,10 @@
 /* __mica_strtod: the core of strtod, strtof and strtold (C99 §7.20.1.3, docs/libc.md § strtod). It
    answers the bits of the double (single: of the float, in the low 32) that s spells, rounded once to
-   nearest with ties to even, and sets *end, when end is not null, past what it read. The digits go
-   through __mica_fpbegin, __mica_fpdigit and __mica_fpend (__fp.h) one at a time, which the scanf
-   family's floating conversions call as they read a stream (docs/libc.md § Formatted input).
+   nearest with ties to even, and sets *end, when end is not null, past what it read. With wide, s
+   holds wchar_t and the subject sequence is wcstod's (C99 §7.24.4.1.1), a wide character past the
+   basic character set matching none of its characters. The digits go through __mica_fpbegin,
+   __mica_fpdigit and __mica_fpend (__fp.h) one at a time, which the scanf family's floating
+   conversions call as they read a stream (docs/libc.md § Formatted input).
 
    A decimal is read as N · 10^d, N an integer of its first 768 significant digits; a digit past them
    that is not zero becomes a final 1, which leaves every comparison with a double or a halfway point
@@ -19,6 +21,7 @@
    digits), which __mica_packf rounds; and the big integers need at most 53 bytes each of the 128-byte
    area (docs/libc.md § The 32-bit double). */
 #include <errno.h>
+#include <stddef.h>
 #include "__fp.h"
 
 /* The most significant decimal digits kept, and the bytes of each big integer. Past the digit count
@@ -159,11 +162,22 @@ static int at_least(const struct __mica_big *a, const struct __mica_big *b)
     return 1;
 }
 
+/* Whether the string read is wide, and the bytes of each of its characters. */
+static int wide, step;
+
+/* The character i places past p: a char, or a wchar_t when wide. */
+static int at(const char *p, int i)
+{
+    return wide ? (int)((const wchar_t *)p)[i] : p[i];
+}
+
 /* Whether p starts with the lowercase word w, in either case. */
 static int word(const char *p, const char *w)
 {
-    while (*w)
-        if ((*p++ | 32) != *w++)
+    int i;
+
+    for (i = 0; w[i]; i++)
+        if ((at(p, i) | 32) != w[i])
             return 0;
     return 1;
 }
@@ -186,19 +200,19 @@ static int hexit(int c)
    them only when there is at least one digit. */
 static void exponent(const char **pp, long *k)
 {
-    const char *p = *pp + 1;
-    int neg = 0;
+    const char *p = *pp + step;
+    int neg = 0, c = at(p, 0);
     long v = 0;
 
-    if (*p == '+' || *p == '-')
-        neg = *p++ == '-';
-    if (!digit(*p))
-        return;
-    while (digit(*p)) {
-        if (v < 100000)
-            v = v * 10 + (*p - '0');
-        p++;
+    if (c == '+' || c == '-') {
+        neg = c == '-';
+        p += step;
     }
+    if (!digit(at(p, 0)))
+        return;
+    for (; digit(c = at(p, 0)); p += step)
+        if (v < 100000)
+            v = v * 10 + (c - '0');
     *k += neg ? -v : v;
     *pp = p;
 }
@@ -353,49 +367,55 @@ unsigned long long __mica_fpend(long k, int neg, int single)
     return PACK(w | (r.len != 0), (int)(e - s2), neg, single);
 }
 
-unsigned long long __mica_strtod(const char *s, char **end, int single)
+unsigned long long __mica_strtod(const char *s, char **end, int single, int is_wide)
 {
     const char *p = s;
     unsigned long long v = 0;
     long k = 0;
-    int neg = 0, any = 0, h;
+    int neg = 0, any = 0, h, c;
 
-    while (*p == ' ' || (*p >= '\t' && *p <= '\r'))
-        p++;
-    if (*p == '+' || *p == '-')
-        neg = *p++ == '-';
+    wide = is_wide;
+    step = is_wide ? (int)sizeof(wchar_t) : 1;
+    while ((c = at(p, 0)) == ' ' || (c >= '\t' && c <= '\r'))
+        p += step;
+    if (c == '+' || c == '-') {
+        neg = c == '-';
+        p += step;
+    }
 
     if (word(p, "inf")) {
-        p += word(p + 3, "inity") ? 8 : 3;
+        p += (word(p + 3 * step, "inity") ? 8 : 3) * step;
         v = __mica_fpspecial(1, neg, single);
         goto done;
     }
     if (word(p, "nan")) {
-        const char *c = p + 3;
+        const char *n = p + 3 * step;
 
-        p = c;
-        if (*c == '(') {
-            while (digit(*++c) || ((*c | 32) >= 'a' && (*c | 32) <= 'z') || *c == '_')
-                ;
-            if (*c == ')')
-                p = c + 1;
+        p = n;
+        if (at(n, 0) == '(') {
+            do {
+                n += step;
+                c = at(n, 0);
+            } while (digit(c) || ((c | 32) >= 'a' && (c | 32) <= 'z') || c == '_');
+            if (c == ')')
+                p = n + step;
         }
         v = __mica_fpspecial(2, neg, single);
         goto done;
     }
 
     /* A hexadecimal has a digit after its 0x, or a point and a digit; then any is set at once. */
-    h = p[0] == '0' && (p[1] | 32) == 'x' && (hexit(p[2]) >= 0 || (p[2] == '.' && hexit(p[3]) >= 0));
+    h = at(p, 0) == '0' && (at(p, 1) | 32) == 'x' && (hexit(at(p, 2)) >= 0 || (at(p, 2) == '.' && hexit(at(p, 3)) >= 0));
     if (h)
-        p += 2;
+        p += 2 * step;
     __mica_fpbegin(h);
-    for (; __mica_fpdigit(*p); p++)
-        any |= *p != '.';
+    for (; __mica_fpdigit(c = at(p, 0)); p += step)
+        any |= c != '.';
     if (!any) {
         p = s;
         goto done;
     }
-    if ((*p | 32) == (h ? 'p' : 'e'))
+    if ((at(p, 0) | 32) == (h ? 'p' : 'e'))
         exponent(&p, &k);
     v = __mica_fpend(k, neg, single);
 done:

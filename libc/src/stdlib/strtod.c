@@ -4,12 +4,12 @@
 #include <stdlib.h>
 #include "__fp.h"
 
-unsigned long long __mica_strtod(const char *s, char **end, int single);
+unsigned long long __mica_strtod(const char *s, char **end, int single, int wide);
 
 double strtod(const char *s, char **end)
 {
     union __mica_dbits v;
 
-    v.u = __mica_strtod(s, end, 0);
+    v.u = __mica_strtod(s, end, 0, 0);
     return v.d;
 }

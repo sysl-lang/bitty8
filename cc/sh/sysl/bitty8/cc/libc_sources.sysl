@@ -78,7 +78,7 @@ private header_name(path: string) -> string = path[path.index_of("include/").unw
 // The library's public headers for a sysroot configured by `c`, by their names under `include/`: the
 // core's (`libc/include/`) and the port's (`libc/arch/bitty8/include/`: `errno.h`, `setjmp.h` and
 // `sys/b8stubs.h`, whose values are Bitty8's). `limits.h`, `stdint.h`, `inttypes.h`, `stddef.h`,
-// `stdio.h`, `stdlib.h`, `string.h`, `time.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
+// `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
 // (`header_values`), and `b8config.h` is `c` itself (`config_header`); the rest are as they are in the
 // tree. The library is compiled over the same headers it is installed with (`libc_compiled`).
 libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
@@ -107,6 +107,8 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/signal.h"))
     h.push(header("include/locale.h"))
     h.push(template("include/time.h"))
+    h.push(template("include/wchar.h"))
+    h.push(header("include/wctype.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -356,6 +358,7 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     all.push(core("src/time/strftime.c"))
     all.push(core("src/time/__mica_tm.c"))
     all.push(core("src/time/__mica_time_names.c"))
+    for s in libc_multibyte_sources() do all.push(s)
 
     for s in libc_float_sources() do all.push(s)
 
@@ -382,9 +385,34 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     b
 end libc_c_sources
 
+// The multibyte and wide characters but their floating conversions: `stdlib.h`'s multibyte functions,
+// `wchar.h`'s conversions between the two, its wide string functions and its integer conversions,
+// `inttypes.h`'s `wcstoimax` and `wcstoumax`, and `wctype.h`'s functions (`docs/libc.md` § Multibyte
+// and wide characters).
+libc_multibyte_sources() -> Buf[CSource]
+    var b: Buf[CSource] = buf()
+
+    for name in ["mblen", "mbtowc", "wctomb", "mbstowcs", "wcstombs"] do b.push(core(s"src/stdlib/${name}.c"))
+
+    for name in ["btowc", "wctob", "mbsinit", "mbrlen", "mbrtowc", "wcrtomb", "mbsrtowcs", "wcsrtombs", "wcscpy", "wcsncpy",
+            "wmemcpy", "wmemmove", "wcscat", "wcsncat", "wcscmp", "wcscoll", "wcsncmp", "wcsxfrm", "wmemcmp", "wcschr",
+            "wcscspn", "wcspbrk", "wcsrchr", "wcsspn", "wcsstr", "wcstok", "wmemchr", "wcslen", "wmemset", "wcstol",
+            "wcstoll", "wcstoul", "wcstoull"]
+        b.push(core(s"src/wchar/${name}.c"))
+
+    b.push(core("src/inttypes/wcstoimax.c"))
+    b.push(core("src/inttypes/wcstoumax.c"))
+
+    for name in ["iswalnum", "iswalpha", "iswblank", "iswcntrl", "iswdigit", "iswgraph", "iswlower", "iswprint", "iswpunct",
+            "iswspace", "iswupper", "iswxdigit", "iswctype", "wctype", "towlower", "towupper", "towctrans", "wctrans"]
+        b.push(core(s"src/wctype/${name}.c"))
+
+    b
+end libc_multibyte_sources
+
 // The floating conversions: printf's formatter and scanf's, the work area the formatter shares with
-// strtod, the unpacking and the rounding cores every exact computation starts and ends in, and
-// `stdlib.h`'s strtod, strtof and atof.
+// strtod, the unpacking and the rounding cores every exact computation starts and ends in,
+// `stdlib.h`'s strtod, strtof and atof, and `wchar.h`'s wcstod and wcstof.
 libc_float_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
@@ -397,6 +425,8 @@ libc_float_sources() -> Buf[CSource]
     b.push(wide("src/stdlib/strtod.c"))
     b.push(core("src/stdlib/strtof.c"))
     b.push(core("src/stdlib/atof.c"))
+    b.push(wide("src/wchar/wcstod.c"))
+    b.push(core("src/wchar/wcstof.c"))
     b
 end libc_float_sources
 
@@ -729,11 +759,11 @@ end libc_asm_members
 
 // The functions a library built for a binary32 `double` (`-mdouble=32`) defines as a float one under a
 // second name, each with that one, the binary64 sources left out (`CSource.binary64`): each `double`
-// function of `math.h` is its `f` one (`sin` is `sinf`) and `strtod` is `strtof`, a binary32 `double`
+// function of `math.h` is its `f` one (`sin` is `sinf`), `strtod` is `strtof` and `wcstod` `wcstof`, a binary32 `double`
 // being passed and returned as a `float` is; `__mica_fpclassify` and `__mica_signbit`, which
 // `math.h`'s macros no longer reach, are their float ones; `nexttowardf` is `nextafterf`, the `long
 // double` being binary32 too; and every name of `ALIASES` is the float function its target becomes
-// (`sinl` is `sinf`, `ldexp` `scalbnf`, `strtold` `strtof`).
+// (`sinl` is `sinf`, `ldexp` `scalbnf`, `strtold` `strtof`, `wcstold` `wcstof`).
 double32_aliases() -> Buf[(string, string)]
     var dropped: Buf[string] = buf()
     val sources = [libc_float_sources(), libc_math_sources(), libc_transcendental_sources()]
@@ -745,7 +775,8 @@ double32_aliases() -> Buf[(string, string)]
             if s.binary64 && s.tier != MathTier.Small && (!stem.starts_with("__mica_") || stem == "__mica_fpclassify" || stem == "__mica_signbit") then
                 dropped.push(stem)
 
-    val narrow = (n: string) -> if n == "strtod" then "strtof" elif n == "nexttowardf" then "nextafterf" elif dropped.contains(n) then n + "f" else n
+    val narrow = (n: string) -> if n == "strtod" then "strtof" elif n == "wcstod" then "wcstof" elif n == "nexttowardf" then "nextafterf"
+                                elif dropped.contains(n) then n + "f" else n
     var a: Buf[(string, string)] = buf()
 
     for n in dropped do a.push((n, narrow(n)))
@@ -756,7 +787,7 @@ double32_aliases() -> Buf[(string, string)]
 end double32_aliases
 
 // The functions the library defines as another one under a second name, each with that one: every
-// `long double` function of `math.h` and `strtold` are their `double` ones, `long double` being
+// `long double` function of `math.h`, `strtold` and `wcstold` are their `double` ones, `long double` being
 // binary64 and passed and returned as a `double` is (`docs/abi.md` § Calls); `nearbyint` is `rint`
 // (there is no floating-point environment, so neither raises anything); `ldexp` is `scalbn`
 // (FLT_RADIX is 2); and `nexttoward` is `nextafter`. The port writes each as a jump, so the names cost
@@ -769,7 +800,7 @@ val ALIASES = [
     ("ldexpf", "scalbnf"), ("ldexpl", "scalbn"), ("scalbnl", "scalbn"), ("scalblnl", "scalbln"), ("ilogbl", "ilogb"),
     ("logbl", "logb"), ("modfl", "modf"), ("copysignl", "copysign"), ("nanl", "nan"), ("nextafterl", "nextafter"),
     ("nexttoward", "nextafter"), ("nexttowardl", "nextafter"), ("fdiml", "fdim"), ("fmaxl", "fmax"), ("fminl", "fmin"),
-    ("fmal", "fma"), ("strtold", "strtod"), ("expl", "exp"), ("exp2l", "exp2"), ("expm1l", "expm1"),
+    ("fmal", "fma"), ("strtold", "strtod"), ("wcstold", "wcstod"),("expl", "exp"), ("exp2l", "exp2"), ("expm1l", "expm1"),
     ("logl", "log"), ("log2l", "log2"), ("log10l", "log10"), ("log1pl", "log1p"), ("powl", "pow"),
     ("cbrtl", "cbrt"), ("hypotl", "hypot"), ("sinl", "sin"), ("cosl", "cos"), ("tanl", "tan"),
     ("asinl", "asin"), ("acosl", "acos"), ("atanl", "atan"), ("atan2l", "atan2"), ("sinhl", "sinh"),

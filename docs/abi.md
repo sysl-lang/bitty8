@@ -18,7 +18,7 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
 | pointers | 2 | data and function pointers alike |
 | `size_t` / `ptrdiff_t` | 2 | `unsigned int` / `int` |
 | `wchar_t` | 2 | `unsigned int`: the unsigned type 16 bits wide, as avr-gcc's `wchar_t` is 16 bits; UTF-16, a wide string's code units each little-endian and its terminator a zero unit |
-| `wint_t` | 2 | `unsigned int`: it holds every `wchar_t` and is unchanged by the default argument promotions (C99 §7.24.1p2); 0xFFFF, a noncharacter, is left for a `WEOF`. Only `__WINT_TYPE__` and `stdint.h`'s `WINT_MIN`/`WINT_MAX` name it: there is no `wchar.h` |
+| `wint_t` | 2 | `unsigned int`: it holds every `wchar_t` and is unchanged by the default argument promotions (C99 §7.24.1p2); 0xFFFF, a noncharacter, is left for a `WEOF`. `wchar.h` and `wctype.h` declare it, `__WINT_TYPE__` and `stdint.h`'s `WINT_MIN`/`WINT_MAX` name it |
 | `_Bool` | 1 | |
 
 - Byte order is little-endian: the low byte is at the lower address.

@@ -3,12 +3,12 @@
 #include <stdlib.h>
 #include "__fp.h"
 
-unsigned long long __mica_strtod(const char *s, char **end, int single);
+unsigned long long __mica_strtod(const char *s, char **end, int single, int wide);
 
 float strtof(const char *s, char **end)
 {
     union __mica_fbits v;
 
-    v.u = (unsigned long)__mica_strtod(s, end, 1);
+    v.u = (unsigned long)__mica_strtod(s, end, 1, 0);
     return v.f;
 }
