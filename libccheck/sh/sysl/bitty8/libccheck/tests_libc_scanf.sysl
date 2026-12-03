@@ -1,0 +1,496 @@
+module sh.sysl.bitty8.libccheck
+@tests
+
+// The scanf family (`docs/libc.md` § Formatted input, C99 §7.19.6.2). Every expected value is plainly
+// right by C99 — C99's own examples among them (§7.19.6.2p19–p23) — or this document's; the floating
+// values' bits are those of the decimal named, rounded once. The tests are mica's own.
+
+import sysl.buf.{Buf, buf}
+import cc.sh.sysl.bitty8.cc.*
+import e2e.sh.sysl.bitty8.e2e.{linked_program, run_program}
+
+// What the programs print a buffer with: its `n` bytes, a null one as `.`, then a space; and the bits
+// of a float and of a double in hexadecimal.
+val scan_prelude = raw"""
+    #include <errno.h>
+    #include <stddef.h>
+    static void show(const char *s, int n) { int i; for (i = 0; i < n; i++) putchar(s[i] ? s[i] : '.'); putchar(' '); }
+    static void fbits(float f) { union { float f; unsigned long u; } v; v.f = f; printf("%08lx ", v.u); }
+    static void dbits(double d) { union { double d; unsigned long long u; } v; v.d = d; printf("%016llx ", v.u); }
+    """ + "\n"
+
+// `body` after the preludes, run by `libc_expect`.
+private scan_expect(body: string, out: string, out32: Option[string] = None, input: string = "", d32: Option[string] = None,
+        library: Library = Library.Core, steps: u64 = STEPS)
+    val _ = libc_expect(scan_prelude + body, out, out32 = out32, input = input, d32 = d32, library = library, steps = steps)
+
+// -- integers -----------------------------------------------------------------------------------------
+
+// `%d`, `%i`, `%o`, `%u`, `%x` and `%X` read strtol's subject sequences in their bases, white space
+// first, a sign included; `%i` takes the base from the prefix, `0x` sixteen, `0` eight, else ten, and
+// stops at the first character that is not a digit of it (C99 §7.19.6.2p12).
+@test
+scn_integer_conversions()
+    scan_expect(raw"""
+        int main(void) {
+            int a = 0, b = 0, c = 0, d = 0, e = 0;
+            unsigned u = 0;
+            char ch = 0;
+            pd(sscanf("  -42 +17 0x1F 017 99", "%d %d %i %i %i", &a, &b, &c, &d, &e)); pd(a); pd(b); pd(c); pd(d); pd(e); nl();
+            pd(sscanf("777 65535 ff 0XFF -1 +0x7f", "%o %u %x %X %x %x", &a, &u, &b, &c, &d, &e)); pd(a); pu(u); pd(b); pd(c); pd(d); pd(e); nl();
+            pd(sscanf("0x10 010 10 -0x10 -010", "%i%i%i%i%i", &a, &b, &c, &d, &e)); pd(a); pd(b); pd(c); pd(d); pd(e); nl();
+            pd(sscanf("08", "%i%d", &a, &b)); pd(a); pd(b);
+            pd(sscanf("0X1g", "%x%c", &a, &ch)); pd(a); pd(ch);
+            pd(sscanf("019", "%o%d", &a, &b)); pd(a); pd(b);
+            pd(sscanf("1a", "%d%c", &a, &ch)); pd(a); pd(ch);
+            pd(sscanf("0", "%x", &a)); pd(a); pd(sscanf("-0", "%i", &a)); pd(a); nl();
+            return 0;
+        }
+        """, "5 -42 17 31 15 99 \n6 511 65535 255 255 -1 127 \n5 16 8 10 -16 -8 \n2 0 8 2 1 103 2 1 9 2 1 97 1 0 1 0 \n")
+
+// An item that only begins a number — a sign alone, `0x` with no digit after it — is a matching
+// failure, its characters read: one character of look-ahead is all that is pushed back (C99
+// §7.19.6.2p9), so `0xg` leaves the `g` and `-z` the `z`.
+@test
+scn_a_prefix_of_a_number_is_a_matching_failure()
+    scan_expect(raw"""
+        int main(void) {
+            int a = 7;
+            char s[8];
+            pd(sscanf("0x", "%x", &a)); pd(sscanf("0x", "%i", &a)); pd(sscanf("0X ", "%x", &a)); pd(sscanf("-", "%d", &a));
+            pd(sscanf("- 5", "%d", &a)); pd(sscanf("+x", "%u", &a)); pd(sscanf("x", "%d", &a)); pd(sscanf("+", "%i", &a)); pd(a); nl();
+            pd(scanf("%x", &a)); pd(getchar()); pd(scanf("%d", &a)); pd(getchar());
+            pd(scanf("%d", &a)); pd(a); pd(getchar()); pd(scanf("%s", s)); ps(s); pd(scanf("%d", &a)); pd(feof(stdin) != 0); nl();
+            return 0;
+        }
+        """, "0 0 0 0 0 0 0 0 7 \n0 103 0 122 1 12 97 1 bc-1 1 \n", input = "0xg -z 12abc")
+
+// A field width bounds the characters an item may take, leading white space not counted: it can cut
+// a number, a sign or a prefix off from its digits, and the rest is read by the next directive.
+@test
+scn_a_width_cuts_an_item()
+    scan_expect(raw"""
+        int main(void) {
+            int a = 7, b = 7;
+            char s[8], t[8], ch = 0;
+            pd(sscanf("12345", "%3d%d", &a, &b)); pd(a); pd(b); pd(sscanf("-123", "%2d%d", &a, &b)); pd(a); pd(b);
+            pd(sscanf("0x1f", "%3x%d", &a, &b)); pd(a); pd(b); a = 7; pd(sscanf("0x1f", "%2x", &a)); pd(a);
+            pd(sscanf("   42", "%2d", &a)); pd(a); pd(sscanf("-5", "%1d", &a)); pd(a); nl();
+            pd(sscanf("abcdef", "%3s%s", s, t)); ps(s); ps(" "); ps(t); pd(sscanf("abcdef", "%2c%c", s, &ch)); show(s, 2); pd(ch);
+            pd(sscanf("123456", "%2d%*2d%d", &a, &b)); pd(a); pd(b); nl();
+            return 0;
+        }
+        """, "2 123 45 2 -1 23 1 1 23 0 7 1 42 0 42 \n2 abc def2 ab 99 2 12 56 \n")
+
+// The length modifiers store the value in their type, its low bytes only — the bytes beside it are
+// untouched — so a value outside the type is cut to it (C99 leaves it undefined): `%hhd` of 300 is
+// 44, of -129 127, and `%d` of 40000 is -25536 beside a 16-bit `int`.
+@test
+scn_length_modifiers()
+    scan_expect(raw"""
+        int main(void) {
+            signed char hh[3] = { 7, 7, 7 }, h2 = 0;
+            unsigned char uhh = 0;
+            short h[3] = { 7, 7, 7 };
+            int i = 0;
+            long l = 0;
+            long long ll = 0;
+            unsigned long long ull = 0;
+            intmax_t j = 0;
+            size_t z = 0;
+            ptrdiff_t t = 0;
+            pd(sscanf("300 -129 255 70000", "%hhd %hhd %hhu %hd", &hh[1], &h2, &uhh, &h[1])); pd(hh[0]); pd(hh[1]); pd(hh[2]); pd(h2); pu(uhh);
+            pd(h[0]); pd(h[1]); pd(h[2]); nl();
+            pd(sscanf("-2147483648 -9223372036854775808 18446744073709551615 -5 65535 -32768", "%ld %lld %llu %jd %zu %td", &l, &ll, &ull, &j, &z, &t));
+            printf("%ld %lld %llu %lld ", l, ll, ull, j); pu(z); pd(t); nl();
+            pd(sscanf("40000 4294967295 -1", "%d %lu %lx", &i, &l, &l)); printf("%ld %ld\n", (long)i, l);
+            return 0;
+        }
+        """, "4 7 44 7 127 255 7 4464 7 \n6 -2147483648 -9223372036854775808 18446744073709551615 -5 65535 -32768 \n3 -25536 -1\n",
+        out32 = Some("4 7 44 7 127 255 7 4464 7 \n6 -2147483648 -9223372036854775808 18446744073709551615 -5 65535 -32768 \n3 40000 -1\n"))
+
+// `inttypes.h`'s `SCN` macros store each type at its own width, the bytes beside it untouched (C99
+// §7.8.1).
+@test
+scn_the_inttypes_macros()
+    scan_expect(raw"""
+        #include <inttypes.h>
+        int main(void) {
+            int8_t a8[3] = { 7, 7, 7 };
+            int16_t a16[3] = { 7, 7, 7 };
+            int32_t a32 = 0;
+            int64_t a64 = 0;
+            uint8_t u8 = 0;
+            intmax_t m = 0;
+            intptr_t p[3] = { 7, 7, 7 };
+            uint_fast16_t f16 = 0;
+            pd(sscanf("-5 300 -70000 -9000000000 255 -3 -2 65535", "%" SCNd8 " %" SCNi16 " %" SCNd32 " %" SCNd64 " %" SCNu8 " %" SCNdMAX
+                " %" SCNdPTR " %" SCNuFAST16, &a8[1], &a16[1], &a32, &a64, &u8, &m, &p[1], &f16));
+            pd(a8[0]); pd(a8[1]); pd(a8[2]); pd(a16[0]); pd(a16[1]); pd(a16[2]); printf("%" PRId32 " %" PRId64 " ", a32, a64); pu(u8);
+            printf("%" PRIdMAX " ", m); pd(p[0]); pd(p[1]); pd(p[2]); pu(f16);
+            pd(sscanf("ff 17 777", "%" SCNx8 " %" SCNo16 " %" SCNxLEAST32, &u8, &a16[0], &a32)); pu(u8); pd(a16[0]); printf("%" PRId32, a32); nl();
+            return 0;
+        }
+        """, "8 7 -5 7 7 300 7 -70000 -9000000000 255 -3 7 -2 7 65535 3 255 15 1911\n")
+
+// `%p` reads what `%p` prints, hexadecimal with an optional `0x`, into a pointer.
+@test
+scn_a_pointer_reads_back()
+    scan_expect(raw"""
+        int main(void) {
+            void *p = 0, *q = 0;
+            char b[8];
+            sprintf(b, "%p", (void *)b);
+            pd(sscanf(b, "%p", &p)); pd(p == (void *)b); pd(sscanf("a0", "%p", &q)); pd(q == (void *)0xa0); nl();
+            return 0;
+        }
+        """, "1 1 1 1 \n")
+
+// `%n` stores the characters read so far, in the type its modifier names, takes no input, assigns
+// nothing the count includes and cannot fail; C99's EXAMPLE 4 (§7.19.6.2p24).
+@test
+scn_n_counts_and_is_not_counted()
+    scan_expect(raw"""
+        int main(void) {
+            int n1 = -1, n2 = -1, x = 0, d1 = 9, d2 = 9, i;
+            signed char cs[3] = { 7, 7, 7 };
+            long ln = 0;
+            long long lln = 0;
+            pd(sscanf("  ab 12", " ab%n %d%n", &n1, &x, &n2)); pd(n1); pd(x); pd(n2);
+            i = sscanf("123", "%d%n%n%d", &d1, &n1, &n2, &d2); pd(i); pd(d1); pd(n1); pd(n2); pd(d2); nl();
+            pd(sscanf("abc", "abc%hhn", &cs[1])); pd(cs[0]); pd(cs[1]); pd(cs[2]);
+            pd(sscanf("abcd", "ab%lncd%lln", &ln, &lln)); printf("%ld %lld ", ln, lln);
+            pd(sscanf("", "%n", &n1)); pd(n1); pd(sscanf("", "%n%d", &n1, &x)); nl();
+            return 0;
+        }
+        """, "1 4 12 7 1 123 3 3 9 \n0 7 3 7 0 2 4 0 0 -1 \n")
+
+// `%%` skips white space, as any conversion but `%c`, `%[` and `%n` does, then matches a `%`; an
+// ordinary character of the format matches itself and skips nothing (C99 §7.19.6.2p5, p8).
+@test
+scn_percent_and_ordinary_characters()
+    scan_expect(raw"""
+        int main(void) {
+            int x = 0;
+            pd(sscanf("  %5", "%%%d", &x)); pd(x); pd(sscanf("6 %", "%d%%", &x)); pd(x); pd(sscanf("5x", "%d%%", &x));
+            pd(sscanf("x", "%%")); pd(sscanf("", "%%")); pd(sscanf(" ", "%%")); nl();
+            pd(sscanf("a5", "a%d", &x)); pd(sscanf("b5", "a%d", &x)); pd(sscanf("", "a%d", &x)); pd(sscanf(" a5", "a%d", &x));
+            pd(sscanf(" a7", " a%d", &x)); pd(x); pd(sscanf("a \t\n b", "a b")); nl();
+            return 0;
+        }
+        """, "1 5 1 6 1 0 -1 -1 \n1 0 -1 0 1 7 0 \n")
+
+// The answer is the items assigned, or EOF when the input ends (or a read fails) before the first
+// conversion — a suppressed one counts as a conversion, `%n` and `%%` do not; a matching failure
+// answers the items assigned before it, 0 included (C99 §7.19.6.2p16).
+@test
+scn_eof_and_matching_failure_answers()
+    scan_expect(raw"""
+        int main(void) {
+            int x = 0, n = 0;
+            char c, s[4];
+            pd(sscanf("", "%d", &x)); pd(sscanf("   ", "%d", &x)); pd(sscanf("x", "%d", &x)); pd(sscanf("5", "%d%d", &x, &n));
+            pd(sscanf("5", "%*d%d", &x)); pd(sscanf("5 6", "%*d%d", &x)); pd(x); nl();
+            pd(sscanf("", "")); pd(sscanf("", " ")); pd(sscanf("abc", "%*s")); pd(sscanf("", "%*s")); pd(sscanf("", "%c", &c));
+            pd(sscanf("", "%[a]", s)); pd(sscanf("b", "%[a]", s)); pd(sscanf("5", "%d%%", &x)); pd(sscanf("5", "%dz", &x)); nl();
+            return 0;
+        }
+        """, "-1 -1 0 1 0 1 6 \n0 0 0 -1 -1 -1 0 1 1 \n")
+
+// -- characters, strings and scan sets ----------------------------------------------------------------
+
+// `%c` takes exactly its width of characters, one by default, white space included, and stores no
+// null character; fewer than the width is a matching failure, none an input failure. `%s` skips white
+// space and takes characters up to the next, every kind of it, storing a null character after them.
+@test
+scn_c_and_s()
+    scan_expect(raw"""
+        int main(void) {
+            char ch = 0, s[8], t[8], u[8], v[8], w[8], x[8];
+            pd(sscanf(" x", "%c", &ch)); pd(ch); pd(sscanf(" x", " %c", &ch)); pd(ch);
+            memset(s, '#', 8); pd(sscanf("abcdef", "%3c", s)); show(s, 4); pd(sscanf("ab", "%3c", s)); pd(sscanf("\n\t", "%2c", s)); pm(s, 2);
+            memset(s, '#', 8); pd(sscanf("  hello world", "%s%s", s, t)); ps(s); ps(" "); ps(t); nl();
+            pd(sscanf("a\tb\nc\vd\fe\rf", "%s%s%s%s%s%s", s, t, u, v, w, x)); ps(s); ps(t); ps(u); ps(v); ps(w); ps(x);
+            memset(s, '#', 8); pd(sscanf("abcdef", "%3s", s)); show(s, 5); nl();
+            return 0;
+        }
+        """, "1 32 1 120 1 abc# 0 1 10 9 \n2 hello world\n6 abcdef1 abc.# \n")
+
+// `%[` takes the characters in its scan list, or with `^` those not in it, up to its width, and stores
+// a null character after them: a `]` first is in the list, a `-` first or last is itself, `a-c` is a
+// range and a range downward holds its start alone; bytes from 0x80 up compare as unsigned char. No
+// character taken is a matching failure; a list with no closing `]` is one too.
+@test
+scn_scan_sets()
+    scan_expect(raw"""
+        int main(void) {
+            char s[16], t[16], ch = 0;
+            pd(sscanf("abcabd", "%[abc]%c", s, &ch)); ps(s); pd(ch); pd(sscanf("x y,z", "%[^,],%s", s, t)); ps(s); ps("|"); ps(t);
+            pd(sscanf("]a]b", "%[]a]", s)); ps(s); pd(sscanf("ab]c", "%[^]]", s)); ps(s); nl();
+            pd(sscanf("abcd", "%[a-c]", s)); ps(s); pd(sscanf("-a-b", "%[-a]", s)); ps(s); pd(sscanf("a-b", "%[a-]", s)); ps(s);
+            pd(sscanf("cab", "%[c-a]", s)); ps(s); pd(sscanf("b-dx", "%[a-c-e]", s)); ps(s); nl();
+            pd(sscanf("abcdef", "%2[a-z]%s", s, t)); ps(s); ps("|"); ps(t); pd(sscanf("b", "%[a]", s));
+            pd(sscanf("\x80\xff\x7f", "%[\x80-\xff]", s)); pm(s, 3);
+            pd(sscanf("line one\nx", "%[^\n]", s)); ps(s); pd(sscanf("aaa", "%[a", s)); pd(sscanf("abcx", "%*[abc]%s", s)); ps(s); nl();
+            pd(sscanf("ab", "%ls", s)); pd(sscanf("ab", "%lc", s)); pd(sscanf("ab", "%l[ab]", s)); nl();
+            return 0;
+        }
+        """, "2 abcab100 2 x y|z1 ]a]1 ab\n1 abc1 -a-1 a-1 c1 b-\n2 ab|cdef0 1 128 255 0 \n1 line one0 1 x\n0 0 0 \n")
+
+// -- floating values ----------------------------------------------------------------------------------
+
+// The floating conversions read strtod's subject sequences — decimal, hexadecimal, infinities and
+// NaNs in either case — each rounded once from its digits: `%f` into a float straight from the
+// decimal, `%lf` and `%Lf` into a double (C99 §7.19.6.2p12).
+@test
+scn_floating_conversions()
+    scan_expect(raw"""
+        int main(void) {
+            float f = 0;
+            double d = 0;
+            long double ld = 0;
+            int k = 0;
+            pd(sscanf("3.25", "%f", &f)); fbits(f); pd(sscanf("0.1", "%lf", &d)); dbits(d); pd(sscanf("-2.5", "%Lf", &ld)); dbits((double)ld); nl();
+            sscanf("1e10", "%e", &f); fbits(f); sscanf("-0.0", "%g", &f); fbits(f); sscanf("0x1.8p1", "%a", &f); fbits(f);
+            sscanf("0X.8P-1", "%E", &f); fbits(f); sscanf(" .5", "%f", &f); fbits(f); sscanf("5.", "%G", &f); fbits(f); nl();
+            sscanf("inf", "%F", &f); fbits(f); sscanf("-INFINITY", "%lG", &d); dbits(d); sscanf("nan", "%A", &f); fbits(f);
+            sscanf("-NaN(abc_1)", "%lf", &d); dbits(d); sscanf("+nan()", "%f", &f); fbits(f); sscanf("1e300", "%le", &d); dbits(d); nl();
+            sscanf("1.00000005960464477539062500000000001", "%f", &f); fbits(f); sscanf("1.00000005960464477539062500000000001", "%lf", &d); dbits(d);
+            pd(sscanf("1.2345", "%3f%d", &f, &k)); fbits(f); pd(k); pd(sscanf("1.5 7", "%*f%d", &k)); pd(k); nl();
+            return 0;
+        }
+        """, "1 40500000 1 3fb999999999999a 1 c004000000000000 \n501502f9 80000000 40400000 3e800000 3f000000 40a00000 \n" +
+        "7f800000 fff0000000000000 7fc00000 fff8000000000000 7fc00000 7e37e43c8800759c \n3f800001 3ff0000010000000 2 3f99999a 345 1 7 \n")
+
+// With a binary32 `double` (`-mdouble=32`) `%lf` and `%Lf` store four bytes, a float's.
+@test
+scn_floating_conversions_with_a_32_bit_double()
+    scan_expect(raw"""
+        int main(void) {
+            double d = 0;
+            long double ld = 0;
+            pd(sizeof d); sscanf("0.1", "%lf", &d); pm(&d, sizeof d); sscanf("-2.5", "%Lf", &ld); pm(&ld, sizeof ld);
+            sscanf("-inf", "%lf", &d); pm(&d, sizeof d); errno = 0; sscanf("1e300", "%lf", &d); pm(&d, sizeof d); pd(errno);
+            return 0;
+        }
+        """, "8 154 153 153 153 153 153 185 63 \n0 0 0 0 0 0 4 192 \n0 0 0 0 0 0 240 255 \n156 117 0 136 60 228 55 126 \n0 ",
+        d32 = Some("4 205 204 204 61 \n0 0 32 192 \n0 0 128 255 \n0 0 128 127 \n34 "))
+
+// An item that only begins a floating value is a matching failure, the store untouched: a sign or a
+// point alone, an exponent marker with no digit after it, `0x` with no digit, a word cut short, a
+// NaN's sequence with no closing parenthesis. Read from a stream, the one character looked at past
+// the item is all that is left to read: C99's `100ergs` leaves `rgs`, `infix` the `x`.
+@test
+scn_a_prefix_of_a_floating_value_is_a_matching_failure()
+    scan_expect(raw"""
+        int main(void) {
+            static const char *const in[] = { "-", ".", "-.e1", "1e", "1e+", "1E-x", "0x", "0x.p1", "0x1p", "infin", "infix", "nan(a",
+                "nan(a b)", "+", "e5", "x", "n", "i" };
+            float f = 7;
+            char s[8];
+            int i;
+            for (i = 0; i < 18; i++)
+                pd(sscanf(in[i], "%f", &f));
+            fbits(f); pd(sscanf("infx", "%f%s", &f, s)); fbits(f); ps(s); nl();
+            pd(scanf("%f", &f)); pd(scanf("%s", s)); ps(s); pd(scanf("%f", &f)); pd(getchar()); pd(scanf("%f", &f)); pd(getchar()); nl();
+            return 0;
+        }
+        """, "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 40e00000 2 7f800000 x\n0 1 rgs0 120 0 32 \n", input = "100ergs infix 1e+ ")
+
+// A value of more digits than any double needs is still rounded once from all of them, read from a
+// string or a stream: the halfway point between 1 and its successor goes to even, a digit 800 places
+// on decides it upward; the halfway point between 0 and the least subnormal is 0, the least
+// subnormal a digit 50 places on. A suppressed value is read and dropped.
+@test
+scn_long_decimals_round_once()
+    val tie = exact_decimal(u8192(0x20_0000_0000_0001), -53)
+    val zero = exact_decimal(1, -1075)
+    val read = raw"""
+        int main(void) {
+            double d = 7;
+            int k = 0;
+            pd(sscanf(A, "%lf", &d)); dbits(d); pd(sscanf(B, "%lf", &d)); dbits(d); pd(sscanf(C, "%lf", &d)); dbits(d); nl();
+            pd(scanf("%lf", &d)); dbits(d); pd(scanf("%lf", &d)); dbits(d); pd(scanf("%*lf%d", &k)); pd(k); nl();
+            return 0;
+        }
+        """
+
+    scan_expect(read.replace_all("A", s"\"${tie}\"").replace_all("B", s"\"${padded(tie, "0", 800) + "1"}\"").replace_all("C", s"\"${zero}\""),
+        "1 3ff0000000000000 1 3ff0000000000001 1 0000000000000000 \n1 0000000000000001 1 3ff0000000000001 1 5 \n",
+        input = s"${padded(zero, "0", 50)}1 ${padded(tie, "0", 800)}1 ${zero} 5", steps = 5 * STEPS)
+
+// -- C99's examples -----------------------------------------------------------------------------------
+
+// EXAMPLE 1 and EXAMPLE 2 of C99 §7.19.6.2p19–p20: a field width splits `56789` between `%2d` and `%f`,
+// and the `a` after the scan set's digits is the next character read.
+@test
+scn_c99_examples_1_and_2()
+    scan_expect(raw"""
+        int main(void) {
+            int n, i;
+            float x;
+            char name[50];
+            n = fscanf(stdin, "%d%f%s", &i, &x, name);
+            pd(n); pd(i); printf("%g ", x); ps(name); nl();
+            n = fscanf(stdin, "%2d%f%*d %[0123456789]", &i, &x, name);
+            pd(n); pd(i); printf("%g ", x); ps(name); pd(getchar()); nl();
+            return 0;
+        }
+        """, "3 25 5.432 thompson\n3 56 789 5697 \n", input = "25 54.32E-1 thompson\n56789 0123 56a72")
+
+// EXAMPLE 3 of C99 §7.19.6.2p21–p22: the counts 3, 2, 0, 3, 0 and EOF, `100e` failing to match `%f`.
+@test
+scn_c99_example_3()
+    scan_expect(raw"""
+        int main(void) {
+            int count;
+            float quant = 0;
+            char units[21] = "", item[21] = "";
+            do {
+                count = fscanf(stdin, "%f%20s of %20s", &quant, units, item);
+                fscanf(stdin, "%*[^\n]");
+                pd(count); printf("%g ", quant); ps(units); ps(" "); ps(item); nl();
+            } while (!feof(stdin) && !ferror(stdin));
+            return 0;
+        }
+        """, "3 2 quarts oil\n2 -12.8 degrees oil\n0 -12.8 degrees oil\n3 10 LBS dirt\n0 10 LBS dirt\n-1 10 LBS dirt\n",
+        input = "2 quarts of oil\n-12.8degrees Celsius\nlots of luck\n10.0LBS of\ndirt\n100ergs of energy\n")
+
+// -- streams --------------------------------------------------------------------------------------------
+
+// `fscanf` reads a file through its buffer and leaves the first character it did not take for the next
+// read, `ftell` counting it as unread; `vfscanf`, `vscanf` and `vsscanf` take their arguments as a
+// `va_list`; a stream that cannot read is an input failure.
+@test
+scn_streams_and_the_v_forms()
+    val r = b8_files_run(raw"""
+        #include <stdarg.h>
+        static int vs(const char *s, const char *fmt, ...) { va_list ap; int n; va_start(ap, fmt); n = vsscanf(s, fmt, ap); va_end(ap); return n; }
+        static int vf(FILE *f, const char *fmt, ...) { va_list ap; int n; va_start(ap, fmt); n = vfscanf(f, fmt, ap); va_end(ap); return n; }
+        static int v(const char *fmt, ...) { va_list ap; int n; va_start(ap, fmt); n = vscanf(fmt, ap); va_end(ap); return n; }
+        int main(void) {
+            FILE *f = fopen("f", "r"), *g = fopen("g", "w");
+            int a = 0, b = 0;
+            char s[8];
+            pd(fscanf(f, "%d%s", &a, s)); pd(a); ps(s); pd((int)ftell(f)); pd(fgetc(f)); pd(vf(f, "%d", &b)); pd(b); pd(fscanf(f, "%d", &b));
+            pd(fgetc(f)); pd(fscanf(f, "%d", &b)); pd(b); pd(fscanf(f, "%d", &b)); pd(feof(f) != 0);
+            pd(vs("4 5", "%d%d", &a, &b)); pd(a); pd(b); pd(v("%d", &a)); pd(a); pd(fscanf(g, "%d", &a)); pd(ferror(g) != 0); nl();
+            return 0;
+        }
+        """, [Fixture("f", "12ab 3x77")], [], input = "9")
+
+    assert_eq(r.output, "2 12 ab4 32 1 3 0 120 1 77 -1 1 2 4 5 1 9 -1 1 \n")
+
+// -- what a program links -------------------------------------------------------------------------------
+
+// The members a program links, by name, over the library with the port's members, or with the core's
+// own C in their place when not `overrides`.
+private scan_linked(text: string, overrides: bool = true) -> Buf[string]
+    val g = b8_compile(text)
+    val l = linked_program(pieces_with(g.text, libc_members(overrides = overrides)).view()).unwrap()
+    var names: Buf[string] = buf()
+
+    for i in 0..<l.units.len() do names.push(l.units[i].name)
+
+    names
+end scan_linked
+
+private holds(names: Buf[string], member: string) -> bool = names.view().position(n -> n == s"libc.b8a(${member})").is_some()
+
+// The floating conversions are pulled only by a unit that imports `__mica_scan_float`, which b8cc
+// writes for a unit that may reach one; `__mica_scan` reaches them through a weak import. A program
+// reading integers, strings and scan sets — `%[ef]` among them — links `__mica_scan` and the 2-byte
+// hook and none of strtod's core, its work area or its rounding; one reading a float links them. Over
+// the core's own C (a port with no weak imports) any scanf links them.
+@test
+scn_a_program_reading_no_float_links_no_float_code()
+    val ints = scan_linked("#include <stdio.h>\nint main(void) { int a; char s[4]; return sscanf(\"5 e\", \"%d %[ef]%3s\", &a, s, s); }\n")
+    val reals = scan_linked("#include <stdio.h>\nint main(void) { float f; return sscanf(\"5\", \"%f\", &f); }\n")
+    val portable = scan_linked("#include <stdio.h>\nint main(void) { int a; return sscanf(\"5\", \"%d\", &a); }\n", overrides = false)
+
+    assert(holds(ints, "__mica_scan.b8o") && holds(ints, "__mica_scan_hook.b8o"))
+    assert(!holds(ints, "__mica_scan_float.b8o") && !holds(ints, "__mica_strtod.b8o") && !holds(ints, "__mica_fpwork.b8o"))
+    assert(!holds(ints, "__mica_pack.b8o") && !holds(ints, "__format.b8o"))
+    assert(holds(reals, "__mica_scan_float.b8o") && holds(reals, "__mica_strtod.b8o") && holds(reals, "__mica_fpwork.b8o"))
+    assert(holds(reals, "__mica_pack.b8o") && holds(reals, "__mica_big_mul10.b8o") && !holds(reals, "__mica_format_float.b8o"))
+    assert(holds(portable, "__mica_scan_hook.b8o") && holds(portable, "__mica_scan_float.b8o") && holds(portable, "__mica_strtod.b8o"))
+
+// Which units import the conversions (`gen_float.sysl`): a direct call of a scanf-family function whose
+// format is a literal free of floating conversions does not — a scan list's characters are none — nor
+// a call inside the definition of a function of the family, nor one of a function the unit defines
+// itself with internal linkage; a literal with one does, suppressed or not, whatever its modifier; a
+// format that is not a literal does, every `v` function does, and so does any other use of a family
+// name. The printf family's import and the scanf family's are apart.
+@test
+scn_the_units_that_import_the_conversions()
+    val mark = "        .global __mica_scan_float\n"
+    val other = "        .global __mica_format_float\n"
+    val head = "#include <stdio.h>\n#include <stdarg.h>\n"
+
+    for body in ["int main(void) { int a; char s[9]; return scanf(\"%d %5s %[aeEfgG] %[]f] %[^f] %%f %c\", &a, s, s, s, s, s); }",
+        "int main(void) { int a; return sscanf(\"1\", \"%*d%n\", &a) + fscanf(stdin, \"%%e\"); }",
+        "int scanf(const char *f, ...) { va_list ap; int n; va_start(ap, f); n = vscanf(f, ap); va_end(ap); return n; }",
+        "int main(void) { printf(\"%f\", 1.0); return 0; }"]
+        assert(!b8_compile(head + body + "\n").text.contains(mark))
+
+    assert(!b8_compile("static int sscanf(const char *s, const char *f, ...) { return 0; }\nint main(void) { float x; return sscanf(\"1\", \"%f\", &x); }\n").text.contains(mark))
+
+    for body in ["int main(void) { float x; return scanf(\"%f\", &x); }", "int main(void) { double x; return scanf(\"%5lg\", &x); }",
+        "int main(void) { return sscanf(\"1\", \"%*e\"); }", "int main(void) { float x; char s[3]; return fscanf(stdin, \"%[x]%a\", s, &x); }",
+        "int main(int c, char **v) { int a; return sscanf(v[0], v[1], &a); }", "int f(const char *s, va_list ap) { return vscanf(s, ap); }",
+        "int f(const char *s, va_list ap) { return vsscanf(\"1\", s, ap); }", "int (*p)(const char *, const char *, ...) = sscanf;",
+        "int main(void) { int (*p)(FILE *, const char *, ...) = &fscanf; return p(stdin, \"x\"); }"]
+        val text = b8_compile(head + body + "\n").text
+
+        assert(text.contains(mark) && !text.contains(other))
+
+// A floating conversion in a program that links none — possible only for a call the compiler did not
+// see, here a unit whose import was taken out — is a matching failure, through the weak hook's null
+// pointer.
+@test
+scn_without_the_conversions_a_floating_conversion_fails()
+    val g = b8_compile(prelude + "int main(void) { int a = 0, b = 0; float x = 0; pd(sscanf(\"7 1.5 8\", \"%d %f %d\", &a, &x, &b)); pd(a); pd(b); return 0; }\n")
+    val unmarked = g.text.replace_all("        .global __mica_scan_float\n", "")
+
+    assert(unmarked != g.text)
+
+    val r = run_program(pieces_with(unmarked, libc_members()).view(), STEPS, "".bytes).unwrap()
+
+    assert_eq(r.text(), "1 7 0 ")
+
+// Over the core's own C for the members the port supplies (`Library.Portable`) scanf reads the same.
+@test
+scn_the_portable_core_reads_the_same()
+    scan_expect(raw"""
+        int main(void) {
+            float f = 0;
+            double d = 0;
+            int a = 0;
+            pd(sscanf("-12 0x1.8p1 2.5e-3 x", "%d%f%lf", &a, &f, &d)); pd(a); fbits(f); dbits(d); nl();
+            return 0;
+        }
+        """, "3 -12 40400000 3f647ae147ae147b \n", library = Library.Portable)
+
+// What a program reading one value links of the two archives and runs, at either width of `int`,
+// printed for `docs/libc.md` § Size budget. The library's text each links is held within about a tenth
+// of what it is: with a 16-bit `int`, `sscanf` of an `int` 2880 bytes, of a float 12160 (strtod's
+// core with it), `scanf` of an `int` from stdin 2880; with a 32-bit `int`, 6656, 22656 and 6656.
+@test
+scn_what_reading_a_value_costs()
+    val decls = "volatile int a; volatile float f;\n"
+    val calls = [("sscanf(\"%d\")", "sscanf(\"-1234\", \"%d\", &a);", 2880u64, 6656u64),
+        ("sscanf(\"%f\")", "sscanf(\"1.25\", \"%f\", &f);", 12160, 22656), ("scanf(\"%d\")", "scanf(\"%d\", &a);", 2880, 6656)]
+    var over: Buf[string] = buf()
+
+    for target in [default_target(), int32_target()]
+        val members = libc_members(true, target, transcendental = false)
+
+        for (name, call, budget16, budget32) in calls
+            val c = cost_of(decls, call, members, target)
+            val budget = if target.int_size == 2 then budget16 else budget32
+
+            print(s"scanf cost: int ${target.int_size * 8} bits, ${name}: ${c.bytes} bytes (${c.bss} bss, mica .text ${c.text}), ${c.steps} instructions")
+
+            if c.text >= budget then over.push(s"${name} at ${target.int_size * 8}")
+
+    assert_eq(over.join(", "), "")

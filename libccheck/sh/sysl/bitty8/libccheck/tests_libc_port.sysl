@@ -35,18 +35,18 @@ port_a_port_member_takes_the_place_of_the_cores()
     for n in portable
         if !ported.contains(n) then extra.push(n)
 
-    assert_eq(extra.join(" "), "__mica_float_hook.c __mica_halve12.c __mica_quadruple.c __mica_big_mul10.c __mica_big_mul125.c " +
-        "__mica_big_sub.c __mica_big_half.c")
-    assert_eq(portable.len(), ported.len() + 7)
-    assert_eq(names_of(libc_port_overrides()), "__mica_float_hook.s __mica_halve12.s __mica_quadruple.s __mica_big_mul10.s " +
-        "__mica_big_mul125.s __mica_big_sub.s __mica_big_half.s")
+    assert_eq(extra.join(" "), "__mica_float_hook.c __mica_scan_hook.c __mica_halve12.c __mica_quadruple.c __mica_big_mul10.c " +
+        "__mica_big_mul125.c __mica_big_sub.c __mica_big_half.c")
+    assert_eq(portable.len(), ported.len() + 8)
+    assert_eq(names_of(libc_port_overrides()), "__mica_float_hook.s __mica_scan_hook.s __mica_halve12.s __mica_quadruple.s " +
+        "__mica_big_mul10.s __mica_big_mul125.s __mica_big_sub.s __mica_big_half.s")
 
     for s in libc_replaceable_sources() do assert(names_of(libc_port_overrides()).contains(asm_name_of(s.name)))
 
     // The port's own members are there either way; only the ones in the core's place go.
     assert_eq(names_of(libc_port_required()), "setjmp.s longjmp.s")
     assert_eq(names_of(libc_port_required(int32_target())), "setjmp.s longjmp.s __b8_int32.s")
-    assert_eq(libc_asm_members().len(), libc_asm_members(overrides = false).len() + 7)
+    assert_eq(libc_asm_members().len(), libc_asm_members(overrides = false).len() + 8)
 
     // Without the transcendental functions the two libraries hold the same members by name.
     val with_port = libc_members(transcendental = false)

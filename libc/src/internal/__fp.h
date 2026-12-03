@@ -93,4 +93,17 @@ void __mica_big_mul125(struct __mica_big *n);
 void __mica_big_sub(struct __mica_big *a, const struct __mica_big *b);
 void __mica_big_half(struct __mica_big *n);
 
+/* strtod's number read one character at a time (__mica_strtod.c), as strtod and the scanf family's
+   floating conversions both read it: __mica_fpbegin starts a decimal, or a hexadecimal when is_hex (its
+   0x already read); __mica_fpdigit takes c, a digit of that base or the point, answering 0 — taking
+   nothing — for any other character or a second point; __mica_fpend answers the bits of the double
+   (single: of the float, in the low 32) the digits taken times 10^k (2^k for a hexadecimal) make,
+   negated when neg, rounded once, with ERANGE as strtod sets it; a decimal must have taken a digit.
+   The state is static: one number at a time. __mica_fpspecial answers the bits of a zero (kind 0),
+   an infinity (1) or the canonical NaN (2), negative when neg. */
+void __mica_fpbegin(int is_hex);
+int __mica_fpdigit(int c);
+unsigned long long __mica_fpend(long k, int neg, int single);
+unsigned long long __mica_fpspecial(int kind, int neg, int single);
+
 #endif

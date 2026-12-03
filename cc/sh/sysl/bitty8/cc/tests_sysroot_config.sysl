@@ -504,8 +504,8 @@ end config_the_headers_refuse_the_other_int
 // -- the library ----------------------------------------------------------------------------------
 
 // The tunables reach exactly the members that use them: the stream table and its loops (FOPEN_MAX),
-// the stream buffers (stream_buffer), setbuf (BUFSIZ), and the printf sink (sink_buffer); FILENAME_MAX
-// is the header's alone.
+// the stream buffers (stream_buffer), setbuf (BUFSIZ), the printf sink (sink_buffer), and tmpfile's
+// table of each stream's temporary name (FOPEN_MAX); FILENAME_MAX is the header's alone.
 @test
 config_the_library_differs_where_it_reads_a_tunable()
     val sources = libc_c_sources()
@@ -517,7 +517,7 @@ config_the_library_differs_where_it_reads_a_tunable()
 
         if plain != libc_compiled(sources[i], true, false, default_target(), small).text then differ.push(sources[i].name)
 
-    assert_eq(differ.join(" "), "__mica_files.c exit.c __format.c vfprintf.c fopen.c fflush.c setbuf.c")
+    assert_eq(differ.join(" "), "__mica_files.c exit.c __format.c vfprintf.c fopen.c fflush.c setbuf.c tmpfile.c")
 
     // Each tunable alone, and the one that is only the header's.
     var each: Buf[string] = buf()
@@ -531,7 +531,7 @@ config_the_library_differs_where_it_reads_a_tunable()
 
         each.push(s"${setting}: ${names.join(" ")}")
 
-    assert_eq(each.join("\n"), "fopen_max=3: __mica_files.c exit.c fopen.c fflush.c\nbufsiz=16: setbuf.c\nfilename_max=64: \n" +
+    assert_eq(each.join("\n"), "fopen_max=3: __mica_files.c exit.c fopen.c fflush.c tmpfile.c\nbufsiz=16: setbuf.c\nfilename_max=64: \n" +
         "stream_buffer=8: __mica_files.c fopen.c\nsink_buffer=4: __format.c vfprintf.c\nsbrk_margin=0: \nheap_top=0: ")
 end config_the_library_differs_where_it_reads_a_tunable
 

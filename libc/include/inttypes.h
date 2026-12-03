@@ -1,8 +1,9 @@
 /* Format conversions of the integer types (C99 §7.8, docs/libc.md): stdint.h, the printf length
    modifier and conversion for each of its types, and the intmax_t functions, each its own member of
    libc.b8a. intmax_t is long long. A type narrower than int travels promoted, so its macro reads it
-   as the conversion with hh or h does. The scanf macros (SCN...) are absent with scanf, and
-   wcstoimax and wcstoumax with the wide characters. */
+   as the conversion with hh or h does. The scanf length modifier and conversion for each type
+   (SCN...) names the type's own width, which scanf stores exactly. wcstoimax and wcstoumax are
+   absent with the wide characters. */
 #ifndef _INTTYPES_H
 #define _INTTYPES_H
 
@@ -96,6 +97,83 @@
 #define PRIuPTR "u"
 #define PRIxPTR "x"
 #define PRIXPTR "X"
+
+#define SCNd8 "hhd"
+#define SCNi8 "hhi"
+#define SCNo8 "hho"
+#define SCNu8 "hhu"
+#define SCNx8 "hhx"
+/* int16_t is int beside a 16-bit int, short beside a 32-bit one: no length modifier, or h. */
+#define SCNd16 "@SCN16@d"
+#define SCNi16 "@SCN16@i"
+#define SCNo16 "@SCN16@o"
+#define SCNu16 "@SCN16@u"
+#define SCNx16 "@SCN16@x"
+#define SCNd32 "ld"
+#define SCNi32 "li"
+#define SCNo32 "lo"
+#define SCNu32 "lu"
+#define SCNx32 "lx"
+#define SCNd64 "lld"
+#define SCNi64 "lli"
+#define SCNo64 "llo"
+#define SCNu64 "llu"
+#define SCNx64 "llx"
+
+#define SCNdLEAST8 SCNd8
+#define SCNiLEAST8 SCNi8
+#define SCNoLEAST8 SCNo8
+#define SCNuLEAST8 SCNu8
+#define SCNxLEAST8 SCNx8
+#define SCNdLEAST16 SCNd16
+#define SCNiLEAST16 SCNi16
+#define SCNoLEAST16 SCNo16
+#define SCNuLEAST16 SCNu16
+#define SCNxLEAST16 SCNx16
+#define SCNdLEAST32 SCNd32
+#define SCNiLEAST32 SCNi32
+#define SCNoLEAST32 SCNo32
+#define SCNuLEAST32 SCNu32
+#define SCNxLEAST32 SCNx32
+#define SCNdLEAST64 SCNd64
+#define SCNiLEAST64 SCNi64
+#define SCNoLEAST64 SCNo64
+#define SCNuLEAST64 SCNu64
+#define SCNxLEAST64 SCNx64
+
+#define SCNdFAST8 SCNd8
+#define SCNiFAST8 SCNi8
+#define SCNoFAST8 SCNo8
+#define SCNuFAST8 SCNu8
+#define SCNxFAST8 SCNx8
+#define SCNdFAST16 SCNd16
+#define SCNiFAST16 SCNi16
+#define SCNoFAST16 SCNo16
+#define SCNuFAST16 SCNu16
+#define SCNxFAST16 SCNx16
+#define SCNdFAST32 SCNd32
+#define SCNiFAST32 SCNi32
+#define SCNoFAST32 SCNo32
+#define SCNuFAST32 SCNu32
+#define SCNxFAST32 SCNx32
+#define SCNdFAST64 SCNd64
+#define SCNiFAST64 SCNi64
+#define SCNoFAST64 SCNo64
+#define SCNuFAST64 SCNu64
+#define SCNxFAST64 SCNx64
+
+#define SCNdMAX "jd"
+#define SCNiMAX "ji"
+#define SCNoMAX "jo"
+#define SCNuMAX "ju"
+#define SCNxMAX "jx"
+
+/* intptr_t is ptrdiff_t's type: int, or short beside a 32-bit int. */
+#define SCNdPTR "@SCNPTR@d"
+#define SCNiPTR "@SCNPTR@i"
+#define SCNoPTR "@SCNPTR@o"
+#define SCNuPTR "@SCNPTR@u"
+#define SCNxPTR "@SCNPTR@x"
 
 typedef struct {
     intmax_t quot;

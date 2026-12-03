@@ -77,8 +77,8 @@ private header_name(path: string) -> string = path[path.index_of("include/").unw
 
 // The library's public headers for a sysroot configured by `c`, by their names under `include/`: the
 // core's (`libc/include/`) and the port's (`libc/arch/bitty8/include/`: `errno.h`, `setjmp.h` and
-// `sys/b8stubs.h`, whose values are Bitty8's). `limits.h`, `stdint.h`, `stddef.h`, `stdio.h`,
-// `stdlib.h`, `string.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
+// `sys/b8stubs.h`, whose values are Bitty8's). `limits.h`, `stdint.h`, `inttypes.h`, `stddef.h`,
+// `stdio.h`, `stdlib.h`, `string.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
 // (`header_values`), and `b8config.h` is `c` itself (`config_header`); the rest are as they are in the
 // tree. The library is compiled over the same headers it is installed with (`libc_compiled`).
 libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
@@ -88,7 +88,7 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     val template = (path: string) -> CSource(header_name(path), filled(header_name(path), mica_text(path), v), false, path)
 
     h.push(template("include/stdint.h"))
-    h.push(header("include/inttypes.h"))
+    h.push(template("include/inttypes.h"))
     h.push(template("include/stdio.h"))
     h.push(template("include/stdlib.h"))
     h.push(template("include/stddef.h"))
@@ -117,7 +117,8 @@ struct HeaderValue
 
 // What the header templates' `@NAME@`s are for the sysroot `c`: the configuration header the
 // templates include, its `int`'s width, the types of `int16_t`, `intptr_t`, `size_t`, `wchar_t` and
-// the rest, the limits whose type and spelling go with the `int` (`limit_text`; `WCHAR_MIN` and
+// the rest, the length modifier scanf takes for `int16_t` and for `intptr_t` (none for an `int`, `h`
+// for a `short`), the limits whose type and spelling go with the `int` (`limit_text`; `WCHAR_MIN` and
 // `WINT_MIN` 0 likewise), and the tunables `stdio.h` defines.
 header_values(c: SysrootConfig) -> Buf[HeaderValue]
     val t = c.target
@@ -130,6 +131,8 @@ header_values(c: SysrootConfig) -> Buf[HeaderValue]
     v.push(HeaderValue("UINT16_TYPE", int_name(unsigned_of(word))))
     v.push(HeaderValue("INTPTR_TYPE", int_name(t.ptrdiff_type)))
     v.push(HeaderValue("UINTPTR_TYPE", int_name(t.size_type)))
+    v.push(HeaderValue("SCN16", if word == IInt then "" else "h"))
+    v.push(HeaderValue("SCNPTR", if t.ptrdiff_type == IInt then "" else "h"))
     v.push(HeaderValue("SIZE_TYPE", int_name(t.size_type)))
     v.push(HeaderValue("PTRDIFF_TYPE", int_name(t.ptrdiff_type)))
     v.push(HeaderValue("USHRT_MAX", limit_text(t, UShort)))
@@ -324,6 +327,18 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     all.push(core("src/stdio/rewind.c"))
     all.push(core("src/stdio/fgetpos.c"))
     all.push(core("src/stdio/fsetpos.c"))
+    all.push(core("src/stdio/gets.c"))
+    all.push(core("src/stdio/freopen.c"))
+    all.push(core("src/stdio/tmpnam.c"))
+    all.push(core("src/stdio/tmpfile.c"))
+    all.push(core("src/stdio/__mica_tmpname.c"))
+    all.push(core("src/stdio/__mica_scan.c"))
+    all.push(core("src/stdio/scanf.c"))
+    all.push(core("src/stdio/vscanf.c"))
+    all.push(core("src/stdio/sscanf.c"))
+    all.push(core("src/stdio/vsscanf.c"))
+    all.push(core("src/stdio/fscanf.c"))
+    all.push(core("src/stdio/vfscanf.c"))
     all.push(core("src/assert/__mica_assert.c"))
     all.push(core("src/signal/signal.c"))
     all.push(core("src/locale/setlocale.c"))
@@ -355,13 +370,14 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     b
 end libc_c_sources
 
-// The floating conversions: printf's formatter, the work area it shares with strtod, the unpacking and
-// the rounding cores every exact computation starts and ends in, and `stdlib.h`'s strtod, strtof and
-// atof.
+// The floating conversions: printf's formatter and scanf's, the work area the formatter shares with
+// strtod, the unpacking and the rounding cores every exact computation starts and ends in, and
+// `stdlib.h`'s strtod, strtof and atof.
 libc_float_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
     b.push(core("src/stdio/__mica_format_float.c"))
+    b.push(core("src/stdio/__mica_scan_float.c"))
     b.push(core("src/internal/__mica_fpwork.c"))
     b.push(wide("src/internal/__mica_unpack.c"))
     b.push(wide("src/internal/__mica_pack.c"))
@@ -603,12 +619,14 @@ end libc_transcendental_sources
 
 // The core's own C for the members a port may supply its own way (`docs/libc.md` § Porting):
 // `__mica_float_hook` as an ordinary reference to the floating formatter, which links it with
-// `__format`; the formatter's inner loops `__mica_halve12` and `__mica_quadruple`; and strtod's,
+// `__format`, and `__mica_scan_hook` likewise to scanf's floating conversions, linked with
+// `__mica_scan`; the formatter's inner loops `__mica_halve12` and `__mica_quadruple`; and strtod's,
 // `__mica_big_mul10`, `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half`.
 libc_replaceable_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
     b.push(core("src/stdio/__mica_float_hook.c"))
+    b.push(core("src/stdio/__mica_scan_hook.c"))
     b.push(core("src/stdio/__mica_halve12.c"))
     b.push(core("src/stdio/__mica_quadruple.c"))
     b.push(core("src/stdlib/__mica_big_mul10.c"))
@@ -658,13 +676,15 @@ libc_port_required(target: Target = default_target()) -> Buf[AsmFile] = ports(li
 // The paths under `libc/` of the Bitty8 port's members that take the place of the core's of the same
 // name (`docs/libc.md` § Porting): `__mica_float_hook`, the word through which `__format` reaches the
 // floating formatter by a weak import, so a program printing no floating value links none of it
-// (§ Floating conversions); `__mica_halve12` and `__mica_quadruple`, the formatter's inner loops; and
+// (§ Floating conversions), and `__mica_scan_hook`, the same for scanf's floating conversions
+// (§ Formatted input); `__mica_halve12` and `__mica_quadruple`, the formatter's inner loops; and
 // `__mica_big_mul10`, `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half`, strtod's (§ strtod)
 // — the loops in assembly, which costs the same at either width of `int`.
 libc_port_override_paths() -> Buf[string]
     var p: Buf[string] = buf()
 
     p.push("arch/bitty8/src/__mica_float_hook.s")
+    p.push("arch/bitty8/src/__mica_scan_hook.s")
     p.push("arch/bitty8/src/__mica_halve12.s")
     p.push("arch/bitty8/src/__mica_quadruple.s")
     p.push("arch/bitty8/src/__mica_big_mul10.s")

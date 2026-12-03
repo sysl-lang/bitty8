@@ -1,6 +1,8 @@
 /* __mica_strtod: the core of strtod, strtof and strtold (C99 §7.20.1.3, docs/libc.md § strtod). It
    answers the bits of the double (single: of the float, in the low 32) that s spells, rounded once to
-   nearest with ties to even, and sets *end, when end is not null, past what it read.
+   nearest with ties to even, and sets *end, when end is not null, past what it read. The digits go
+   through __mica_fpbegin, __mica_fpdigit and __mica_fpend (__fp.h) one at a time, which the scanf
+   family's floating conversions call as they read a stream (docs/libc.md § Formatted input).
 
    A decimal is read as N · 10^d, N an integer of its first 768 significant digits; a digit past them
    that is not zero becomes a final 1, which leaves every comparison with a double or a halfway point
@@ -201,26 +203,171 @@ static void exponent(const char **pp, long *k)
     *pp = p;
 }
 
+/* The number being read, one character at a time (__mica_fpbegin, __mica_fpdigit): whether it is
+   hexadecimal, whether its point has been read, the significand gathered so far — q for a hexadecimal,
+   N in r for a decimal — with nd significant digits in it, the power d of 10 (of 2) that scales it, and
+   the digits past those kept, or'ed into sticky. */
+static int hex, after, nd, sticky;
+static qword q;
+static long d;
+
+void __mica_fpbegin(int is_hex)
+{
+    hex = is_hex;
+    after = 0;
+    nd = 0;
+    sticky = 0;
+    q = 0;
+    d = 0;
+    r.at = __mica_fpwork;
+    r.len = 0;
+}
+
+int __mica_fpdigit(int c)
+{
+    int v;
+
+    if (c == '.') {
+        if (after)
+            return 0;
+        after = 1;
+        return 1;
+    }
+    if (hex) {
+        /* The first 15 significant hexadecimal digits, 60 bits (8, 32 bits, for a binary32 double); any
+           digit past them that is not 0 is jammed into the last bit, below at least 57 others (29). */
+        v = hexit(c);
+        if (v < 0)
+            return 0;
+        if (nd < HEXKEEP && (q || v)) {
+            q = (q << 4) | (unsigned)v;
+            nd++;
+            if (after)
+                d -= 4;
+        } else if (nd == HEXKEEP) {
+            sticky |= v;
+            if (!after)
+                d += 4;
+        } else if (after)
+            d -= 4;
+        return 1;
+    }
+    /* Decimal: the significant digits into N, the point and the dropped digits moving d. */
+    if (!digit(c))
+        return 0;
+    v = c - '0';
+    if (nd < KEEP && (nd || v)) {
+        __mica_big_mul10(&r, (unsigned)v);
+        nd++;
+        if (after)
+            d--;
+    } else if (nd == KEEP) {
+        sticky |= v;
+        if (!after)
+            d++;
+    } else if (after)
+        d--;
+    return 1;
+}
+
+unsigned long long __mica_fpspecial(int kind, int neg, int single)
+{
+    unsigned long long v = 0;
+    /* The two top bytes, which hold the sign, the exponent and the quiet bit. */
+    unsigned char *b = (unsigned char *)&v + (single ? 2 : 6);
+
+    if (kind) {
+        b[1] = 0x7F;
+        b[0] = single ? (kind == 2 ? 0xC0 : 0x80) : (kind == 2 ? 0xF8 : 0xF0);
+    }
+    if (neg)
+        b[1] |= 0x80;
+    return v;
+}
+
+unsigned long long __mica_fpend(long k, int neg, int single)
+{
+    /* The state copied into locals, which the generated code reaches more cheaply than statics. */
+    qword w = q;
+    long e = d + k;
+    int n = nd, j = sticky, s2, i, v;
+
+    if (hex) {
+        if (e > 4000)
+            e = 4000;
+        if (e < -4000)
+            e = -4000;
+        return PACK(w | (j != 0), (int)e, neg, single);
+    }
+    if (!n)
+        return __mica_fpspecial(0, neg, single);
+    if (j) {
+        __mica_big_mul10(&r, 1);
+        n++;
+        e--;
+    }
+    /* Past these the value is beyond the largest double, or below half the least subnormal. */
+    if (n + e > BIG || n + e < SMALL) {
+        errno = ERANGE;
+        return __mica_fpspecial(n + e > BIG, neg, single);
+    }
+
+    if (e >= 0) {
+        /* N · 5^d · 2^d: its top 64 bits (WBITS), the rest jammed into the last. */
+        times5(&r, e);
+        i = bits(&r) - WBITS;
+        j = 0;
+        if (i > 0) {
+            for (v = 0; v < i >> 3; v++)
+                j |= r.at[v];
+            j |= r.at[i >> 3] & ((1u << (i & 7)) - 1);
+            shr(&r, i);
+            e += i;
+        }
+        for (v = r.len; v > 0; v--)
+            w = w << 8 | r.at[v - 1];
+        return PACK(w | (j != 0), (int)e, neg, single);
+    }
+
+    /* N · 2^s / 5^-d: the quotient's bits, from the 64th (WBITS-th) down, by long division. */
+    t.at = __mica_fpwork + HALF;
+    t.at[0] = 1;
+    t.len = 1;
+    times5(&t, -e);
+    s2 = WBITS - 1 - (bits(&r) - bits(&t));
+    if (s2 >= 0)
+        shl(&r, s2);
+    else
+        shl(&t, -s2);
+    shl(&t, WBITS - 1);
+    for (i = 0; i < WBITS; i++) {
+        w += w;
+        if (at_least(&r, &t)) {
+            __mica_big_sub(&r, &t);
+            trim(&r);
+            w++;
+        }
+        __mica_big_half(&t);
+        trim(&t);
+    }
+    return PACK(w | (r.len != 0), (int)(e - s2), neg, single);
+}
+
 unsigned long long __mica_strtod(const char *s, char **end, int single)
 {
     const char *p = s;
-    qword q = 0;
-    unsigned long long inf = single ? __MICA_FEXP : __MICA_DEXP;
-    unsigned long long nan = single ? __MICA_FNAN : __MICA_DNAN;
-    unsigned long long sign = single ? __MICA_FSIGN : __MICA_DSIGN;
-    long d = 0;
-    int neg = 0, any = 0, after = 0, nd = 0, sticky = 0, s2, i, v;
+    unsigned long long v = 0;
+    long k = 0;
+    int neg = 0, any = 0, h;
 
     while (*p == ' ' || (*p >= '\t' && *p <= '\r'))
         p++;
     if (*p == '+' || *p == '-')
         neg = *p++ == '-';
-    if (!neg)
-        sign = 0;
 
     if (word(p, "inf")) {
         p += word(p + 3, "inity") ? 8 : 3;
-        q = sign | inf;
+        v = __mica_fpspecial(1, neg, single);
         goto done;
     }
     if (word(p, "nan")) {
@@ -233,137 +380,26 @@ unsigned long long __mica_strtod(const char *s, char **end, int single)
             if (*c == ')')
                 p = c + 1;
         }
-        q = sign | nan;
+        v = __mica_fpspecial(2, neg, single);
         goto done;
     }
 
-    if (p[0] == '0' && (p[1] | 32) == 'x' && (hexit(p[2]) >= 0 || (p[2] == '.' && hexit(p[3]) >= 0))) {
-        /* The first 15 significant hexadecimal digits, 60 bits (8, 32 bits, for a binary32 double); any
-           digit past them that is not 0 is jammed into the last bit, below at least 57 others (29). */
-        for (p += 2;; p++) {
-            if (*p == '.' && !after) {
-                after = 1;
-                continue;
-            }
-            v = hexit(*p);
-            if (v < 0)
-                break;
-            if (nd < HEXKEEP && (q || v)) {
-                q = (q << 4) | (unsigned)v;
-                nd++;
-                if (after)
-                    d -= 4;
-            } else if (nd == HEXKEEP) {
-                sticky |= v;
-                if (!after)
-                    d += 4;
-            } else if (after)
-                d -= 4;
-        }
-        if ((*p | 32) == 'p')
-            exponent(&p, &d);
-        if (d > 4000)
-            d = 4000;
-        if (d < -4000)
-            d = -4000;
-        q = PACK(q | (sticky != 0), (int)d, neg, single);
-        goto done;
-    }
-
-    /* Decimal: the significant digits into N, the point and the dropped digits moving d. */
-    r.at = __mica_fpwork;
-    r.len = 0;
-    for (;; p++) {
-        if (*p == '.' && !after) {
-            after = 1;
-            continue;
-        }
-        if (!digit(*p))
-            break;
-        any = 1;
-        v = *p - '0';
-        if (nd < KEEP && (nd || v)) {
-            __mica_big_mul10(&r, (unsigned)v);
-            nd++;
-            if (after)
-                d--;
-        } else if (nd == KEEP) {
-            sticky |= v;
-            if (!after)
-                d++;
-        } else if (after)
-            d--;
-    }
+    /* A hexadecimal has a digit after its 0x, or a point and a digit; then any is set at once. */
+    h = p[0] == '0' && (p[1] | 32) == 'x' && (hexit(p[2]) >= 0 || (p[2] == '.' && hexit(p[3]) >= 0));
+    if (h)
+        p += 2;
+    __mica_fpbegin(h);
+    for (; __mica_fpdigit(*p); p++)
+        any |= *p != '.';
     if (!any) {
         p = s;
         goto done;
     }
-    if ((*p | 32) == 'e')
-        exponent(&p, &d);
-    if (!nd) {
-        q = sign;
-        goto done;
-    }
-    if (sticky) {
-        __mica_big_mul10(&r, 1);
-        nd++;
-        d--;
-    }
-    /* Past these the value is beyond the largest double, or below half the least subnormal. */
-    if (nd + d > BIG) {
-        errno = ERANGE;
-        q = sign | inf;
-        goto done;
-    }
-    if (nd + d < SMALL) {
-        errno = ERANGE;
-        q = sign;
-        goto done;
-    }
-
-    if (d >= 0) {
-        /* N · 5^d · 2^d: its top 64 bits (WBITS), the rest jammed into the last. */
-        times5(&r, d);
-        i = bits(&r) - WBITS;
-        sticky = 0;
-        if (i > 0) {
-            for (v = 0; v < i >> 3; v++)
-                sticky |= r.at[v];
-            sticky |= r.at[i >> 3] & ((1u << (i & 7)) - 1);
-            shr(&r, i);
-            d += i;
-        }
-        for (v = r.len; v > 0; v--)
-            q = q << 8 | r.at[v - 1];
-        q = PACK(q | (sticky != 0), (int)d, neg, single);
-        goto done;
-    }
-
-    /* N · 2^s / 5^-d: the quotient's bits, from the 64th (WBITS-th) down, by long division. */
-    t.at = __mica_fpwork + HALF;
-    t.at[0] = 1;
-    t.len = 1;
-    times5(&t, -d);
-    s2 = WBITS - 1 - (bits(&r) - bits(&t));
-    if (s2 >= 0)
-        shl(&r, s2);
-    else
-        shl(&t, -s2);
-    shl(&t, WBITS - 1);
-    for (i = 0; i < WBITS; i++) {
-        q += q;
-        if (at_least(&r, &t)) {
-            __mica_big_sub(&r, &t);
-            trim(&r);
-            q++;
-        }
-        __mica_big_half(&t);
-        trim(&t);
-    }
-    q = PACK(q | (r.len != 0), (int)(d - s2), neg, single);
-
+    if ((*p | 32) == (h ? 'p' : 'e'))
+        exponent(&p, &k);
+    v = __mica_fpend(k, neg, single);
 done:
     if (end)
         *end = (char *)p;
-    return q;
+    return v;
 }

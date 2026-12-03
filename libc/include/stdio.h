@@ -1,4 +1,4 @@
-/* Streams and formatted output (C99 §7.19, docs/libc.md § Streams). */
+/* Streams, formatted output and input, temporary files (C99 §7.19, docs/libc.md § Streams). */
 #ifndef _STDIO_H
 #define _STDIO_H
 
@@ -26,6 +26,10 @@ typedef @SIZE_TYPE@ size_t;
 
 /* The longest path; by default the emulator's, 127 bytes, and its NUL (docs/abi.md § The sandbox). */
 #define FILENAME_MAX @FILENAME_MAX@
+
+/* tmpnam's names, tmp000 to tmp999, and its NUL (docs/libc.md § Temporary files). */
+#define L_tmpnam 7
+#define TMP_MAX 1000
 
 #define _IOFBF 0
 #define _IOLBF 1
@@ -64,7 +68,10 @@ typedef char *__mica_va_list;
 
 int remove(const char *filename);
 int rename(const char *old, const char *new);
+FILE *tmpfile(void);
+char *tmpnam(char *s);
 FILE *fopen(const char *filename, const char *mode);
+FILE *freopen(const char *filename, const char *mode, FILE *stream);
 int fclose(FILE *stream);
 int fflush(FILE *stream);
 void setbuf(FILE *stream, char *buf);
@@ -73,6 +80,7 @@ int fgetc(FILE *stream);
 int getc(FILE *stream);
 int getchar(void);
 char *fgets(char *s, int n, FILE *stream);
+char *gets(char *s);
 int ungetc(int c, FILE *stream);
 int fputc(int c, FILE *stream);
 int putc(int c, FILE *stream);
@@ -98,5 +106,11 @@ int vfprintf(FILE *stream, const char *format, __mica_va_list arg);
 int vprintf(const char *format, __mica_va_list arg);
 int vsprintf(char *s, const char *format, __mica_va_list arg);
 int vsnprintf(char *s, size_t n, const char *format, __mica_va_list arg);
+int fscanf(FILE *stream, const char *format, ...);
+int scanf(const char *format, ...);
+int sscanf(const char *s, const char *format, ...);
+int vfscanf(FILE *stream, const char *format, __mica_va_list arg);
+int vscanf(const char *format, __mica_va_list arg);
+int vsscanf(const char *s, const char *format, __mica_va_list arg);
 
 #endif

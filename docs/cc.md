@@ -913,6 +913,16 @@ only integers so links none of the floating code (`pff_the_units_that_import_the
 `pff_a_program_printing_no_float_links_no_float_code`). A `-nostdlib` program that calls a function of
 one of these names in such a way, with no library, finds the import undefined.
 
+The scanf family is the same, apart: `__mica_scan` reaches the floating conversions, `__mica_scan_float`,
+through a weak import of its own (`libc.md` § Formatted input), and the generator writes `.global
+__mica_scan_float` into a unit that may reach one — a direct call of `scanf`, `fscanf` or `sscanf` whose
+format argument is not a string literal free of `a A e E f F g G` conversions (suppressed or not,
+whatever their width and length modifier), any call of `vscanf`, `vfscanf` or `vsscanf`, and any other
+use of one of the six names — with the same exceptions. In a scanf format a scan list is passed over,
+so `%[aeEfgG]` and `%[]f]` hold no conversion. A unit importing one family's conversions imports
+nothing of the other's, and a call inside the definition of a function of either family forwards
+(`scn_the_units_that_import_the_conversions`, `scn_a_program_reading_no_float_links_no_float_code`).
+
 ## The peephole pass
 
 `peephole.sysl` rewrites a whole function — the frame's set-up and give-back and the `RET` included —

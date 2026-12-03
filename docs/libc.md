@@ -52,7 +52,7 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | --- | --- |
 | `stddef.h` | `size_t`, `ptrdiff_t`, `wchar_t` (the unsigned type 16 bits wide, `abi.md` § Data types), `NULL`, `offsetof` |
 | `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically, as `signal.h` declares it; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int` with no `wchar.h` to declare it), `INT8_C` … `UINTMAX_C` |
-| `inttypes.h` | `stdint.h`, the `PRI` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax` |
+| `inttypes.h` | `stdint.h`, the `PRI` and `SCN` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
 | `iso646.h` | the eleven alternative spellings: `and`, `and_eq`, `bitand`, `bitor`, `compl`, `not`, `not_eq`, `or`, `or_eq`, `xor`, `xor_eq` |
 | `limits.h` | `CHAR_BIT`, `INT_MAX`, `LONG_MAX`, `LLONG_MAX`, … |
@@ -64,7 +64,7 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | `signal.h` | `sig_atomic_t`, `SIG_DFL`, `SIG_ERR`, `SIG_IGN`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGINT`, `SIGSEGV`, `SIGTERM`, `signal`, `raise` (§ Signals) |
 | `locale.h` | `struct lconv`, `NULL`, the `LC_` macros, `setlocale`, `localeconv` — the "C" locale alone (§ Locales) |
 | `math.h` | the functions whose results are exact or correctly rounded by definition, and the transcendental functions within 1 ulp (§ Transcendental functions), in double, `f` and `l` forms; the classification and comparison macros; `HUGE_VAL`, `INFINITY`, `NAN`, `FP_` and `MATH_` macros, `float_t`, `double_t` (§ math.h) |
-| `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf` (§ Streams) |
+| `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `freopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `gets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `tmpfile`, `tmpnam`, `L_tmpnam`, `TMP_MAX`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf`, `fscanf`, `scanf`, `sscanf`, `vfscanf`, `vscanf`, `vsscanf` (§ Streams) — all of C99 §7.19 |
 | `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
 | `sys/b8stubs.h` | the system stubs of `abi.md` § Stubs and `_open`'s `O_` flags (Bitty8's own header) |
 | `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address; § Non-local jumps) |
@@ -79,8 +79,11 @@ of its width. `limits.h` has `LONG_MIN`, `LONG_MAX`, `ULONG_MAX`, `LLONG_MIN`, `
 macros, each making a constant of its type's promotion (`UINT16_C(c)` is `c ## U` beside a 16-bit
 `int` and `c` beside a 32-bit one, the one value written in for the width). `inttypes.h` gives the
 `PRI` macros for every type of `stdint.h` (`PRId64` is `"lld"`, `PRIdMAX` `"jd"`; a type narrower than
-`int` takes `hh` or `h`, which its promoted argument reads the same); the `SCN` macros are absent with
-`scanf`, and `wcstoimax` and `wcstoumax` with the wide characters. `offsetof` is the compiler's `__builtin_offsetof` (`cc.md` § The type
+`int` takes `hh` or `h`, which its promoted argument reads the same); the `SCN` macros name each type's own
+type, which scanf stores exactly (`SCNd32` is `"ld"`; `SCNd16` and `SCNdPTR` are `"d"` beside a 16-bit
+`int`, where `int16_t` and `intptr_t` are `int`, and `"hd"` beside a 32-bit one, where they are
+`short` — written in for the width, as `UINT16_C` is); `wcstoimax` and `wcstoumax` are absent with the wide
+characters. `offsetof` is the compiler's `__builtin_offsetof` (`cc.md` § The type
 checker), so it is an integer constant expression, as C99 §7.17 asks.
 
 **`float.h`** describes `float` as IEEE binary32 and `double` and `long double` as binary64
@@ -164,8 +167,7 @@ numerator's sign. `qsort` is a heapsort — O(n log n)
 comparisons on any input, no recursion, no memory beyond its frame — so equal elements may end in
 any order; `bsearch` passes the key as the first argument of every comparison (C99 §7.20.5.1).
 
-Not provided: `fenv.h`, `scanf`, `freopen`, `tmpfile` and `tmpnam`, any locale but "C", wide and
-multibyte characters (`mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs`, `MB_CUR_MAX`), time.
+Not provided: `fenv.h`, any locale but "C", wide and multibyte characters (`mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs`, `MB_CUR_MAX`), time.
 
 ## Testing
 
@@ -261,6 +263,9 @@ for each is in `libc_replaceable_sources`:
   whose linker has weak imports defines it as a weak reference instead, and has its compiler import
   `__mica_format_float` into a unit that may print a floating value; a program printing only integers
   then links none of the formatter (Bitty8's `__mica_float_hook.s`, § Floating conversions).
+- **`__mica_scan_hook`**, the same for the scanf family: the pointer through which `__mica_scan`
+  reaches `__mica_scan_float`, the floating conversions, which a compiler imports into a unit that may
+  read a floating value (Bitty8's `__mica_scan_hook.s`, § Formatted input).
 - **The inner loops** `__mica_halve12` and `__mica_quadruple` (the formatter's) and
   `__mica_big_mul10`, `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half` (strtod's), each
   with the contract its C states, over the structs of `__fp.h`. Bitty8's are assembly, because at a
@@ -329,13 +334,22 @@ every path when the emulator has no `--root`. **`fclose`** flushes, closes the f
 `fopen` allocated, and frees the slot, `stdin`'s, `stdout`'s and `stderr`'s included; it answers
 `EOF` when the flush or the close fails. **`remove`** and **`rename`** are `_unlink` and `_rename`.
 
+**`freopen(path, mode, f)`** (C99 §7.19.5.4) closes `f` as `fclose` does, ignoring a failure, and
+opens `path` as `fopen` would, so `f` itself now reads or writes the file: `fopen` takes the first free
+slot, and when one before `f`'s was free too the stream is moved into `f`'s. It answers `f`, or a null
+pointer with `fopen`'s error and `f` closed. A reopened `stdin` or `stdout` is a file like any other,
+fully buffered. A null `path`, which C99 makes a change of `f`'s mode with the changes allowed left to
+the implementation, allows none: it answers a null pointer with EINVAL and leaves `f` open as it was.
+
 **Reading.** `fgetc` answers the next byte as an `unsigned char`, so a byte from 0x80 up is never
 `EOF`; `getc` and `getchar` are `fgetc`, each a function and none a macro. At the end of the file the
 end-of-file indicator is set and the call answers `EOF`; once it is set nothing more is read until
 `clearerr` or `ungetc` clears it (C99 §7.19.7.1). A failed read sets the error indicator. `fgets(s,
 n, f)` stores bytes up to and including a newline, at most n − 1 of them, and a NUL; it answers `s`,
 or NULL with `s` untouched when the file ends before a byte, or on a failed read; n = 1 stores the
-NUL alone and answers `s`, and n ≤ 0 answers NULL. `fread` answers the whole elements read; a partial
+NUL alone and answers `s`, and n ≤ 0 answers NULL. **`gets(s)`** (§7.19.7.7) reads `stdin` as `fgets`
+does with no bound — it cannot know `s`'s size — up to a newline, which it reads and does not store; at
+the end of the file before a byte it answers NULL with `s` untouched, and on a failed read NULL. `fread` answers the whole elements read; a partial
 last one is stored but not counted. **`ungetc`** pushes back one byte, which the next read of any kind
 answers first, and clears the end-of-file indicator; a second push before that byte is read, `EOF`
 itself, or a stream that cannot read answers `EOF` and pushes nothing.
@@ -359,7 +373,8 @@ of `a` or `a+` goes to the end, wherever the stream was positioned.
 
 **`fflush(f)`** writes `f`'s waiting output and answers 0, or `EOF` when a write fails; a stream that
 is reading keeps its input (C99 leaves it undefined). `fflush(NULL)` flushes every open stream and
-answers `EOF` if any flush failed. **`exit`** flushes every open stream and closes its fd, then hands
+answers `EOF` if any flush failed. **`exit`** flushes every open stream and closes its fd, removing a
+`tmpfile`'s file (§ Temporary files), then hands
 its status to `_exit`, whose whole word is the emulator's outcome (C99 §7.20.4.3); `crt0` calls it
 with `main`'s result, so returning from `main` flushes too (`runtime.md` § Start-up). Before the
 flushing it calls the functions **`atexit`** registered, the last registered first (§7.20.4.3), so
@@ -435,6 +450,26 @@ flush that meets it — the call that filled the buffer, the newline of a line-b
 `fflush`, `fclose` — so with fd 1 closed, a fully buffered `putchar` answers its byte and `fflush`
 answers `EOF`, as C's buffering implies.
 
+### Temporary files
+
+**`tmpnam(s)`** (C99 §7.19.4.4) answers the names `tmp000` to `tmp999` in turn — `L_tmpnam` is 7 and
+`TMP_MAX` 1000 — each one no file held when it was answered: it opens the name for reading, and ENOENT
+says it is free, while a file or a directory there is passed over. So every call answers a different
+name. Once the `TMP_MAX` names are spent, or when an open answers any other error (EACCES for every
+path with no `--root`, `abi.md` § The sandbox), it answers a null pointer with that error in `errno`;
+when it finds a name `errno` is as it was. The name is written into `s`, or with a null `s` into a
+static array the next call writes over. It makes no file.
+
+**`tmpfile()`** (§7.19.4.3) creates the first name of the same series it can — from where its last call
+stopped, round again — with `O_CREAT | O_EXCL`, so the file is never one that was there, then opens it
+as `fopen` does with `wb+`. The file is removed when its stream is closed: by `fclose`, by `freopen`,
+and by `exit` for one still open; an abnormal end (`abort`, `_Exit`) leaves it. It answers the stream,
+or a null pointer with EEXIST when all 1000 names are taken, or with the error of any other refusal
+(EACCES with no root, EMFILE). The stream's slot is marked `__MICA_TMP` and its file's number kept in
+`tmpfile`'s own member, which hands `fclose` and `exit` the removal through the pointer
+`__mica_close_hook` at its first call, as `atexit` hands `exit` its loop: a program that makes no
+temporary file links none of it, and `fclose` and `exit` only test the mark.
+
 ### Formatted output
 
 `fprintf` and `vfprintf`, and `printf` and `vprintf` on `stdout`, gather their output in a 32-byte
@@ -499,6 +534,69 @@ same, and `l` conversions of
 unchanged (`%lx` of `0xDEADBEEFul` prints `deadbeef` on both); `%p`, a null `%s` and
 the sequences written as they stand, where the host differs or has no answer, are held to the text
 above.
+
+### Formatted input
+
+`fscanf`, `scanf` (on `stdin`), `sscanf` and their `v` forms (C99 §7.19.6.2) are one core,
+`__mica_scan`, over an input that is a stream, read through its buffer as `fgetc` reads it, or a string,
+whose NUL is its end of file. They answer the number of input items assigned, or `EOF` when an input
+failure — the end of the input, or a failed read — comes before the first conversion. A conversion
+suppressed with `*` is a conversion, `%n` and `%%` are not, so `sscanf("5", "%*d%d", &x)` answers 0
+(C99's "before any conversion"; macOS's library answers `EOF`). A matching failure answers the items
+assigned before it, 0 included.
+
+- **Directives.** White space in the format reads white space, any amount, none included. An ordinary
+  character must be the next one, which otherwise stays unread and ends the call: a matching failure.
+  Every conversion but `%c`, `%[` and `%n` skips white space first, `%%` included (§7.19.6.2p8).
+- **Conversions.** `%d %i %o %u %x %X` read strtol's subject sequence in base 10, 0 (`0x` sixteen, `0`
+  eight, else ten), 8, 10, 16 and 16, a sign included; `%p` the hexadecimal `%p` writes, `0x` optional;
+  `%a %A %e %E %f %F %g %G` strtod's (§ strtod): a decimal, a hexadecimal, `inf`, `infinity`, or `nan`
+  with an optional `(n-char-sequence)`, in either case. `%c` takes exactly its width of characters, one
+  by default, white space included, and stores no null character; `%s` characters up to white space, a
+  null character after them; `%[` the characters of its scan list — `^` first takes those not in it, a
+  `]` first is a member, a `-` first or last is itself, `a-c` is a range and a range downward holds its
+  start alone, bytes comparing as `unsigned char` — and a null character after. `%n` stores the
+  characters read so far and reads nothing; `%%` matches a `%`.
+- **A field width** bounds the characters an item may take, the white space skipped before it not
+  counted; **`*`** reads the item and stores nothing.
+- **Length modifiers** `hh h l ll j z t` before `d i o u x X n` store the type they name; `l` before a
+  floating conversion stores a double, `L` a long double (a double), none a float. An integer is read
+  modulo 2^64, its sign applied last, and stored by its low bytes, so a value outside its type is cut to
+  it — `%hhd` of 300 is 44, of −129 127, `%d` of 40000 −25536 beside a 16-bit `int`, `%u` of −1 `UINT_MAX`
+  — where C99 leaves it undefined.
+- **One character of look-ahead** (§7.19.6.2p9). An input item is the longest sequence that is, or
+  begins, a matching sequence, and the one character read past it is pushed back — onto a stream, into
+  `ungetc`'s place, which the next read of any kind answers first. Nothing more can be pushed back, so an
+  item that only begins a matching sequence is a matching failure, its characters read: a sign alone,
+  `0x` with no digit after it (`%x`, `%i`, `%p` and the floating conversions), `.`, `1e`, `1e+`, a word
+  cut short (`infin`), `nan(` with no `)`. C99's `100ergs` fails `%f`, `rgs` left to read. `%c` with
+  fewer characters than its width before the end is a matching failure as well. macOS's sscanf backs up
+  over a string as far as it likes (`0x` under `%x` is 0 there); the tests hold this text.
+- **Floating values** are rounded once, as strtod rounds them, by strtod's own core taking the item's
+  characters one at a time as they are read (`__mica_fpbegin`, `__mica_fpdigit` and `__mica_fpend` in
+  `__mica_strtod.c`), so every digit counts however many there are, and `%f` rounds the decimal to a
+  float itself, never through a double. Beside a binary32 `double` (`-mdouble=32`) `%lf` and `%Lf` store
+  a float.
+- **Absent**: `l` before `c`, `s` and `[` (wide characters), a matching failure. `L` before an integer
+  conversion stores a `long long`. A scan list with no closing `]`, or a conversion outside the set, is
+  a matching failure (C99 leaves both undefined).
+
+**What a program pays.** `__mica_scan` reaches the floating conversions, `__mica_scan_float`, only
+through `__mica_scan_hook`, a 2-byte assembly member holding `.word __mica_scan_float` behind a weak
+import, as `__format` reaches printf's (§ Floating conversions; the core's own definition, for a port
+without weak imports, is an ordinary reference, § Porting). b8cc imports `__mica_scan_float` into a unit
+that may reach one (`cc.md` § The printf family's floating conversions), which pulls in strtod's core,
+its work area and its rounding. A program reading only integers, strings and scan sets links none of
+them, and a floating conversion in it — possible only through a call the compiler did not see — is a
+matching failure. With a 16-bit `int`, a program calling `sscanf("-1234", "%d", &a)` links 2615 bytes
+of the library's `.text` and runs 2192 instructions; `sscanf("1.25", "%f", &f)` links 10985 (strtod's
+core with it) and runs 21229; `scanf("%d", &a)` links 2612. With a 32-bit `int` they are 6066 bytes
+and 3674 instructions, 20598 and 32364, and 6063 (`scn_what_reading_a_value_costs` holds each within
+about a tenth more).
+
+The tests hold every conversion, modifier, width and failure, and C99's EXAMPLEs 1 to 4, to values
+plainly right by C99, the floating ones to the bits of the decimal named; where macOS's library
+answers otherwise (the backing up, a suppressed conversion before `EOF`), to this text.
 
 ## Floating point
 
@@ -599,6 +697,13 @@ The two big integers live in `__mica_fpwork`, 392 bytes each; their inner loops 
 times 125, subtraction and halving — are the assembly members `__mica_big_mul10`, `__mica_big_mul125`,
 `__mica_big_sub` and `__mica_big_half`. strtod's frame is 56 bytes, about 80 at its deepest. An ordinary
 decimal takes 150 000 to 350 000 instructions; one of 800 digits about 4 million.
+
+The number is taken one character at a time: `__mica_fpbegin` starts a decimal or a hexadecimal,
+`__mica_fpdigit` takes each digit and the point, and `__mica_fpend` applies the exponent, the sign and
+the rounding (`__mica_fpspecial` makes a zero, an infinity or the NaN). strtod is a front over these,
+reading the subject sequence from its string; scanf's floating conversions are another, reading from
+the stream with one character of look-ahead (§ Formatted input), so both round alike and neither holds
+the digits. The state is static: one number at a time.
 
 Overflow answers ±`HUGE_VAL` (±`HUGE_VALF` for strtof) and sets ERANGE; underflow sets ERANGE when the
 result is subnormal or zero and not exact (§ Range errors) — C99 leaves whether to the
@@ -936,17 +1041,17 @@ holds each within its budget):
 
 | call | bytes | `.bss` | instructions |
 | --- | --- | --- | --- |
-| `printf("%f\n", 3.14159)` | 9110 → 7630 | 1055 → 399 | 39 966 → 12 471 |
-| `strtod("3.14159")` | 8413 → 6623 | 1049 → 393 | 28 889 → 11 124 |
-| `sin(2.5)` | 10 952 → 5436 | 257 → 257 | 79 837 → 25 240 |
-| `exp(0.75)` | 9068 → 4123 | 257 → 257 | 60 942 → 9361 |
-| `pow(2.5, 0.75)` | 18 460 → 8876 | 257 → 257 | 164 988 → 28 083 |
+| `printf("%f\n", 3.14159)` | 9135 → 7655 | 1059 → 403 | 39 966 → 12 471 |
+| `strtod("3.14159")` | 8651 → 6965 | 1073 → 413 | 29 230 → 11 429 |
+| `sin(2.5)` | 10 812 → 5461 | 261 → 261 | 79 073 → 25 240 |
+| `exp(0.75)` | 9010 → 4148 | 261 → 261 | 60 642 → 9361 |
+| `pow(2.5, 0.75)` | 18 111 → 8901 | 261 → 261 | 163 010 → 28 083 |
 
 printf's own floating members (`printf`, `vfprintf`, `__format`, the formatter and its loops) are 7336
-bytes and 5891; strtod's (with its packing and big-integer loops) 7257 and 5502. The whole library's
-`.text` is 146 770 bytes by default and 60 410 under `-mdouble=32`; with `-mint32`, 191 908 and 92 886.
-Budgets: printf("%f") within 8192 bytes, strtod 7168, sin 5888, exp 4480, pow 9600, the library within
-65 536.
+bytes and 5891; strtod's (with its packing and big-integer loops) 7470 and 5819. The whole library's
+`.text` is 152 053 bytes by default and 65 789 under `-mdouble=32`; with `-mint32`, 203 229 and 104 292.
+Budgets: printf("%f") within 8192 bytes, strtod 7680, sin 5888, exp 4480, pow 9600, the library within
+72 704.
 
 ### The small math tier
 
@@ -1408,7 +1513,8 @@ outcome, captured once, for the default target, `-mint32` and `-fsigned-char`, a
 ## Size budget
 
 Target sizes: `crt0` under 64 bytes, `string.h` complete under 1324 bytes, `printf` under 2176
-bytes, `printf` with its floating conversions under 8128, strtod under 8064, the stream core under
+bytes, `printf` with its floating conversions under 8128, strtod under 8064, `sscanf` under 2496 and
+scanf's floating conversions under 1088 more, the stream core under
 1136 bytes, the allocator under 768; of the transcendental functions' C, exp under 2752, sin under
 7680, pow under 11008, and the double ones together under 73728; of the float functions' own C
 (§ The float forms), expf under 2304, sinf under 3328, powf under 6272, and every float member of
@@ -1420,7 +1526,8 @@ without it, `b8cc -O0` (the test `lib_function_sizes_and_the_budgets` holds `str
 1324, `printf` — `printf`, `vfprintf` and `__format`, the C of its own a program calling `printf`
 links — under its 2176, `printf` with floating conversions — those, `__mica_format_float`,
 `__mica_unpack`, `__mica_halve12` and `__mica_quadruple` — under its 8128, strtod — `strtod`,
-`__mica_strtod`, `__mica_pack` and the four `__mica_big_` loops — under its 8064, the stream core — the
+`__mica_strtod`, `__mica_pack` and the four `__mica_big_` loops — under its 8064, `sscanf` — `sscanf`,
+`vsscanf` and `__mica_scan` — under its 2496, `__mica_scan_float` under its 1088, the stream core — the
 members every program can reach through `putchar`, `getchar`, `exit` and `abort` — under its 1136, and the
 allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, and the transcendental budgets
 below their table; `lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
@@ -1447,7 +1554,7 @@ pass):
 | `strspn` | 70 (104) | | | `srand` | 6 (6) |
 | `strcspn` | 69 (98) | | | `qsort` | 322 (423) |
 | `strpbrk` | 53 (78) | | | `bsearch` | 97 (116) |
-| `strtok` | 96 (122) | | | `exit` | 74 (95) |
+| `strtok` | 96 (122) | | | `exit` | 90 (119) |
 | `strcoll` | 12 (14) | | | `abort` | 12 (12) |
 | `strxfrm` | 42 (64) | | | `malloc` | 459 (538) |
 | | | | | `free` | 21 (29) |
@@ -1456,12 +1563,12 @@ pass):
 | | | | | `div` | 47 (51) |
 | | | | | `atexit` | 83 (96) |
 | | | | | `_Exit`, `getenv`, `system` | 8 (8), 3 (8), 12 (16) |
-| **total** | **1204 (1703)** | **total** | **480 (524)** | **total** | **5043 (5578)** |
+| **total** | **1204 (1703)** | **total** | **480 (524)** | **total** | **5059 (5602)** |
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
 | `__mica_files` | 0 (0) | `__format` | 1803 (2064) | `fopen` | 335 (392) |
-| `__mica_flush` | 118 (168) | `printf` | 28 (36) | `fclose` | 59 (80) |
+| `__mica_flush` | 118 (168) | `printf` | 28 (36) | `fclose` | 75 (104) |
 | `__mica_put` | 239 (287) | `vprintf` | 17 (19) | `fflush` | 76 (94) |
 | `__mica_in` | 88 (121) | `fprintf` | 27 (35) | `setvbuf` | 135 (157) |
 | `__mica_get` | 283 (367) | `vfprintf` | 126 (156) | `setbuf` | 29 (31) |
@@ -1469,17 +1576,24 @@ pass):
 | `fgetc` | 35 (39) | `vsprintf` | 55 (66) | `fputs` | 42 (51) |
 | `putchar` | 13 (15) | `snprintf` | 30 (38) | `puts` | 41 (45) |
 | `getchar` | 9 (11) | `vsnprintf` | 66 (76) | `fread` | 41 (47) |
-| `putc` | 12 (14) | | | `fwrite` | 41 (47) |
-| `getc` | 8 (10) | | | `ungetc` | 64 (86) |
-| | | | | `feof`, `ferror` | 8 (15) each |
-| | | | | `clearerr` | 18 (24) |
-| | | | | `remove`, `rename` | 8 (10), 12 (14) |
-| | | | | `perror` | 72 (80) |
-| | | | | `fseek` | 231 (266) |
+| `putc` | 12 (14) | `__mica_scan` | 2180 (2475) | `fwrite` | 41 (47) |
+| `getc` | 8 (10) | `scanf` | 28 (36) | `ungetc` | 64 (86) |
+| | | `vscanf` | 17 (19) | `feof`, `ferror` | 8 (15) each |
+| | | `fscanf` | 27 (35) | `clearerr` | 18 (24) |
+| | | `vfscanf` | 33 (36) | `remove`, `rename` | 8 (10), 12 (14) |
+| | | `sscanf` | 27 (35) | `perror` | 72 (80) |
+| | | `vsscanf` | 37 (41) | `fseek` | 231 (266) |
 | | | | | `ftell` | 326 (372) |
 | | | | | `rewind` | 37 (45) |
 | | | | | `fgetpos`, `fsetpos` | 80 (94), 21 (25) |
-| **total** | **844 (1076)** | **total** | **2179 (2525)** | **total** | **1776 (2115)** |
+| | | | | `gets` | 76 (105) |
+| | | | | `freopen` | 124 (150) |
+| | | | | `tmpnam`, `__mica_tmpname` | 104 (122), 97 (120) |
+| | | | | `tmpfile` | 275 (306) |
+| **total** | **844 (1076)** | **total** | **4528 (5202)** | **total** | **2468 (2942)** |
+
+`tmpfile`'s table of each stream's name is `FOPEN_MAX` shorts of `.bss`, and the hook through which
+`fclose` and `exit` remove one two bytes beside `exit`.
 
 | `assert.h` | bytes | `setjmp.h` (assembly) | bytes | `signal.h` | bytes | `locale.h` | bytes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -1496,12 +1610,13 @@ pass):
 | `__mica_format_float` | 4690 (5273) | `__mica_halve12` | 123 |
 | `__mica_unpack` | 489 (495) | `__mica_quadruple` | 77 |
 | `__mica_pack` | 2096 (2149) | `__mica_big_mul10` | 70 |
-| `__mica_strtod` | 4847 (5372) | `__mica_big_mul125` | 78 |
+| `__mica_strtod` | 5060 (5611) | `__mica_big_mul125` | 78 |
 | `strtod`, `strtof`, `atof` | 85 (88), 42 (47), 45 (48) | `__mica_big_sub` | 60 |
 | `__mica_fpwork` | 0 (784 bytes of `.bss`) | `__mica_big_half` | 21 |
-| | | `__mica_float_hook` | 0 (2 bytes of `.rodata`) |
+| `__mica_scan_float` | 985 (1045) | `__mica_float_hook` | 0 (2 bytes of `.rodata`) |
+| | | `__mica_scan_hook` | 0 (2 bytes of `.rodata`) |
 | | | each alias (`fabsl`, …) | 3 |
-| **total** | **12294 (13472)** | **total** | **429, and 108 of aliases** |
+| **total** | **13492 (14756)** | **total** | **429, and 108 of aliases** |
 
 | `math.h`: cores | bytes | `math.h`: double | bytes | `math.h`: float | bytes |
 | --- | --- | --- | --- | --- | --- |

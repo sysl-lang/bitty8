@@ -1,0 +1,141 @@
+module sh.sysl.bitty8.libccheck
+@tests
+
+// The rest of C99's stdio.h beside the scanf family (`docs/libc.md` § Streams, § Temporary files):
+// `gets`, `freopen`, `tmpnam` and `tmpfile`. Every expected value is plainly right or this document's;
+// the tests are mica's own.
+
+import sysl.buf.{Buf, buf}
+import cc.sh.sysl.bitty8.cc.*
+import e2e.sh.sysl.bitty8.e2e.linked_program
+
+// `gets` stores a line without its newline and a null character after it, an empty line as an empty
+// string, a last line with no newline as it stands; at the end of the file, or when stdin cannot be
+// read, it answers NULL with the array untouched (C99 §7.19.7.7).
+@test
+c99s_gets_reads_lines()
+    val _ = libc_expect(raw"""
+        static void show(const char *s, int n) { int i; for (i = 0; i < n; i++) putchar(s[i] ? s[i] : '.'); putchar(' '); }
+        int main(void) {
+            char s[16];
+            memset(s, '#', 16);
+            pd(gets(s) == s); show(s, 7); pd(gets(s) == s); show(s, 2); pd(gets(s) == s); show(s, 7); nl();
+            strcpy(s, "keep"); pd(gets(s) == NULL); ps(s); pd(feof(stdin) != 0);
+            clearerr(stdin); fclose(stdin); pd(gets(s) == NULL); ps(s); nl();
+            return 0;
+        }
+        """, "1 hello.# 1 .e 1 world.# \n1 keep1 1 keep\n", input = "hello\n\nworld")
+
+// `freopen` closes the stream and opens the file in its place, answering the same pointer: a file
+// stream, stdin and stdout alike, the output written before it flushed. A null path is refused with
+// EINVAL and the stream left as it was; a file that will not open leaves the stream closed.
+@test
+c99s_freopen_keeps_the_pointer()
+    val r = b8_files_run(raw"""
+        int main(void) {
+            char s[16];
+            FILE *a = fopen("a", "r");
+            pd(freopen("b", "r", a) == a); pd(fgetc(a));
+            pd(freopen("in", "r", stdin) == stdin); pd(scanf("%s", s)); ps(s); nl();
+            pd(freopen(NULL, "r", a) == NULL); pd(errno == EINVAL); pd(fgetc(a));
+            pd(freopen("missing", "r", a) == NULL); pd(errno == ENOENT); pd(fgetc(a)); nl();
+            pd(freopen("out", "w", stdout) == stdout); printf("to the file\n");
+            return 0;
+        }
+        """, [Fixture("a", "x"), Fixture("b", "bee"), Fixture("in", "word rest")], ["out"])
+
+    assert_eq(r.output, "1 98 1 1 word\n1 1 101 1 1 -1 \n")
+    assert_eq(r.files, "out: 1 to the file\n\n")
+
+// When a slot before the stream's is free, `fopen` opens the file there and `freopen` moves it into
+// the stream's own, an unbuffered stream's one-byte buffer with it, leaving the other slot free.
+@test
+c99s_freopen_moves_the_stream_into_its_slot()
+    val r = b8_files_run(raw"""
+        int main(void) {
+            FILE *a = fopen("a", "r"), *b;
+            while (malloc(64))
+                ;
+            b = fopen("b", "r");
+            pd(b->buf == &b->one); fclose(a);
+            while (malloc(64))
+                ;
+            pd(freopen("in", "r", b) == b); pd(b->buf == &b->one); pd(fgetc(b)); pd(fgetc(b)); pd(fopen("a", "r") == a); pd(fgetc(b)); nl();
+            return 0;
+        }
+        """, [Fixture("a", "x"), Fixture("b", "bee"), Fixture("in", "word")], [])
+
+    assert_eq(r.output, "1 1 1 119 111 1 114 \n")
+
+// With no root every open is EACCES, so neither function can tell a free name: both answer a null
+// pointer with that error (`docs/libc.md` § Temporary files).
+@test
+c99s_temporary_files_need_a_root()
+    val _ = libc_expect(raw"""
+        #include <errno.h>
+        int main(void) {
+            char s[L_tmpnam];
+            pd(L_tmpnam); pd(TMP_MAX); pd(tmpnam(s) == NULL); pd(errno == EACCES); pd(tmpfile() == NULL); pd(errno == EACCES); nl();
+            return 0;
+        }
+        """, "7 1000 1 1 1 1 \n")
+
+// `tmpnam` answers tmp000, tmp001, … in turn, passing over a name a file holds, into `s` or with a null
+// `s` its own array; its TMP_MAX names are all different — each above the last — and the next call
+// answers a null pointer. It makes no file (C99 §7.19.4.4).
+@test
+c99s_tmpnam_names_are_distinct()
+    val r = b8_files_run(raw"""
+        int main(void) {
+            char a[L_tmpnam], prev[L_tmpnam], *p;
+            int i, ok = 1;
+            p = tmpnam(a); pd(p == a); ps(a); nl();
+            p = tmpnam(NULL); ps(p); pd(tmpnam(NULL) == p); ps(p); nl();
+            strcpy(prev, p);
+            for (i = 4; i < TMP_MAX; i++) {
+                p = tmpnam(NULL);
+                if (!p || strcmp(prev, p) >= 0)
+                    ok = 0;
+                else
+                    strcpy(prev, p);
+            }
+            ps(prev); pd(ok); pd(tmpnam(a) == NULL); nl();
+            return 0;
+        }
+        """, [Fixture("tmp001", "x")], ["tmp000", "tmp001"])
+
+    assert_eq(r.output, "1 tmp000\ntmp0021 tmp003\ntmp9991 1 \n")
+    assert_eq(r.files, "tmp000: -\ntmp001: x\n")
+
+// `tmpfile` makes a new file opened "wb+" — never one that was there — which is removed when it is
+// closed: by `fclose`, by `freopen`, and by `exit` for one still open (C99 §7.19.4.3).
+@test
+c99s_tmpfile_is_removed_when_closed()
+    val r = b8_files_run(raw"""
+        int main(void) {
+            FILE *f = tmpfile(), *g, *h;
+            pd(f != NULL); pd(fputs("abc", f)); rewind(f); pd(fgetc(f));
+            g = fopen("tmp001", "r"); pd(g != NULL); pd(fgetc(g)); fclose(g);
+            pd(fclose(f)); pd(fopen("tmp001", "r") == NULL); pd(errno == ENOENT); nl();
+            f = tmpfile(); g = tmpfile();
+            h = fopen("tmp002", "r"); pd(h != NULL); fclose(h); h = fopen("tmp003", "r"); pd(h != NULL); fclose(h);
+            pd(freopen("x", "w", g) == g); pd(fopen("tmp003", "r") == NULL); nl();
+            return 0;
+        }
+        """, [Fixture("tmp000", "keep")], ["tmp000", "tmp001", "tmp002", "tmp003", "x"])
+
+    assert_eq(r.output, "1 0 97 1 97 0 1 1 \n1 1 1 1 \n")
+    assert_eq(r.files, "tmp000: keep\ntmp001: -\ntmp002: -\ntmp003: -\nx: \n")
+
+// A program that makes no temporary file links none of `tmpfile`: `fclose` and `exit` only test the
+// stream's flag.
+@test
+c99s_a_program_without_tmpfile_links_none_of_it()
+    val g = b8_compile("#include <stdio.h>\nint main(void) { FILE *f = fopen(\"f\", \"r\"); return fclose(f); }\n")
+    val l = linked_program(pieces_with(g.text, libc_members()).view()).unwrap()
+    var names: Buf[string] = buf()
+
+    for i in 0..<l.units.len() do names.push(l.units[i].name)
+
+    assert(names.contains("libc.b8a(fclose.b8o)") && names.contains("libc.b8a(exit.b8o)"))
+    assert(!names.contains("libc.b8a(tmpfile.b8o)") && !names.contains("libc.b8a(__mica_tmpname.b8o)"))

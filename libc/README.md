@@ -1,7 +1,7 @@
 # mica
 
 **mica** is a small C99 library — `string.h`, `ctype.h`, `stdlib.h`, `inttypes.h`, `stdio.h` (streams,
-files and the `printf` family with exact floating conversions), `math.h` (the exact functions and
+files, temporary files and the `printf` and `scanf` families with exact floating conversions), `math.h` (the exact functions and
 the transcendental ones, each within 1 ulp, the float forms in float arithmetic of their own), `setjmp.h`, `assert.h`, `signal.h`, `locale.h` (the "C" locale) and the freestanding headers —
 written as a portable core and a port for each target. It is the C library of the Bitty8 toolchain,
 which builds it as `libc.b8a`; `docs/libc.md` describes it as Bitty8 builds it, and its § Porting is
@@ -11,7 +11,7 @@ the full account of what follows.
 
 | Directory | What is in it |
 | --- | --- |
-| `include/` | the public headers, portable templates: a `@NAME@` is written in by the port's sysroot builder — `int`'s width, the types of `size_t`, `intptr_t` and `int16_t` and the limits that go with them, `BUFSIZ`, `FOPEN_MAX`, `FILENAME_MAX`, and `@CONFIG_HEADER@`, the port's configuration header |
+| `include/` | the public headers, portable templates: a `@NAME@` is written in by the port's sysroot builder — `int`'s width, the types of `size_t`, `intptr_t` and `int16_t`, the limits and scanf length modifiers that go with them, `BUFSIZ`, `FOPEN_MAX`, `FILENAME_MAX`, and `@CONFIG_HEADER@`, the port's configuration header |
 | `src/ctype/`, `src/string/`, `src/stdlib/`, `src/stdio/`, `src/assert/`, `src/inttypes/`, `src/math/`, `src/signal/`, `src/locale/` | each header's functions, one to a file, with the internals only that header uses |
 | `src/internal/` | what several headers share: `__fp.h`, `__stdio.h`, `__mica_pack.c`, `__mica_unpack.c`, `__mica_fpwork.c` |
 | `arch/bitty8/` | the Bitty8 port: `include/` (`errno.h`, `setjmp.h`, `sys/b8stubs.h`), `src/__port.h`, `src/*.s` and `src/int32/` |
@@ -43,6 +43,8 @@ place:
 - **`__mica_float_hook`**: the core's refers to the floating formatter, so any program using printf
   links it; with weak imports, and a compiler that imports `__mica_format_float` into a unit that may
   print a floating value, a program printing only integers links none of it.
+- **`__mica_scan_hook`**: the same for the scanf family's floating conversions, `__mica_scan_float`,
+  which a compiler imports into a unit that may read a floating value.
 - **The inner loops** `__mica_halve12`, `__mica_quadruple` (printf's) and `__mica_big_mul10`,
   `__mica_big_mul125`, `__mica_big_sub`, `__mica_big_half` (strtod's), over the structs of
   `src/internal/__fp.h`.
@@ -83,9 +85,20 @@ C99 and fitted to mica's conventions; where the upstream code was wrong for C99 
 | `src/signal/signal.c` | `platform/example/functions/signal/signal.c` |
 | `src/signal/raise.c` | `platform/example/functions/signal/raise.c` |
 | `include/locale.h` | `struct lconv` of `include/locale.h` |
+| `src/stdio/__mica_scan.c` | the scan list's membership test, `IN_SCANSET` of `functions/_PDCLIB/_PDCLIB_scan.c` |
 | `libccheck/…/tests_libc_c99small.sysl` (the Bitty8 suite) | the TEST sections of the files above |
 
 `strtok`, `isblank`, `iscntrl`, `isgraph`, `isprint`, `_Exit`, `getenv`, `system`, `abort`,
 `setlocale` and `localeconv` are mica's own: PDCLib's `strtok` goes through its bounds-checked
 `strtok_s` core, its `ctype.h` through a locale table, its `_Exit` flushes, its `getenv` and `system`
 reach a POSIX host, its `abort` calls `exit`, and its `setlocale` loads locale files.
+
+The rest of `stdio.h` — the scanf family's core but for the scan list, its floating conversions, its
+six entry points, `gets`, `freopen`, `tmpnam` and `tmpfile` — is mica's own. PDCLib's `_PDCLIB_scan`
+has no floating conversions, and against C99 its `%%` skips no white space, a `%c` that meets the end
+before its width is counted as assigned, `%n` stores an `int` whatever its length modifier, a sign or
+`0x` followed by the end is `EOF` rather than a matching failure, and a scan list with no closing `]`
+runs past the format. Its `tmpnam` makes and removes a file to find a name, using `tmpfile`'s answer
+unchecked, a null pointer when no file can be made; the example `tmpfile` loops for ever when an open
+fails for any reason but an existing file; `gets` it does not have (C11 removed it); and its `freopen`
+works through a `FILE` structure mica's is not.

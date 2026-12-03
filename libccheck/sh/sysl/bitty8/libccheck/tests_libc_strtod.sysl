@@ -53,8 +53,9 @@ private std_expect(f: string, inputs: []const string, per: usize, want: []const 
         i = end
 end std_expect
 
-// The exact decimal of n · 2^p, all its digits, as an independent check on the halfway strings.
-private exact_decimal(n: u8192, p: int) -> string
+// The exact decimal of n · 2^p, all its digits, as an independent check on the halfway strings (and
+// on what scanf reads, `tests_libc_scanf.sysl`).
+exact_decimal(n: u8192, p: int) -> string
     if p >= 0 then return s"${n << p}"
 
     var m = n
@@ -71,7 +72,7 @@ private exact_decimal(n: u8192, p: int) -> string
 end exact_decimal
 
 // `s` followed by `k` copies of `c`.
-private padded(s: string, c: string, k: int) -> string
+padded(s: string, c: string, k: int) -> string
     var b = s
 
     for _ in 0..<k do b = b + c
