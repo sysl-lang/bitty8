@@ -142,7 +142,7 @@ one is given. `-nostdlib` needs none.
 
 | File | What it does |
 | --- | --- |
-| `files.sysl` | `FileReader` (how `#include` reads a file; `MemoryFiles` for tests) and `Sources`: `parsing`'s `SourceSet`, one offset space over every file read (rendered by `Report.render_in` against the file each diagnostic is in), beside each file's text with its trigraphs replaced and its line splices taken out, which the lexer reads, and the `#line` marks (`presumed`, `where`) |
+| `files.sysl` | `FileReader` (how `#include` reads a file; `MemoryFiles` for tests) and `Sources`: `parsing`'s `SourceSet`, one offset space over every file read (rendered by `Report.render_in` against the file each diagnostic is in, under the place `#line` presumes; its marks are the set's own), beside each file's text with its trigraphs replaced and its line splices taken out, which the lexer reads, and `where` (the presumed place) |
 | `lex.sysl` | source text to preprocessing tokens; comments, trigraphs and line splices (undone before lexing, with every offset mapped back to the written text), identifiers with universal character names |
 | `annex_d.sysl` | the characters C99's Annex D lets an identifier hold, and its digits |
 | `pp.sysl`, `pp_if.sysl` | the preprocessor, and the `#if` expression evaluator |
@@ -197,13 +197,15 @@ text, and the tests hold each print whole to a literal that clang accepted when 
   that does not end the parameter list.
 - **`#line digits` and `#line digits "name"`** (§6.10.4), the tokens macro-expanded first: the line
   after it is presumed to be line `digits` of `name`, or of the name in force. `__LINE__`,
-  `__FILE__`, a `-g` line entry and the place `Sources.where` names follow it, as clang's do; a
-  header's `#line` ends with the header. The digits are decimal even with a leading 0, which is
+  `__FILE__`, a `-g` line entry, the place `Sources.where` names and a **rendered diagnostic** follow
+  it, as clang's do: the heading and the gutter say the presumed file and line
+  (`--> util.c:40:9`, `40 | int x = ;`) while the quoted text and the caret stay the text read. The
+  marks are `parsing`'s (`SourceSet.mark` for a name, `renumber` for `#line digits` alone), kept per
+  input, so a header's `#line` ends with the header and the includer after its `#include` is named by
+  its real place. The GNU form `# 40 "x.c"` is not accepted. The digits are decimal even with a leading 0, which is
   warned of (`'#line' reads '010' as decimal, not octal`); 0 and past 2147483647 are errors (`the
   line number of '#line' must be from 1 to 2147483647, not 0`), and so are a number that is not
-  plain digits, a file name that is not a narrow string literal, and anything after it. **A
-  rendered diagnostic still quotes and names the file as it is**: `Report.render_in` is
-  `parsing`'s and has no presumed place to draw.
+  plain digits, a file name that is not a narrow string literal, and anything after it.
 - `#error`; `#pragma` and `_Pragma("…")` are dropped; `__FILE__` and `__LINE__`.
 - `preprocess(reader, path, dirs, predefined, target)` reads the target's predefined macros first,
   as the file `<built-in>` (§ The target), then `predefined`, as the file `<command line>`: the

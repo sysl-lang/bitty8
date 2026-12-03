@@ -15,7 +15,7 @@ dependencies {
   emu { workspace = true }
   obj { workspace = true }
   // `source_of` and the assembler's report.
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.1" }
 }
 
 // **`heap`** for the objects, the image and the captured output.

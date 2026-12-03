@@ -215,6 +215,48 @@ c99pp_line_moves_the_place_a_diagnostic_names()
     assert_eq(pre.report.at(0).note, "its first definition is at t.c:1:9")
 end c99pp_line_moves_the_place_a_diagnostic_names
 
+// A rendered diagnostic names the presumed file and line, in the heading and the gutter, and quotes
+// the text as it is with the caret under it. The places are clang -std=c99 -fsyntax-only's.
+@test
+c99pp_line_moves_the_place_a_rendered_diagnostic_names()
+    assert_eq(parse_text("t.c", "#line 40 \"util.c\"\nint x = ;\n").rendered(),
+        "error: expected an expression, found ';'\n  --> util.c:40:9\n   |\n40 | int x = ;\n   |         ^\n")
+end c99pp_line_moves_the_place_a_rendered_diagnostic_names
+
+// `#line 40` alone moves the line and leaves the name, which stays the one in force.
+@test
+c99pp_line_with_no_name_keeps_the_name_in_a_rendered_diagnostic()
+    assert_eq(parse_text("t.c", "int a;\n#line 40\nint x = ;\n").rendered(),
+        "error: expected an expression, found ';'\n  --> t.c:40:9\n   |\n40 | int x = ;\n   |         ^\n")
+    assert_eq(parse_text("t.c", "#line 5 \"a.c\"\n#line 40\nint x = ;\n").rendered(),
+        "error: expected an expression, found ';'\n  --> a.c:40:9\n   |\n40 | int x = ;\n   |         ^\n")
+end c99pp_line_with_no_name_keeps_the_name_in_a_rendered_diagnostic
+
+// A warning is placed as an error is, and a later `#line` counts from the one before it.
+@test
+c99pp_line_moves_the_place_a_rendered_warning_names()
+    assert_eq(parse_text("t.c", "#line 7 \"w.c\"\n#line 010\nint x;\n").rendered(),
+        "warning: '#line' reads '010' as decimal, not octal\n --> w.c:7:7\n  |\n7 | #line 010\n  |       ^^^\n")
+    assert_eq(parse_text("t.c", "#line 8 \"a.c\"\nint z;\n#line 99 \"b.c\"\nint x = ;\n").rendered(),
+        "error: expected an expression, found ';'\n  --> b.c:99:9\n   |\n99 | int x = ;\n   |         ^\n")
+end c99pp_line_moves_the_place_a_rendered_warning_names
+
+// A `#line` in a header ends with the header: its own diagnostics are named by it, the includer's
+// after the `#include` by the includer's real place.
+@test
+c99pp_line_in_a_header_ends_with_the_header_in_a_rendered_diagnostic()
+    var files = test_files()
+
+    files.add("t.c", "int a;\n#include \"h.h\"\nint x = ;\n")
+    files.add("h.h", "#line 7 \"g.h\"\nint h = ;\n")
+
+    var reader = files.reader()
+
+    assert_eq(parse_file(&reader, "t.c", buf()).rendered(),
+        "error: expected an expression, found ';'\n --> t.c:3:9\n  |\n3 | int x = ;\n  |         ^\n\n" +
+        "error: expected an expression, found ';'\n --> g.h:7:9\n  |\n7 | int h = ;\n  |         ^\n")
+end c99pp_line_in_a_header_ends_with_the_header_in_a_rendered_diagnostic
+
 @test
 c99pp_line_in_a_program()
     val text = prelude + raw"""

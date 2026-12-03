@@ -22,7 +22,7 @@ import sh.sysl.parsing.{Report, Span, error, full_report, is_digit, warning}
 // **A variadic macro's `...` is one more parameter**, named `__VA_ARGS__`, whose argument gathers the
 // rest of the call, commas and all; `#` and `##` treat it as any other (§6.10.3.1, §6.10.3.5's
 // example 7). **`#line` changes no token**: it records where the lines after it are presumed to be
-// (`Sources.mark_line`), which `__LINE__` and `__FILE__` answer from.
+// (`SourceSet.mark`, `renumber`), which `__LINE__`, `__FILE__` and a rendered diagnostic answer from.
 //
 // What is refused, each with a diagnostic: an unknown directive, and an include nested deeper than
 // `include_limit`.
@@ -266,7 +266,7 @@ impl Pp
         if digits.text.len > 1 && digits.text.starts_with("0") then
             self.report.add(warning(digits.span, s"'#line' reads '${digits.text}' as decimal, not octal"))
 
-        var file = self.sources.presumed(name.span.start).map((p) -> p.0).unwrap_or(self.sources.name(fi))
+        var file: Option[string] = None
 
         if rest.len() > 1 then
             val s = rest[1]
@@ -276,7 +276,7 @@ impl Pp
                 return
 
             decode_quoted(s.text) match
-                Ok(b) -> file = from_utf8_lossy(b.view())
+                Ok(b) -> file = Some(from_utf8_lossy(b.view()))
                 Err((m, _)) ->
                     self.fail(s.span, m)
                     return
@@ -285,9 +285,13 @@ impl Pp
                 self.fail(rest[2].span, "extra tokens after '#line'")
                 return
 
+        val src = self.sources.set.at(fi)
         val phys = self.sources.set.locate(line[line.len() - 1].span.end).unwrap().line + 1
+        val next = if phys <= src.line_count() then src.line_span(phys).start else src.bytes.len
 
-        self.sources.mark_line(fi, phys, usize(n), file)
+        file match
+            Some(f) -> self.sources.set.mark(fi, next, usize(n), f)
+            None -> self.sources.set.renumber(fi, next, usize(n))
     end line_directive
 
     // Tokens after the `n` a directive takes are refused.
@@ -613,16 +617,16 @@ impl Pp
                 continue
 
             if t.text == "__LINE__" then
-                val line = self.sources.presumed(t.span.start) match
-                    Some((_, line)) -> line
+                val line = self.sources.set.presumed(t.span.start) match
+                    Some(p) -> p.line
                     None -> 0
 
                 out.push(Token(Kind.Number, s"${line}", t.span, t.bol, t.space, t.hide))
                 continue
 
             if t.text == "__FILE__" then
-                val name = self.sources.presumed(t.span.start) match
-                    Some((name, _)) -> name
+                val name = self.sources.set.presumed(t.span.start) match
+                    Some(p) -> p.name
                     None -> ""
 
                 out.push(Token(Kind.Str, write_c_string(name.bytes), t.span, t.bol, t.space, t.hide))

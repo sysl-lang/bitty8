@@ -22,8 +22,10 @@ import sh.sysl.parsing.{SourceSet, Span, source_of, source_set}
 // quotes: a replaced trigraph is the three characters it was written as.
 //
 // **`#line` moves where the lines that follow it are presumed to be** (§6.10.4), which is what
-// `__LINE__`, `__FILE__` and a `-g` line entry say: `presumed` and `where` answer it. A diagnostic is
-// rendered against the file as it is (`Report.render_in`).
+// `__LINE__`, `__FILE__`, a `-g` line entry and a rendered diagnostic say. The marks are the
+// `SourceSet`'s own (`mark`, `renumber`; each input has its own, so a header's `#line` ends with the
+// header), `SourceSet.presumed` answers them, and `Report.render_in` names the presumed file and line
+// while quoting the text as it is.
 
 // What the preprocessor reads `#include`d files through: a path to its text, or `None` where there is
 // no such file. A program reads the disk; a test hands over a table of in-memory files.
@@ -149,8 +151,6 @@ end SourceFile
 struct Sources
     set: SourceSet
     files: Buf[SourceFile]
-    // Every `#line` read, in the order read.
-    marks: Buf[LineMark]
 
     // A file added to the space; the answer is its index.
     add(*self, name: string, text: string) -> usize
@@ -202,53 +202,15 @@ struct Sources
     // The path file `i` was read by, which is what `__FILE__` and a diagnostic name.
     name(self, i: usize) -> string = self.set.at(i).name
 
-    // A `#line` in file `fi`: the physical line `phys` of it, and every line after, are presumed to be
-    // line `line` of `name` on.
-    mark_line(*self, fi: usize, phys: usize, line: usize, name: string)
-        val src = self.set.at(fi)
-        val start = if phys <= src.line_count() then src.line_span(phys).start else src.bytes.len
-
-        self.marks.push(LineMark(fi, self.set.base(fi) + start, phys, line, name))
-    end mark_line
-
-    // The file name and line number `offset` is presumed to be at (C99 §6.10.4): where it is, unless a
-    // `#line` before it in its file said otherwise. `None` with no files.
-    presumed(self, offset: usize) -> Option[(string, usize)]
-        val fi = self.set.index_of(offset) match
-            None -> return None
-            Some(fi) -> fi
-        val line = self.set.locate(offset).unwrap().line
-        var k = self.marks.len()
-
-        while k > 0
-            k -= 1
-
-            val m = self.marks[k]
-
-            if m.file == fi && m.at <= offset then return Some((m.name, m.line + line - m.phys))
-
-        Some((self.name(fi), line))
-    end presumed
-
-    // `name:line:col` of `offset`, the name and line presumed (`presumed`); `?` with no files.
+    // `name:line:col` of `offset`, the name and line presumed (`SourceSet.presumed`); `?` with no files.
     where(self, offset: usize) -> string =
-        self.presumed(offset) match
-            Some((name, line)) -> s"${name}:${line}:${self.set.locate(offset).unwrap().col}"
+        self.set.presumed(offset) match
+            Some(p) -> s"${p}"
             None -> "?"
 end Sources
 
-// One `#line` (C99 §6.10.4): from offset `at` of the shared space on, in file `file`, physical line
-// `phys` is presumed to be line `line` of the file `name`.
-struct LineMark
-    file: usize
-    at: usize
-    phys: usize
-    line: usize
-    name: string
-end LineMark
-
 // An empty space of files.
-sources() -> Sources = Sources(source_set(), buf(), buf())
+sources() -> Sources = Sources(source_set(), buf())
 
 // The character the trigraph at `b[i]` stands for (C99 §5.2.1.1), or `None` where none begins there.
 trigraph_at(b: []const u8, i: usize) -> Option[u8]

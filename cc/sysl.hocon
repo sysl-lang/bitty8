@@ -13,7 +13,7 @@ package {
 dependencies {
   // The scanner, the Pratt loop for expressions, spans, the scoped typedef kinds, the source set
   // behind multi-file diagnostics, and diagnostics.
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.0" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.1" }
   // The driver and the sysroot: `asm` assembles, `ld` links, `obj` writes and reads objects and
   // archives, `e2e` turns sources into link inputs as the tests do, and `rtcheck` has the runtime's
   // and the system stubs' sources. The harness (`harness.sysl`, which `libccheck` calls too) runs

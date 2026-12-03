@@ -601,13 +601,14 @@ impl Gen
     // is, unless a `#line` said otherwise — a macro's expansion being where the macro was used, or
     // `None` past line 65535, which a line entry cannot hold.
     loc_of(*self, at: Span) -> Option[i64]
-        val (name, line) = self.c.parsed.sources.presumed(at.start) match
-            Some((name, line)) -> (name, i64(line))
+        val p = self.c.parsed.sources.set.presumed(at.start) match
+            Some(p) -> p
             None -> return None
+        val line = i64(p.line)
 
         if line < 1 || line > 65535 then return None
 
-        Some(loc_tag(self.file_number(name), line))
+        Some(loc_tag(self.file_number(p.name), line))
     end loc_of
 
     // Under `-g`, a statement beginning at `at`: its line is recorded before the next line the
