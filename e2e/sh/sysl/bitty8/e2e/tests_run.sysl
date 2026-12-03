@@ -118,10 +118,10 @@ e2e_a_program_that_never_exits_stops_at_the_step_limit()
 
 @test
 e2e_a_trap_naming_no_system_call_names_the_run_stage()
-    val f = failure(run_sources([AsmFile("t.s", program("        TRAP\n        .byte 10\n"))]))
+    val f = failure(run_sources([AsmFile("t.s", program("        TRAP\n        .byte 12\n"))]))
 
     assert_eq(f.stage, "run")
-    assert(f.message.contains("service 10"))
+    assert(f.message.contains("service 12"))
 
 @test
 e2e_a_halt_with_nothing_to_wake_it_names_the_run_stage()

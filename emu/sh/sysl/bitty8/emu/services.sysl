@@ -12,6 +12,7 @@ module sh.sysl.bitty8.emu
 import sysl.buf.{Buf, buf}
 import sysl.fs.{File, IoError, is_dir, link_metadata, open_options, open_with, remove_file, rename}
 import sysl.io.{ReadAt, WriteAt}
+import sysl.time.now
 
 // The services, the byte after a TRAP.
 const SERVICE_EXIT: u8 = 0
@@ -24,6 +25,8 @@ const SERVICE_LSEEK: u8 = 6
 const SERVICE_ISATTY: u8 = 7
 const SERVICE_UNLINK: u8 = 8
 const SERVICE_RENAME: u8 = 9
+const SERVICE_TIME: u8 = 10
+const SERVICE_CLOCK: u8 = 11
 
 // The errno values the services answer, negated, in D.
 val EPERM: u16 = 1
@@ -113,7 +116,7 @@ impl Machine
     service(*self, at: u16) -> Event
         val n = self.read(self.pc)
 
-        if n > SERVICE_RENAME
+        if n > SERVICE_CLOCK
             self.pc = at
             return UnknownService(n, at)
 
@@ -130,7 +133,9 @@ impl Machine
             SERVICE_LSEEK -> self.sys_lseek()
             SERVICE_ISATTY -> self.sys_isatty()
             SERVICE_UNLINK -> self.sys_unlink()
-            _ -> self.sys_rename()
+            SERVICE_RENAME -> self.sys_rename()
+            SERVICE_TIME -> self.sys_time()
+            _ -> self.sys_clock()
 
         self.set_d(answer match
             Ok(v) -> v
@@ -396,7 +401,33 @@ impl Machine
             Ok(_) -> Ok(0)
             Err(e) -> Err(errno_of(e))
     end sys_rename
+
+    // time: the calendar time in seconds since 1970-01-01 00:00:00 UTC, written into the block's
+    // eight bytes: the machine's fixed time advanced by the seconds its cycles make, or the host's.
+    private sys_time(*self) -> Result[u16, u16]
+        val seconds = self.time match
+            Some(t) -> t +% i64(self.instructions / CYCLES_PER_SECOND)
+            None -> host_seconds()
+
+        self.write64(self.x, u64.wrap(seconds))
+        Ok(0)
+
+    // clock: the cycles since reset, written into the block's eight bytes.
+    private sys_clock(*self) -> Result[u16, u16]
+        self.write64(self.x, self.instructions)
+        Ok(0)
+
+    // Eight bytes at `at`, low word first, each word little-endian; addresses wrap past 0xFFFF.
+    private write64(*self, at: u16, v: u64)
+        for i in 0..<4 do self.write16(at +% u16(2 * i), u16.wrap(v >> u64(16 * i)))
 end Machine
+
+// The host's clock in whole seconds since 1970-01-01 00:00:00 UTC, rounded down.
+private host_seconds() -> i64
+    val us = now().us
+    val s = us / 1_000_000
+
+    if us % 1_000_000 < 0 then s - 1 else s
 
 // A count clamped to what one transfer moves.
 private transfer(n: u16) -> u16 = if n > MAX_TRANSFER then MAX_TRANSFER else n

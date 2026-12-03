@@ -202,7 +202,9 @@ text, and the tests hold each print whole to a literal that clang accepted when 
   (`--> util.c:40:9`, `40 | int x = ;`) while the quoted text and the caret stay the text read. The
   marks are `parsing`'s (`SourceSet.mark` for a name, `renumber` for `#line digits` alone), kept per
   input, so a header's `#line` ends with the header and the includer after its `#include` is named by
-  its real place. The GNU form `# 40 "x.c"` is not accepted. The digits are decimal even with a leading 0, which is
+  its real place. `#line 5 ""` names the file the empty string (`__FILE__` is `""`, a diagnostic
+  reads `:7:9`), which a later `#line 9` keeps and a later `#line 3 "b.c"` replaces. The GNU form
+  `# 40 "x.c"` is not accepted. The digits are decimal even with a leading 0, which is
   warned of (`'#line' reads '010' as decimal, not octal`); 0 and past 2147483647 are errors (`the
   line number of '#line' must be from 1 to 2147483647, not 0`), and so are a number that is not
   plain digits, a file name that is not a narrow string literal, and anything after it.

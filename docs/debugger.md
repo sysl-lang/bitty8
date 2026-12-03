@@ -2,11 +2,11 @@
 
 ```
 b8emu --debug prog.bin [--sym FILE] [--dbg FILE] [--source-dir DIR] [--input FILE] [--commands FILE]
-      [--base 0xNNNN] [--root DIR] [--max-steps N]
+      [--base 0xNNNN] [--root DIR] [--time SECONDS] [--max-steps N]
 ```
 
 `--debug` runs the image under a debugger instead of straight through. The image is loaded and reset
-as without it (`--base`, `--root` and `--max-steps` mean what they always mean); `--trace` does not go
+as without it (`--base`, `--root`, `--time` and `--max-steps` mean what they always mean); `--trace` does not go
 with `--debug`. The debugger is the `emu` library's `Debugger`, driven by command lines with its
 answers written to a writer; `b8emu` only feeds it lines.
 

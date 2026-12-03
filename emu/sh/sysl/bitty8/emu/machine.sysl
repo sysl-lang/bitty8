@@ -67,7 +67,8 @@ struct Machine
     // TRAP serves the ABI's system calls itself rather than going through the TRAP vector.
     hosted: bool
 
-    // Instructions executed, interrupt entries not counted.
+    // Instructions executed since reset, interrupt entries not counted: the machine's cycles, one per
+    // instruction (`docs/bitty8.md` §5), which the `clock` service answers.
     instructions: u64
     // Interrupt entries.
     interrupts: u64
@@ -83,6 +84,9 @@ struct Machine
     ttys: u8
     // The program's file descriptors, `MAX_FDS` of them.
     files: Buf[Handle]
+    // The calendar time the `time` service starts from, in seconds since 1970-01-01 00:00:00 UTC,
+    // advancing a second every `CYCLES_PER_SECOND` cycles; none answers the host's clock.
+    time: Option[i64]
 
     // While set, every byte `write` stores — an instruction's, an interrupt entry's or a system
     // call's — has its address appended to `written`, for the debugger's watchpoints. `load` is
@@ -91,11 +95,15 @@ struct Machine
     written: Buf[u16]
 end Machine
 
+// The machine's nominal clock (`docs/bitty8.md` §5): one cycle per instruction, this many a second.
+val CYCLES_PER_SECOND: u64 = 300_000
+
 // A hosted machine with zeroed memory and registers, its console writing to `out` and `err` and
-// reading from `input`, with no root and no terminals. Call `reset` once the image is loaded.
+// reading from `input`, with no root, no terminals and the host's clock. Call `reset` once the image
+// is loaded.
 machine(out: *Writer, err: *Writer, input: *Reader) -> Machine =
     Machine(0, 0, 0, 0, 0, 0, 0, buf_filled(65536, u8(0)), false, false, false, true, 0, 0, out, err, input,
-        None, 0, console_files(), false, buf())
+        None, 0, console_files(), None, false, buf())
 
 // The sign extension of an 8-bit offset to a 16-bit addend.
 private widen(o: i8) -> u16 = u16.wrap(i16(o))
@@ -135,13 +143,14 @@ impl Machine
 
         true
 
-    // Reset (§3): PC from the RESET vector, I clear, out of HLT. The other registers keep whatever
-    // they held, the spec leaving them undefined.
+    // Reset (§3): PC from the RESET vector, I clear, out of HLT, no cycles counted. The other
+    // registers keep whatever they held, the spec leaving them undefined.
     reset(*self)
         self.pc = self.read16(RESET_VECTOR)
         self.f &= ~FLAG_I
         self.halted = false
         self.shadow = false
+        self.instructions = 0
 
     // Push is decrement-then-write (§3).
     push8(*self, v: u8)

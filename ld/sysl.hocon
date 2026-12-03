@@ -15,7 +15,7 @@ dependencies {
 // The tests assemble their inputs with the assembler itself.
 dev_dependencies {
   asm { workspace = true }
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.1" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.2" }
 }
 
 // **`os`** for `b8ld` to read the inputs and write the outputs; **`heap`** for the tables and the image.

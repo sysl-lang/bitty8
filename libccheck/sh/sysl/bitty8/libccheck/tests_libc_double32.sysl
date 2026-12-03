@@ -356,7 +356,7 @@ end library_text
 // printed for `docs/libc.md` § The 32-bit double. Each is smaller and cheaper under `-mdouble=32`, and
 // stays within its budget of what a program calling it links of the two archives: printf("%f") within
 // 8192 bytes (7655), strtod within 7680 (6965), sin within 5888 (5461), exp within 4480 (4148) and pow
-// within 9600 (8901); the whole library's `.text` within 72704 (65789, where the default's is 152053),
+// within 9600 (8901); the whole library's `.text` within 82432 (74677, where the default's is 160981),
 // and printf's floating members and strtod's smaller than the default's.
 @test
 d32_sizes_and_costs_against_the_default()
@@ -405,7 +405,7 @@ d32_sizes_and_costs_against_the_default()
     assert(narrow_costs[2].bytes < 5888)
     assert(narrow_costs[3].bytes < 4480)
     assert(narrow_costs[4].bytes < 9600)
-    assert(sizes[1].1 < 72704)
+    assert(sizes[1].1 < 82432)
     assert(sizes[1].1 < sizes[0].1 && sizes[3].1 < sizes[2].1)
     assert(sets[1] < sets[0] && sets[3] < sets[2])
 end d32_sizes_and_costs_against_the_default

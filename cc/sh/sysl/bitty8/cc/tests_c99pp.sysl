@@ -241,6 +241,20 @@ c99pp_line_moves_the_place_a_rendered_warning_names()
         "error: expected an expression, found ';'\n  --> b.c:99:9\n   |\n99 | int x = ;\n   |         ^\n")
 end c99pp_line_moves_the_place_a_rendered_warning_names
 
+// `#line 5 ""` names the file the empty string (clang: __FILE__ "" and `:7:9:`); `#line 9` alone keeps
+// that name, and `#line 3 "b.c"` names it again.
+@test
+c99pp_line_with_an_empty_name()
+    val text = "#line 5 \"\"\nconst char *f = __FILE__;\nint x = __LINE__;\nint y = undefined_name;\n"
+
+    assert_eq(expanded(text), "const char * f = \"\" ; int x = 6 ; int y = undefined_name ;")
+    assert_eq(check_text("t.c", text).rendered(),
+        "error: 'undefined_name' is not declared\n --> :7:9\n  |\n7 | int y = undefined_name;\n  |         ^^^^^^^^^^^^^^\n")
+    assert_eq(expanded("#line 5 \"\"\n#line 9\n__FILE__ __LINE__\n"), "\"\" 9")
+    assert_eq(expanded("#line 5 \"\"\n#line 9\n#line 3 \"b.c\"\n__FILE__ __LINE__\n"), "\"b.c\" 3")
+    assert_eq(expanded("#line 5 \"a.c\"\n#line 7 \"\"\n__FILE__ __LINE__\n"), "\"\" 7")
+end c99pp_line_with_an_empty_name
+
 // A `#line` in a header ends with the header: its own diagnostics are named by it, the includer's
 // after the `#include` by the includer's real place.
 @test

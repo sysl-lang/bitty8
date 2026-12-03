@@ -63,6 +63,7 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | `stdlib.h` | `size_t`, `wchar_t`, `div_t`, `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`, `abort`, `getenv`, `system` |
 | `signal.h` | `sig_atomic_t`, `SIG_DFL`, `SIG_ERR`, `SIG_IGN`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGINT`, `SIGSEGV`, `SIGTERM`, `signal`, `raise` (§ Signals) |
 | `locale.h` | `struct lconv`, `NULL`, the `LC_` macros, `setlocale`, `localeconv` — the "C" locale alone (§ Locales) |
+| `time.h` | `NULL`, `CLOCKS_PER_SEC`, `size_t`, `clock_t`, `time_t`, `struct tm`, `clock`, `difftime`, `mktime`, `time`, `asctime`, `ctime`, `gmtime`, `localtime`, `strftime` — UTC, the one time zone (§ Time) — all of C99 §7.23 |
 | `math.h` | the functions whose results are exact or correctly rounded by definition, and the transcendental functions within 1 ulp (§ Transcendental functions), in double, `f` and `l` forms; the classification and comparison macros; `HUGE_VAL`, `INFINITY`, `NAN`, `FP_` and `MATH_` macros, `float_t`, `double_t` (§ math.h) |
 | `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `freopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `gets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `tmpfile`, `tmpnam`, `L_tmpnam`, `TMP_MAX`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf`, `fscanf`, `scanf`, `sscanf`, `vfscanf`, `vscanf`, `vsscanf` (§ Streams) — all of C99 §7.19 |
 | `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
@@ -117,7 +118,7 @@ written so. The sources are the same for both widths; where one must differ it t
 converts an `h` argument to `short`; `rand`'s state is an `unsigned short`, so its sequence is the
 same at either width. `stdlib.h` keeps `RAND_MAX` 32767, and `div_t`'s members are the `int` of the width.
 
-`string.h`, `ctype.h`, `stdlib.h`, `signal.h` and `locale.h` are written in C, one function to a file under `libc/src/`'s
+`string.h`, `ctype.h`, `stdlib.h`, `signal.h`, `locale.h` and `time.h` are written in C, one function to a file under `libc/src/`'s
 directory for the header, and compiled by `cc`. `string.h` compares bytes as `unsigned char`; `strchr` and `strrchr` look for `(char)c`,
 the terminating NUL included, and `memchr` for `(unsigned char)c` among exactly `n` bytes (C99
 §7.21.5.1). `strncat` appends at most `n` characters and then a NUL, so `dst` gains at most `n + 1`
@@ -217,12 +218,12 @@ through one internal header, `__port.h`, and the public header templates' `@NAME
 | Directory | What is in it |
 | --- | --- |
 | `libc/include/` | the public headers, as templates: a `@NAME@` is written in by the port's sysroot builder (`b8cc --make-sysroot`, `header_values`) — `int`'s width, the types of `size_t`, `intptr_t` and `int16_t`, the limits that go with them, `BUFSIZ`, `FOPEN_MAX`, `FILENAME_MAX`, and `@CONFIG_HEADER@`, the port's configuration header that each written-in header includes |
-| `libc/src/<header>/` | `ctype/`, `string/`, `stdlib/`, `stdio/`, `assert/`, `inttypes/`, `math/`, `signal/`, `locale/`: the functions of that header, one to a file, with the internals only it uses (`stdlib/__heap.h` and strtod's core and loops, `signal/__signal.h`, `stdio/`'s stream core, formatter and its loops, `math/__math.h` and the transcendental kernels) |
+| `libc/src/<header>/` | `ctype/`, `string/`, `stdlib/`, `stdio/`, `assert/`, `inttypes/`, `math/`, `signal/`, `locale/`, `time/`: the functions of that header, one to a file, with the internals only it uses (`stdlib/__heap.h` and strtod's core and loops, `signal/__signal.h`, `time/__time.h` with the calendar's core and the names, `stdio/`'s stream core, formatter and its loops, `math/__math.h` and the transcendental kernels) |
 | `libc/src/internal/` | what several headers share: `__fp.h` (a double's and a float's bits, the work area, the structs of the inner loops), `__stdio.h` (the stream flags, the sink, the formatter's hook), `__mica_pack.c`, `__mica_unpack.c` and `__mica_fpwork.c` |
 | `libc/arch/bitty8/` | the Bitty8 port: `include/` (`errno.h`, `setjmp.h`, `sys/b8stubs.h`), `src/__port.h`, the assembly members in `src/`, and `src/int32/`, the members a 32-bit `int` needs instead |
 
 A core source includes the public headers as `<…>` and the internal ones by name (`"__fp.h"`,
-`"__stdio.h"`, `"__heap.h"`, `"__math.h"`, `"__signal.h"`, `"__port.h"`), found beside it or on the include path, so
+`"__stdio.h"`, `"__heap.h"`, `"__math.h"`, `"__signal.h"`, `"__time.h"`, `"__port.h"`), found beside it or on the include path, so
 a build compiles each source with `libc/src/internal/`, the header's own directory and the port's
 `src/` on that path. Every internal name of the core begins `__mica_` (`__MICA_` for a macro); a
 port's own names keep its prefix — Bitty8's are `__b8_` (`__b8_errno`, `__b8_word`, `__b8_abi_int32`).
@@ -235,13 +236,16 @@ either (§ Configuration), and `int` 16 or 32 bits.
 **What a port supplies.** Newlib's syscall layer is the model:
 
 1. **`__port.h`**, which the core includes and no other header of the port's: the system stubs'
-   declarations and `_open`'s `O_` flags, and two macros, `__MICA_CONFIG_STREAM_BUFFER` (the bytes of
-   stdin's and stdout's static buffers and of a buffer `fopen` takes from `malloc`) and
-   `__MICA_CONFIG_SINK_BUFFER` (the bytes printf gathers before putting them on the stream). Bitty8's
-   includes `sys/b8stubs.h` and maps the two onto `b8config.h`'s tunables.
+   declarations and `_open`'s `O_` flags, and three macros, `__MICA_CONFIG_STREAM_BUFFER` (the bytes of
+   stdin's and stdout's static buffers and of a buffer `fopen` takes from `malloc`),
+   `__MICA_CONFIG_SINK_BUFFER` (the bytes printf gathers before putting them on the stream) and
+   `__MICA_CYCLES_PER_SECOND` (what `_clock` counts in a second, a multiple of `CLOCKS_PER_SEC`, 1000).
+   Bitty8's includes `sys/b8stubs.h`, maps the first two onto `b8config.h`'s tunables and gives the
+   nominal clock, 300,000 (`bitty8.md` §5, Timing).
 2. **The system stubs**: `_read`, `_write`, `_open`, `_close`, `_lseek`, `_isatty`, `_unlink`,
-   `_rename`, `_exit`, `_abort` and `_sbrk`, as `abi.md` § Stubs describes them — a failing stub
-   answers −1 with `errno` set, except `_isatty`, which answers 0. Bitty8 supplies them in an archive of
+   `_rename`, `_time`, `_clock`, `_exit`, `_abort` and `_sbrk`, as `abi.md` § Stubs describes them — a
+   failing stub answers −1 with `errno` set, except `_isatty`, which answers 0, and `_time` and
+   `_clock`, which answer all ones (`time` and `clock` then answer −1). Bitty8 supplies them in an archive of
    their own (`libb8host.b8a`, from `sys/hosted/`, or `sys/none/`'s for a sysroot with no host).
 3. **`errno.h`**: `errno` as a modifiable `int` lvalue the stubs store into, and the `E` numbers the
    stubs answer, among them those the core sets itself: `EBADF`, `EDOM`, `EINVAL`, `EMFILE`,
@@ -1049,9 +1053,9 @@ holds each within its budget):
 
 printf's own floating members (`printf`, `vfprintf`, `__format`, the formatter and its loops) are 7336
 bytes and 5891; strtod's (with its packing and big-integer loops) 7470 and 5819. The whole library's
-`.text` is 152 053 bytes by default and 65 789 under `-mdouble=32`; with `-mint32`, 203 229 and 104 292.
+`.text` is 160 981 bytes by default and 74 677 under `-mdouble=32`; with `-mint32`, 214 902 and 115 925.
 Budgets: printf("%f") within 8192 bytes, strtod 7680, sin 5888, exp 4480, pow 9600, the library within
-72 704.
+82 432.
 
 ### The small math tier
 
@@ -1364,6 +1368,56 @@ unsigned and 127 where it is signed, and a unit may be compiled either way over 
 `(localeconv)()` or through a pointer, gives the library's, which a unit of the other `char` reads as
 −1 or 127 against its own 127 or 255.
 
+## Time
+
+`time.h` (C99 §7.23) is mica's own, written from C99 alone. **`time_t` is a signed 64-bit `long
+long`** of seconds since 1970-01-01 00:00:00 UTC, leap seconds not counted, so it has no year-2038
+limit and reaches back before 1970; **`clock_t` is `unsigned long`** and **`CLOCKS_PER_SEC` 1000**.
+
+- **`time`** answers the target's `_time` (`abi.md` § Stubs: the `time` service, which `b8emu
+  --time SECONDS` fixes for a run that must answer the same every time), storing it through a
+  non-null pointer; −1 where the target has no clock (the none host).
+- **`clock`** answers the target's cycles since reset over the cycles in a tick: on Bitty8 the
+  nominal 300,000 cycles a second, one per instruction (`bitty8.md` §5), make a tick of exactly 300
+  cycles, so a tick is a millisecond and the count wraps after 2³² ms, about 49.7 days. A finer tick
+  would wrap sooner (a microsecond one after 71.6 minutes) and could not be exact: a cycle is 3⅓ µs.
+  It answers `(clock_t)-1` where the target counts no cycles. The program's time is the machine's
+  whole run, there being one program.
+- **`difftime`** takes `time1 − time0` unsigned, the smaller from the larger, so it never overflows,
+  and converts it to `double` once: it is the one function of the header with a floating result, and
+  the only one whose program links soft-float.
+- **There are no time zones**: the one zone is UTC and there is no time-zone database. `localtime` is
+  `gmtime`, answering the same static structure, and `mktime` reads its structure as UTC.
+  **`gmtime`** breaks a time down in the proleptic Gregorian calendar, `tm_isdst` 0, and answers
+  `NULL` when the year does not fit `tm_year`'s `int`: past year 34667 (or before −30868) beside a
+  16-bit `int`, past 2147485547 beside a 32-bit one. **`mktime`** normalizes every field, each of
+  which may be out of its range or negative (a 13th month is the next year's January, a 0th day the
+  previous month's last, a 60th second the next minute's first), ignores `tm_wday`, `tm_yday` and
+  `tm_isdst`, writes the normalized fields back with `tm_isdst` 0 and answers the time; it answers −1
+  with the structure untouched only when the normalized year does not fit `tm_year`. With a 64-bit
+  `time_t` no sum of `int` fields overflows. A time of −1 (1969-12-31 23:59:59) is also a time.
+- **`asctime`** writes §7.23.3.1's `"%.3s %.3s%3d %.2d:%.2d:%.2d %d\n"`, `"Sun Sep 16 01:03:52
+  1973\n"`, without printf, so a program calling it links none. Where C99 leaves the result undefined
+  its static array still holds it: a field out of range is written in full (`25:-03:100`), a day or
+  month with no name as `???`, the year of any width (`tm_year + 1900` taken in a `long`).
+  **`ctime`** is `asctime(localtime(timer))`, `NULL` where `localtime` is.
+- **`strftime`** writes every conversion of §7.23.3.5 as the "C" locale has them (p7): English names,
+  `%c` `"%a %b %e %T %Y"`, `%x` `"%m/%d/%y"`, `%X` `"%T"`, `%r` `"%I:%M:%S %p"`, `%p` `AM`/`PM`; `%z`
+  is `+0000` and `%Z` `UTC`. `%U` counts weeks from the year's first Sunday and `%W` from its first
+  Monday, the days before in week 0; `%V` is the ISO 8601 week, Monday first and week 1 holding
+  January 4th, with `%G` and `%g` the year that week is in (2005-01-01 is 2004's week 53, 2008-12-29
+  2009's week 1). Every `E` and `O` modifier is read and ignored, as p7 says. `%Y` and `%G` write the
+  year as it stands, any width; `%C` is the year over 100 truncated, two digits at least, and `%y`
+  and `%g` the last two digits of the year's magnitude, so year −250 is `-250 -02 50`. A conversion
+  C99 does not define is written as it stands (`%q`), a `%` ending the format as itself. It answers 0
+  when the characters and the null character do not fit in `maxsize`, and writes nothing when
+  `maxsize` is 0.
+
+The calendar's arithmetic is `__mica_tm` (time to fields, which `gmtime` and `mktime` share; days
+counted from 0000-03-01 in 400-year eras of 146097 days, so a leap day ends its year), and the names
+are `__mica_time_names` (the days, then the months), the abbreviations being their first three
+letters.
+
 ## Pseudo-random numbers
 
 `rand` is a linear congruential generator over 16 bits of state:
@@ -1515,7 +1569,7 @@ outcome, captured once, for the default target, `-mint32` and `-fsigned-char`, a
 Target sizes: `crt0` under 64 bytes, `string.h` complete under 1324 bytes, `printf` under 2176
 bytes, `printf` with its floating conversions under 8128, strtod under 8064, `sscanf` under 2496 and
 scanf's floating conversions under 1088 more, the stream core under
-1136 bytes, the allocator under 768; of the transcendental functions' C, exp under 2752, sin under
+1136 bytes, the allocator under 768, `time.h` under 9856 and its `strftime` under 3392; of the transcendental functions' C, exp under 2752, sin under
 7680, pow under 11008, and the double ones together under 73728; of the float functions' own C
 (§ The float forms), expf under 2304, sinf under 3328, powf under 6272, and every float member of
 `math.h` together under 45952. Each budget is the measurement below with about a tenth more, room for
@@ -1604,6 +1658,20 @@ pass):
 
 `signal.h`'s table is 32 bytes of `.bss` beside `raise`; `atexit`'s 64 bytes and a count beside it, and
 `exit`'s hook two; `localeconv`'s structure 34 bytes of `.data`.
+
+| `time.h` | bytes | `time.h` | bytes |
+| --- | --- | --- | --- |
+| `time` | 131 (134) | `__mica_tm` | 2457 (2485) |
+| `clock` | 159 (161) | `gmtime`, `localtime` | 34 (39), 8 (10) |
+| `difftime` | 271 (274) | `asctime`, `ctime` | 861 (1023), 26 (35) |
+| `mktime` | 1915 (1958) | `strftime` | 3066 (3325) |
+| | | `__mica_time_names` | 0 (the names in `.rodata`) |
+| | | **total** | **8928 (9444)** |
+
+Most of it is 64-bit arithmetic, inline or in the runtime's helpers: a program calling `time` links
+131 bytes of it, one calling `gmtime` about 2.5 KB. `gmtime`'s structure is 9 `int`s of `.bss`, and
+`asctime`'s array 49 bytes beside a 16-bit `int` (73 beside a 32-bit one), room for any field.
+`time.h` is held under 9856 bytes and `strftime` under 3392.
 
 | floating conversions | bytes | assembly | bytes |
 | --- | --- | --- | --- |

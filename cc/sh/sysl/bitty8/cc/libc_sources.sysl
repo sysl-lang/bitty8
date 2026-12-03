@@ -78,7 +78,7 @@ private header_name(path: string) -> string = path[path.index_of("include/").unw
 // The library's public headers for a sysroot configured by `c`, by their names under `include/`: the
 // core's (`libc/include/`) and the port's (`libc/arch/bitty8/include/`: `errno.h`, `setjmp.h` and
 // `sys/b8stubs.h`, whose values are Bitty8's). `limits.h`, `stdint.h`, `inttypes.h`, `stddef.h`,
-// `stdio.h`, `stdlib.h`, `string.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
+// `stdio.h`, `stdlib.h`, `string.h`, `time.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
 // (`header_values`), and `b8config.h` is `c` itself (`config_header`); the rest are as they are in the
 // tree. The library is compiled over the same headers it is installed with (`libc_compiled`).
 libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
@@ -106,6 +106,7 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/math.h"))
     h.push(header("include/signal.h"))
     h.push(header("include/locale.h"))
+    h.push(template("include/time.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -216,7 +217,7 @@ end libc_console_sources
 
 // The C sources of `libc.b8a`: the console members, then `string.h`'s functions, then `ctype.h`'s,
 // then `stdlib.h`'s and `inttypes.h`'s, then `stdio.h`'s, the formatting core among them, then
-// `assert`'s, `signal.h`'s and `locale.h`'s, then the floating conversions (`libc_float_sources`) and `math.h`'s (`libc_math_sources`,
+// `assert`'s, `signal.h`'s, `locale.h`'s and `time.h`'s, then the floating conversions (`libc_float_sources`) and `math.h`'s (`libc_math_sources`,
 // and `libc_transcendental_sources` when `transcendental`: a test of a program that calls none of them
 // leaves them out, the library's costliest members to compile, and links the same), then the core's
 // own C for the members a port may supply (`libc_replaceable_sources`). Each source whose member the
@@ -344,6 +345,17 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     all.push(core("src/locale/setlocale.c"))
     all.push(core("src/locale/localeconv.c"))
     all.push(core("src/locale/__mica_localeconv.c"))
+    all.push(core("src/time/clock.c"))
+    all.push(core("src/time/difftime.c"))
+    all.push(core("src/time/mktime.c"))
+    all.push(core("src/time/time.c"))
+    all.push(core("src/time/asctime.c"))
+    all.push(core("src/time/ctime.c"))
+    all.push(core("src/time/gmtime.c"))
+    all.push(core("src/time/localtime.c"))
+    all.push(core("src/time/strftime.c"))
+    all.push(core("src/time/__mica_tm.c"))
+    all.push(core("src/time/__mica_time_names.c"))
 
     for s in libc_float_sources() do all.push(s)
 
@@ -770,10 +782,10 @@ alias_member(name: string, target: string) -> AsmFile =
     AsmFile(s"${name}.s", s"; ${name}: ${target} under a second name (docs/libc.md § math.h).\n\n        .global ${name}\n${name}:\n        JMP  ${target}\n")
 
 // The internal headers a library source includes by their bare names, by their paths under `libc/`:
-// the core's `internal/__stdio.h`, `stdlib/__heap.h`, `internal/__fp.h`, `math/__math.h` and
-// `signal/__signal.h`, and the port's `__port.h`.
+// the core's `internal/__stdio.h`, `stdlib/__heap.h`, `internal/__fp.h`, `math/__math.h`,
+// `signal/__signal.h` and `time/__time.h`, and the port's `__port.h`.
 val LIBC_INTERNAL_HEADERS = ["src/internal/__stdio.h", "src/stdlib/__heap.h", "src/internal/__fp.h", "src/math/__math.h",
-    "src/signal/__signal.h", "arch/bitty8/src/__port.h"]
+    "src/signal/__signal.h", "src/time/__time.h", "arch/bitty8/src/__port.h"]
 
 // What the compiler makes of the library source `s`, with the library's headers as `<…>` and the
 // internal headers beside it (`LIBC_INTERNAL_HEADERS`), as a build of the tree finds them on its

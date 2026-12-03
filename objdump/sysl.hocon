@@ -20,7 +20,7 @@ dependencies {
 dev_dependencies {
   asm { workspace = true }
   ar { workspace = true }
-  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.1" }
+  parsing { git = "github.com/sysl-lang/parsing", version = "0.15.2" }
 }
 
 // **`os`** for the commands to read their files; **`heap`** for the text.

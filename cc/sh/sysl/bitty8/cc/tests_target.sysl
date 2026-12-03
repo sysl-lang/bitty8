@@ -694,7 +694,8 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by the scanf family and the rest of `stdio.h`
+// numbers, made on purpose. Each was last moved by `time.h` (`docs/libc.md` § Time): 11 new members,
+// and none of the old ones changed. Before that, by the scanf family and the rest of `stdio.h`
 // (`docs/libc.md` § Formatted input, § Temporary files): 14 new members, and of the old ones only
 // `exit` and `fclose` (they remove a temporary file) and `__mica_strtod` (read a character at a time,
 // as scanf reads it) changed. Before that, by the rest of C99's small headers (`docs/libc.md`
@@ -710,8 +711,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__mica_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 4726521926499466905)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 333545387479171176)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 9334318410441820761)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 11293335447795511305)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain
@@ -734,7 +735,7 @@ target_the_library_differs_only_where_it_loads_plain_char()
     assert_eq(differ.join(" "), "__mica_put.c __mica_get.c strlen.c strcpy.c strncpy.c strcat.c strchr.c strrchr.c strstr.c strncat.c " +
         "strspn.c strcspn.c strpbrk.c strtok.c strxfrm.c atoi.c atol.c __mica_strto.c atoll.c __mica_strtoll.c __format.c vsprintf.c " +
         "vsnprintf.c fgets.c fopen.c perror.c gets.c __mica_tmpname.c __mica_scan.c __mica_assert.c setlocale.c localeconv.c " +
-        "__mica_localeconv.c __mica_format_float.c __mica_scan_float.c __mica_strtod.c")
+        "__mica_localeconv.c asctime.c strftime.c __mica_format_float.c __mica_scan_float.c __mica_strtod.c")
 end target_the_library_differs_only_where_it_loads_plain_char
 
 // The floating members that differ, with bytes from 0x80 up where they read a plain `char`: strtod and
