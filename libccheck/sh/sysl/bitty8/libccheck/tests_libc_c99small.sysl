@@ -1,0 +1,473 @@
+module sh.sysl.bitty8.libccheck
+@tests
+
+// The rest of C99's small headers (`docs/libc.md` § Headers and scope, § Signals, § Locales):
+// `string.h`'s `memchr`, `strncat`, `strspn`, `strcspn`, `strpbrk`, `strtok`, `strcoll` and `strxfrm`,
+// `stdlib.h`'s `div`, `atexit`, `_Exit`, `getenv` and `system` and `exit`'s calls of the registered
+// functions, `signal.h` and `locale.h`. Every expected value is plainly right or this document's. The
+// cases of `lib_memchr_…`, `lib_strncat_…`, `lib_strspn_…`, `lib_strtok_…`, `lib_strxfrm_…`, `lib_div_…`
+// and `lib_signal_…` begin with those of the TEST sections of PDCLib's files of the same names
+// (`functions/string/`, `functions/stdlib/div.c`, `platform/example/functions/signal/raise.c`; PDCLib,
+// the Public Domain C Library, by Martin Baute and contributors, CC0 1.0,
+// https://github.com/DevSolar/pdclib at commit 38b588d2f97ca5346ebebfd01f05f318ef116692), checked
+// against C99 and carried over as printed values; the rest are mica's own.
+
+import cc.sh.sysl.bitty8.cc.*
+import e2e.sh.sysl.bitty8.e2e.run_program
+
+// What `strncat`'s, `strtok`'s and `strxfrm`'s programs print a buffer with: its `n` bytes, a null
+// one as `.`, then a space.
+val show_bytes = raw"""
+    static void show(const char *s, int n) { int i; for (i = 0; i < n; i++) putchar(s[i] ? s[i] : '.'); putchar(' '); }
+    """ + "\n"
+
+// What the signal programs print a handling with: `D`, `I`, `E` for `SIG_DFL`, `SIG_IGN` and
+// `SIG_ERR`, `h` for the program's handler `h`.
+val show_handler = raw"""
+    #include <signal.h>
+    #include <errno.h>
+    static volatile sig_atomic_t got;
+    static void h(int sig) { got = (sig_atomic_t)sig; }
+    static void show(void (*f)(int)) { ps(f == SIG_DFL ? "D " : f == SIG_IGN ? "I " : f == SIG_ERR ? "E " : f == h ? "h " : "? "); }
+    """ + "\n"
+
+// How a run that may abort ended: stdout, stderr, and the status, 134 for an abort.
+struct EndOutcome derives Eq, Display
+    output: string
+    errors: string
+    status: u16
+
+// `body` after the preludes compiled and run in the four variants `expect_run` runs — `int` 16 and 32
+// bits, the peephole pass on and off, over the library built the same way — each ending as `want`.
+private expect_end(body: string, want: EndOutcome)
+    var t = test_files()
+
+    t.add("t.c", prelude + libc_prelude + body)
+
+    for int_size in [2u64, 4]
+        val target = variant_target(int_size, false)
+
+        for optimize in [true, false]
+            val g = b8_compile_named(t, "t.c", optimize, target)
+            val got = run_program(pieces_with(g.text, library_members(Library.Core, optimize, target), target).view(), STEPS, "".bytes) match
+                Ok(r) -> EndOutcome(r.text(), r.error_text(), if r.aborted then 134 else r.status & 0xFF)
+                Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}\n${g.text}")
+
+            if got != want then panic(s"int ${int_size * 8} bits, peephole pass ${optimize}:\nran:    ${got}\nwanted: ${want}")
+end expect_end
+
+// `memchr` looks at exactly `n` bytes, the null one too when within them, for `(unsigned char)c`: 355,
+// -157, -1 and 0x1FF find the bytes 99 and 255 (C99 §7.21.5.1).
+@test
+lib_memchr_finds_the_byte_c_converts_to()
+    val _ = libc_expect(raw"""
+        int main(void) {
+            static const char abcde[] = "abcde";
+            static const unsigned char hi[] = { 1, 0xFF, 3, 0 };
+            pp(memchr(abcde, 'c', 5), abcde); pp(memchr(abcde, 'a', 1), abcde); pp(memchr(abcde, 'a', 0), abcde);
+            pp(memchr(abcde, '\0', 5), abcde); pp(memchr(abcde, '\0', 6), abcde); pp(memchr(abcde, 'e', 4), abcde);
+            nl();
+            pp(memchr(abcde, 'c' + 256, 5), abcde); pp(memchr(abcde, 'c' - 256, 5), abcde); pp(memchr(hi, -1, 4), hi);
+            pp(memchr(hi, 255, 4), hi); pp(memchr(hi, 0x1FF, 4), hi); pp(memchr(hi, 0, 4), hi); pp(memchr(hi, 3, 2), hi);
+            nl();
+            return 0;
+        }
+        """, "2 0 N N 5 N \n2 2 1 1 1 3 N \n")
+
+// `strncat` writes over `dst`'s terminator, appends at most `n` characters, stopping at `src`'s null
+// one, and always ends with a null character; the bytes after it are untouched, and `n` 0 appends
+// nothing (C99 §7.21.3.2).
+@test
+lib_strncat_appends_at_most_n_and_a_terminator()
+    val _ = libc_expect(show_bytes + raw"""
+        int main(void) {
+            char s[10] = "xx\0xxxxxx";
+            char t[6] = "ab\0QQQ";
+            pp(strncat(s, "abcde", 10), s); show(s, 10); nl();
+            s[0] = '\0';
+            pp(strncat(s, "abcdx", 10), s); show(s, 10);
+            pp(strncat(s, "", 10), s); show(s, 10);
+            pp(strncat(s, "abcde", 0), s); show(s, 10); nl();
+            pp(strncat(s, "abcde", 3), s); show(s, 10);
+            pp(strncat(t, "xy", 2), t); show(t, 6);
+            t[2] = '\0';
+            t[3] = 'Q';
+            t[4] = 'Q';
+            pp(strncat(t, "xyz", 1), t); show(t, 6); nl();
+            return 0;
+        }
+        """, "0 xxabcde.x. \n0 abcdx.e.x. 0 abcdx.e.x. 0 abcdx.e.x. \n0 abcdxabc.. 0 abxy.Q 0 abx.QQ \n")
+
+// `strspn` and `strcspn` measure the prefix in and out of the set, `strpbrk` finds the first byte in
+// it; an empty set spans nothing, rejects nothing and is never found, an empty string gives 0 and
+// NULL, and a byte from 0x80 up is a byte like any other (C99 §7.21.5.3, §7.21.5.4, §7.21.5.6).
+@test
+lib_strspn_strcspn_and_strpbrk()
+    val _ = libc_expect(raw"""
+        int main(void) {
+            static const char abcde[] = "abcde", abcdx[] = "abcdx", high[] = "ab\xFF";
+            pu(strspn("abcde", "abc")); pu(strspn("abcde", "b")); pu(strspn("abcde", "edcba")); pu(strspn("abcde", ""));
+            pu(strspn("", "abc")); pu(strspn("aaab", "a")); pu(strspn("\xE9\xE9" "a", "\xE9")); nl();
+            pu(strcspn("abcde", "x")); pu(strcspn("abcde", "xyz")); pu(strcspn("abcdx", "x")); pu(strcspn("abcdx", "zyx"));
+            pu(strcspn("abcde", "a")); pu(strcspn("abcde", "cba")); pu(strcspn("abcde", "")); pu(strcspn("", "a"));
+            pu(strcspn(high, "\xFF")); nl();
+            pp(strpbrk(abcde, "x"), abcde); pp(strpbrk(abcdx, "xyz"), abcdx); pp(strpbrk(abcdx, "zyx"), abcdx);
+            pp(strpbrk(abcde, "cba"), abcde); pp(strpbrk(abcde, "ed"), abcde); pp(strpbrk(abcde, ""), abcde);
+            pp(strpbrk("", "a"), abcde); pp(strpbrk(high, "\xFF"), high); nl();
+            return 0;
+        }
+        """, "3 0 5 0 0 3 2 \n5 5 4 4 0 0 5 0 2 \nN 4 4 0 3 N N 2 \n")
+
+// `strtok` skips leading delimiters, ends each token by writing a null character over the delimiter
+// after it, continues from there on a null first argument with whatever delimiters that call gives,
+// and gives NULL at the end and on every call after it; an all-delimiter or empty string has no token,
+// and an empty set makes the rest one token (C99 §7.21.5.8).
+@test
+lib_strtok_tokens_empty_ones_and_continuation()
+    val _ = libc_expect(show_bytes + raw"""
+        int main(void) {
+            char s[] = "_a_bc__d_";
+            char t[] = "ab_cd";
+            char u[] = "a,b;;c d";
+            char v[] = "///";
+            char w[] = "";
+            char x[] = "abc";
+            pp(strtok(s, "_"), s); pp(strtok(NULL, "_"), s); pp(strtok(NULL, "_"), s); pp(strtok(NULL, "_"), s);
+            pp(strtok(NULL, "_"), s); show(s, 10); nl();
+            pp(strtok(t, "_"), t); pp(strtok(NULL, "_"), t); pp(strtok(NULL, "_"), t); show(t, 6); nl();
+            pp(strtok(u, ","), u); pp(strtok(NULL, ";"), u); pp(strtok(NULL, "; "), u); pp(strtok(NULL, ""), u);
+            pp(strtok(NULL, ""), u); show(u, 9); nl();
+            pp(strtok(v, "/"), v); pp(strtok(NULL, "/"), v); pp(strtok(w, "x"), w); pp(strtok(x, ""), x);
+            pp(strtok(NULL, "b"), x); show(x, 4); nl();
+            return 0;
+        }
+        """, "1 3 7 N N _a.bc._d.. \n0 3 N ab.cd. \n0 2 5 7 N a.b.;c.d. \nN N N 0 N abc. \n")
+
+// A first call with a null pointer, before any string, gives NULL rather than reading through one.
+@test
+lib_strtok_first_call_without_a_string()
+    val _ = libc_expect(raw"""
+        int main(void) {
+            pp(strtok(NULL, ","), "");
+            nl();
+            return 0;
+        }
+        """, "N \n")
+
+// In the "C" locale `strcoll` orders as `strcmp` does, by unsigned char, and `strxfrm` copies the
+// string with its null character only when it fits in `n` bytes, answering its length either way —
+// so a null `dst` with `n` 0 is a length query (C99 §7.21.4.3, §7.21.4.5).
+@test
+lib_strxfrm_and_strcoll_in_the_c_locale()
+    val _ = libc_expect(show_bytes + raw"""
+        int main(void) {
+            char s[12] = "xxxxxxxxxxx";
+            sg(strcoll("abc", "abd")); sg(strcoll("abc", "abc")); sg(strcoll("b", "a")); sg(strcoll("", "a"));
+            sg(strcoll("\xE9", "a")); sg(strcoll("a", "ab")); nl();
+            pu(strxfrm(NULL, "123456789012", 0)); pu(strxfrm(s, "123456789012", 12)); show(s, 12); nl();
+            pu(strxfrm(s, "1234567890", 11)); show(s, 12); pu(strxfrm(s, "abc", 3)); show(s, 12);
+            pu(strxfrm(s, "abc", 4)); show(s, 12); pu(strxfrm(s, "", 1)); show(s, 12); nl();
+            return 0;
+        }
+        """, "< = > < > < \n12 12 xxxxxxxxxxx. \n10 1234567890.. 3 1234567890.. 3 abc.567890.. 0 .bc.567890.. \n")
+
+// `div` rounds its quotient toward zero with either sign, so the remainder takes the numerator's sign,
+// at the limits of either `int` too; `div_t`'s members are `int`s (C99 §7.20.6.2, §6.5.5p6).
+@test
+lib_div_truncates_toward_zero()
+    val _ = libc_expect(raw"""
+        #include <limits.h>
+        static void pdiv(div_t r) { printf("%d %d, ", r.quot, r.rem); }
+        int main(void) {
+            pdiv(div(5, 2)); pdiv(div(-5, 2)); pdiv(div(5, -2)); pdiv(div(-5, -2)); pdiv(div(7, 7)); pdiv(div(0, 3));
+            pdiv(div(-32767, 10)); pdiv(div(1, -32767)); pdiv(div(INT_MAX, 2)); pdiv(div(INT_MIN, 1)); pdiv(div(INT_MIN + 1, -1));
+            printf("%u %u\n", (unsigned)sizeof(div_t), (unsigned)sizeof(div(1, 1).quot));
+            return 0;
+        }
+        """, "2 1, -2 -1, -2 1, 2 -1, 1 0, 0 0, -3276 -7, 0 1, 16383 1, -32768 0, 32767 0, 4 2\n",
+        out32 = Some("2 1, -2 -1, -2 1, 2 -1, 1 0, 0 0, -3276 -7, 0 1, 1073741823 1, -2147483648 0, 2147483647 0, 8 4\n"))
+
+// `exit`, here by returning from `main`, calls the registered functions the last registered first, a
+// function registered twice twice (C99 §7.20.4.2, §7.20.4.3).
+@test
+lib_atexit_functions_run_in_reverse_order()
+    val _ = libc_expect(raw"""
+        static void a(void) { ps("a"); }
+        static void b(void) { ps("b"); }
+        static void c(void) { ps("c"); }
+        int main(void) {
+            pd(atexit(a)); pd(atexit(b)); pd(atexit(c)); pd(atexit(a));
+            ps("main ");
+            return 0;
+        }
+        """, "0 0 0 0 main acba")
+
+// Thirty-two registrations succeed, as C99 asks at least; the 33rd is refused with a nonzero answer and
+// not called, and the 32 are.
+@test
+lib_atexit_takes_32_and_refuses_the_33rd()
+    val _ = libc_expect(raw"""
+        static int n;
+        static void count(void) { n++; }
+        static void report(void) { printf("%d", n); }
+        int main(void) {
+            int i, r = 0;
+            r |= atexit(report);
+            for (i = 0; i < 31; i++) r |= atexit(count);
+            pd(r); pd(atexit(count) != 0); pd(atexit(report) != 0);
+            return 0;
+        }
+        """, "0 1 1 31")
+
+// `exit(5)` calls the functions before it flushes the streams, so what they print appears after what
+// `main` left in stdout's buffer; a function registered while they run is called next; the status is
+// `exit`'s (C99 §7.20.4.3p2-p5).
+@test
+lib_exit_calls_the_functions_before_it_flushes()
+    val _ = libc_expect(raw"""
+        static void z(void) { printf("z\n"); }
+        static void b(void) { printf("b "); }
+        static void a(void) { printf("a "); atexit(b); }
+        int main(void) {
+            atexit(z);
+            atexit(a);
+            printf("main ");
+            exit(5);
+            ps("never");
+            return 0;
+        }
+        """, "main a b z\n", 5)
+
+// `_Exit` ends the program with its status calling no registered function and flushing nothing: what
+// waits in stdout's buffer is lost unless flushed first, and `_Exit` in a registered function stops
+// the ones still to run (C99 §7.20.4.4).
+@test
+lib_exit_without_handlers_or_flushing()
+    val _ = libc_expect(raw"""
+        static void h(void) { ps("handler"); }
+        int main(void) { atexit(h); ps("lost"); _Exit(9); return 0; }
+        """, "", 9)
+    val _ = libc_expect(raw"""
+        int main(void) { ps("kept"); fflush(stdout); _Exit(4); return 0; }
+        """, "kept", 4)
+    val _ = libc_expect(raw"""
+        static void one(void) { ps("1"); }
+        static void two(void) { ps("2"); fflush(stdout); _Exit(6); }
+        int main(void) { atexit(one); atexit(two); ps("main "); return 0; }
+        """, "main 2", 6)
+
+// There is no environment and no command processor: `getenv` gives NULL for every name, `system(NULL)`
+// says there is none with 0, and a command answers -1 having run nothing, errno untouched (C99
+// §7.20.4.5, §7.20.4.6; `docs/libc.md` § Headers and scope).
+@test
+lib_getenv_and_system_without_a_host()
+    val _ = libc_expect(raw"""
+        #include <errno.h>
+        int main(void) {
+            errno = 0;
+            pd(getenv("PATH") == NULL); pd(getenv("") == NULL); pd(system(NULL)); pd(system("echo hi")); pd(system(""));
+            pd(errno);
+            nl();
+            return 0;
+        }
+        """, "1 1 0 -1 -1 0 \n")
+
+// `signal` answers the handling it replaces, SIG_DFL at first; a signal ignored is raised to no effect;
+// a handler is called with its number and reset to SIG_DFL before it runs; each signal keeps its own
+// handling (C99 §7.14.1.1, §7.14.2.1).
+@test
+lib_signal_answers_the_previous_handler()
+    val _ = libc_expect(show_handler + raw"""
+        int main(void) {
+            show(signal(SIGINT, h)); show(signal(SIGINT, SIG_IGN));
+            pd(raise(SIGINT)); pd(got);
+            show(signal(SIGINT, h));
+            pd(raise(SIGINT)); pd(got);
+            show(signal(SIGINT, h));
+            got = 0;
+            pd(raise(SIGINT)); pd(got);
+            show(signal(SIGTERM, h)); pd(raise(SIGTERM)); pd(got);
+            show(signal(SIGABRT, SIG_DFL));
+            nl();
+            show(signal(SIGFPE, SIG_IGN)); show(signal(SIGILL, SIG_IGN)); show(signal(SIGSEGV, h));
+            show(signal(SIGFPE, SIG_DFL)); show(signal(SIGILL, SIG_DFL)); show(signal(SIGSEGV, SIG_DFL));
+            nl();
+            return 0;
+        }
+        """, "D h 0 0 I 0 2 D 0 2 D 0 15 D \nD D D I I h \n")
+
+// A number that is no signal — 0, 1, 3, 16, 32, -1, -6 — and SIG_ERR as a handler give SIG_ERR with
+// errno EINVAL and change nothing; `raise` of a number that is no signal answers nonzero (C99
+// §7.14.1.1p8, §7.14.2.1p3).
+@test
+lib_signal_refuses_what_is_no_signal()
+    val _ = libc_expect(show_handler + raw"""
+        static void bad(int sig, void (*f)(int)) { errno = 0; show(signal(sig, f)); pd(errno); }
+        int main(void) {
+            bad(0, h); bad(1, h); bad(3, h); bad(16, h); bad(32, h); bad(-1, h); bad(-6, h); bad(SIGINT, SIG_ERR); nl();
+            show(signal(SIGINT, SIG_DFL)); show(signal(SIGINT, h)); bad(SIGINT, SIG_ERR); show(signal(SIGINT, SIG_DFL)); nl();
+            pd(raise(0) != 0); pd(raise(1) != 0); pd(raise(3) != 0); pd(raise(16) != 0); pd(raise(-1) != 0); pd(raise(-15) != 0); nl();
+            return 0;
+        }
+        """, "E 22 E 22 E 22 E 22 E 22 E 22 E 22 E 22 \nD D E 22 h \n1 1 1 1 1 1 \n")
+
+// The reset happens before the handler runs, so the handler sees SIG_DFL: one that installs itself
+// again is called on every raise, one that installs SIG_IGN only on the first (C99 §7.14.1.1p3).
+@test
+lib_signal_handler_is_reset_before_it_runs()
+    val _ = libc_expect(show_handler + raw"""
+        static int calls;
+        static void again(int sig) { calls++; show(signal(sig, again)); }
+        static void once(int sig) { calls++; show(signal(sig, SIG_IGN)); }
+        int main(void) {
+            signal(SIGINT, again); raise(SIGINT); raise(SIGINT); pd(calls);
+            signal(SIGTERM, once); raise(SIGTERM); raise(SIGTERM); pd(calls);
+            show(signal(SIGTERM, SIG_DFL));
+            nl();
+            return 0;
+        }
+        """, "D D 2 D 3 I \n")
+
+// A signal other than SIGABRT raised at SIG_DFL ends the program at once with 128 plus its number,
+// calling no registered function and flushing nothing (`docs/libc.md` § Signals).
+@test
+lib_signal_default_action_ends_with_128_plus_the_number()
+    val signals = ["SIGINT", "SIGILL", "SIGFPE", "SIGSEGV", "SIGTERM"]
+    val statuses: []u16 = [130, 132, 136, 139, 143]
+
+    for i in 0..<signals.len
+        val _ = libc_expect(s"#define SIG ${signals[i]}\n" + raw"""
+            #include <signal.h>
+            static void h(void) { ps("handler"); }
+            int main(void) { atexit(h); ps("lost"); raise(SIG); ps("never"); return 0; }
+            """, "", statuses[i])
+
+// SIGABRT at SIG_DFL ends the program as `abort` does, through `_abort` (status 134), calling and
+// flushing nothing; `abort` raises SIGABRT, so a handler runs first, and when it returns, or the
+// signal is ignored, the program is aborted all the same; a handler that does not return — `longjmp`
+// or `exit`, which calls the registered functions and flushes — keeps it going (C99 §7.20.4.1).
+@test
+lib_abort_raises_sigabrt()
+    expect_end(raw"""
+        #include <signal.h>
+        static void h(void) { ps("handler"); }
+        int main(void) { atexit(h); ps("lost"); raise(SIGABRT); ps("never"); return 0; }
+        """, EndOutcome("", "", 134))
+    expect_end(raw"""
+        #include <signal.h>
+        static void caught(int sig) { fprintf(stderr, "caught %d %d\n", sig, signal(SIGABRT, SIG_IGN) == SIG_DFL); }
+        int main(void) { signal(SIGABRT, caught); ps("lost"); abort(); ps("never"); return 0; }
+        """, EndOutcome("", "caught 6 1\n", 134))
+    expect_end(raw"""
+        #include <signal.h>
+        int main(void) { signal(SIGABRT, SIG_IGN); abort(); ps("never"); return 0; }
+        """, EndOutcome("", "", 134))
+    expect_end(raw"""
+        #include <signal.h>
+        #include <setjmp.h>
+        static jmp_buf env;
+        static void back(int sig) { longjmp(env, sig); }
+        int main(void) {
+            int r;
+            signal(SIGABRT, back);
+            if ((r = setjmp(env)) == 0) abort();
+            printf("back %d\n", r);
+            return 0;
+        }
+        """, EndOutcome("back 6\n", "", 0))
+    expect_end(raw"""
+        #include <signal.h>
+        static void h(void) { ps("h"); }
+        static void quit(int sig) { exit(sig - 3); }
+        int main(void) { atexit(h); signal(SIGABRT, quit); ps("main "); abort(); ps("never"); return 0; }
+        """, EndOutcome("main h", "", 3))
+
+// `sig_atomic_t` is `signed char`, with `stdint.h`'s limits; the signal numbers are Linux's; SIG_DFL,
+// SIG_IGN and SIG_ERR are three different pointers (C99 §7.14p2-p4, §7.18.3).
+@test
+lib_signal_h_types_and_numbers()
+    val _ = libc_expect(raw"""
+        #include <signal.h>
+        int main(void) {
+            sig_atomic_t v = (sig_atomic_t)200;
+            pd(sizeof(sig_atomic_t)); pd(SIG_ATOMIC_MIN); pd(SIG_ATOMIC_MAX); pd(v); pd((sig_atomic_t)-1 < 0); nl();
+            pd(SIGINT); pd(SIGILL); pd(SIGABRT); pd(SIGFPE); pd(SIGSEGV); pd(SIGTERM);
+            pd(SIG_DFL != SIG_IGN && SIG_IGN != SIG_ERR && SIG_DFL != SIG_ERR); nl();
+            return 0;
+        }
+        """, "1 -128 127 -56 1 \n2 4 6 8 11 15 1 \n")
+
+// `setlocale` knows "C" alone: "C" and "" select it, NULL asks, any other name and any category that
+// is no LC_ macro answer NULL, changing nothing (C99 §7.11.1.1).
+@test
+lib_setlocale_knows_the_c_locale()
+    val _ = libc_expect(raw"""
+        #include <locale.h>
+        static void q(const char *s) { ps(s ? s : "N"); putchar(' '); }
+        int main(void) {
+            q(setlocale(LC_ALL, NULL)); q(setlocale(LC_ALL, "C")); q(setlocale(LC_ALL, "")); q(setlocale(LC_ALL, "fr"));
+            q(setlocale(LC_NUMERIC, "POSIX")); q(setlocale(LC_CTYPE, "c")); q(setlocale(LC_TIME, "C.UTF-8"));
+            q(setlocale(LC_COLLATE, "CC")); q(setlocale(LC_ALL, NULL)); nl();
+            q(setlocale(LC_COLLATE, "C")); q(setlocale(LC_CTYPE, "")); q(setlocale(LC_MONETARY, NULL)); q(setlocale(LC_NUMERIC, "C"));
+            q(setlocale(LC_TIME, NULL)); q(setlocale(6, "C")); q(setlocale(-1, NULL)); q(setlocale(100, "")); nl();
+            pd(LC_ALL); pd(LC_COLLATE); pd(LC_CTYPE); pd(LC_MONETARY); pd(LC_NUMERIC); pd(LC_TIME); nl();
+            return 0;
+        }
+        """, "C C C N N N N N C \nC C C C C N N N \n0 1 2 3 4 5 \n")
+
+// What `localeconv` gives a unit: "." and nine empty strings, fourteen char members at the unit's
+// CHAR_MAX, the same structure on each call, through the macro and the function alike (C99 §7.11.2.1).
+private val lconv_program = raw"""
+    #include <locale.h>
+    #include <limits.h>
+    static int at_max(const struct lconv *lc) {
+        return (lc->frac_digits == CHAR_MAX) + (lc->p_cs_precedes == CHAR_MAX) + (lc->n_cs_precedes == CHAR_MAX) +
+            (lc->p_sep_by_space == CHAR_MAX) + (lc->n_sep_by_space == CHAR_MAX) + (lc->p_sign_posn == CHAR_MAX) +
+            (lc->n_sign_posn == CHAR_MAX) + (lc->int_frac_digits == CHAR_MAX) + (lc->int_p_cs_precedes == CHAR_MAX) +
+            (lc->int_n_cs_precedes == CHAR_MAX) + (lc->int_p_sep_by_space == CHAR_MAX) + (lc->int_n_sep_by_space == CHAR_MAX) +
+            (lc->int_p_sign_posn == CHAR_MAX) + (lc->int_n_sign_posn == CHAR_MAX);
+    }
+    int main(void) {
+        struct lconv *lc = localeconv();
+        ps(lc->decimal_point); pu(strlen(lc->decimal_point));
+        pu(strlen(lc->thousands_sep) + strlen(lc->grouping) + strlen(lc->mon_decimal_point) + strlen(lc->mon_thousands_sep) +
+            strlen(lc->mon_grouping) + strlen(lc->positive_sign) + strlen(lc->negative_sign) + strlen(lc->currency_symbol) +
+            strlen(lc->int_curr_symbol));
+        pd(at_max(lc)); pd(lc == localeconv()); pd(sizeof(struct lconv)); pd(at_max((localeconv)()));
+        nl();
+        return 0;
+    }
+    """
+
+@test
+lib_localeconv_gives_the_c_values()
+    val _ = libc_expect(lconv_program, ".1 0 14 1 34 14 \n")
+    val _ = expect_run(prelude + libc_prelude + lconv_program, ".1 0 14 1 34 14 \n", signed_char = true)
+
+// A unit whose plain char is signed over a library built with it unsigned: the macro passes the unit's
+// CHAR_MAX, 127, so the members match it; `localeconv` itself, called in parentheses, gives the
+// library's, 255, which the unit reads as -1 (`docs/libc.md` § Locales).
+@test
+lib_localeconv_follows_the_units_char()
+    val r = b8_run_with(test_file(prelude + libc_prelude + lconv_program), libc_members(transcendental = false), "", true,
+        variant_target(2, true))
+
+    assert_eq(r.outcome, Outcome(".1 0 14 1 34 0 \n", 0))
+
+// Every header of this item in one unit with the rest of the library's: nothing is declared twice in
+// a way that conflicts, and `NULL` from `locale.h`, `stdlib.h` and `string.h` is one definition.
+@test
+lib_signal_and_locale_headers_beside_the_others()
+    val _ = libc_expect(raw"""
+        #include <signal.h>
+        #include <locale.h>
+        #include <stddef.h>
+        #include <errno.h>
+        #include <limits.h>
+        #include <signal.h>
+        #include <locale.h>
+        int main(void) {
+            pd(NULL == (void *)0); pd(sizeof(sig_atomic_t)); ps(setlocale(LC_ALL, NULL)); nl();
+            return 0;
+        }
+        """, "1 1 C\n")

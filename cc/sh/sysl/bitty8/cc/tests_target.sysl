@@ -694,7 +694,10 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by the compiler converting an arithmetic constant to or
+// numbers, made on purpose. Each was last moved by the rest of C99's small headers (`docs/libc.md`
+// § Headers and scope): 22 new members, and of the old ones only `exit` (it calls the `atexit` functions)
+// and `abort` (it raises SIGABRT) changed, as the sysroots built before and after show. Before that, by
+// the compiler converting an arithmetic constant to or
 // from a floating type itself (`docs/cc.md` § Floating types): the eight sysroots built by the previous
 // compiler and this one differ only in `libc.b8a`, in the 46 members (2 under `-mdouble=32`) whose C
 // converted an integer constant at run time, each smaller. Before that, by `exp` and `expm1` leaving
@@ -704,8 +707,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__mica_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 3230658709588788664)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 2142489770220751682)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 3082377791474475645)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 86954888963920151)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain
@@ -725,9 +728,10 @@ target_the_library_differs_only_where_it_loads_plain_char()
     for i in 0..<sources.len()
         if libc_compiled(sources[i]).text != libc_compiled(sources[i], true, false, with_char(true)).text then differ.push(sources[i].name)
 
-    assert_eq(differ.join(" "), "__mica_put.c __mica_get.c strlen.c strcpy.c strncpy.c strcat.c strchr.c strrchr.c strstr.c atoi.c atol.c " +
-        "__mica_strto.c atoll.c __mica_strtoll.c __format.c vsprintf.c vsnprintf.c fgets.c fopen.c perror.c __mica_assert.c " +
-        "__mica_format_float.c __mica_strtod.c")
+    assert_eq(differ.join(" "), "__mica_put.c __mica_get.c strlen.c strcpy.c strncpy.c strcat.c strchr.c strrchr.c strstr.c strncat.c " +
+        "strspn.c strcspn.c strpbrk.c strtok.c strxfrm.c atoi.c atol.c __mica_strto.c atoll.c __mica_strtoll.c __format.c vsprintf.c " +
+        "vsnprintf.c fgets.c fopen.c perror.c __mica_assert.c setlocale.c localeconv.c __mica_localeconv.c __mica_format_float.c " +
+        "__mica_strtod.c")
 end target_the_library_differs_only_where_it_loads_plain_char
 
 // The floating members that differ, with bytes from 0x80 up where they read a plain `char`: strtod and

@@ -51,16 +51,18 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | Header | Provides |
 | --- | --- |
 | `stddef.h` | `size_t`, `ptrdiff_t`, `wchar_t` (the unsigned type 16 bits wide, `abi.md` § Data types), `NULL`, `offsetof` |
-| `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically; there is no `signal.h`; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int` with no `wchar.h` to declare it), `INT8_C` … `UINTMAX_C` |
+| `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically, as `signal.h` declares it; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int` with no `wchar.h` to declare it), `INT8_C` … `UINTMAX_C` |
 | `inttypes.h` | `stdint.h`, the `PRI` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
 | `iso646.h` | the eleven alternative spellings: `and`, `and_eq`, `bitand`, `bitor`, `compl`, `not`, `not_eq`, `or`, `or_eq`, `xor`, `xor_eq` |
 | `limits.h` | `CHAR_BIT`, `INT_MAX`, `LONG_MAX`, `LLONG_MAX`, … |
 | `float.h` | every characteristic of C99 §5.2.4.2.2: `FLT_RADIX`, `FLT_ROUNDS`, `FLT_EVAL_METHOD`, `DECIMAL_DIG`, and `FLT_`, `DBL_` and `LDBL_` `MANT_DIG`, `DIG`, `MIN_EXP`, `MIN_10_EXP`, `MAX_EXP`, `MAX_10_EXP`, `MAX`, `EPSILON`, `MIN` (§ float.h) |
 | `stdarg.h` | `va_list` (a `char *`), `va_start`, `va_arg`, `va_end`, `va_copy` |
-| `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr`, `strerror` |
-| `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
-| `stdlib.h` | `size_t`, `wchar_t`, `abs`, `labs`, `llabs`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `exit`, `abort` |
+| `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strcmp`, `strncmp`, `strcoll`, `strxfrm`, `strchr`, `strrchr`, `strstr`, `strspn`, `strcspn`, `strpbrk`, `strtok`, `strerror` |
+| `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isblank`, `iscntrl`, `isgraph`, `isprint`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
+| `stdlib.h` | `size_t`, `wchar_t`, `div_t`, `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`, `abort`, `getenv`, `system` |
+| `signal.h` | `sig_atomic_t`, `SIG_DFL`, `SIG_ERR`, `SIG_IGN`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGINT`, `SIGSEGV`, `SIGTERM`, `signal`, `raise` (§ Signals) |
+| `locale.h` | `struct lconv`, `NULL`, the `LC_` macros, `setlocale`, `localeconv` — the "C" locale alone (§ Locales) |
 | `math.h` | the functions whose results are exact or correctly rounded by definition, and the transcendental functions within 1 ulp (§ Transcendental functions), in double, `f` and `l` forms; the classification and comparison macros; `HUGE_VAL`, `INFINITY`, `NAN`, `FP_` and `MATH_` macros, `float_t`, `double_t` (§ math.h) |
 | `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf` (§ Streams) |
 | `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
@@ -110,13 +112,23 @@ it (§ Configuration): `size_t`, `ptrdiff_t` and `wchar_t` are `unsigned short`,
 written so. The sources are the same for both widths; where one must differ it tests the macros:
 `__format.c` reads a pointer (`%s`, `%p`) as the one word it is, apart from an `int`'s two, and
 converts an `h` argument to `short`; `rand`'s state is an `unsigned short`, so its sequence is the
-same at either width. `stdlib.h` keeps `RAND_MAX` 32767 and `div` is not provided at either width.
+same at either width. `stdlib.h` keeps `RAND_MAX` 32767, and `div_t`'s members are the `int` of the width.
 
-`string.h`, `ctype.h` and `stdlib.h` are written in C, one function to a file under `libc/src/`'s
+`string.h`, `ctype.h`, `stdlib.h`, `signal.h` and `locale.h` are written in C, one function to a file under `libc/src/`'s
 directory for the header, and compiled by `cc`. `string.h` compares bytes as `unsigned char`; `strchr` and `strrchr` look for `(char)c`,
-the terminating NUL included. `ctype.h` is the "C" locale, which is ASCII: an argument is `EOF` or an
+the terminating NUL included, and `memchr` for `(unsigned char)c` among exactly `n` bytes (C99
+§7.21.5.1). `strncat` appends at most `n` characters and then a NUL, so `dst` gains at most `n + 1`
+bytes (§7.21.3.2). `strspn`, `strcspn` and `strpbrk` take an empty set as spanning nothing,
+rejecting nothing and holding nothing. `strtok` (§7.21.5.8) keeps where it stopped in one static
+pointer: it skips the delimiters, writes a NUL over the one ending the token and starts there next
+time, with whatever set that call gives; after the last token every call with a null first argument
+gives `NULL` until a new string, as does a first call with no string at all. `strcoll` is `strcmp`
+and `strxfrm` copies the string, the "C" locale's collation being byte order (§7.21.4.3, §7.21.4.5):
+`strxfrm` writes only when the string and its NUL fit in `n` bytes, and answers the length either way.
+`ctype.h` is the "C" locale, which is ASCII: an argument is `EOF` or an
 `unsigned char` value, every byte from 128 up is in no class, and `toupper` and `tolower` leave
-anything but a letter, `EOF` included, unchanged.
+anything but a letter, `EOF` included, unchanged. The control characters are 0 to 31 and 127, the
+printing ones space to `~` (`isgraph` without the space), and `isblank` is space and tab (§7.4.1).
 
 **Plain `char` may be signed** (`b8cc -fsigned-char`, `cc.md` § The target). `limits.h`'s `CHAR_MIN`
 and `CHAR_MAX` follow it by `__CHAR_UNSIGNED__`; nothing else in the headers depends on it. The
@@ -125,10 +137,14 @@ compiled either way: the comparisons are of `unsigned char`, `strchr` and `strrc
 with `char`, and a negative value given to a ctype function (a plain `char` from 0x80 up, passed
 without the `unsigned char` cast C asks for) is in no class, as the byte is.
 
-`stdlib.h` has `NULL`, `size_t`, `wchar_t` (the type `stddef.h` names, each header guarded by `__MICA_WCHAR_T` so both may be included, C99 §7.20p2), `ldiv_t`, `lldiv_t`, `EXIT_SUCCESS` (0), `EXIT_FAILURE` (1), `RAND_MAX`
-(32767) and `abs`, `labs`, `llabs`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`,
+`stdlib.h` has `NULL`, `size_t`, `wchar_t` (the type `stddef.h` names, each header guarded by `__MICA_WCHAR_T` so both may be included, C99 §7.20p2), `div_t`, `ldiv_t`, `lldiv_t`, `EXIT_SUCCESS` (0), `EXIT_FAILURE` (1), `RAND_MAX`
+(32767) and `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`,
 `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`,
-`free`, `calloc`, `realloc` (§ Memory allocation), `qsort`, `bsearch`, `exit` and `abort`. `atoi`,
+`free`, `calloc`, `realloc` (§ Memory allocation), `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`,
+`abort` (§ Streams, § Signals), `getenv` and `system`. A Bitty8 program has no environment and no
+command processor: `getenv` answers `NULL` for every name (§7.20.4.5), `system(NULL)` answers 0, which
+says there is no command processor, and `system` of any command answers −1, having run nothing and
+leaving `errno` alone (§7.20.4.6 leaves that value to the implementation). `atoi`,
 `atol` and `atoll` skip `isspace` bytes, take one `+` or `-`, and read decimal digits up to the first byte that
 is not one; no digits give 0, and a value outside `int` (`long`, `long long`) is undefined (C99 §7.20.1).
 `strtoll` and `strtoull` read as `strtol` and `strtoul` do, in 64 bits, through their own core,
@@ -143,12 +159,13 @@ when there are no digits (or the base is outside 2 to 36). Out of range, `strtol
 or `LONG_MIN` by the sign and `strtoul` `ULONG_MAX`, each setting `errno` to `ERANGE` with every digit
 read; `strtoul` negates a minus sign's value as an `unsigned long` (`"-1"` is `ULONG_MAX`, no error).
 `errno` is set for nothing else: no digits leave it alone, where the host's library sets EINVAL.
-`ldiv`, `lldiv` and `imaxdiv` round their quotient toward zero. `qsort` is a heapsort — O(n log n)
+`div`, `ldiv`, `lldiv` and `imaxdiv` round their quotient toward zero, so the remainder has the
+numerator's sign. `qsort` is a heapsort — O(n log n)
 comparisons on any input, no recursion, no memory beyond its frame — so equal elements may end in
 any order; `bsearch` passes the key as the first argument of every comparison (C99 §7.20.5.1).
 
-Not provided: `fenv.h`, `scanf`, `freopen`, `tmpfile` and `tmpnam`, locales, wide characters, time,
-signals.
+Not provided: `fenv.h`, `scanf`, `freopen`, `tmpfile` and `tmpnam`, any locale but "C", wide and
+multibyte characters (`mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs`, `MB_CUR_MAX`), time.
 
 ## Testing
 
@@ -198,12 +215,12 @@ through one internal header, `__port.h`, and the public header templates' `@NAME
 | Directory | What is in it |
 | --- | --- |
 | `libc/include/` | the public headers, as templates: a `@NAME@` is written in by the port's sysroot builder (`b8cc --make-sysroot`, `header_values`) — `int`'s width, the types of `size_t`, `intptr_t` and `int16_t`, the limits that go with them, `BUFSIZ`, `FOPEN_MAX`, `FILENAME_MAX`, and `@CONFIG_HEADER@`, the port's configuration header that each written-in header includes |
-| `libc/src/<header>/` | `ctype/`, `string/`, `stdlib/`, `stdio/`, `assert/`, `inttypes/`, `math/`: the functions of that header, one to a file, with the internals only it uses (`stdlib/__heap.h` and strtod's core and loops, `stdio/`'s stream core, formatter and its loops, `math/__math.h` and the transcendental kernels) |
+| `libc/src/<header>/` | `ctype/`, `string/`, `stdlib/`, `stdio/`, `assert/`, `inttypes/`, `math/`, `signal/`, `locale/`: the functions of that header, one to a file, with the internals only it uses (`stdlib/__heap.h` and strtod's core and loops, `signal/__signal.h`, `stdio/`'s stream core, formatter and its loops, `math/__math.h` and the transcendental kernels) |
 | `libc/src/internal/` | what several headers share: `__fp.h` (a double's and a float's bits, the work area, the structs of the inner loops), `__stdio.h` (the stream flags, the sink, the formatter's hook), `__mica_pack.c`, `__mica_unpack.c` and `__mica_fpwork.c` |
 | `libc/arch/bitty8/` | the Bitty8 port: `include/` (`errno.h`, `setjmp.h`, `sys/b8stubs.h`), `src/__port.h`, the assembly members in `src/`, and `src/int32/`, the members a 32-bit `int` needs instead |
 
 A core source includes the public headers as `<…>` and the internal ones by name (`"__fp.h"`,
-`"__stdio.h"`, `"__heap.h"`, `"__math.h"`, `"__port.h"`), found beside it or on the include path, so
+`"__stdio.h"`, `"__heap.h"`, `"__math.h"`, `"__signal.h"`, `"__port.h"`), found beside it or on the include path, so
 a build compiles each source with `libc/src/internal/`, the header's own directory and the port's
 `src/` on that path. Every internal name of the core begins `__mica_` (`__MICA_` for a macro); a
 port's own names keep its prefix — Bitty8's are `__b8_` (`__b8_errno`, `__b8_word`, `__b8_abi_int32`).
@@ -344,10 +361,16 @@ of `a` or `a+` goes to the end, wherever the stream was positioned.
 is reading keeps its input (C99 leaves it undefined). `fflush(NULL)` flushes every open stream and
 answers `EOF` if any flush failed. **`exit`** flushes every open stream and closes its fd, then hands
 its status to `_exit`, whose whole word is the emulator's outcome (C99 §7.20.4.3); `crt0` calls it
-with `main`'s result, so returning from `main` flushes too (`runtime.md` § Start-up). An `atexit`
-handler, which this library does not have, would run before the flushing. **`abort`** calls
-`_abort`, and **`_exit`** ends the program at once: neither flushes, so buffered output is lost.
-`b8emu` exits 134 on an abort.
+with `main`'s result, so returning from `main` flushes too (`runtime.md` § Start-up). Before the
+flushing it calls the functions **`atexit`** registered, the last registered first (§7.20.4.3), so
+what they write is flushed with the rest; one registered while they run is called next. `atexit`
+takes 32, the least C99 allows (§7.20.4.2), and refuses a 33rd with −1; its table and count are its
+own member's, which hands `exit` the loop through the pointer `__mica_exit_hook` at the first
+registration, so a program that registers nothing carries only `exit`'s test of that pointer.
+**`abort`** raises SIGABRT, whose default action calls `_abort` (§ Signals), and **`_Exit`** and
+**`_exit`** end the program at once: none of them calls a registered function or flushes, so
+buffered output is lost (C99 §7.20.4.4 leaves `_Exit`'s flushing to the implementation). `b8emu`
+exits 134 on an abort.
 
 ### Positioning
 
@@ -1184,6 +1207,58 @@ unbuffered, so the line itself is written. The program ends as an abort does, `b
 which is the status a host shell reports for the host's own failed assertion (128 + SIGABRT). The
 tests hold the status and the exact line, which is worded unlike a host's, to this section.
 
+## Signals
+
+`signal.h` (C99 §7.14) has the six signals C99 names, numbered as Linux numbers them — `SIGINT` 2,
+`SIGILL` 4, `SIGABRT` 6, `SIGFPE` 8, `SIGSEGV` 11, `SIGTERM` 15 — and `SIG_DFL`, `SIG_ERR` and
+`SIG_IGN`, the pointers 0, −1 and 1, which no function has. `sig_atomic_t` is `signed char`, the one
+width the CPU reads and writes in a single access, so −128 to 127, as `stdint.h`'s `SIG_ATOMIC_MIN`
+and `SIG_ATOMIC_MAX` say. **No signal arrives but by `raise`**: the CPU's TRAP and IRQ are the
+runtime's (§ Startup), and nothing in the library or the emulator generates one, which §7.14p4
+allows.
+
+The handlings are one table of sixteen pointers, indexed by the number and zero (`SIG_DFL`) until
+set, defined by `raise`'s member; `signal` and `raise` share it through `src/signal/__signal.h`.
+
+- **`signal(sig, func)`** makes `func` — a function, `SIG_DFL` or `SIG_IGN` — the handling of `sig`
+  and answers the one it replaces, `SIG_DFL` for a signal never set. A number that is no signal (0, 1,
+  3, 16, a negative one, …) or `func` `SIG_ERR` answers `SIG_ERR`, sets `errno` to `EINVAL` and changes
+  nothing (§7.14.1.1p8).
+- **`raise(sig)`** of a number that is no signal answers −1. At `SIG_IGN` it answers 0 and does
+  nothing. At a function it first sets the handling back to `SIG_DFL` and then calls the function with
+  `sig` — §7.14.1.1p3 lets the implementation reset or block, and mica resets, for `SIGILL` too — and
+  answers 0 when it returns; a handler that should stay calls `signal` again.
+- **The default action** ends the program abnormally, calling no `atexit` function and flushing
+  nothing: `SIGABRT` through the `_abort` stub, as `abort` always has (`b8emu` exits 134), and any
+  other through `_exit` with 128 plus its number — 130 for `SIGINT`, 143 for `SIGTERM` — which is how
+  a host shell reports a death by that signal.
+
+**`abort`** is `raise(SIGABRT)` followed by `_abort()` (§7.20.4.1): the program ends abnormally unless
+a SIGABRT handler does not return (`longjmp`, or `exit`, which then calls the registered functions and
+flushes as it always does). A handler that returns, or `SIG_IGN`, still ends in `_abort`. The cost is
+`raise` and the table in every program that links `abort` — `assert` among them — where `abort` was
+the one call of `_abort` (§ Size budget). PDCLib's `abort`, which this follows, calls `exit` after
+`raise`, which would flush and call the registered functions; mica does not.
+
+## Locales
+
+`locale.h` (C99 §7.11) knows the "C" locale alone. Its `LC_` macros are `LC_ALL` 0, `LC_COLLATE` 1,
+`LC_CTYPE` 2, `LC_MONETARY` 3, `LC_NUMERIC` 4 and `LC_TIME` 5. **`setlocale(category, locale)`**
+answers `"C"` for a `locale` of `"C"`, of `""` (the native environment, which here is "C") or of
+`NULL` (a query), and `NULL` for any other name (`"fr"`, `"POSIX"`, `"C.UTF-8"`) or a category that is
+no `LC_` macro; nothing changes either way, there being nothing to change. The library's `ctype.h`,
+`printf`, `strtod`, `strcoll` and `strxfrm` are the "C" locale's whatever is asked.
+
+**`localeconv()`** answers one static `struct lconv` with the "C" values of §7.11.2.1:
+`decimal_point` `"."`, the nine other strings `""`, and the fourteen `char` members `CHAR_MAX`. The
+members are in the order PDCLib's `locale.h` gives them (C99 allows any), the `char` ones last and
+together, so `sizeof (struct lconv)` is 34. `CHAR_MAX` is the unit's: 255 where its plain `char` is
+unsigned and 127 where it is signed, and a unit may be compiled either way over one library
+(§ Configuration). So `localeconv()` is also a macro (§7.1.4) passing the unit's `CHAR_MAX` to
+`__mica_localeconv`, which writes it into the fourteen members on each call; the function itself, as
+`(localeconv)()` or through a pointer, gives the library's, which a unit of the other `char` reads as
+−1 or 127 against its own 127 or 255.
+
 ## Pseudo-random numbers
 
 `rand` is a linear congruential generator over 16 bits of state:
@@ -1332,9 +1407,9 @@ outcome, captured once, for the default target, `-mint32` and `-fsigned-char`, a
 
 ## Size budget
 
-Target sizes: `crt0` under 64 bytes, `string.h` complete under 832 bytes, `printf` under 2176
+Target sizes: `crt0` under 64 bytes, `string.h` complete under 1324 bytes, `printf` under 2176
 bytes, `printf` with its floating conversions under 8128, strtod under 8064, the stream core under
-1024 bytes, the allocator under 768; of the transcendental functions' C, exp under 2752, sin under
+1136 bytes, the allocator under 768; of the transcendental functions' C, exp under 2752, sin under
 7680, pow under 11008, and the double ones together under 73728; of the float functions' own C
 (§ The float forms), expf under 2304, sinf under 3328, powf under 6272, and every float member of
 `math.h` together under 45952. Each budget is the measurement below with about a tenth more, room for
@@ -1342,11 +1417,11 @@ a fix.
 
 Measured, as bytes of `.text` with the peephole pass (`cc.md` § The peephole pass), and in brackets
 without it, `b8cc -O0` (the test `lib_function_sizes_and_the_budgets` holds `string.h` under its
-832, `printf` — `printf`, `vfprintf` and `__format`, the C of its own a program calling `printf`
+1324, `printf` — `printf`, `vfprintf` and `__format`, the C of its own a program calling `printf`
 links — under its 2176, `printf` with floating conversions — those, `__mica_format_float`,
 `__mica_unpack`, `__mica_halve12` and `__mica_quadruple` — under its 8128, strtod — `strtod`,
 `__mica_strtod`, `__mica_pack` and the four `__mica_big_` loops — under its 8064, the stream core — the
-members every program can reach through `putchar`, `getchar` and `exit` — under its 1024, and the
+members every program can reach through `putchar`, `getchar`, `exit` and `abort` — under its 1136, and the
 allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, and the transcendental budgets
 below their table; `lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
 pass):
@@ -1363,22 +1438,25 @@ pass):
 | `strcat` | 43 (67) | `ispunct` | 72 (75) | `strtoul` | 104 (110) |
 | `strcmp` | 60 (81) | `toupper` | 26 (29) | `llabs`, `imaxabs` | 109 (111) each |
 | `strncmp` | 73 (101) | `tolower` | 26 (29) | `lldiv`, `imaxdiv` | 126 (128) each |
-| `strchr` | 44 (57) | | | `atoll` | 400 (424) |
-| `strrchr` | 49 (61) | | | `__mica_strtoll` | 834 (892) |
-| `strstr` | 71 (100) | | | `strtoll` | 304 (315) |
-| `strerror` | 46 (66) | | | `strtoull` | 210 (216) |
-| | | | | `strtoimax`, `strtoumax` | 48 (50) each |
-| | | | | `rand` | 19 (24) |
-| | | | | `srand` | 6 (6) |
-| | | | | `qsort` | 322 (423) |
-| | | | | `bsearch` | 97 (116) |
-| | | | | `exit` | 65 (84) |
-| | | | | `abort` | 4 (4) |
-| | | | | `malloc` | 459 (538) |
+| `strchr` | 44 (57) | `isblank` | 24 (27) | `atoll` | 400 (424) |
+| `strrchr` | 49 (61) | `iscntrl` | 28 (33) | `__mica_strtoll` | 834 (892) |
+| `strstr` | 71 (100) | `isgraph` | 24 (27) | `strtoll` | 304 (315) |
+| `strerror` | 46 (66) | `isprint` | 24 (27) | `strtoull` | 210 (216) |
+| `memchr` | 44 (63) | | | `strtoimax`, `strtoumax` | 48 (50) each |
+| `strncat` | 62 (97) | | | `rand` | 19 (24) |
+| `strspn` | 70 (104) | | | `srand` | 6 (6) |
+| `strcspn` | 69 (98) | | | `qsort` | 322 (423) |
+| `strpbrk` | 53 (78) | | | `bsearch` | 97 (116) |
+| `strtok` | 96 (122) | | | `exit` | 74 (95) |
+| `strcoll` | 12 (14) | | | `abort` | 12 (12) |
+| `strxfrm` | 42 (64) | | | `malloc` | 459 (538) |
 | | | | | `free` | 21 (29) |
 | | | | | `calloc` | 80 (91) |
 | | | | | `realloc` | 131 (146) |
-| **total** | **756 (1063)** | **total** | **380 (410)** | **total** | **4873 (5380)** |
+| | | | | `div` | 47 (51) |
+| | | | | `atexit` | 83 (96) |
+| | | | | `_Exit`, `getenv`, `system` | 8 (8), 3 (8), 12 (16) |
+| **total** | **1204 (1703)** | **total** | **480 (524)** | **total** | **5043 (5578)** |
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
@@ -1403,10 +1481,15 @@ pass):
 | | | | | `fgetpos`, `fsetpos` | 80 (94), 21 (25) |
 | **total** | **844 (1076)** | **total** | **2179 (2525)** | **total** | **1776 (2115)** |
 
-| `assert.h` | bytes | `setjmp.h` (assembly) | bytes |
-| --- | --- | --- | --- |
-| `__mica_assert` | 168 (175) | `setjmp` | 15 |
-| | | `longjmp` | 17 |
+| `assert.h` | bytes | `setjmp.h` (assembly) | bytes | `signal.h` | bytes | `locale.h` | bytes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `__mica_assert` | 168 (175) | `setjmp` | 15 | `raise` | 122 (135) | `setlocale` | 43 (60) |
+| | | `longjmp` | 17 | `signal` | 88 (96) | `localeconv` | 9 (11) |
+| | | | | | | `__mica_localeconv` | 48 (63) |
+| | | | | **total** | **210 (231)** | **total** | **100 (134)** |
+
+`signal.h`'s table is 32 bytes of `.bss` beside `raise`; `atexit`'s 64 bytes and a count beside it, and
+`exit`'s hook two; `localeconv`'s structure 34 bytes of `.data`.
 
 | floating conversions | bytes | assembly | bytes |
 | --- | --- | --- | --- |
@@ -1515,10 +1598,12 @@ The stubs these call are `libb8host.b8a`'s, not counted here (`rt_host_library_m
 `_lseek` 21 (its answer read back from its arguments, and −1 in X as well on failure, before the
 same tail), `_isatty` 20, `_exit` 6 and `_abort` 2.
 
-**The stream core** — `putchar`, `getchar`, `fputc`, `fgetc`, the five `__mica_` members, `exit` and
-`abort` — comes to 893 bytes of its 1024 (1140 without the pass). Every program carries part of it,
+**The stream core** — `putchar`, `getchar`, `fputc`, `fgetc`, the five `__mica_` members, `exit`,
+`abort` and `raise` — comes to 1032 bytes of its 1136 (1294 without the pass). Every program carries part of it,
 since `exit` flushes the streams: a program that only writes links `putchar`, `fputc`, `__mica_put`,
-`__mica_flush` and `exit`, 474 bytes (598), and reading adds `fgetc`, `__mica_in` and `__mica_get`, 406
+`__mica_flush` and `exit`, 483 bytes (609) — `exit`'s test of the `atexit` hook is nine of them — and
+a program that links `abort` (an `assert` does) carries `raise` too: 134 bytes against the 4 `abort`
+was when it called `_abort` alone, and the 32-byte table (§ Signals). Reading adds `fgetc`, `__mica_in` and `__mica_get`, 406
 more (527).
 
 **`printf`** comes to 1957 bytes of its 2176 (2256 without the pass), plus the stream core's writing
@@ -1534,8 +1619,9 @@ since nothing it calls formats again — and reads every argument but an `l`, `l
 word through a single helper. A program calling `printf` also links the runtime's 64-bit divide,
 which hands a value of 32 bits to the 32-bit one.
 
-**`string.h`** comes to 756 bytes of its 832 (1063 without the pass): the memory and string
-functions are 710 and `strerror`, whose messages are `.rodata` and not counted, 46.
+**`string.h`** comes to 1204 bytes of its 1324 (1703 without the pass): the memory and string
+functions are 1158 and `strerror`, whose messages are `.rodata` and not counted, 46. `strtok` calls
+`strspn` and `strcspn`, and `strcoll` `strcmp`, so a program using them links those too.
 
 `atoi` calls `isspace` and `isdigit`, and `rand`, `atoi`, `qsort` and `bsearch` call the runtime's multiply,
 so a program using them links those members too; `srand` links `rand`'s, which holds the state.

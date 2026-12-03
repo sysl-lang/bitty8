@@ -2,7 +2,7 @@
 
 **mica** is a small C99 library — `string.h`, `ctype.h`, `stdlib.h`, `inttypes.h`, `stdio.h` (streams,
 files and the `printf` family with exact floating conversions), `math.h` (the exact functions and
-the transcendental ones, each within 1 ulp, the float forms in float arithmetic of their own), `setjmp.h`, `assert.h` and the freestanding headers —
+the transcendental ones, each within 1 ulp, the float forms in float arithmetic of their own), `setjmp.h`, `assert.h`, `signal.h`, `locale.h` (the "C" locale) and the freestanding headers —
 written as a portable core and a port for each target. It is the C library of the Bitty8 toolchain,
 which builds it as `libc.b8a`; `docs/libc.md` describes it as Bitty8 builds it, and its § Porting is
 the full account of what follows.
@@ -12,7 +12,7 @@ the full account of what follows.
 | Directory | What is in it |
 | --- | --- |
 | `include/` | the public headers, portable templates: a `@NAME@` is written in by the port's sysroot builder — `int`'s width, the types of `size_t`, `intptr_t` and `int16_t` and the limits that go with them, `BUFSIZ`, `FOPEN_MAX`, `FILENAME_MAX`, and `@CONFIG_HEADER@`, the port's configuration header |
-| `src/ctype/`, `src/string/`, `src/stdlib/`, `src/stdio/`, `src/assert/`, `src/inttypes/`, `src/math/` | each header's functions, one to a file, with the internals only that header uses |
+| `src/ctype/`, `src/string/`, `src/stdlib/`, `src/stdio/`, `src/assert/`, `src/inttypes/`, `src/math/`, `src/signal/`, `src/locale/` | each header's functions, one to a file, with the internals only that header uses |
 | `src/internal/` | what several headers share: `__fp.h`, `__stdio.h`, `__mica_pack.c`, `__mica_unpack.c`, `__mica_fpwork.c` |
 | `arch/bitty8/` | the Bitty8 port: `include/` (`errno.h`, `setjmp.h`, `sys/b8stubs.h`), `src/__port.h`, `src/*.s` and `src/int32/` |
 
@@ -56,3 +56,36 @@ The Bitty8 compiler carries every file of these directories, read whole while it
 names each one it builds from by its path here, in member order (`cc/sh/sysl/bitty8/cc/libc_sources.sysl`).
 Its suite holds every file under them to being read by some configuration of the library, so a file
 added here is named there in the same change (`docs/libc.md` § Porting).
+
+## Provenance
+
+mica is original work but for the files below, which are adapted from
+[PDCLib](https://github.com/DevSolar/pdclib), the Public Domain C Library by Martin Baute and
+contributors, released under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (its
+`COPYING.CC0`), at commit `38b588d2f97ca5346ebebfd01f05f318ef116692` (PDCLib has no tags). CC0 asks
+for no credit; each file gives it anyway, naming the upstream file and the commit. Nothing was taken
+from PDCLib's third-party parts (dlmalloc, the IANA tzcode). Each adapted function was checked against
+C99 and fitted to mica's conventions; where the upstream code was wrong for C99 or a poor fit for an
+8-bit target, mica's is its own (`docs/libc.md` § Signals says where `abort` departs from PDCLib's).
+
+| mica file | from PDCLib |
+| --- | --- |
+| `src/string/memchr.c` | `functions/string/memchr.c` |
+| `src/string/strncat.c` | `functions/string/strncat.c` |
+| `src/string/strspn.c` | `functions/string/strspn.c` |
+| `src/string/strcspn.c` | `functions/string/strcspn.c` |
+| `src/string/strpbrk.c` | `functions/string/strpbrk.c` |
+| `src/string/strcoll.c` | `functions/string/strcoll.c` |
+| `src/string/strxfrm.c` | `functions/string/strxfrm.c` |
+| `src/stdlib/div.c` | `functions/stdlib/div.c` |
+| `src/stdlib/atexit.c` | `functions/stdlib/atexit.c` and the loop of `functions/stdlib/exit.c` |
+| `include/signal.h` | `platform/example/include/signal.h` |
+| `src/signal/signal.c` | `platform/example/functions/signal/signal.c` |
+| `src/signal/raise.c` | `platform/example/functions/signal/raise.c` |
+| `include/locale.h` | `struct lconv` of `include/locale.h` |
+| `libccheck/…/tests_libc_c99small.sysl` (the Bitty8 suite) | the TEST sections of the files above |
+
+`strtok`, `isblank`, `iscntrl`, `isgraph`, `isprint`, `_Exit`, `getenv`, `system`, `abort`,
+`setlocale` and `localeconv` are mica's own: PDCLib's `strtok` goes through its bounds-checked
+`strtok_s` core, its `ctype.h` through a locale table, its `_Exit` flushes, its `getenv` and `system`
+reach a POSIX host, its `abort` calls `exit`, and its `setlocale` loads locale files.

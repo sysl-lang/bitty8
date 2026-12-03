@@ -5,6 +5,8 @@ module sh.sysl.bitty8.libccheck
 // unsigned char — in the "C" locale, each answer what C99 §7.4 gives: a class is a set of ASCII
 // characters, written out below, and nothing from 128 up belongs to one.
 
+import sysl.buf.{Buf, buf}
+
 val upper = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 val lower = b"abcdefghijklmnopqrstuvwxyz"
 
@@ -83,6 +85,58 @@ lib_isxdigit_over_every_argument()
 @test
 lib_ispunct_over_every_argument()
     class_sweep("ispunct", b"!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", 32)
+
+@test
+lib_isblank_over_every_argument()
+    class_sweep("isblank", b" \t", 2)
+
+// The control characters are 0 to 31 and DEL; the printing ones space to `~`, and the graphic ones the
+// same without space (C99 §7.4p3, §7.4.1.4, §7.4.1.6, §7.4.1.8).
+@test
+lib_iscntrl_over_every_argument()
+    var members: Buf[u8] = buf()
+
+    for c in 0..<32 do members.push(u8(c))
+
+    members.push(127)
+    class_sweep("iscntrl", members.view(), 33)
+
+@test
+lib_isprint_over_every_argument()
+    var members: Buf[u8] = buf()
+
+    for c in 32..<127 do members.push(u8(c))
+
+    class_sweep("isprint", members.view(), 95)
+
+@test
+lib_isgraph_over_every_argument()
+    var members: Buf[u8] = buf()
+
+    for c in 33..<127 do members.push(u8(c))
+
+    class_sweep("isgraph", members.view(), 94)
+
+// The four classes partition the ASCII range as C99 §7.4p3 says: every character is a control or a
+// printing one, never both, and the graphic ones are the printing ones but space.
+@test
+lib_ctype_new_classes_by_name()
+    val _ = libc_expect(raw"""
+        int main(void) {
+            int c, cntrl_and_print = 0, neither = 0, graph_not_print = 0;
+            for (c = 0; c < 128; c++) {
+                cntrl_and_print += iscntrl(c) && isprint(c);
+                neither += !iscntrl(c) && !isprint(c);
+                graph_not_print += isgraph(c) && !isprint(c);
+            }
+            pd(cntrl_and_print); pd(neither); pd(graph_not_print); nl();
+            pd(!!isblank(' ')); pd(!!isblank('\t')); pd(!!isblank('\v')); pd(!!isblank('\n')); pd(!!isblank(EOF)); pd(!!isblank(0xA0));
+            pd(!!iscntrl('\0')); pd(!!iscntrl(31)); pd(!!iscntrl(127)); pd(!!iscntrl(EOF)); pd(!!iscntrl(-128)); pd(!!iscntrl(0x80));
+            pd(!!isprint(' ')); pd(!!isprint('~')); pd(!!isprint(127)); pd(!!isprint(EOF)); pd(!!isgraph(' ')); pd(!!isgraph('!'));
+            pd(!!isgraph(0xA1)); pd(!!isprint((char)0xE9)); nl();
+            return 0;
+        }
+        """, "0 0 0 \n1 1 0 0 0 0 1 1 1 0 0 0 1 1 0 0 0 1 0 0 \n")
 
 @test
 lib_toupper_over_every_argument()

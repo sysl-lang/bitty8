@@ -1,6 +1,6 @@
 /* The general utilities (C99 §7.20, docs/libc.md). Each function is its own member of libc.b8a;
-   exit and abort end the program through the _exit and _abort stubs, and malloc grows the heap
-   through _sbrk (sys/b8stubs.h). */
+   exit and _Exit end the program through the _exit stub and abort through _abort, and malloc grows
+   the heap through _sbrk (sys/b8stubs.h). There is no environment and no command processor. */
 #ifndef _STDLIB_H
 #define _STDLIB_H
 
@@ -23,6 +23,11 @@ typedef @WCHAR_TYPE@ wchar_t;
 #define RAND_MAX 32767
 
 typedef struct {
+    int quot;
+    int rem;
+} div_t;
+
+typedef struct {
     long quot;
     long rem;
 } ldiv_t;
@@ -35,6 +40,7 @@ typedef struct {
 int abs(int j);
 long labs(long j);
 long long llabs(long long j);
+div_t div(int numer, int denom);
 ldiv_t ldiv(long numer, long denom);
 lldiv_t lldiv(long long numer, long long denom);
 int atoi(const char *s);
@@ -57,7 +63,11 @@ void free(void *ptr);
 void qsort(void *base, size_t nmemb, size_t size, int (*compar)(const void *, const void *));
 void *bsearch(const void *key, const void *base, size_t nmemb, size_t size,
               int (*compar)(const void *, const void *));
+int atexit(void (*func)(void));
 void exit(int status);
+void _Exit(int status);
 void abort(void);
+char *getenv(const char *name);
+int system(const char *command);
 
 #endif
