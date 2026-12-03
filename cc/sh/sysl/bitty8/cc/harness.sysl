@@ -182,13 +182,14 @@ b8_run(text: string, input: string = "") -> B8Run = b8_run_files(test_file(text)
 b8_run_files(t: TestFiles, input: string = "") -> B8Run = b8_run_with(t, libc_console(), input)
 
 // The same with `libc` as the members of `libc.b8a`, the program compiled with the peephole pass when
-// `optimize`, for `target`, its warnings let pass when `warned`, run for at most `steps` instructions.
+// `optimize`, for `target`, its warnings let pass when `warned`, run for at most `steps` instructions,
+// the calendar time fixed at `time` where given (`run_program`).
 b8_run_with(t: TestFiles, libc: Buf[AsmFile], input: string = "", optimize: bool = true,
-        target: Target = default_target(), warned: bool = false, steps: u64 = STEPS) -> B8Run
+        target: Target = default_target(), warned: bool = false, steps: u64 = STEPS, time: Option[i64] = None) -> B8Run
     val g = b8_compile_named(t, "t.c", optimize, target, default_tunables(), warned)
     val size = text_size(g.text, g.text_bytes)
 
-    run_program(pieces_with(g.text, libc, target).view(), steps, input.bytes) match
+    run_program(pieces_with(g.text, libc, target).view(), steps, input.bytes, time = time) match
         Ok(r) -> B8Run(Outcome(r.text(), r.status & 0xFF), size, r.steps)
         Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}\n${g.text}")
 end b8_run_with
@@ -217,18 +218,19 @@ library_members(library: Library, optimize: bool, target: Target) -> Buf[AsmFile
 // `text` as `t.c`, as `expect_run_files` runs it.
 expect_run(text: string, out: string, exit: u16 = 0, out32: Option[string] = None, exit32: Option[u16] = None,
         input: string = "", library: Library = Library.Core, signed_char: bool = false, warned: bool = false,
-        steps: u64 = STEPS, d32: Option[string] = None) -> B8Run =
-    expect_run_files(test_file(text), out, exit, out32, exit32, input, library, signed_char, warned, steps, d32)
+        steps: u64 = STEPS, d32: Option[string] = None, time: Option[i64] = None) -> B8Run =
+    expect_run_files(test_file(text), out, exit, out32, exit32, input, library, signed_char, warned, steps, d32, time)
 
 // `t.c` among `t` compiled here and run in every variant — `int` 16 bits and 32 (`-mint32`), each with
 // the peephole pass on and off for the program and `library` alike — with plain `char` signed when
 // `signed_char`, reading `input`: each run must print `out` and exit with `exit`, or at a 32-bit `int`
 // `out32` and `exit32` where the test gives them. With `d32` the same four variants run again with
 // `double` binary32 (`-mdouble=32`), program and library alike, each printing `d32` and exiting with
-// `exit`. Answers the run with a 16-bit `int` and the pass on.
+// `exit`. With `time` every run's calendar time is fixed at it. Answers the run with a 16-bit `int`
+// and the pass on.
 expect_run_files(t: TestFiles, out: string, exit: u16 = 0, out32: Option[string] = None, exit32: Option[u16] = None,
         input: string = "", library: Library = Library.Core, signed_char: bool = false, warned: bool = false,
-        steps: u64 = STEPS, d32: Option[string] = None) -> B8Run
+        steps: u64 = STEPS, d32: Option[string] = None, time: Option[i64] = None) -> B8Run
     var first: Option[B8Run] = None
     var doubles: Buf[u64] = buf()
 
@@ -247,7 +249,7 @@ expect_run_files(t: TestFiles, out: string, exit: u16 = 0, out32: Option[string]
                 Outcome(out32.unwrap_or(out), exit32.unwrap_or(exit))
 
             for optimize in [true, false]
-                val r = b8_run_with(t, library_members(library, optimize, target), input, optimize, target, warned, steps)
+                val r = b8_run_with(t, library_members(library, optimize, target), input, optimize, target, warned, steps, time)
 
                 if r.outcome != want then
                     panic(s"int ${int_size * 8} bits, double ${double_size * 8} bits, plain char " +

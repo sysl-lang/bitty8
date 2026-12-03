@@ -148,6 +148,12 @@ The 16-bit adder serves only address arithmetic on X, Y and SP, and sets no flag
 | `JN` / `JNN` | N / !N | negative / non-negative |
 | `JV` / `JNV` | V / !V | overflow / none |
 
+**Timing.** Every instruction takes **one cycle**, whatever its length, operation or addressing mode,
+and the nominal clock is **300,000 cycles a second** — about the instructions a second a 1 MHz 6502
+averaged. A program's time is therefore the count of instructions it executes; the hosted `clock`
+service answers that count (`abi.md` § System calls). How long an interrupt entry takes, how long a
+machine waits in HLT, and bus timing are not defined (§10).
+
 ## 6. Flag effects
 
 Arithmetic sets all four flags; logic, loads and INC/DEC leave C alone so they can sit inside a carry chain; address arithmetic and stores touch nothing.
@@ -341,4 +347,5 @@ walk:   LD   X, [X+2]   ; sets Z when the pointer is null
 - [ ] Add `[X+B]` / `[Y+B]` as 8-bit modes? That needs a fourth mode bit or replacing `[X]`/`[Y]`.
 - [ ] Should `SHL` set V (N XOR C) to detect signed overflow when doubling?
 - [ ] `HLT` sits at `EF`, the end of the branch row, for lack of space in row F. Acceptable?
-- [ ] Cycle counts and bus timing are not yet defined.
+- [x] Cycle counts: one cycle per instruction at a nominal 300,000 cycles a second (§5, Timing).
+- [ ] Bus timing, and the cycles of an interrupt entry and of a wait in HLT, are not yet defined.

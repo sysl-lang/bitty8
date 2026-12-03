@@ -1,0 +1,288 @@
+module sh.sysl.bitty8.libccheck
+@tests
+
+// time.h (`docs/libc.md` § Time): the calendar in UTC — gmtime, localtime and mktime — asctime,
+// ctime and strftime in the "C" locale, time and clock over the `time` and `clock` services, and
+// difftime. The values were worked from C99 §7.23 and checked once against host clang's library
+// (macOS, TZ=UTC, gmtime and timegm), then pasted in; where C99 leaves a result undefined the text is
+// `docs/libc.md`'s. Every program runs with `int` 16 and 32 bits and the peephole pass on and off.
+
+import sysl.buf.{Buf, buf}
+import cc.sh.sysl.bitty8.cc.*
+import e2e.sh.sysl.bitty8.e2e.linked_program
+
+// What every program here may call besides the preludes: `pll` prints a long long, `ptm` a broken-down
+// time field by field (`N` for a null pointer), `sf` what strftime answers and writes into 64 bytes.
+private val time_prelude = raw"""
+    #include <time.h>
+    #include <limits.h>
+    static void pll(long long v) { char b[24]; int n = 0; unsigned long long u = v < 0 ? 0ull - (unsigned long long)v : (unsigned long long)v; if (v < 0) putchar('-'); do { b[n++] = '0' + u % 10; u /= 10; } while (u); while (n) putchar(b[--n]); putchar(' '); }
+    static void ptm(const struct tm *t) { if (!t) { ps("N "); return; } pll(t->tm_year); pll(t->tm_mon); pll(t->tm_mday); pll(t->tm_hour); pll(t->tm_min); pll(t->tm_sec); pll(t->tm_wday); pll(t->tm_yday); pll(t->tm_isdst); }
+    static void gm(long long t) { time_t v = t; ptm(gmtime(&v)); nl(); }
+    static struct tm mk(int y, int mo, int d, int h, int mi, int s, int dst) { struct tm t; t.tm_year = y; t.tm_mon = mo; t.tm_mday = d; t.tm_hour = h; t.tm_min = mi; t.tm_sec = s; t.tm_isdst = dst; t.tm_wday = 99; t.tm_yday = 999; return t; }
+    static void sf(const char *f, const struct tm *t) { char b[64]; size_t n = strftime(b, sizeof b, f, t); pll(n); ps(b); nl(); }
+    """ + "\n"
+
+// The epoch and the second before it, a day's last second and the next, 2038-01-19 03:14:07 and the
+// second after (past 32 bits) and 1901-12-13 (below them), the leap day of 2000 and the day after,
+// 1900-03-01 and 2100-03-01 (no leap day in either year), 2024-02-29 and 2024-12-31 (day 365),
+// 2023-12-31's last second, 0001-01-01 and the day before it, in year 0, a leap year.
+@test
+time_gmtime_breaks_down_times()
+    val _ = libc_expect(time_prelude + raw"""
+        int main(void) {
+            gm(0); gm(-1); gm(86399); gm(86400); gm(2147483647LL); gm(2147483648LL); gm(-2147483648LL);
+            gm(951782400); gm(951868800); gm(-2203891200LL); gm(4107542400LL); gm(1709164800); gm(1735603200);
+            gm(1704067199); gm(-62135596800LL); gm(-62135596801LL);
+            return 0;
+        }
+        """, "70 0 1 0 0 0 4 0 0 \n69 11 31 23 59 59 3 364 0 \n70 0 1 23 59 59 4 0 0 \n70 0 2 0 0 0 5 1 0 \n" +
+        "138 0 19 3 14 7 2 18 0 \n138 0 19 3 14 8 2 18 0 \n1 11 13 20 45 52 5 346 0 \n100 1 29 0 0 0 2 59 0 \n" +
+        "100 2 1 0 0 0 3 60 0 \n0 2 1 0 0 0 4 59 0 \n200 2 1 0 0 0 1 59 0 \n124 1 29 0 0 0 4 59 0 \n" +
+        "124 11 31 0 0 0 2 365 0 \n123 11 31 23 59 59 0 364 0 \n-1899 0 1 0 0 0 1 0 0 \n-1900 11 31 23 59 59 0 365 0 \n")
+
+// gmtime answers NULL when the year does not fit tm_year's int: the last second of year 34667 is
+// tm_year 32767, the next one past a 16-bit int; a 32-bit int reaches the last second of year
+// 2147485547. localtime answers the same as gmtime, in the same structure.
+@test
+time_gmtime_answers_null_past_tm_years_int()
+    val _ = libc_expect(time_prelude + raw"""
+        int main(void) {
+            time_t t = 1000000000000000LL;
+            gm(1031849193599LL); gm(1031849193600LL); gm(1000000000000000LL);
+            gm(67768036191676799LL); gm(67768036191676800LL); gm(LLONG_MAX); gm(LLONG_MIN);
+            pd(localtime(&t) == gmtime(&t)); t = 0; pd(localtime(&t) == gmtime(&t)); ptm(localtime(&t)); nl();
+            return 0;
+        }
+        """, "32767 11 31 23 59 59 2 364 0 \nN \nN \nN \nN \nN \nN \n1 1 70 0 1 0 0 0 4 0 0 \n",
+        out32 = Some("32767 11 31 23 59 59 2 364 0 \n32768 0 1 0 0 0 3 0 0 \n31688808 6 5 1 46 40 0 186 0 \n" +
+            "2147483647 11 31 23 59 59 3 364 0 \nN \nN \nN \n1 1 70 0 1 0 0 0 4 0 0 \n"))
+
+// mktime normalizes every field and recomputes tm_wday and tm_yday, ignoring the values they held
+// (99 and 999 here) and tm_isdst (1 and -1 among these), which it sets to 0: a 13th month, a 0th
+// and a -1st day, a 60th second, a -1st second (1969-12-31 23:59:59, whose time is -1), a -1st
+// month, 2000-02-29 noon, 1900-01-01, 2100-02-29 (March 1st), 2038-01-19 03:14:08, an hour of -25, a
+// minute of -1441, C99's 1973-09-16 01:03:52, 9999-12-31 23:59:59, 1 BC, and a month of -25 with a
+// day of 400.
+@test
+time_mktime_normalizes_every_field()
+    val _ = libc_expect(time_prelude + raw"""
+        static void mt(struct tm t) { pll(mktime(&t)); ptm(&t); nl(); }
+        int main(void) {
+            mt(mk(123, 12, 1, 0, 0, 0, 0)); mt(mk(124, 2, 0, 0, 0, 0, 0)); mt(mk(124, 0, -1, 0, 0, 0, 0));
+            mt(mk(124, 0, 1, 23, 59, 60, 0)); mt(mk(70, 0, 1, 0, 0, -1, 0)); mt(mk(124, -1, 1, 0, 0, 0, 0));
+            mt(mk(100, 1, 29, 12, 0, 0, 1)); mt(mk(0, 0, 1, 0, 0, 0, 0)); mt(mk(200, 1, 29, 0, 0, 0, -1));
+            mt(mk(138, 0, 19, 3, 14, 8, 0)); mt(mk(70, 0, 1, -25, 0, 0, 0)); mt(mk(124, 1, 1, 0, -1441, 0, 0));
+            mt(mk(73, 8, 16, 1, 3, 52, 0)); mt(mk(8099, 11, 31, 23, 59, 59, 0)); mt(mk(-1901, 0, 1, 0, 0, 0, 0));
+            mt(mk(124, -25, 400, 0, 0, 0, 0));
+            return 0;
+        }
+        """, "1704067200 124 0 1 0 0 0 1 0 0 \n1709164800 124 1 29 0 0 0 4 59 0 \n1703894400 123 11 30 0 0 0 6 363 0 \n" +
+        "1704153600 124 0 2 0 0 0 2 1 0 \n-1 69 11 31 23 59 59 3 364 0 \n1701388800 123 11 1 0 0 0 5 334 0 \n" +
+        "951825600 100 1 29 12 0 0 2 59 0 \n-2208988800 0 0 1 0 0 0 1 0 0 \n4107542400 200 2 1 0 0 0 1 59 0 \n" +
+        "2147483648 138 0 19 3 14 8 2 18 0 \n-90000 69 11 30 23 0 0 2 363 0 \n1706659140 124 0 30 23 59 0 2 29 0 \n" +
+        "116989432 73 8 16 1 3 52 0 258 0 \n253402300799 8099 11 31 23 59 59 5 364 0 \n" +
+        "-62198755200 -1901 0 1 0 0 0 5 0 0 \n1672790400 123 0 4 0 0 0 3 3 0 \n")
+
+// mktime answers -1 and leaves the structure untouched when the normalized year does not fit tm_year's
+// int: a 13th month of the last representable year, or one second past it.
+@test
+time_mktime_answers_minus_one_past_tm_years_int()
+    val _ = libc_expect(time_prelude + raw"""
+        static void mt(struct tm t) { pll(mktime(&t)); ptm(&t); nl(); }
+        int main(void) {
+            mt(mk(INT_MAX, 12, 1, 0, 0, 0, 1)); mt(mk(INT_MAX, 11, 31, 23, 59, 60, 1)); mt(mk(INT_MAX, 11, 31, 23, 59, 59, 1));
+            mt(mk(INT_MIN, 0, 1, 0, 0, 0, 1)); mt(mk(INT_MIN, -1, 1, 0, 0, 0, 1));
+            return 0;
+        }
+        """, "-1 32767 12 1 0 0 0 99 999 1 \n-1 32767 11 31 23 59 60 99 999 1 \n1031849193599 32767 11 31 23 59 59 2 364 0 \n" +
+        "-1036267257600 -32768 0 1 0 0 0 5 0 0 \n-1 -32768 -1 1 0 0 0 99 999 1 \n",
+        out32 = Some("-1 2147483647 12 1 0 0 0 99 999 1 \n-1 2147483647 11 31 23 59 60 99 999 1 \n" +
+            "67768036191676799 2147483647 11 31 23 59 59 3 364 0 \n-67768040609740800 -2147483648 0 1 0 0 0 4 0 0 \n" +
+            "-1 -2147483648 -1 1 0 0 0 99 999 1 \n"))
+
+// asctime writes C99 §7.23.3.1's format, a one-digit day after two spaces and a year of any width;
+// ctime is asctime of localtime, NULL where gmtime is. A field outside its range is written in full
+// and a day or month with no name as "???" (`docs/libc.md` § Time).
+@test
+time_asctime_and_ctime()
+    val _ = libc_expect(time_prelude + raw"""
+        static void at(struct tm t) { mktime(&t); ps(asctime(&t)); }
+        int main(void) {
+            time_t t = 0;
+            struct tm odd = mk(-1901, -1, 7, 25, -3, 100, 0);
+            ps(ctime(&t)); t = -1; ps(ctime(&t));
+            at(mk(73, 8, 16, 1, 3, 52, 0)); at(mk(0, 0, 1, 0, 0, 0, 0)); at(mk(8099, 11, 31, 23, 59, 59, 0));
+            at(mk(8100, 0, 1, 0, 0, 0, 0)); at(mk(-1900, 0, 9, 0, 0, 0, 0));
+            odd.tm_wday = 7; ps(asctime(&odd));
+            t = 1000000000000000LL; ps(ctime(&t) ? "S\n" : "N\n");
+            return 0;
+        }
+        """, "Thu Jan  1 00:00:00 1970\nWed Dec 31 23:59:59 1969\nSun Sep 16 01:03:52 1973\nMon Jan  1 00:00:00 1900\n" +
+        "Fri Dec 31 23:59:59 9999\nSat Jan  1 00:00:00 10000\nSun Jan  9 00:00:00 0\n??? ???  7 25:-03:100 -1\nN\n",
+        out32 = Some("Thu Jan  1 00:00:00 1970\nWed Dec 31 23:59:59 1969\nSun Sep 16 01:03:52 1973\nMon Jan  1 00:00:00 1900\n" +
+            "Fri Dec 31 23:59:59 9999\nSat Jan  1 00:00:00 10000\nSun Jan  9 00:00:00 0\n??? ???  7 25:-03:100 -1\nS\n"))
+
+// Every conversion of C99 §7.23.3.5 on 2024-02-29 13:05:09, a Thursday, in the "C" locale (p7), %z
+// and %Z UTC's; each E and O modifier p4 allows is ignored.
+@test
+time_strftime_every_conversion()
+    val _ = libc_expect(time_prelude + raw"""
+        int main(void) {
+            struct tm t = mk(124, 1, 29, 13, 5, 9, 0);
+            char b[256];
+            mktime(&t);
+            pll(strftime(b, sizeof b, "%a|%A|%b|%B|%c|%C|%d|%D|%e|%F|%g|%G|%h|%H|%I|%j|%m|%M|%n|%p|%r|%R|%S|%t|%T|%u|%U|%V|%w|%W|%x|%X|%y|%Y|%z|%Z|%%", &t)); ps(b); nl();
+            pll(strftime(b, sizeof b, "%Ec|%EC|%Ex|%EX|%Ey|%EY|%Od|%Oe|%OH|%OI|%Om|%OM|%OS|%Ou|%OU|%OV|%Ow|%OW|%Oy", &t)); ps(b); nl();
+            return 0;
+        }
+        """, "195 Thu|Thursday|Feb|February|Thu Feb 29 13:05:09 2024|20|29|02/29/24|29|2024-02-29|24|2024|Feb|13|01|060|02|05|\n" +
+        "|PM|01:05:09 PM|13:05|09|\t|13:05:09|4|08|09|4|09|02/29/24|13:05:09|24|2024|+0000|UTC|%\n" +
+        "90 Thu Feb 29 13:05:09 2024|20|02/29/24|13:05:09|24|2024|29|29|13|01|02|05|09|4|08|09|4|09|24\n")
+
+// %I is 12 at midnight and at noon, %p AM before noon and PM from it; %e pads a one-digit day with a
+// space; %j is three digits. Years of any width and before 0 (`docs/libc.md` § Time): %Y as it
+// stands, %C the year over 100 truncated, two digits at least, %y the last two digits of its
+// magnitude.
+@test
+time_strftime_hours_days_and_years()
+    val _ = libc_expect(time_prelude + raw"""
+        int main(void) {
+            int h[6] = {0, 1, 11, 12, 13, 23}, i;
+            struct tm t;
+            for (i = 0; i < 6; i++) { t = mk(99, 11, 31, h[i], 0, 0, 0); mktime(&t); sf("%H %I %p", &t); }
+            t = mk(124, 0, 5, 0, 0, 0, 0); mktime(&t); sf("[%e] [%d] [%j]", &t);
+            t.tm_year = 12345 - 1900; sf("%Y %C %y", &t);
+            t.tm_year = 5 - 1900; sf("%Y %C %y", &t);
+            t.tm_year = -1 - 1900; sf("%Y %C %y", &t);
+            t.tm_year = -250 - 1900; sf("%Y %C %y", &t);
+            return 0;
+        }
+        """, "8 00 12 AM\n8 01 01 AM\n8 11 11 AM\n8 12 12 PM\n8 13 01 PM\n8 23 11 PM\n" +
+        "15 [ 5] [05] [005]\n12 12345 123 45\n7 5 00 05\n8 -1 00 01\n11 -250 -02 50\n")
+
+// The week numbers across year boundaries (C99 §7.23.3.5p3): %U from the first Sunday, %W from the first
+// Monday, the days before in week 0; %V the ISO 8601 week, Monday first and week 1 holding January
+// 4th, with %G and %g its year — 2004-01-01, a Thursday, in week 1; 2005-01-01 and 2010-01-03 in week
+// 53 of the year before; 2008-12-29 in week 1 of the next; 1999-01-01 in 1998's week 53.
+@test
+time_strftime_week_numbers()
+    val _ = libc_expect(time_prelude + raw"""
+        static void wk(int y, int m, int d) { struct tm t = mk(y, m, d, 0, 0, 0, 0); mktime(&t); sf("%F %a %j %u %w %U %W %V %G %g", &t); }
+        int main(void) {
+            wk(104, 0, 1); wk(105, 0, 1); wk(108, 11, 29); wk(110, 0, 3); wk(104, 11, 31); wk(105, 11, 31);
+            wk(121, 0, 3); wk(0, 0, 1); wk(120, 11, 31); wk(109, 11, 31); wk(99, 0, 1);
+            return 0;
+        }
+        """, "39 2004-01-01 Thu 001 4 4 00 00 01 2004 04\n39 2005-01-01 Sat 001 6 6 00 00 53 2004 04\n" +
+        "39 2008-12-29 Mon 364 1 1 52 52 01 2009 09\n39 2010-01-03 Sun 003 7 0 01 00 53 2009 09\n" +
+        "39 2004-12-31 Fri 366 5 5 52 52 53 2004 04\n39 2005-12-31 Sat 365 6 6 52 52 52 2005 05\n" +
+        "39 2021-01-03 Sun 003 7 0 01 00 53 2020 20\n39 1900-01-01 Mon 001 1 1 00 01 01 1900 00\n" +
+        "39 2020-12-31 Thu 366 4 4 52 52 53 2020 20\n39 2009-12-31 Thu 365 4 4 52 52 53 2009 09\n" +
+        "39 1999-01-01 Fri 001 5 5 00 00 53 1998 98\n")
+
+// strftime answers 0 when the characters and the null character do not fit in maxsize, and the count
+// without it when they do; a maxsize of 0 is written nothing. A conversion C99 does not define is
+// written as it stands, and a lone % at the end as itself.
+@test
+time_strftime_answers_zero_when_it_does_not_fit()
+    val _ = libc_expect(time_prelude + raw"""
+        int main(void) {
+            struct tm t = mk(124, 1, 29, 13, 5, 9, 0);
+            char b[32];
+            mktime(&t);
+            b[0] = 'x'; pll(strftime(b, 0, "", &t)); putchar(b[0]); nl();
+            pll(strftime(b, 1, "", &t)); pd(b[0]); pll(strftime(b, 1, "a", &t)); pll(strftime(b, 2, "a", &t)); ps(b); nl();
+            pll(strftime(b, 4, "%Y", &t)); pll(strftime(b, 5, "%Y", &t)); ps(b); nl();
+            pll(strftime(b, 24, "%c", &t)); pll(strftime(b, 25, "%c", &t)); ps(b); nl();
+            pll(strftime(b, 9, "%n%A", &t)); pll(strftime(b, 10, "%n%A", &t)); nl();
+            pll(strftime(b, sizeof b, "%q|%E%|%", &t)); ps(b); nl();
+            return 0;
+        }
+        """, "0 x\n0 0 0 1 a\n0 4 2024\n0 24 Thu Feb 29 13:05:09 2024\n0 9 \n6 %q|%|%\n")
+
+// time answers the calendar time and stores it through a non-null pointer; with the emulator's time
+// fixed it is that time, a second later every 300,000 instructions.
+@test
+time_time_reads_the_fixed_clock()
+    val _ = libc_expect(time_prelude + raw"""
+        int main(void) {
+            time_t t = 0, u;
+            volatile long i;
+            pll(time(&t)); pll(t); pll(time(NULL)); nl();
+            for (i = 0; i < 40000; i++)
+                ;
+            u = time(NULL);
+            pd(u - t >= 1); pd(u - t < 60); nl();
+            return 0;
+        }
+        """, "1700000000 1700000000 1700000000 \n1 1 \n", time = Some(1_700_000_000))
+
+// clock is the target's cycles over 300, the cycles in a millisecond tick, wrapping as an unsigned long,
+// and (clock_t)-1 where the target counts none; a program may supply its own `_clock` (`docs/abi.md`
+// § Stubs). Over the emulator's, the count starts near 0 and grows as the program runs.
+@test
+time_clock_divides_the_cycles()
+    val _ = libc_expect(time_prelude + raw"""
+        static unsigned long long cycles;
+        unsigned long long _clock(void) { return cycles; }
+        static void ck(unsigned long long c) { cycles = c; pll((long long)clock()); }
+        int main(void) {
+            pd(CLOCKS_PER_SEC); pd(sizeof(clock_t)); pd(sizeof(time_t)); pd((clock_t)-1 > 0); nl();
+            ck(0); ck(299); ck(300); ck(599); ck(300000); ck(300ULL * 4294967295ULL + 299); ck(300ULL * 4294967296ULL + 600);
+            ck(~0ULL); ck(~0ULL - 1); nl();
+            return 0;
+        }
+        """, "1000 4 8 1 \n0 0 1 1 1000 4294967295 2 4294967295 2806045300 \n")
+    val _ = libc_expect(time_prelude + raw"""
+        int main(void) {
+            clock_t a = clock(), b;
+            volatile long i;
+            for (i = 0; i < 1000; i++)
+                ;
+            b = clock();
+            pd(a < 100); pd(b > a); pd(b - a < 1000); nl();
+            return 0;
+        }
+        """, "1 1 1 \n")
+
+// difftime takes the difference without overflow and rounds it once: 2^64 - 1 seconds is 2^64 as a
+// double, 2^53 + 1 is 2^53. The same at -mdouble=32, where the double is a float.
+@test
+time_difftime_rounds_once()
+    val _ = libc_expect(time_prelude + raw"""
+        int main(void) {
+            printf("%.0f %.0f %.0f %.0f %.0f %.0f\n", difftime(10, 3), difftime(3, 10), difftime(5, 5),
+                difftime(LLONG_MAX, LLONG_MIN), difftime(LLONG_MIN, LLONG_MAX), difftime(9007199254740993LL, 0));
+            return 0;
+        }
+        """, "7 -7 0 18446744073709551616 -18446744073709551616 9007199254740992\n",
+        d32 = Some("7 -7 0 18446744073709551616 -18446744073709551616 9007199254740992\n"))
+
+// The names of the members a program built over `libc.b8a` links.
+private time_linked(text: string) -> Buf[string]
+    val g = b8_compile(text)
+    val l = linked_program(pieces_with(g.text, libc_members()).view()).unwrap()
+    var names: Buf[string] = buf()
+
+    for i in 0..<l.units.len() do names.push(l.units[i].name)
+
+    names
+
+// A program that calls every time.h function but difftime links no floating point: neither difftime
+// nor a soft-float helper; asctime links no printf. One calling difftime links both.
+@test
+time_only_difftime_links_floating_point()
+    val all = time_linked(raw"""
+        #include <time.h>
+        int main(void) { char b[8]; time_t t = time(0); struct tm *p = gmtime(&t); localtime(&t); ctime(&t); mktime(p);
+            return (int)clock() + asctime(p)[0] + (int)strftime(b, 8, "%c", p); }
+        """ + "\n")
+    val diff = time_linked("#include <time.h>\nint main(void) { return difftime(2, 1) > 0; }\n")
+    val float_unit = (names: Buf[string]) ->
+        names.view().position(n -> n.starts_with("libb8rt.b8a(df") || n.starts_with("libb8rt.b8a(sf")).is_some()
+
+    assert(all.contains("libc.b8a(strftime.b8o)") && all.contains("libc.b8a(__mica_tm.b8o)") && all.contains("libc.b8a(asctime.b8o)"))
+    assert(!all.contains("libc.b8a(difftime.b8o)") && !float_unit(all))
+    assert(!all.contains("libc.b8a(__mica_format.b8o)") && !all.contains("libc.b8a(sprintf.b8o)"))
+    assert(diff.contains("libc.b8a(difftime.b8o)") && float_unit(diff))

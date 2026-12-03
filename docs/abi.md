@@ -238,6 +238,8 @@ at most 0x7FFF bytes, so a count is never mistaken for an error. Addresses in a 
 | 7 | isatty | `+0` fd | 1; −ENOTTY for an open fd that is not a terminal |
 | 8 | unlink | `+0` path | 0 |
 | 9 | rename | `+0` old path, `+2` new path | 0 |
+| 10 | time | `+0..+7`, nothing read | 0; the calendar time is written into `+0..+7` |
+| 11 | clock | `+0..+7`, nothing read | 0; the cycles since reset are written into `+0..+7` |
 
 Any other service byte is not a system call: the emulator stops and reports it.
 
@@ -264,6 +266,13 @@ Any other service byte is not a system call: the emulator stops and reports it.
   is never one.
 - **unlink** removes a name, never a directory (EISDIR); a link is removed itself, not what it names.
   **rename** moves a name, replacing what the new name held, as the host's `rename` does.
+- **time** writes the calendar time, a signed 64-bit count of seconds since 1970-01-01 00:00:00 UTC
+  (leap seconds not counted, as POSIX counts them), into its eight-byte block; **clock** writes the
+  cycles the machine has run since reset, unsigned 64-bit, one per instruction (`bitty8.md` §5,
+  Timing), the TRAP itself counted. Each block is where a `long long` result is written (§ Calls), so
+  their stubs pass their hidden result pointer as X and nothing is copied (§ Stubs). Neither fails.
+  `b8emu --time SECONDS` fixes the calendar time at reset, which then advances a second every
+  300,000 cycles, the nominal clock; without it **time** answers the host's clock.
 
 | Flag (open) | Value |
 | --- | --- |
@@ -336,13 +345,18 @@ the emulator, each stub a TRAP; a board supplies its own.
 | `int _isatty(int fd)` | 7 |
 | `int _unlink(const char *path)` | 8 |
 | `int _rename(const char *old, const char *new)` | 9 |
+| `long long _time(void)` | 10 |
+| `unsigned long long _clock(void)` | 11 |
 | `void _exit(int status)` | 0 |
 | `void _abort(void)` | 1 |
 | `void *_sbrk(int incr)` | none |
 
 A stub answers what the service did; on a negative D it stores −D in `int __b8_errno` and answers
 −1, except `_isatty`, which answers 0 then (C's `isatty`). `_lseek` answers the position the service
-wrote back into its offset argument, low word in D and high in X as a `long` is returned, or −1L. `_exit` and `_abort` do not return.
+wrote back into its offset argument, low word in D and high in X as a `long` is returned, or −1L.
+`_time` and `_clock` hand the service their hidden result pointer (`[SP+2]`) as X, so the service
+writes the result where the caller wants it, and answer the pointer in D; they cannot fail here, and
+a target without the service answers all ones (−1LL) with ENOSYS. `_exit` and `_abort` do not return.
 C declares the stubs in `sys/b8stubs.h` and reads `__b8_errno` as `errno.h`'s `errno` (`libc.md`
 § Errors); the C library calls nothing else of the target's.
 
@@ -369,6 +383,7 @@ two members of that `libb8host.b8a` that differ).
 | --- | --- |
 | `_read`, `_write`, `_open`, `_close`, `_unlink`, `_rename` | answer −1 with `__b8_errno` = ENOSYS (38) |
 | `_lseek` | answers −1L (D and X both −1) with ENOSYS |
+| `_time`, `_clock` | write −1LL (eight bytes of 0xFF) into the result and answer its pointer, with ENOSYS: C99's "not available", so `time` and `clock` answer −1 |
 | `_isatty` | answers 0 with ENOSYS, so `stdout` is fully buffered |
 | `_exit` | `DI`, then `HLT` for ever: the status stays where the caller pushed it, at `[SP+2]`, for a debugger |
 | `_abort` | the same at its own address, so the two are told apart by PC |
@@ -387,7 +402,8 @@ TRAP; every failing stub reaches it with −errno in D, so one source serves bot
 sysroot directory whose `libb8host.b8a` is replaced). It defines every stub of the table above with
 the convention of § Calls: arguments pushed right to left, each a word (`__b8_word`, `__b8_uword`)
 or a `long` or pointer as declared in `sys/b8stubs.h`, the caller removing them; the answer in D,
-and in X:D for `_lseek`; A, B, X and F free to clobber, Y and SP preserved. A failure answers −1
+in X:D for `_lseek`, and for `_time` and `_clock` eight bytes written through the hidden pointer,
+which D answers; A, B, X and F free to clobber, Y and SP preserved. A failure answers −1
 (0 for `_isatty`) with the error number in `__b8_errno`, which is two bytes beside a 16-bit `int`
 library and four beside a 32-bit one (high word 0); ENOSYS is the number for a service the target
 lacks. `_exit` and `_abort` never return. `_sbrk` answers the old break and keeps the heap where the

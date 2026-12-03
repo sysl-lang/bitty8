@@ -29,6 +29,10 @@ long _lseek(__b8_word fd, long offset, __b8_word whence);
 __b8_word _isatty(__b8_word fd);
 __b8_word _unlink(const char *path);
 __b8_word _rename(const char *old, const char *new);
+/* The calendar time in seconds since 1970-01-01 00:00:00 UTC, and the cycles since reset; each -1
+   (all ones) with errno set where the target has no such clock. */
+long long _time(void);
+unsigned long long _clock(void);
 void _exit(__b8_word status);
 void _abort(void);
 void *_sbrk(__b8_word incr);

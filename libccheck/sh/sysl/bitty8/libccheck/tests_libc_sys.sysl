@@ -37,14 +37,15 @@ libc_archive_holds_no_trap()
     val a = libc_archive()
     val found = traps_in(a)
 
-    assert_eq(a.members.len(), 378)
+    assert_eq(a.members.len(), 389)
 
     for i in 0..<found.len() do print(s"TRAP in libc.b8a: ${found[i]}")
 
     assert_eq(found.len(), 0)
 
 // The scan sees a TRAP where there is one: every stub of `libb8host.b8a` but `_sbrk` and the errno
-// word's member is one, after the stub's two instructions of block address (`_abort` has none).
+// word's member is one, after the stub's two instructions of block address (`_abort` has none;
+// `_time` and `_clock` load theirs, the result pointer, in one).
 @test
 libc_trap_scan_finds_the_stubs_traps()
     val found = traps_in(host_library())
@@ -52,7 +53,8 @@ libc_trap_scan_finds_the_stubs_traps()
 
     for i in 0..<found.len() do all = all + found[i] + " "
 
-    assert_eq(all, "_read.b8o+4 _write.b8o+4 _open.b8o+4 _close.b8o+4 _lseek.b8o+4 _isatty.b8o+4 _unlink.b8o+4 _rename.b8o+4 _exit.b8o+4 _abort.b8o+0 ")
+    assert_eq(all, "_read.b8o+4 _write.b8o+4 _open.b8o+4 _close.b8o+4 _lseek.b8o+4 _isatty.b8o+4 _unlink.b8o+4 _rename.b8o+4 " +
+        "_time.b8o+2 _clock.b8o+2 _exit.b8o+4 _abort.b8o+0 ")
 
 // `putchar` writes the low byte of its argument and answers it as an `unsigned char`, whatever the
 // high byte (C99 §7.19.7.3).

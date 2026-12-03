@@ -17,7 +17,7 @@ val SYS = embed_dir("../../../../../sys")
 
 // The members of `libb8host.b8a` by their file names, in member order, the same for every host.
 val STUBS = ["__b8_errno.s", "_read.s", "_write.s", "_open.s", "_close.s", "_lseek.s", "_isatty.s", "_unlink.s",
-    "_rename.s", "_exit.s", "_abort.s", "_sbrk.s"]
+    "_rename.s", "_time.s", "_clock.s", "_exit.s", "_abort.s", "_sbrk.s"]
 
 // The paths under `sys/` of the members of `libb8host.b8a` for `host` (`"emu"` or `"none"`), beside a
 // C library built for a 32-bit `int` when `int32`, in member order (`STUBS`): `hosted/`'s for the

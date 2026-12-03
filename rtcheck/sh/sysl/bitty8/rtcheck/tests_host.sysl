@@ -26,9 +26,9 @@ rt_with_equ_rewrites_one_line()
 
     val wide = host_sources_configured("emu", true, 1000, NONE_TOP)
 
-    assert(wide[11].text.contains("\nmargin  .equ 1000\n"))
-    assert(host_sources_configured("none", false, HOSTED_MARGIN, NONE_TOP)[11].text.contains("\ntop     .equ 0xF000\n"))
-    assert(host_sources_configured("none", true, HOSTED_MARGIN, 0x1234)[11].text.contains("\ntop     .equ 0x1234\n"))
+    assert(wide[13].text.contains("\nmargin  .equ 1000\n"))
+    assert(host_sources_configured("none", false, HOSTED_MARGIN, NONE_TOP)[13].text.contains("\ntop     .equ 0xF000\n"))
+    assert(host_sources_configured("none", true, HOSTED_MARGIN, 0x1234)[13].text.contains("\ntop     .equ 0x1234\n"))
 end rt_with_equ_rewrites_one_line
 
 @test(should_trap: "no 'brk .equ' line")
@@ -42,15 +42,15 @@ rt_host_sources_refuse_an_unknown_host()
 @test
 rt_host_library_indexes_every_stub_from_its_member()
     val a = host_library()
-    val names: [13]string = ["__b8_errno", "__b8_result", "_read", "_write", "_open", "_close", "_lseek",
-        "_isatty", "_unlink", "_rename", "_exit", "_abort", "_sbrk"]
-    val members: [13]string = ["__b8_errno.b8o", "__b8_errno.b8o", "_read.b8o", "_write.b8o", "_open.b8o",
-        "_close.b8o", "_lseek.b8o", "_isatty.b8o", "_unlink.b8o", "_rename.b8o", "_exit.b8o", "_abort.b8o",
-        "_sbrk.b8o"]
+    val names: [15]string = ["__b8_errno", "__b8_result", "_read", "_write", "_open", "_close", "_lseek",
+        "_isatty", "_unlink", "_rename", "_time", "_clock", "_exit", "_abort", "_sbrk"]
+    val members: [15]string = ["__b8_errno.b8o", "__b8_errno.b8o", "_read.b8o", "_write.b8o", "_open.b8o",
+        "_close.b8o", "_lseek.b8o", "_isatty.b8o", "_unlink.b8o", "_rename.b8o", "_time.b8o", "_clock.b8o",
+        "_exit.b8o", "_abort.b8o", "_sbrk.b8o"]
 
-    assert_eq(a.index.len(), 13)
+    assert_eq(a.index.len(), 15)
 
-    for k in 0..<13
+    for k in 0..<15
         var from = ""
 
         for i in 0..<a.index.len()
@@ -94,7 +94,8 @@ rt_host_library_member_sizes()
         s.push("\n")
 
     assert_eq(s.finish(), "__b8_errno.b8o .text=14 .bss=2\n_read.b8o .text=9\n_write.b8o .text=9\n_open.b8o .text=9\n" +
-        "_close.b8o .text=9\n_lseek.b8o .text=21\n_isatty.b8o .text=20\n_unlink.b8o .text=9\n_rename.b8o .text=9\n_exit.b8o .text=6\n" +
+        "_close.b8o .text=9\n_lseek.b8o .text=21\n_isatty.b8o .text=20\n_unlink.b8o .text=9\n_rename.b8o .text=9\n" +
+        "_time.b8o .text=6\n_clock.b8o .text=6\n_exit.b8o .text=6\n" +
         "_abort.b8o .text=2\n_sbrk.b8o .text=64 .data=2 .rodata=2\n")
 
 // One `_sbrk(incr)` per entry of `incrs`, from `main`, each with `__b8_errno` cleared first; the

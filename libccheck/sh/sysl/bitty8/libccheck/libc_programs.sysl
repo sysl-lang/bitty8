@@ -96,7 +96,8 @@ val PORTABLE_STEPS: u64 = 200_000_000
 // (which no such program calls), or over the other members `library` names: with the peephole pass on
 // and off and `int` 16 and 32 bits, each run must print `out` and exit with `exit` (at a 32-bit `int`,
 // `out32` and `exit32` where given); with `d32`, the four again with `double` binary32 (`-mdouble=32`),
-// each printing `d32`.
+// each printing `d32`; with `time`, the calendar time fixed at it (`b8emu --time`).
 libc_expect(body: string, out: string, exit: u16 = 0, out32: Option[string] = None, exit32: Option[u16] = None,
-        input: string = "", steps: u64 = STEPS, library: Library = Library.Core, d32: Option[string] = None) -> B8Run =
-    expect_run(prelude + libc_prelude + body, out, exit, out32, exit32, input, library, steps = steps, d32 = d32)
+        input: string = "", steps: u64 = STEPS, library: Library = Library.Core, d32: Option[string] = None,
+        time: Option[i64] = None) -> B8Run =
+    expect_run(prelude + libc_prelude + body, out, exit, out32, exit32, input, library, steps = steps, d32 = d32, time = time)

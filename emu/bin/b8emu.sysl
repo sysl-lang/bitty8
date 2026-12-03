@@ -4,7 +4,7 @@
 // link writes beside the image (or `--dbg FILE`) it debugs by source line, finding the sources beside
 // the `.dbg`, at their names, or under `--source-dir`; without one, by instruction.
 //
-//     b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]
+//     b8emu prog.bin [--base 0xNNNN] [--root DIR] [--time SECONDS] [--trace] [--max-steps N]
 //     b8emu --debug prog.bin [--sym FILE] [--dbg FILE] [--source-dir DIR] [--input FILE] [--commands FILE]
 //           [other options]
 

@@ -192,10 +192,31 @@ an_unknown_service_is_a_fault()
     assert_eq(r.err, "b8emu: TRAP at 0x0200 names service 119, which is not a system call\n")
 
     // The first number past the table.
-    var ten = assemble([Trap])
+    var twelve = assemble([Trap])
 
-    ten.push(10)
-    assert_eq(run(ten.view(), at_base(0x0200)).err, "b8emu: TRAP at 0x0200 names service 10, which is not a system call\n")
+    twelve.push(12)
+    assert_eq(run(twelve.view(), at_base(0x0200)).err, "b8emu: TRAP at 0x0200 names service 12, which is not a system call\n")
+
+// Calls `time` with its block at 0x8000, then exits with the block's low word: the low byte of the
+// calendar time is the status.
+private time_program() -> Buf[u8]
+    var code: Buf[u8] = buf()
+
+    emit(&code, LdImm16(X, 0x8000))
+    emit(&code, Trap)
+    code.push(SERVICE_TIME)
+    emit(&code, Trap)
+    code.push(SERVICE_EXIT)
+    code
+
+// `--time` fixes the calendar time the program reads, negative ones too.
+@test
+run_image_with_a_fixed_time()
+    val fixed = (t: i64) -> Options("prog.bin", Some(0x0200), false, 0, None, None, Some(t))
+
+    assert_eq(run(time_program().view(), fixed(0x1234_5678)).status, 0x78)
+    assert_eq(run(time_program().view(), fixed(-2)).status, 0xFE)
+    assert_eq(run(time_program().view(), fixed(1_700_000_000)).status, 0x00)
 
 @test
 images_that_do_not_fit_are_refused()
@@ -233,6 +254,9 @@ parse_args_reads_every_option()
     assert_eq(parse_args(["b8emu", "--base", "512", "p.bin"]), Ok(Options("p.bin", Some(512), false, 0, None, None)))
     assert_eq(parse_args(["b8emu", "--base", "0XFFFF", "p.bin"]), Ok(Options("p.bin", Some(0xFFFF), false, 0, None, None)))
     assert_eq(parse_args(["b8emu", "p.bin", "--root", "files"]), Ok(Options("p.bin", None, false, 0, Some("files"), None)))
+    assert_eq(parse_args(["b8emu", "p.bin", "--time", "1700000000"]),
+        Ok(Options("p.bin", None, false, 0, None, None, Some(1_700_000_000))))
+    assert_eq(parse_args(["b8emu", "--time", "-86400", "p.bin"]), Ok(Options("p.bin", None, false, 0, None, None, Some(-86400))))
 
 @test
 parse_args_refuses_what_it_cannot_read()
@@ -244,6 +268,9 @@ parse_args_refuses_what_it_cannot_read()
     assert_eq(parse_args(["b8emu", "p.bin", "--base", "zz"]), Err("--base: 'zz' is not a number"))
     assert_eq(parse_args(["b8emu", "p.bin", "--max-steps", "0"]), Err("--max-steps: '0' is not a positive count"))
     assert_eq(parse_args(["b8emu", "p.bin", "--fast"]), Err("unknown option '--fast'"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--time"]), Err("--time needs a value"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--time", "0x10"]), Err("--time: '0x10' is not a number of seconds"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--time", "soon"]), Err("--time: 'soon' is not a number of seconds"))
 
 @test
 run_cli_reads_the_file()

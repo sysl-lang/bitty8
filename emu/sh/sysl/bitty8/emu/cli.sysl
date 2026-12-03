@@ -3,7 +3,7 @@ module sh.sysl.bitty8.emu
 // The `b8emu` command line: load a flat image, reset, run hosted until the program exits, and answer
 // the program's status. It is here rather than in the program so the suite can run it.
 //
-//     b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]
+//     b8emu prog.bin [--base 0xNNNN] [--root DIR] [--time SECONDS] [--trace] [--max-steps N]
 //     b8emu --debug prog.bin [--sym FILE] [--dbg FILE] [--source-dir DIR] [--input FILE] [--commands FILE]
 //           [other options]
 //
@@ -11,6 +11,9 @@ module sh.sysl.bitty8.emu
 // placed at that address, and when it does not reach the RESET vector the vector is pointed at the
 // base, so a bare code image runs from its first byte. `--root` is the directory the program's file
 // paths are served beneath (`docs/abi.md` § "The sandbox"); without it the program opens no file.
+// `--time` fixes the calendar time the `time` service answers at reset, in seconds since 1970-01-01
+// 00:00:00 UTC (negative before it), which then advances a second every 300,000 cycles, so a run
+// answers the same times every time; without it the service answers the host's clock.
 // `--debug` runs the image under the debugger (`debugger.sysl`, `docs/debugger.md`).
 
 import isa.sh.sysl.bitty8.isa.{format, instruction}
@@ -19,9 +22,9 @@ import sysl.fs.{exists, read_bytes, read_text}
 import sysl.io.{Reader, bytes_reader, lines}
 import sysl.text.parse_int_base
 
-val USAGE = "usage: b8emu prog.bin [--base 0xNNNN] [--root DIR] [--trace] [--max-steps N]\n" +
+val USAGE = "usage: b8emu prog.bin [--base 0xNNNN] [--root DIR] [--time SECONDS] [--trace] [--max-steps N]\n" +
     "       b8emu --debug prog.bin [--sym FILE] [--dbg FILE] [--source-dir DIR] [--input FILE] [--commands FILE]\n" +
-    "             [--base 0xNNNN] [--root DIR] [--max-steps N]"
+    "             [--base 0xNNNN] [--root DIR] [--time SECONDS] [--max-steps N]"
 
 // Exit statuses of the emulator itself, as opposed to the program's: a bad command line or image,
 // a run that did not end by `exit`, and a program that called `abort` (the host's status for
@@ -41,6 +44,9 @@ struct Options derives Eq, Display
     root: Option[string]
     // `--debug` and its own options.
     debug: Option[DebugOptions]
+    // The calendar time the program starts at (`--time`), seconds since 1970-01-01 00:00:00 UTC;
+    // none for the host's clock.
+    time: Option[i64] = None
 
 // What `--debug` was given: the symbol file (`--sym`), the file the program reads on fd 0
 // (`--input`), a file of commands run before stdin's (`--commands`), the line information
@@ -96,6 +102,13 @@ parse_args(args: []string) -> Result[Options, string]
 
             i += 1
             opts.root = Some(args[i])
+        elif a == "--time"
+            if i + 1 >= args.len then return Err("--time needs a value")
+
+            i += 1
+            opts.time = parse_int_base(args[i], 10) match
+                Ok(n) -> Some(i64(n))
+                Err(_) -> return Err(s"--time: '${args[i]}' is not a number of seconds")
         elif a == "--base" || a == "--max-steps"
             if i + 1 >= args.len then return Err(s"$a needs a value")
 
@@ -153,6 +166,8 @@ private prepare(m: *Machine, image: []const u8, opts: Options, err: *Writer) -> 
                     err.write(s"b8emu: --root: $msg\n".bytes)
                     return false
         None -> ()
+
+    m.time = opts.time
 
     opts.base match
         None ->

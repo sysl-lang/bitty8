@@ -49,10 +49,11 @@ files_every_file_under_sys_is_a_member_for_some_host()
 files_the_stubs_of_each_host_by_path()
     assert_eq(host_stub_paths("emu", true).join(" "),
         "hosted/int32/__b8_errno.s hosted/_read.s hosted/_write.s hosted/_open.s hosted/_close.s hosted/_lseek.s " +
-        "hosted/_isatty.s hosted/_unlink.s hosted/_rename.s hosted/_exit.s hosted/_abort.s hosted/int32/_sbrk.s")
+        "hosted/_isatty.s hosted/_unlink.s hosted/_rename.s hosted/_time.s hosted/_clock.s hosted/_exit.s hosted/_abort.s " +
+        "hosted/int32/_sbrk.s")
     assert_eq(host_stub_paths("none", false).join(" "),
         "hosted/__b8_errno.s none/_read.s none/_write.s none/_open.s none/_close.s none/_lseek.s " +
-        "none/_isatty.s none/_unlink.s none/_rename.s none/_exit.s none/_abort.s none/_sbrk.s")
+        "none/_isatty.s none/_unlink.s none/_rename.s none/_time.s none/_clock.s none/_exit.s none/_abort.s none/_sbrk.s")
     assert_eq(host_stub_paths("none", true)[0], "hosted/int32/__b8_errno.s")
-    assert_eq(host_stub_paths("none", true)[11], "none/_sbrk.s")
-    assert_eq(host_stub_paths("emu", false)[11], "hosted/_sbrk.s")
+    assert_eq(host_stub_paths("none", true)[13], "none/_sbrk.s")
+    assert_eq(host_stub_paths("emu", false)[13], "hosted/_sbrk.s")

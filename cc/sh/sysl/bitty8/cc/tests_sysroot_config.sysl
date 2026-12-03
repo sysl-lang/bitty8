@@ -286,7 +286,7 @@ config_headers_are_written_in()
     for cfg in [default_config(), c]
         val h = libc_include(cfg)
 
-        assert_eq(h.len(), 20)
+        assert_eq(h.len(), 21)
 
         for i in 0..<h.len()
             assert(!h[i].text.contains("@"))
@@ -844,6 +844,39 @@ config_none_host_fails_with_enosys_and_allocates()
         assert(!h.in_abort)
 end config_none_host_fails_with_enosys_and_allocates
 
+// `--host none` has no clock: `_time` and `_clock` write all ones with ENOSYS, so `time` answers -1,
+// storing it, and `clock` answers (clock_t)-1, C99's "not available" (§7.23.2.4, §7.23.2.1); the rest
+// of `time.h` computes as ever. The same for `-mint32`, whose errno is four bytes.
+@test
+config_none_host_has_no_clock()
+    val program = raw"""
+        #include <time.h>
+        #include <errno.h>
+        #include <string.h>
+        char out[32];
+        static int n;
+        static void flag(int ok) { out[n++] = ok ? '1' : '0'; }
+        int main(void) {
+            time_t t = 5;
+            errno = 0;
+            flag(time(&t) == -1); flag(t == -1); flag(errno == ENOSYS);
+            errno = 0;
+            flag(time(NULL) == -1); flag(errno == ENOSYS);
+            errno = 0;
+            flag(clock() == (clock_t)-1); flag(errno == ENOSYS);
+            t = 86400;
+            flag(strcmp(asctime(gmtime(&t)), "Fri Jan  2 00:00:00 1970\n") == 0);
+            return 0;
+        }
+        """ + "\n"
+
+    for setting in ["int = 16", "int = 32"]
+        val h = none_run(conf(s"host = none\n${setting}"), program)
+
+        assert_eq(h.out, "11111111")
+        assert_eq(h.status, 0)
+        assert(h.in_exit)
+
 // `_sbrk` of `--host none` stops at `heap_top`: blocks come right up to it and no further, the
 // failure is ENOMEM, and a top of 0 gives no heap at all; `abort` halts at `_abort`.
 @test
@@ -893,8 +926,9 @@ config_none_host_archive_holds_no_trap()
             names.push(none[i].name)
 
         assert_eq(traps_in(archive_named("libb8host.b8a", none)).len(), 0)
-        assert_eq(traps_in(archive_named("libb8host.b8a", emu)).len(), 10)
-        assert_eq(names.join(" "), "__b8_errno.s _read.s _write.s _open.s _close.s _lseek.s _isatty.s _unlink.s _rename.s _exit.s _abort.s _sbrk.s")
+        assert_eq(traps_in(archive_named("libb8host.b8a", emu)).len(), 12)
+        assert_eq(names.join(" "), "__b8_errno.s _read.s _write.s _open.s _close.s _lseek.s _isatty.s _unlink.s _rename.s _time.s _clock.s " +
+            "_exit.s _abort.s _sbrk.s")
 end config_none_host_archive_holds_no_trap
 
 // -- sysroot.conf ---------------------------------------------------------------------------------
@@ -963,7 +997,7 @@ config_the_default_sysroot_is_the_old_one()
 
     assert_eq(names.join(" "), "crt0.b8o libc.b8a libb8host.b8a libb8rt.b8a include/stdint.h include/inttypes.h include/stdio.h include/stdlib.h " +
         "include/stddef.h include/stdbool.h include/iso646.h include/limits.h include/float.h include/string.h include/ctype.h include/stdarg.h include/errno.h " +
-        "include/sys/b8stubs.h include/setjmp.h include/assert.h include/math.h include/signal.h include/locale.h include/b8config.h sysroot.conf")
+        "include/sys/b8stubs.h include/setjmp.h include/assert.h include/math.h include/signal.h include/locale.h include/time.h include/b8config.h sysroot.conf")
     assert(same_bytes(files[1].bytes, archive_bytes(libc_members())))
     assert(same_bytes(files[2].bytes, write_archive(host_library())))
 

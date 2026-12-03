@@ -110,9 +110,10 @@ end linked_program
 // `max_steps` instructions, with `input` as what it reads on fd 0, `root`, where given, the
 // directory its file paths are served beneath, and `ttys` the console fds it is told are terminals
 // (bit `fd`). With `merged`, fd 2's bytes join fd 1's in `output` in the order they were written,
-// and `errors` stays empty.
+// and `errors` stays empty. With `time` the calendar time is fixed at it, as `b8emu --time` fixes it;
+// without, the `time` service answers the host's clock.
 run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS, input: []const u8 = [],
-        root: Option[string] = None, ttys: u8 = 0, merged: bool = false) -> Result[Run, Failure]
+        root: Option[string] = None, ttys: u8 = 0, merged: bool = false, time: Option[i64] = None) -> Result[Run, Failure]
     val linked = linked_program(pieces)?
 
     var out = bytes_writer()
@@ -121,6 +122,7 @@ run_program(pieces: []const Piece, max_steps: u64 = DEFAULT_STEPS, input: []cons
     var m = if merged then machine(&out, &out, &reader) else machine(&out, &err, &reader)
 
     m.ttys = ttys
+    m.time = time
 
     root match
         Some(dir) ->

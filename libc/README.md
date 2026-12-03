@@ -2,7 +2,7 @@
 
 **mica** is a small C99 library — `string.h`, `ctype.h`, `stdlib.h`, `inttypes.h`, `stdio.h` (streams,
 files, temporary files and the `printf` and `scanf` families with exact floating conversions), `math.h` (the exact functions and
-the transcendental ones, each within 1 ulp, the float forms in float arithmetic of their own), `setjmp.h`, `assert.h`, `signal.h`, `locale.h` (the "C" locale) and the freestanding headers —
+the transcendental ones, each within 1 ulp, the float forms in float arithmetic of their own), `setjmp.h`, `assert.h`, `signal.h`, `locale.h` (the "C" locale), `time.h` (UTC, with a 64-bit `time_t`) and the freestanding headers —
 written as a portable core and a port for each target. It is the C library of the Bitty8 toolchain,
 which builds it as `libc.b8a`; `docs/libc.md` describes it as Bitty8 builds it, and its § Porting is
 the full account of what follows.
@@ -12,7 +12,7 @@ the full account of what follows.
 | Directory | What is in it |
 | --- | --- |
 | `include/` | the public headers, portable templates: a `@NAME@` is written in by the port's sysroot builder — `int`'s width, the types of `size_t`, `intptr_t` and `int16_t`, the limits and scanf length modifiers that go with them, `BUFSIZ`, `FOPEN_MAX`, `FILENAME_MAX`, and `@CONFIG_HEADER@`, the port's configuration header |
-| `src/ctype/`, `src/string/`, `src/stdlib/`, `src/stdio/`, `src/assert/`, `src/inttypes/`, `src/math/`, `src/signal/`, `src/locale/` | each header's functions, one to a file, with the internals only that header uses |
+| `src/ctype/`, `src/string/`, `src/stdlib/`, `src/stdio/`, `src/assert/`, `src/inttypes/`, `src/math/`, `src/signal/`, `src/locale/`, `src/time/` | each header's functions, one to a file, with the internals only that header uses |
 | `src/internal/` | what several headers share: `__fp.h`, `__stdio.h`, `__mica_pack.c`, `__mica_unpack.c`, `__mica_fpwork.c` |
 | `arch/bitty8/` | the Bitty8 port: `include/` (`errno.h`, `setjmp.h`, `sys/b8stubs.h`), `src/__port.h`, `src/*.s` and `src/int32/` |
 
@@ -26,10 +26,12 @@ with `int` 16 or 32 bits and plain `char` either way.
 A port supplies, as newlib's syscall layer does:
 
 1. **`__port.h`**, the one header of the port's the core includes: the system stubs' declarations and
-   `_open`'s `O_` flags, and `__MICA_CONFIG_STREAM_BUFFER` and `__MICA_CONFIG_SINK_BUFFER`, the bytes
-   of the streams' buffers and of printf's sink.
+   `_open`'s `O_` flags, `__MICA_CONFIG_STREAM_BUFFER` and `__MICA_CONFIG_SINK_BUFFER`, the bytes
+   of the streams' buffers and of printf's sink, and `__MICA_CYCLES_PER_SECOND`, what `_clock` counts
+   in a second.
 2. **The system stubs** `_read`, `_write`, `_open`, `_close`, `_lseek`, `_isatty`, `_unlink`, `_rename`,
-   `_exit`, `_abort` and `_sbrk`: a failing one answers −1 with `errno` set (`_isatty` answers 0).
+   `_time`, `_clock`, `_exit`, `_abort` and `_sbrk`: a failing one answers −1 with `errno` set
+   (`_isatty` answers 0; `_time` and `_clock`, which answer 64-bit values, all ones).
 3. **`errno.h`**: `errno`, which the stubs store into, and the `E` numbers, `EBADF`, `EDOM`, `EINVAL`,
    `EMFILE`, `ENOMEM`, `ERANGE` and `ESPIPE` among them.
 4. **`setjmp.h`, `setjmp` and `longjmp`.**
@@ -102,3 +104,6 @@ runs past the format. Its `tmpnam` makes and removes a file to find a name, usin
 unchecked, a null pointer when no file can be made; the example `tmpfile` loops for ever when an open
 fails for any reason but an existing file; `gets` it does not have (C11 removed it); and its `freopen`
 works through a `FILE` structure mica's is not.
+
+`time.h` is mica's own, every file of it, written from C99 alone: nothing is taken from PDCLib,
+whose time functions are largely the IANA tzcode, nor from anywhere else.

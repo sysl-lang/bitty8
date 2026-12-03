@@ -8,6 +8,7 @@ module sh.sysl.bitty8.emu
 import sysl.buf.{Buf, buf}
 import sysl.fs.{make_dir, make_temp_dir, metadata, read_text, remove_dir_all, size_of, symlink, write_text}
 import sysl.text.from_utf8_lossy
+import sysl.time.now
 
 // Where a call's argument block, its paths and its buffers sit.
 private val BLOCK: u16 = 0x5000
@@ -139,8 +140,8 @@ every_service_preserves_everything_but_d()
 
     write_text(dir + "/f", "abc").unwrap()
 
-    val services: [8]u8 = [SERVICE_READ, SERVICE_WRITE, SERVICE_OPEN, SERVICE_CLOSE, SERVICE_LSEEK, SERVICE_ISATTY,
-        SERVICE_UNLINK, SERVICE_RENAME]
+    val services: [10]u8 = [SERVICE_READ, SERVICE_WRITE, SERVICE_OPEN, SERVICE_CLOSE, SERVICE_LSEEK, SERVICE_ISATTY,
+        SERVICE_UNLINK, SERVICE_RENAME, SERVICE_TIME, SERVICE_CLOCK]
 
     for s in services
         for f in F_EDGES
@@ -837,3 +838,99 @@ an_open_file_outlives_its_name()
     assert_eq(read(&t, fd, 10), 4)
     assert_eq(got(&t, 4), "kept")
     remove_dir_all(dir).unwrap()
+
+// -- time and clock --------------------------------------------------------------------------------
+
+// The eight bytes at BLOCK as four words, low first, and the word after them.
+private words(t: *Bench) -> [5]u16 =
+    [t.m.read16(BLOCK), t.m.read16(BLOCK + 2), t.m.read16(BLOCK + 4), t.m.read16(BLOCK + 6), t.m.read16(BLOCK + 8)]
+
+// time writes the fixed calendar time into the block's eight bytes, low word first, and answers 0;
+// the word after the block is not touched, and nothing in the block is read.
+@test
+time_writes_the_fixed_time_into_eight_bytes()
+    var t = blank()
+
+    bench(&t, [])
+    t.m.write16(BLOCK + 8, 0x5A5A)
+    t.m.time = Some(0x0123_4567_89AB_CDEF)
+    assert_eq(call(&t, SERVICE_TIME, [0xAAAA, 0xBBBB, 0xCCCC, 0xDDDD]), 0)
+    assert_eq(words(&t), [0xCDEF, 0x89AB, 0x4567, 0x0123, 0x5A5A])
+
+    // Before 1970 the count is negative: -1, and 1969-12-31 00:00:00.
+    t.m.time = Some(-1)
+    assert_eq(call(&t, SERVICE_TIME, []), 0)
+    assert_eq(words(&t), [0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0x5A5A])
+    t.m.time = Some(-86400)
+    assert_eq(call(&t, SERVICE_TIME, []), 0)
+    assert_eq(words(&t), [0xAE80, 0xFFFE, 0xFFFF, 0xFFFF, 0x5A5A])
+
+    // 2038-01-19 03:14:08 UTC, the first second past 32 bits.
+    t.m.time = Some(2_147_483_648)
+    assert_eq(call(&t, SERVICE_TIME, []), 0)
+    assert_eq(words(&t), [0x0000, 0x8000, 0x0000, 0x0000, 0x5A5A])
+
+// The fixed time advances a second every 300,000 cycles, the TRAP itself counted: 299,999 cycles in
+// it is still the time given, the 300,000th makes it a second later.
+@test
+time_advances_a_second_every_300000_cycles()
+    var t = blank()
+
+    bench(&t, [])
+    t.m.time = Some(1000)
+    assert_eq(t.m.instructions, 0)
+    t.m.instructions = 299_998
+    assert_eq(call(&t, SERVICE_TIME, []), 0)
+    assert_eq(words(&t)[0], 1000)
+    t.m.instructions = 299_999
+    assert_eq(call(&t, SERVICE_TIME, []), 0)
+    assert_eq(words(&t)[0], 1001)
+    t.m.instructions = 899_999
+    assert_eq(call(&t, SERVICE_TIME, []), 0)
+    assert_eq(words(&t)[0], 1003)
+
+    // Reset counts the cycles from 0 again.
+    t.m.reset()
+    assert_eq(t.m.instructions, 0)
+
+// Without a fixed time the service answers the host's clock, in whole seconds.
+@test
+time_without_a_fixed_time_answers_the_hosts_clock()
+    var t = blank()
+
+    bench(&t, [])
+    assert(t.m.time.is_none())
+
+    val before = now().us / 1_000_000
+
+    assert_eq(call(&t, SERVICE_TIME, []), 0)
+
+    val after = now().us / 1_000_000
+    val got = i64(u64(words(&t)[0]) | (u64(words(&t)[1]) << 16) | (u64(words(&t)[2]) << 32) | (u64(words(&t)[3]) << 48))
+
+    assert(got >= before && got <= after)
+
+// clock writes the cycles since reset, the TRAP counted, into the block's eight bytes; the block's
+// addresses wrap past 0xFFFF as every address does.
+@test
+clock_writes_the_cycles_since_reset()
+    var t = blank()
+
+    bench(&t, [])
+    t.m.write16(BLOCK + 8, 0x5A5A)
+    assert_eq(call(&t, SERVICE_CLOCK, [9, 9, 9, 9]), 0)
+    assert_eq(words(&t), [1, 0, 0, 0, 0x5A5A])
+    t.m.instructions = 0x0001_0002_0000_FFFF
+    assert_eq(call(&t, SERVICE_CLOCK, []), 0)
+    assert_eq(words(&t), [0x0000, 0x0001, 0x0002, 0x0001, 0x5A5A])
+
+    t.m.instructions = 0x0807_0605_0403_0200
+    t.m.write(ORIGIN, 0xF6)
+    t.m.write(ORIGIN + 1, SERVICE_CLOCK)
+    t.m.pc = ORIGIN
+    t.m.x = 0xFFFC
+    assert_eq(t.m.step(), Ran)
+    assert_eq(t.m.read16(0xFFFC), 0x0201)
+    assert_eq(t.m.read16(0xFFFE), 0x0403)
+    assert_eq(t.m.read16(0x0000), 0x0605)
+    assert_eq(t.m.read16(0x0002), 0x0807)
