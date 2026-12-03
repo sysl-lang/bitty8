@@ -31,10 +31,9 @@ val RT_MEMBERS = ["crt0.s", "exit.s", "trap.s", "irq.s",
 // The text of the file at `path` among `files`, which were read from the directory `dir`; a path with
 // no file is a fault of the toolchain.
 embedded_text(files: []const Embedded, dir: string, path: string) -> string
-    for f in files
-        if f.path == path then return from_utf8_lossy(f.bytes)
-
-    panic(s"there is no file '${dir}/${path}'")
+    files.find(path) match
+        Some(b) -> from_utf8_lossy(b)
+        None -> panic(s"there is no file '${dir}/${path}'")
 
 // One assembly source: its file name and its text.
 struct Source
