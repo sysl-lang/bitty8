@@ -84,17 +84,18 @@ impl Gen
                 self.ld16(WordMem.X, MemRef.Sym(label, off + 2))
                 self.ld16(WordMem.D, MemRef.Sym(label, off))
             Frame(off) ->
-                val o = self.depth + off
-
-                if o + 2 <= 127 then
-                    self.ld16(WordMem.X, MemRef.Stk(o + 2))
-                    self.ld16(WordMem.D, MemRef.Stk(o))
+                if self.frame_reach(off + 2) then
+                    self.ld16(WordMem.X, self.frame_mem(off + 2))
+                    self.ld16(WordMem.D, self.frame_mem(off))
                 else
-                    self.ins(MovXSp)
-                    self.add_imm16(AddReg.X, o)
+                    self.frame_x(off)
                     self.ld16(WordMem.D, MemRef.IdxX(0))
                     self.ld16(WordMem.X, MemRef.IdxX(2))
     end load_place_long
+
+    // Whether the frame offset `off` is in reach of an offset from SP or, in a function that addresses
+    // its frame from Y, from Y.
+    frame_reach(self, off: i64) -> bool = (if self.fp then off else self.depth + off) <= 127
 
     // X:D, kept, stored as the `long` at `p`.
     store_place_long(*self, p: Place)
@@ -103,15 +104,12 @@ impl Gen
                 self.st16(MemRef.Sym(label, off), WordMem.D)
                 self.st16(MemRef.Sym(label, off + 2), WordMem.X)
             Frame(off) ->
-                val o = self.depth + off
-
-                if o + 2 <= 127 then
-                    self.st16(MemRef.Stk(o), WordMem.D)
-                    self.st16(MemRef.Stk(o + 2), WordMem.X)
+                if self.frame_reach(off + 2) then
+                    self.st16(self.frame_mem(off), WordMem.D)
+                    self.st16(self.frame_mem(off + 2), WordMem.X)
                 else
                     self.push_long()
-                    self.ins(MovXSp)
-                    self.add_imm16(AddReg.X, self.depth + off)
+                    self.frame_x(off)
                     self.store_popped_long()
     end store_place_long
 

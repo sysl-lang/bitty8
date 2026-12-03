@@ -73,8 +73,9 @@ enum TypeKind
     TInt(k: IntKind)
     TFloat(k: FloatKind)
     TPtr(to: CType)
-    // `len` is absent for an array of unknown size, `int a[]`.
-    TArray(of: CType, len: Option[u64])
+    // `len` is absent for an array of unknown size, `int a[]`, and for a variable-length array, whose
+    // size is `vla`, an index into `TypeTables.dims` (§6.7.5.2p4).
+    TArray(of: CType, len: Option[u64], vla: Option[usize])
     // `prototype` is false for `int f()`, which says nothing about the parameters.
     TFunc(ret: CType, params: Buf[CType], variadic: bool, prototype: bool)
     // An index into the checker's records.
@@ -115,7 +116,20 @@ same_quals(a: Quals, b: Quals) -> bool =
 is_void(t: CType) -> bool = t.kind is TVoid
 is_error(t: CType) -> bool = t.kind is TError
 is_ptr(t: CType) -> bool = t.kind is TPtr(_)
-is_array(t: CType) -> bool = t.kind is TArray(_, _)
+is_array(t: CType) -> bool = t.kind is TArray(_, _, _)
+
+// A variable-length array type: an array whose size is not an integer constant expression, or whose
+// elements are such arrays (§6.7.5.2p4).
+is_vla(t: CType) -> bool = t.kind match
+    TArray(of, _, vla) -> vla.is_some() || is_vla(of)
+    _ -> false
+
+// A variably modified type: one a variable-length array type is part of, through arrays and pointers
+// (§6.7.5p3). A function type's parameters are in a scope of their own and do not make it one.
+is_vm(t: CType) -> bool = t.kind match
+    TArray(of, _, vla) -> vla.is_some() || is_vm(of)
+    TPtr(to) -> is_vm(to)
+    _ -> false
 is_func(t: CType) -> bool = t.kind is TFunc(_, _, _, _)
 is_record(t: CType) -> bool = t.kind is TRecord(_)
 
@@ -144,7 +158,7 @@ pointee(t: CType) -> CType = t.kind match
 
 // What an array holds; `t` itself for anything else.
 element(t: CType) -> CType = t.kind match
-    TArray(of, _) -> of
+    TArray(of, _, _) -> of
     _ -> t
 
 // The return type of a function type.
@@ -186,12 +200,22 @@ struct EnumInfo
     span: Span
 end EnumInfo
 
+// The size of a variable-length array type, `of size[n]`: the expression `n`, evaluated where the
+// declarator or type name holding it is reached (§6.7.5.2p5), or none for `[*]`. One read in a
+// parameter's declarator (`param`) is evaluated on entry to the function it is a parameter of, and
+// only there.
+struct VlaDim
+    size: Option[Expr]
+    of: CType
+    param: bool
+
 // The tables a type's indices refer to, with the questions only they can answer, and the target
 // description every size, width and signedness is read from.
 struct TypeTables
     records: Buf[&Record]
     enums: Buf[&EnumInfo]
     target: Target
+    dims: Buf[VlaDim]
 
     // The integer kind an integer or enum type computes in.
     int_kind(self, t: CType) -> IntKind = t.kind match
@@ -241,14 +265,14 @@ struct TypeTables
         t_int_of(self.target.common(self.int_kind(self.promote(a)), self.int_kind(self.promote(b))))
     end common
 
-    // The size in bytes of a complete object type; `None` for `void`, a function and an incomplete
-    // type.
+    // The size in bytes of a complete object type; `None` for `void`, a function, an incomplete type
+    // and a variable-length array type, whose size is known only when the program runs.
     size_of(self, t: CType) -> Option[u64] = t.kind match
         TVoid -> None
         TInt(k) -> Some(self.target.size(k))
         TFloat(k) -> Some(self.target.float_size_of(k))
         TPtr(_) -> Some(self.target.ptr_size)
-        TArray(of, len) -> len match
+        TArray(of, len, _) -> len match
             Some(n) -> self.size_of(of) match
                 Some(s) -> Some(n * s)
                 None -> None
@@ -258,7 +282,10 @@ struct TypeTables
         TEnum(id) -> if self.enums[id].complete then Some(self.target.int_size) else None
         TError -> Some(1)
 
-    is_complete(self, t: CType) -> bool = self.size_of(t).is_some()
+    // A variable-length array type is complete (§6.7.5.2p4); an array of unknown size is not.
+    is_complete(self, t: CType) -> bool = t.kind match
+        TArray(of, len, vla) -> (len.is_some() || vla.is_some()) && self.is_complete(of)
+        _ -> self.size_of(t).is_some()
 
     // An object type: anything but a function type.
     is_object(self, t: CType) -> bool = !is_func(t)
@@ -299,8 +326,9 @@ struct TypeTables
                 TPtr(y) -> self.compatible(x, y)
                 TError -> true
                 _ -> false
-            TArray(x, n) -> return b.kind match
-                TArray(y, m) ->
+            // A variable-length array's size is not known here: it is compatible with any (§6.7.5.2p6).
+            TArray(x, n, _) -> return b.kind match
+                TArray(y, m, _) ->
                     if !self.compatible(x, y) then return false
 
                     n match
@@ -348,11 +376,12 @@ struct TypeTables
     // prototype, kept from whichever has it.
     composite(self, a: CType, b: CType) -> CType
         a.kind match
-            TArray(x, n) -> b.kind match
-                TArray(y, m) ->
+            TArray(x, n, vx) -> b.kind match
+                TArray(y, m, vy) ->
                     val len = if n.is_some() then n else m
+                    val vla = if len.is_some() then None elif vx.is_some() then vx else vy
 
-                    return CType(TArray(self.composite(x, y), len), a.q)
+                    return CType(TArray(self.composite(x, y), len, vla), a.q)
                 _ -> return a
             TPtr(x) -> b.kind match
                 TPtr(y) -> return CType(TPtr(self.composite(x, y)), a.q)
@@ -407,10 +436,14 @@ struct TypeTables
                 val wrapped = if is_array(to) || is_func(to) then s"(${star})" else star
 
                 return self.show_around(to, wrapped)
-            TArray(of, len) ->
+            TArray(of, len, vla) ->
                 val n = len match
                     Some(v) -> s"${v}"
-                    None -> ""
+                    None -> vla match
+                        Some(d) -> self.dims[d].size match
+                            Some(e) -> show_expr(e)
+                            None -> "*"
+                        None -> ""
 
                 return self.show_around(of, s"${inner}[${n}]")
             TFunc(ret, params, variadic, prototype) ->

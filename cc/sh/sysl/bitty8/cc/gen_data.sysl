@@ -47,7 +47,7 @@ end mark_field
 // type, a wide one an array of `wchar_t`, `wchar` (the checker refused any other pairing).
 is_string_init(t: CType, e: Expr, wchar: IntKind) -> bool = e.kind match
     StrLit(_, wide) -> t.kind match
-        TArray(of, _) -> of.kind match
+        TArray(of, _, _) -> of.kind match
             TInt(k) -> if wide then k == wchar else k == Char || k == SChar || k == UChar
             _ -> false
         _ -> false
@@ -55,7 +55,7 @@ is_string_init(t: CType, e: Expr, wchar: IntKind) -> bool = e.kind match
 
 // Whether every byte of an object of type `t` is `const`.
 is_const_object(t: CType) -> bool = t.q.is_const || (t.kind match
-    TArray(of, _) -> is_const_object(of)
+    TArray(of, _, _) -> is_const_object(of)
     _ -> false)
 
 impl Gen
@@ -84,14 +84,20 @@ impl Gen
     local_declaration(*self, d: Declaration)
         val storage = d.specs.storage
 
-        if storage == "typedef" then return
-
         for i in 0..<d.items.len()
             val item = d.items[i]
             val idx = self.c.sym_declared(item.decl) match
                 Some(x) -> x
                 None -> continue
             val s = self.c.sym(idx)
+
+            // The sizes of the variable-length array types its own declarator reads, an object's or a
+            // typedef's, are evaluated here (§6.7.5.2p5, §6.7.7p3).
+            self.c.checker.decl_dims.get(idx) match
+                Some((lo, hi)) ->
+                    self.mark(item.decl.span)
+                    self.eval_dims(self.own_dims(lo, hi))
+                None -> ()
 
             if s.kind != SymKind.Object || storage == "extern" then continue
 
@@ -103,6 +109,10 @@ impl Gen
                 self.strings += 1
                 self.statics.put(idx, l)
                 self.static_object(l, s.ty, item.init, false)
+                continue
+
+            if is_vla(s.ty) then
+                self.make_vla(idx, s.ty)
                 continue
 
             val off = self.alloc(self.size(s.ty))
@@ -187,7 +197,7 @@ impl Gen
 
     fill(*self, ty: CType, items: Buf[InitItem], i: *usize, top: bool, off: i64, out: *Buf[Entry]) -> u64
         ty.kind match
-            TArray(of, len) ->
+            TArray(of, len, _) ->
                 val es = self.size(of)
                 var idx: u64 = 0
                 var most: u64 = 0
@@ -414,11 +424,11 @@ impl Gen
 
                 self.load_const(lo | (hi << 8))
 
-                self.st16(self.stack_mem(self.depth + at + k), WordMem.D)
+                self.st16(self.frame_mem(at + k), WordMem.D)
                 k += 2
             else
                 self.ld_imm8(Reg.B, lo)
-                self.st8(self.stack_mem(self.depth + at + k), Reg.B)
+                self.st8(self.frame_mem(at + k), Reg.B)
                 k += 1
     end store_string
 

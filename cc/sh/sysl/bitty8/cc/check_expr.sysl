@@ -141,7 +141,7 @@ impl Checker
     rvalue(*self, e: Expr) -> EInfo = self.convert(self.expr(e))
 
     convert(self, v: EInfo) -> EInfo = v.ty.kind match
-        TArray(of, _) -> EInfo(ptr_to(of), addr = v.stat)
+        TArray(of, _, _) -> EInfo(ptr_to(of), addr = v.stat)
         TFunc(_, _, _, _) -> EInfo(ptr_to(v.ty), addr = true, sym = v.sym)
         _ -> EInfo(unqual(v.ty), value = v.value, addr = v.addr, bits = v.bits, sym = v.sym, is_null = v.is_null, fval = v.fval, arith = v.arith)
 
@@ -207,7 +207,7 @@ impl Checker
         StrLit(bytes, wide) ->
             val of = if wide then t_int_of(self.tables.target.wchar_type) else t_char()
             val n = if wide then bytes.len() / 2 else bytes.len()
-            val t = ctype(TArray(of, Some(u64(n + 1))))
+            val t = ctype(TArray(of, Some(u64(n + 1)), None))
 
             EInfo(t, lvalue = true, stat = true)
         Unary(op, x) -> self.unary(op, x, e.span)
@@ -216,9 +216,9 @@ impl Checker
         Binary(_, _, _) -> bad()
         Assign(_, _, _) -> bad()
         Cond(_, _, _) -> bad()
-        Cast(tn, x) -> self.cast(tn, x, e.span)
+        Cast(tn, x) -> self.cast(self.type_name_of(tn, e), x, e.span)
         SizeofExpr(x) -> self.size_of_value(self.expr(x), e.span)
-        SizeofType(tn) -> self.size_of_value(einfo(self.type_name(tn)), e.span)
+        SizeofType(tn) -> self.size_of_value(einfo(self.type_name_of(tn, e)), e.span)
         Offsetof(tn, path) -> self.offset_of(tn, path, e.span)
         VaArg(ap, tn) -> self.va_arg(ap, tn, e.span)
         Call(callee, args) -> self.call(callee, args, e.span)
@@ -226,13 +226,30 @@ impl Checker
         Member(base, name, arrow) -> self.member(base, name, arrow, e.span)
         CompoundLit(tn, init) ->
             val is_static = self.names.depth() == 0
-            val t = self.initializer(self.type_name(tn), init, is_static)
+            val ty = self.type_name_of(tn, e)
+
+            // §6.5.2.5p1; clang's text.
+            if is_vla(ty) then
+                self.err(e.span, "compound literal cannot be of variable-length array type")
+                return bad()
+
+            val t = self.initializer(ty, init, is_static)
 
             EInfo(t, lvalue = true, stat = is_static)
         Bad -> bad()
 
     // The type a type name names.
     type_name(*self, tn: TypeName) -> CType = self.declarator(tn.decl, self.specs_type(tn.specs, false), false).ty
+
+    // The same for the type name of `e`, a cast, a `sizeof` or a compound literal: a variably modified
+    // one is recorded with the sizes it reads (`type_names`), which are evaluated where `e` is.
+    private type_name_of(*self, tn: TypeName, e: Expr) -> CType
+        val (dd, lo, hi) = self.declarator_dims(tn.decl, self.specs_type(tn.specs, false), false)
+
+        if is_vm(dd.ty) then self.type_names.put(e.kind, (dd.ty, lo, hi))
+
+        dd.ty
+    end type_name_of
 
     private name(*self, name: string, at: Span) -> EInfo
         val i = self.names.lookup(name) match
@@ -674,8 +691,7 @@ impl Checker
         bad()
     end conditional
 
-    private cast(*self, tn: TypeName, x: Expr, at: Span) -> EInfo
-        val to = self.type_name(tn)
+    private cast(*self, to: CType, x: Expr, at: Span) -> EInfo
         val v = self.rvalue(x)
 
         if is_error(to) || is_error(v.ty) then return bad()
@@ -737,6 +753,10 @@ impl Checker
             self.err(at, "'sizeof' of a bit-field")
             return bad()
 
+        // A variable-length array's size is known when the program runs, and the operand is evaluated
+        // then (§6.5.3.4p2): not a constant.
+        if is_vla(v.ty) && self.tables.is_complete(v.ty) then return einfo(t_int_of(self.tables.target.size_type))
+
         self.tables.size_of(v.ty) match
             Some(n) -> int_value(t_int_of(self.tables.target.size_type), i64(n))
             None ->
@@ -788,7 +808,7 @@ impl Checker
                     ty = m.ty
                 At(e) ->
                     val of = ty.kind match
-                        TArray(of, _) -> of
+                        TArray(of, _, _) -> of
                         _ ->
                             self.err(e.span, s"a subscript in '__builtin_offsetof' needs an array, not '${self.show(ty)}'")
                             return bad()
@@ -1047,7 +1067,7 @@ impl Checker
 
                     return self.initializer(ty, items[0].init, is_static)
 
-                if !self.tables.is_complete(ty) && !(ty.kind is TArray(_, None)) then
+                if !self.tables.is_complete(ty) && !(ty.kind is TArray(_, None, None)) then
                     self.err(init.span, s"the initializer of the incomplete type '${self.show(ty)}'")
                     return ty
 
@@ -1057,7 +1077,7 @@ impl Checker
                 if i < items.len() then self.err(init.span, s"excess elements in the initializer of '${self.show(ty)}'")
 
                 ty.kind match
-                    TArray(of, None) -> CType(TArray(of, Some(n)), ty.q)
+                    TArray(of, None, None) -> CType(TArray(of, Some(n), None), ty.q)
                     _ -> ty
     end initializer
 
@@ -1084,7 +1104,7 @@ impl Checker
 
     // Whether `t` is an array whose elements are `wchar_t`, qualified or not.
     private is_wchar_array(self, t: CType) -> bool = t.kind match
-        TArray(of, _) -> of.kind match
+        TArray(of, _, _) -> of.kind match
             TInt(k) -> k == self.tables.target.wchar_type
             _ -> false
         _ -> false
@@ -1098,8 +1118,8 @@ impl Checker
             _ -> 0
 
         ty.kind match
-            TArray(of, None) -> CType(TArray(of, Some(n + 1)), ty.q)
-            TArray(_, Some(len)) ->
+            TArray(of, None, None) -> CType(TArray(of, Some(n + 1), None), ty.q)
+            TArray(_, Some(len), _) ->
                 if n > len then self.err(e.span, s"the string of ${n} characters is too long for '${self.show(ty)}'")
 
                 ty
@@ -1120,7 +1140,7 @@ impl Checker
     // full. Answers, for an array, how many elements the items reached.
     private fill(*self, ty: CType, items: Buf[InitItem], i: *usize, top: bool, is_static: bool) -> u64
         ty.kind match
-            TArray(of, len) ->
+            TArray(of, len, _) ->
                 var idx: u64 = 0
                 var most: u64 = 0
 
@@ -1224,7 +1244,7 @@ impl Checker
         item.designators[k] match
             At(e) ->
                 val (of, len) = ty.kind match
-                    TArray(of, len) -> (of, len)
+                    TArray(of, len, _) -> (of, len)
                     _ ->
                         self.err(e.span, s"a '[ ]' designator in the initializer of '${self.show(ty)}', which is not an array")
                         return 0
@@ -1265,7 +1285,7 @@ impl Checker
 end Checker
 
 private is_char_array(t: CType) -> bool = t.kind match
-    TArray(of, _) -> of.kind match
+    TArray(of, _, _) -> of.kind match
         TInt(k) -> k == Char || k == SChar || k == UChar
         _ -> false
     _ -> false

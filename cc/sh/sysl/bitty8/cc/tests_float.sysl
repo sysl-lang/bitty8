@@ -162,7 +162,7 @@ end fl_constants_out_of_range_warn_as_clang_does
 fl_integer_constant_expressions_take_a_floating_constant_only_as_a_cast_operand()
     assert_checks("int a[(int)2.5]; enum { E = (int)3.9 }; struct s { unsigned f : (int)4.2; }; " +
         "int g(int x) { switch (x) { case (int)1.5: return 1; } return 0; } int n = sizeof(char[(int)2.9]);")
-    assert_check_error("int a[(int)-1.5];", "t.c:1:7: variable-length arrays are not supported: the size must be an integer constant expression")
+    assert_check_error("int a[(int)-1.5];", "t.c:1:5: variable length array declaration not allowed at file scope")
     assert_check_error("enum { F = (int)(0.5 * 4) };", "t.c:1:12: the value of enumerator 'F' must be an integer constant expression")
     assert_check_error("int g(int x) { switch (x) { case 1.0 < 2.0: return 1; } return 0; }",
         "t.c:1:34: a case label must be an integer constant expression")

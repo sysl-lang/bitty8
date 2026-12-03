@@ -100,6 +100,22 @@ struct Gen
     // Whether the unit may reach a floating conversion of the printf family (`note_format_use`), and so
     // imports the formatter that writes one.
     float_format: bool
+    // A function holding a variable-length array addresses its frame from Y (`fp`, `docs/abi.md`
+    // § Stack and frames). The frame offset of each such array's address, by its symbol; of each size
+    // a variable-length array type reads, in bytes, by its index in `TypeTables.dims`; of SP as it was
+    // before each array in scope was made, outermost first; how many of those were in scope at each
+    // loop or `switch` a `break` or `continue` leaves and at each label (kept from the first walk,
+    // which meets a label a `goto` jumps forward to before the second does); whether a walk made one;
+    // and the frame offset a `long` result waits at while SP is set back.
+    fp: bool
+    vlas: Map[usize, i64]
+    dim_slots: Map[usize, i64]
+    vla_saves: Buf[i64]
+    break_levels: Buf[usize]
+    continue_levels: Buf[usize]
+    label_levels: Map[string, usize]
+    saw_vla: bool
+    xd_slot: i64
 end Gen
 
 // Under `-g`: a statement of line `line` of file number `file` begins at line `at` of the function
@@ -111,7 +127,8 @@ struct Mark
 
 new_gen(c: Checked, optimize: bool, debug: bool) -> Gen =
     Gen(c, report(), buf(), buf(), buf(), buf(), 0, 0, 0, map(), map(), buf(), map(), 0, 0, 0, 0, buf(), buf(), buf(), t_void(), -1, "",
-        "", 0, optimize, new_peephole(), false, map(), debug, buf(), buf(), map(), false)
+        "", 0, optimize, new_peephole(), false, map(), debug, buf(), buf(), map(), false, false, map(), map(), buf(), buf(), buf(),
+        map(), false, 0)
 
 // `c` generated; a unit with errors generates nothing. With `optimize` off the peephole pass does not
 // run, and the code is what the generator writes (`b8cc -O0`). With `debug` the text also carries
@@ -204,7 +221,7 @@ func_declarator(d: Decl) -> Option[(string, Buf[Param], bool)] = d.kind match
         DName(name) -> Some((name, params, variadic))
         _ -> func_declarator(inner)
     DPointer(_, inner) -> func_declarator(inner)
-    DArray(inner, _, _, _) -> func_declarator(inner)
+    DArray(inner, _, _, _, _) -> func_declarator(inner)
     DName(_) -> None
 
 impl Gen
@@ -236,7 +253,7 @@ impl Gen
         val t = self.type_of(e)
 
         t.kind match
-            TArray(of, _) -> ptr_to(of)
+            TArray(of, _, _) -> ptr_to(of)
             TFunc(_, _, _, _) -> ptr_to(t)
             _ ->
                 if is_integer(t) then
@@ -318,17 +335,37 @@ impl Gen
         MemRef.IdxX(0)
     end stack_mem
 
-    // The memory of `p`. A frame place out of reach of `[SP+o]` goes through X.
+    // The memory of the frame offset `off`: `[SP+depth+off]`, or `[Y+off]` in a function that addresses
+    // its frame from Y (`fp`); past the reach of an offset, X is made to point there.
+    frame_mem(*self, off: i64) -> MemRef
+        if !self.fp then return self.stack_mem(self.depth + off)
+
+        if off <= 127 then return MemRef.IdxY(off)
+
+        self.frame_x(off)
+        MemRef.IdxX(0)
+    end frame_mem
+
+    // X made the address of the frame offset `off`.
+    frame_x(*self, off: i64)
+        if self.fp then
+            self.ld_imm16(Word.X, off)
+            self.ins(AddPtrPtr(Ptr.X, Ptr.Y))
+        else
+            self.ins(MovXSp)
+            self.add_imm16(AddReg.X, self.depth + off)
+    end frame_x
+
+    // The memory of `p`. A frame place out of reach of an offset goes through X.
     place_mem(*self, p: Place) -> MemRef = p match
-        Frame(off) -> self.stack_mem(self.depth + off)
+        Frame(off) -> self.frame_mem(off)
         Static(label, off) -> MemRef.Sym(label, off)
 
     // The address of `p` in D.
     place_addr(*self, p: Place)
         p match
             Frame(off) ->
-                self.ins(MovXSp)
-                self.add_imm16(AddReg.X, self.depth + off)
+                self.frame_x(off)
                 self.ins(MovDPtr(Ptr.X))
             Static(label, off) -> self.ins_sym(LdImm16(Word.D, u16.wrap(off)), label)
 
@@ -517,7 +554,7 @@ impl Gen
             var k: i64 = 0
 
             while k < n
-                val m = self.stack_mem(self.depth + off + k)
+                val m = self.frame_mem(off + k)
 
                 if k + 2 <= n then self.st16(m, WordMem.D) else self.st8(m, Reg.B)
 
@@ -525,8 +562,7 @@ impl Gen
 
             return
 
-        self.ins(MovXSp)
-        self.add_imm16(AddReg.X, self.depth + off)
+        self.frame_x(off)
         self.ins(Unary(Clr, Reg.A))
 
         var left = n
@@ -669,10 +705,18 @@ impl Gen
         val bs = self.bss.len()
 
         self.report = report()
+        self.fp = false
+        self.label_levels = map()
         self.body(f, name, params, ret, 0)
 
-        val frame = self.frame_max
+        // A function that makes a variable-length array moves SP by its size, so its frame is
+        // addressed from Y, which it saves; a `long` result needs a word of the frame more to wait in
+        // while SP is set back (`body`).
+        val fp = self.saw_vla
+        val xd = fp && self.in_xd(ret)
+        val frame = self.frame_max + (if xd then 2 else 0)
 
+        self.fp = fp
         self.report = saved_report
         self.labels = labels
         self.strings = strings
@@ -683,13 +727,33 @@ impl Gen
 
         // The frame set up and given back around the body.
         var lines: Buf[Line] = buf()
-        val prologue: usize = if frame > 0 then 1 else 0
+
+        if fp then lines.push(Line.Ins(Push(StackReg.Y), ""))
 
         if frame > 0 then lines.push(Line.Ins(AddImm16(AddReg.SP, u16.wrap(-frame)), ""))
 
+        if fp then
+            lines.push(Line.Ins(MovXSp, ""))
+            lines.push(Line.Ins(MovDPtr(Ptr.X), ""))
+            lines.push(Line.Ins(MovPtrD(Ptr.Y), ""))
+
+        val prologue = lines.len()
+
         lines.extend(self.lines.view())
 
+        // SP set back to the frame's bottom, which Y holds, whatever arrays were made.
+        if fp then
+            if xd then lines.push(Line.Ins(StMem16(mem16(MemRef.IdxY(self.xd_slot)), WordMem.X), ""))
+
+            lines.push(Line.Ins(LdImm16(Word.X, 0), ""))
+            lines.push(Line.Ins(AddPtrPtr(Ptr.X, Ptr.Y), ""))
+            lines.push(Line.Ins(MovSpX, ""))
+
+            if xd then lines.push(Line.Ins(LdMem16(WordMem.X, mem16(MemRef.IdxY(self.xd_slot))), ""))
+
         if frame > 0 then lines.push(Line.Ins(AddImm16(AddReg.SP, u16.wrap(frame)), ""))
+
+        if fp then lines.push(Line.Ins(Pop(StackReg.Y), ""))
 
         lines.push(Line.Ins(Ret, ""))
 
@@ -748,9 +812,18 @@ impl Gen
         self.fname = name
         self.volatile = false
         self.ret_label = self.new_label()
+        self.vlas = map()
+        self.dim_slots = map()
+        self.vla_saves = buf()
+        self.break_levels = buf()
+        self.continue_levels = buf()
+        self.saw_vla = false
 
-        // The return address, then the hidden result pointer, then the parameters.
-        var at = frame + 2
+        if self.fp && self.in_xd(ret) then self.xd_slot = self.alloc(2)
+
+        // The return address, then the hidden result pointer, then the parameters; under a frame
+        // addressed from Y, the saved Y lies between the frame and the return address.
+        var at = frame + (if self.fp then 4 else 2)
 
         if self.by_hidden(ret) then
             self.hidden = at
@@ -773,10 +846,26 @@ impl Gen
                     val p = if passed.len() == params.len() then unqual(passed[i]) else t
 
                     self.locals.put(s, at)
+
+                    // A later parameter's size names the declaration of the prototype's scope.
+                    self.c.checker.proto_params.get(s) match
+                        Some(pi) -> self.locals.put(pi, at)
+                        None -> ()
+
                     self.demote(at, p, t)
                     at += self.slot(p)
                 None -> at += 2
 
+        // The sizes of the variable-length array types the parameters point to, evaluated on entry
+        // (§6.7.5.2p5; that of an array parameter itself is gone with its adjustment to a pointer).
+        var dims: Buf[usize] = buf()
+
+        for i in 0..<params.len()
+            self.c.sym_declared(params[i].decl) match
+                Some(s) -> type_dims(self.c.sym(s).ty, &dims)
+                None -> ()
+
+        self.eval_dims(dims)
         self.va_area = at
         self.stmt(f.body)
 
@@ -823,12 +912,14 @@ impl Gen
         s.kind match
             Compound(items) ->
                 val top = self.frame_top
+                val level = self.vla_saves.len()
 
                 for i in 0..<items.len()
                     items[i] match
                         BDecl(d) -> self.local_declaration(d)
                         BStmt(x) -> self.stmt(x)
 
+                self.end_vlas(level)
                 self.frame_top = top
             ExprStmt(value) -> value match
                 Some(e) ->
@@ -877,6 +968,7 @@ impl Gen
                 self.label(end)
             For(init, test, step, body) ->
                 val scope = self.frame_top
+                val level = self.vla_saves.len()
 
                 init match
                     NoInit -> ()
@@ -908,15 +1000,24 @@ impl Gen
 
                 self.br("", top)
                 self.label(end)
+                self.end_vlas(level)
                 self.frame_top = scope
             Goto(label) ->
                 self.mark(s.span)
+
+                // The arrays in scope here but not at the label are given back.
+                self.label_levels.get(label) match
+                    Some(l) -> self.release_vlas(l)
+                    None -> ()
+
                 self.br("", s".U_${label}")
             Continue ->
                 self.mark(s.span)
+                self.release_vlas(self.continue_levels[self.continue_levels.len() - 1])
                 self.br("", self.continues[self.continues.len() - 1])
             Break ->
                 self.mark(s.span)
+                self.release_vlas(self.break_levels[self.break_levels.len() - 1])
                 self.br("", self.breaks[self.breaks.len() - 1])
             Return(value) ->
                 self.mark(s.span)
@@ -927,6 +1028,7 @@ impl Gen
 
                 self.br("", self.ret_label)
             Labeled(label, body) ->
+                self.label_levels.put(label, self.vla_saves.len())
                 self.label(s".U_${label}")
                 self.stmt(body)
             Case(_, body) ->
@@ -944,35 +1046,196 @@ impl Gen
     loop_body(*self, body: Stmt, brk: string, cont: string)
         self.breaks.push(brk)
         self.continues.push(cont)
+        self.break_levels.push(self.vla_saves.len())
+        self.continue_levels.push(self.vla_saves.len())
         self.stmt(body)
 
         val _ = self.breaks.pop()
         val _ = self.continues.pop()
+        val _ = self.break_levels.pop()
+        val _ = self.continue_levels.pop()
     end loop_body
 
     return_value(*self, e: Expr)
         if is_record(self.ret) then
-            // Copied to the space the hidden pointer names, which is the result.
+            // Copied to the space the hidden pointer names, which is the result. A frame addressed
+            // from Y is read before Y is borrowed for the copy.
             self.gen(e)
+
+            if self.fp then self.ld16(WordMem.X, self.frame_mem(self.hidden))
+
             self.ins(Push(StackReg.Y))
             self.depth += 2
             self.ins(MovPtrD(Ptr.Y))
-            self.ld16(WordMem.X, self.stack_mem(self.depth + self.hidden))
+
+            if !self.fp then self.ld16(WordMem.X, self.stack_mem(self.depth + self.hidden))
+
             self.copy_y_to_x(self.size(self.ret))
             self.ins(Pop(StackReg.Y))
             self.depth -= 2
-            self.ld16(WordMem.D, self.stack_mem(self.depth + self.hidden))
+            self.ld16(WordMem.D, self.frame_mem(self.hidden))
             return
 
         self.gen_as(e, self.ret)
 
         // A `long long` or a `double` goes where the hidden pointer says, and the pointer is returned in D.
         if self.on_stack(self.ret) then
-            self.ld16(WordMem.X, self.stack_mem(self.depth + self.hidden))
+            self.ld16(WordMem.X, self.frame_mem(self.hidden))
             self.store_llong_at_x()
             self.drop(8)
-            self.ld16(WordMem.D, self.stack_mem(self.depth + self.hidden))
+            self.ld16(WordMem.D, self.frame_mem(self.hidden))
     end return_value
+
+    // -- variable-length arrays -------------------------------------------------------------------
+    //
+    // **A variable-length array is made by moving SP down by its size** at its declaration, which
+    // keeps its address in the frame; the frame is addressed from Y meanwhile (`frame_mem`). Before
+    // the first array of a block SP is kept in the frame too, and it is set back there where the block
+    // ends and on every `break`, `continue` and `goto` that leaves it; a `return` sets SP back to Y.
+    // Each size a variable-length array type reads is evaluated once where its declarator or type
+    // name is reached, and kept in the frame as the size in bytes of the array type it gives the
+    // length of.
+
+    // The frame offset of the size `d` (`TypeTables.dims`), given one the first time it is named.
+    dim_slot(*self, d: usize) -> i64
+        self.dim_slots.get(d) match
+            Some(o) -> return o
+            None -> ()
+
+        val o = self.alloc(2)
+
+        self.dim_slots.put(d, o)
+        o
+    end dim_slot
+
+    // The sizes `dims` evaluated: each length in the order written (§6.7.5.2p5, as clang orders them),
+    // then each made the size in bytes of its array type, the element's first.
+    eval_dims(*self, dims: Buf[usize])
+        if dims.is_empty() then return
+
+        val all = self.c.checker.tables.dims
+        var order: Buf[usize] = buf()
+
+        for i in 0..<dims.len()
+            var k = order.len()
+
+            order.push(dims[i])
+
+            while k > 0 && dim_start(all[order[k - 1]]) > dim_start(all[order[k]])
+                val x = order[k]
+
+                order[k] = order[k - 1]
+                order[k - 1] = x
+                k -= 1
+
+        for i in 0..<order.len()
+            val d = order[i]
+            val dim = all[d]
+            val slot = self.dim_slot(d)
+
+            dim.size match
+                Some(e) -> self.gen_as(e, t_word())
+                None -> self.load_const(0)
+
+            if !is_vla(dim.of) then self.scale(self.size(dim.of))
+
+            self.st16(self.frame_mem(slot), WordMem.D)
+
+        // An element type's own size is made before the array's: `TypeTables.dims` holds it earlier.
+        var k: usize = 0
+
+        while k < all.len()
+            if contains_dim(dims, k) && is_vla(all[k].of) then
+                val slot = self.dim_slot(k)
+
+                self.ld16(WordMem.D, self.frame_mem(slot))
+                self.scale_type(all[k].of)
+                self.st16(self.frame_mem(slot), WordMem.D)
+
+            k += 1
+    end eval_dims
+
+    // The sizes `lo` to `hi` of `TypeTables.dims` that are a declarator's or a type name's own: those
+    // of a prototype's parameters among them are evaluated nowhere.
+    own_dims(self, lo: usize, hi: usize) -> Buf[usize]
+        var out: Buf[usize] = buf()
+
+        for d in lo..<hi
+            if !self.c.checker.tables.dims[d].param then out.push(d)
+
+        out
+    end own_dims
+
+    // The sizes of the type name of `e`, a cast, a `sizeof` or a compound literal, evaluated.
+    type_name_dims(*self, e: Expr)
+        self.c.checker.type_names.get(e.kind) match
+            Some((_, lo, hi)) -> self.eval_dims(self.own_dims(lo, hi))
+            None -> ()
+
+    // D made the size in bytes of `t`.
+    gen_size(*self, t: CType)
+        if !is_vla(t) then return self.load_const(self.size(t))
+
+        t.kind match
+            TArray(of, len, vla) -> vla match
+                Some(d) ->
+                    if self.dim_slots.get(d).is_none() then
+                        self.c.checker.tables.dims[d].size match
+                            Some(e) -> self.refuse(e.span, "the size of this variable-length array type is not known here")
+                            None -> ()
+
+                    self.ld16(WordMem.D, self.frame_mem(self.dim_slot(d)))
+                None ->
+                    self.gen_size(of)
+                    self.scale(i64(len.unwrap_or(0)))
+            _ -> self.load_const(0)
+    end gen_size
+
+    // D multiplied by the size of `t`, the type a pointer points at.
+    scale_type(*self, t: CType)
+        if !is_vla(t) then return self.scale(self.size(t))
+
+        self.push_d()
+        self.gen_size(t)
+        self.pop_x()
+        self.call_sym("__mul16")
+    end scale_type
+
+    // The variable-length array the symbol `idx` declares, of type `t`, made: SP kept, moved down by
+    // the array's size, and the array's address kept.
+    make_vla(*self, idx: usize, t: CType)
+        val save = self.alloc(2)
+        val at = self.alloc(2)
+
+        self.ins(MovXSp)
+        self.ins(MovDPtr(Ptr.X))
+        self.st16(self.frame_mem(save), WordMem.D)
+        self.gen_size(t)
+        self.negate()
+        self.ins(MovXSp)
+        self.ins(AddPtrD(Ptr.X))
+        self.ins(MovSpX)
+        self.ins(MovDPtr(Ptr.X))
+        self.st16(self.frame_mem(at), WordMem.D)
+        self.vlas.put(idx, at)
+        self.vla_saves.push(save)
+        self.saw_vla = true
+    end make_vla
+
+    // SP set back to where it was before the `level`th array in scope was made, giving back that one
+    // and every one made since.
+    release_vlas(*self, level: usize)
+        if self.vla_saves.len() <= level then return
+
+        self.ld16(WordMem.X, self.frame_mem(self.vla_saves[level]))
+        self.ins(MovSpX)
+    end release_vlas
+
+    // The end of the scope of the arrays made since `level` were in scope.
+    end_vlas(*self, level: usize)
+        self.release_vlas(level)
+        self.vla_saves.truncate(level)
+    end end_vlas
 
     // The cases of a `switch` body in the order they are written, not counting a nested `switch`'s.
     collect_cases(self, s: Stmt, out: *Buf[Expr])
@@ -1068,11 +1331,39 @@ impl Gen
         self.br("", sw.default_label)
         self.switches.push(sw)
         self.breaks.push(end)
+        self.break_levels.push(self.vla_saves.len())
         self.stmt(body)
 
         val _ = self.breaks.pop()
+        val _ = self.break_levels.pop()
         val _ = self.switches.pop()
 
         self.label(end)
     end switch_stmt
 end Gen
+
+// Where the size `d` is written; a `[*]` has none.
+private dim_start(d: VlaDim) -> usize = d.size match
+    Some(e) -> usize(e.span.start)
+    None -> 0
+
+private contains_dim(dims: Buf[usize], d: usize) -> bool
+    for i in 0..<dims.len()
+        if dims[i] == d then return true
+
+    false
+end contains_dim
+
+// The sizes of the variable-length array types `t` reads through arrays and pointers, outermost
+// first, added to `out`; a function type's parameters are not `t`'s.
+type_dims(t: CType, out: *Buf[usize])
+    t.kind match
+        TArray(of, _, vla) ->
+            vla match
+                Some(d) -> out.push(d)
+                None -> ()
+
+            type_dims(of, out)
+        TPtr(to) -> type_dims(to, out)
+        _ -> ()
+end type_dims

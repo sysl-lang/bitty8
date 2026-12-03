@@ -44,7 +44,7 @@ end starts_declaration
 decl_name(d: Decl) -> string = d.kind match
     DName(name) -> name
     DPointer(_, inner) -> decl_name(inner)
-    DArray(inner, _, _, _) -> decl_name(inner)
+    DArray(inner, _, _, _, _) -> decl_name(inner)
     DFunc(inner, _, _, _) -> decl_name(inner)
 
 // Whether `d` declares its name as a function: the derivation applied to the name itself is `( … )`.
@@ -52,7 +52,7 @@ decl_name(d: Decl) -> string = d.kind match
 is_function_declarator(d: Decl) -> bool = d.kind match
     DName(_) -> false
     DPointer(_, inner) -> is_function_declarator(inner)
-    DArray(inner, _, _, _) -> if inner.kind is DName(_) then false else is_function_declarator(inner)
+    DArray(inner, _, _, _, _) -> if inner.kind is DName(_) then false else is_function_declarator(inner)
     DFunc(inner, _, _, _) -> if inner.kind is DName(_) then true else is_function_declarator(inner)
 
 // The parameters of the function `d` declares (`is_function_declarator(d)`): those of the `( … )`
@@ -60,7 +60,7 @@ is_function_declarator(d: Decl) -> bool = d.kind match
 function_params(d: Decl) -> Buf[Param] = d.kind match
     DName(_) -> buf()
     DPointer(_, inner) -> function_params(inner)
-    DArray(inner, _, _, _) -> function_params(inner)
+    DArray(inner, _, _, _, _) -> function_params(inner)
     DFunc(inner, params, _, _) -> if inner.kind is DName(_) then params else function_params(inner)
 
 // The specifiers at the cursor. `storage` says whether a storage class may be among them; `what`
@@ -356,21 +356,23 @@ parse_declarator(p: *Parser, naming: Naming) -> Decl
 
     loop
         if p.accept("[") then
+            val open = p.previous()
             var is_static = p.accept("static")
             val q = parse_quals(p)
 
             if !is_static then is_static = p.accept("static")
 
             var size: Option[Expr] = None
+            var star: Option[Span] = None
 
             if p.is("*") && p.peek_at(1).is("]") then
-                p.fail(p.here(), "variable-length array declarators '[*]' are not supported")
+                star = Some(open)
                 p.bump()
             elif !p.is("]") then
                 size = Some(assignment_expression(p))
 
             p.expect("]", "to close the array declarator")
-            base = decl(p.since(m), DArray(base, q, is_static, size))
+            base = decl(p.since(m), DArray(base, q, is_static, size, star))
         elif p.is("(") then
             p.bump()
 
@@ -494,7 +496,7 @@ end identifier_list
 has_identifier_list(d: Decl) -> bool = d.kind match
     DName(_) -> false
     DPointer(_, inner) -> has_identifier_list(inner)
-    DArray(inner, _, _, _) -> has_identifier_list(inner)
+    DArray(inner, _, _, _, _) -> has_identifier_list(inner)
     DFunc(inner, params, _, prototype) ->
         if inner.kind is DName(_) then !prototype && !params.is_empty() else has_identifier_list(inner)
 
@@ -502,7 +504,7 @@ has_identifier_list(d: Decl) -> bool = d.kind match
 private with_params(d: Decl, params: Buf[Param]) -> Decl = d.kind match
     DName(_) -> d
     DPointer(q, inner) -> decl(d.span, DPointer(q, with_params(inner, params)))
-    DArray(inner, q, is_static, size) -> decl(d.span, DArray(with_params(inner, params), q, is_static, size))
+    DArray(inner, q, is_static, size, star) -> decl(d.span, DArray(with_params(inner, params), q, is_static, size, star))
     DFunc(inner, ps, variadic, prototype) ->
         if inner.kind is DName(_) then
             decl(d.span, DFunc(inner, params, variadic, prototype))
@@ -513,7 +515,7 @@ private with_params(d: Decl, params: Buf[Param]) -> Decl = d.kind match
 private name_span(d: Decl) -> Span = d.kind match
     DName(_) -> d.span
     DPointer(_, inner) -> name_span(inner)
-    DArray(inner, _, _, _) -> name_span(inner)
+    DArray(inner, _, _, _, _) -> name_span(inner)
     DFunc(inner, _, _, _) -> name_span(inner)
 
 // The first name of an identifier list anywhere in `d`, its parameters' declarators included, but
@@ -522,7 +524,7 @@ private name_span(d: Decl) -> Span = d.kind match
 private stray_identifier_list(d: Decl, own: bool) -> Option[Span] = d.kind match
     DName(_) -> None
     DPointer(_, inner) -> stray_identifier_list(inner, own)
-    DArray(inner, _, _, _) -> stray_identifier_list(inner, own)
+    DArray(inner, _, _, _, _) -> stray_identifier_list(inner, own)
     DFunc(inner, params, _, prototype) ->
         if !prototype && !params.is_empty() && !(own && inner.kind is DName(_)) then return Some(params[0].span)
 

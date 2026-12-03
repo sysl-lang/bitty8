@@ -67,8 +67,8 @@ end trf_long_long_bit_field
 
 @test
 trf_variable_length_array()
-    assert_bitty8_refuses("void f(int n) { char a[n]; a[0] = 0; }",
-        "t.c:1:24: variable-length arrays are not supported: the size must be an integer constant expression")
+    assert_bitty8_refuses("int n;\nchar a[n];",
+        "t.c:2:6: variable length array declaration not allowed at file scope")
 
 @test
 trf_the_corpus_header_checks()
@@ -229,7 +229,7 @@ tdl_array_size_must_be_an_integer()
 
 @test
 tdl_array_size_with_a_division_by_zero_is_not_constant()
-    assert_check_error("int a[1 / 0];", "t.c:1:7: variable-length arrays are not supported: the size must be an integer constant expression")
+    assert_check_error("int a[1 / 0];", "t.c:1:5: variable length array declaration not allowed at file scope")
 
 @test
 tdl_array_too_large_for_16_bits()

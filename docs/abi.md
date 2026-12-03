@@ -61,6 +61,27 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
   arguments as `[SP+o]`. Offsets reach 127 bytes; beyond that, form an address with
   `MOV X, SP` / `ADD X, #off` and use `[X+o]`.
 - A function reserves its locals with `ADD SP, #-n` and releases them with `ADD SP, #n`.
+- **A function that makes a variable-length array (C99 §6.7.5.2) uses Y as a frame pointer**, and
+  only such a function: every other one is laid out as above. Y is callee-saved, so it is pushed
+  first: `PUSH Y`, `ADD SP, #-n`, then `MOV X, SP` / `MOV D, X` / `MOV Y, D`, so Y holds the frame's
+  lowest address. Locals and the compiler's frame temporaries are `[Y+o]`, and the arguments
+  `[Y+n+4+o]` (the saved Y and the return address between); past 127 bytes, `LD X, #off` /
+  `ADD X, Y` and `[X+o]`. A temporary is still pushed and read at `[SP+o]`.
+- Such an array is made where its declaration is reached: SP as it is is kept in a frame word, the
+  array's size in bytes is computed, SP moves down by it (`MOV X, SP` / `ADD X, D` / `MOV SP, X`), and
+  the new SP, the array's address, is kept in another frame word. Each size a variable-length array
+  type reads is kept in the frame too, as the size in bytes of the array type it gives the length of.
+  Where the array's scope ends — its block's end, and a `break`, `continue` or `goto` that leaves
+  it — SP is set back from the word kept before the first array of that scope, so one declared in a
+  loop's body takes the same bytes on every pass. The way out sets SP from Y (`LD X, #0` /
+  `ADD X, Y` / `MOV SP, X`), then `ADD SP, #n`, `POP Y`, `RET`; a `long` or `float` result's high
+  word waits in a frame word at `[Y+0]` meanwhile, since X carries SP there.
+- The arrays lie between the frame and the temporaries, so nothing else moves. Nothing checks an
+  array's size against the room below SP: `_sbrk`'s 256 bytes (§ Stubs) are the margin it keeps
+  between the break and SP *at the call*, and an array made afterwards may take them and more, as any
+  deeper call or larger frame may — a stack that reaches the heap is undefined behaviour, which C
+  gives no way to report. A program that makes large arrays after growing the heap raises
+  `sbrk_margin` (`libc.md` § Configuration) by the most it makes.
 
 ## Calls
 

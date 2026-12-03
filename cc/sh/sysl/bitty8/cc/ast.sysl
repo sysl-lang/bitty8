@@ -116,8 +116,9 @@ enum DeclKind
     DName(name: string)
     // `* quals inner`.
     DPointer(quals: Quals, inner: Decl)
-    // `inner [ static quals size ]`; `size` is absent for `[]`.
-    DArray(inner: Decl, quals: Quals, is_static: bool, size: Option[Expr])
+    // `inner [ static quals size ]`; `size` is absent for `[]` and for `[*]`, whose `[` is at `star`
+    // (§6.7.5.2p4: a variable-length array of unspecified size, in a prototype alone).
+    DArray(inner: Decl, quals: Quals, is_static: bool, size: Option[Expr], star: Option[Span])
     // `inner ( params )`. `prototype` is false for `()`, which says nothing about the parameters;
     // `(void)` is a prototype with no parameters. Parameters with `prototype` false are an identifier
     // list (§6.7.5.3p3): each an `int` named as written until a definition's declaration list gives it

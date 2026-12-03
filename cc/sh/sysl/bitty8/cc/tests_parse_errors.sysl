@@ -109,7 +109,6 @@ end ped_a_typedef_name_used_after_its_block_is_an_ordinary_name
 ped_declarators()
     assert_parse_error("int (*p;", "t.c:1:8: expected ')' to close the declarator, found ';'")
     assert_parse_error("int *;", "t.c:1:6: expected a name to declare, found ';'")
-    assert_parse_error("int f(int a[*]);", "t.c:1:13: variable-length array declarators '[*]' are not supported")
     assert_parse_error("int a[3;", "t.c:1:8: expected ']' to close the array declarator, found ';'")
 end ped_declarators
 

@@ -495,6 +495,56 @@ excepted, as clang). A `typedef` with no declarator, whatever it also declares, 
 name`. On a declaration of a tag or of enumeration constants alone, a storage class or a `const` or
 `volatile` is ignored: `'static' ignored on this declaration`, at the word, the storage class first.
 
+### Variable-length arrays
+
+An array whose size is not an integer constant expression is a variable-length array (C99
+§6.7.5.2p4): `short a[n]`, `char m[r][c]`, `short d[r][3]`, `short b[3][c]`, a size of any integer
+type (a `long` or `long long` one is taken modulo 2¹⁶, as every address is). Each size is evaluated
+once, where its declarator is reached, the sizes of one declarator in the order they are written (as
+clang orders them); a typedef's sizes at the typedef (§6.7.7p3), so `typedef char T[n]; n += 10; T
+x;` gives `x` the size `n` had. A pointer to one, `short (*p)[c]`, is indexed, stepped by `++`, `--`,
+`+=` and `-=`, and subtracted by the array type's size as the program runs. `sizeof` of a
+variable-length array type is computed as the program runs and is not a constant; its operand is
+evaluated then, `sizeof a[n++]` and `sizeof *q++` included, and one of any other type, even a
+pointer to such an array, is not (§6.5.3.4p2). A cast to a pointer to one evaluates the cast's sizes.
+
+A parameter `short m[r][c]` is adjusted to `short (*)[c]` as any array parameter is, and the sizes
+its type keeps are evaluated on entry, after every parameter has arrived; the outermost size, which
+the adjustment drops, is not evaluated (clang evaluates it, for its effects). A prototype may write
+an unspecified size as `[*]` (§6.7.5.2p4), `int sum2(int, int, short [*][*])`, and a size naming an
+earlier parameter, `int rows(int n, short (*)[n])`: a variable-length array type is compatible with
+an array of any size. The frame and the storage are `abi.md` § Stack and frames: a function that
+makes one addresses its frame from Y, and each array is given back where its scope ends — at the end
+of its block and by every `break`, `continue`, `goto` and `return` that leaves it — so one declared
+in a loop's body takes the same storage on every pass. A size that is zero or negative as the program
+runs is undefined behaviour, as in C, with no diagnostic, and so is one too large for the room between
+the stack and the heap: nothing checks it.
+
+The constraints are clang's texts, at clang's places:
+
+| Construct | Diagnostic |
+| --- | --- |
+| at file scope, an object or a typedef (`int g[n];`) | `variable length array declaration not allowed at file scope`; a pointer to one: `variably modified type declaration not allowed at file scope` |
+| `static int a[m];` in a block (a `static` pointer to one is allowed) | `variable length array declaration cannot have 'static' storage duration` |
+| `extern char b[2][m];` in a block | `variable length array declaration cannot have 'extern' linkage`; a pointer to one: `variably modified type declaration cannot have 'extern' linkage` |
+| an initializer, at the first size | `variable-sized object may not be initialized` |
+| a member of a struct or union | `fields must have a constant size: 'variable length array in structure' extension will never be supported` |
+| a compound literal `(int[m]){1}` | `compound literal cannot be of variable-length array type` |
+| a `goto` into the scope of an identifier of variably modified type — an array, a typedef or a pointer — forward or back (§6.8.6.1p1) | `cannot jump from this goto statement to its label`, at the `goto` |
+| a `case` or `default` label in such a scope the `switch` is outside (§6.8.4.2p2) | `cannot jump from switch statement to this case label`, at the label |
+| `[*]` outside a prototype's parameters | `star modifier used outside of function prototype`, at the `[` |
+| `[*]` in a definition's parameter | `variable length array must be bound in function definition`, at the parameter |
+
+A size that is an arithmetic constant but not an integer constant expression, `int k[(int)(1.5 +
+1.0)]`, is taken as its value when that is greater than zero, as clang folds it, with clang's
+`variable length array folded to constant array as an extension` at file scope; one that is not, such
+as `(int)-1.5` or `1 / 0`, makes a variable-length array. clang gives its notes (`jump bypasses
+initialization of variable length array`) and b8cc does not; where a `switch` has two labels in such
+a scope, b8cc reports them in the order written and clang the last first; after `[*]` outside a
+prototype b8cc says nothing more of the declaration, where clang may add that it needs a size; and a
+block-scope array of a folded size is a constant array to b8cc, so its `sizeof` is a constant, where
+clang makes it a variable-length array.
+
 ### Translation limits
 
 C99 §5.2.4.1 asks for a 4095-character logical line and 63 levels of parentheses; the compiler goes
@@ -971,7 +1021,6 @@ Each of these is a diagnostic, never a misreading.
 | Construct | Diagnostic |
 | --- | --- |
 | an unknown directive (`#warning`, `# 33 "x.c"`) | `unknown preprocessing directive '#warning'` |
-| a variable-length array parameter `[*]` | `variable-length array declarators '[*]' are not supported` |
 | `_Complex`, `_Imaginary` | `'_Complex' types are not supported` |
 | the GNU designator range `[a ... b] =` | `designator ranges '[a ... b]' are not supported` |
 | the GNU case range `case a ... b:` | `case ranges 'case a ... b:' are not supported` |
@@ -980,12 +1029,9 @@ Each of these is a diagnostic, never a misreading.
 | an integer constant with no type: a decimal one without `u` past 9223372036854775807 (C99 gives a decimal constant no unsigned step, so `9223372036854775808` is never read as an `unsigned long long`) | `the integer constant '9223372036854775808' does not fit 'long long', and a decimal constant without 'u' has no unsigned type` |
 | an integer constant past 64 bits, any base and suffix | `the integer constant '0x10000000000000000' is too large for any integer type` |
 | a bit-field of `long long` or `unsigned long long` (C99 §6.7.2.1p4 leaves every type past `_Bool`, `int` and `unsigned int` to the implementation; this one takes every integer type up to `long`) | `bit-field 'b' has the type 'long long', and a bit-field's type is at most 32 bits wide` |
-| a variable-length array, `int a[n]` | `variable-length arrays are not supported: the size must be an integer constant expression` |
 | a subscript in `__builtin_offsetof` that is not a constant, `c[i]` (clang's extension; C99 §7.17 asks for an address constant) | `a subscript in '__builtin_offsetof' must be an integer constant expression` |
 
-A variable-length array with a size expression, `int a[n]`, is syntactically an array and is read as
-one; the type checker refuses it. The rest of what the checker reports is C99's own rules, which
-clang refuses too.
+The rest of what the checker reports is C99's own rules, which clang refuses too.
 
 ## Testing
 
