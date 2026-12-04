@@ -6,7 +6,8 @@ import sysl.buf.{Buf, buf}
 // The files mica is built from (`libc_sources.sysl`, `docs/libc.md` § Porting): every file under
 // `libc/`'s directories is read by some configuration of the library — a header, a C source, an
 // internal header or a member of the port, of either math tier — and read once, so a file nobody lists
-// turns the suite red, and a listed path with no file panics naming it (`mica_text`).
+// turns the suite red, and a listed path with no file panics naming it (`mica_text`). A source built a
+// second time (`variant`) reads its file again, which the source's own build accounts for.
 
 // Every path under `libc/` some configuration of the library reads, as many times as the lists name
 // it: the installed headers, every C source with the core's C for the members a port may supply (the
@@ -19,7 +20,8 @@ private libc_files_read() -> Buf[string]
     for h in libc_include()
         if !h.path.is_empty() then p.push(h.path)
 
-    for s in libc_c_sources(true, false) do p.push(s.path)
+    for s in libc_c_sources(true, false)
+        if s.predefined.is_empty() then p.push(s.path)
 
     for s in libc_c_sources(true, false, small_math_target())
         if s.tier == MathTier.Small then p.push(s.path)
@@ -129,3 +131,41 @@ files_a_source_is_named_by_its_file_and_read_from_its_path()
 
     assert_eq(paths, " src/math/small/sin.c")
 end files_a_source_is_named_by_its_file_and_read_from_its_path
+
+// A source built twice is a member of its own name, read from the path of a source built as it stands
+// and compiled with its defines (`variant`, `docs/libc.md` § Porting): the wide cores are `__format.c`,
+// `__mica_scan.c` and `__mica_scan_float.c` again with `__MICA_WIDE_BUILD`, and `wcsftime` is
+// `strftime.c` so, each defining its own function and not the narrow one's.
+@test
+files_a_source_built_twice_is_a_member_of_its_own()
+    val c = libc_c_sources()
+    var own: Buf[string] = buf()
+    var twice = ""
+
+    for s in c
+        if s.predefined.is_empty() then own.push(s.path)
+
+    for s in c
+        if !s.predefined.is_empty() then
+            twice = twice + s" ${s.name}=${s.path}"
+
+            assert(own.contains(s.path) && s.text == mica_text(s.path))
+            assert_eq(s.predefined, "#define __MICA_WIDE_BUILD 1\n")
+
+    assert_eq(twice, " __mica_wformat.c=src/stdio/__format.c __mica_wscan.c=src/stdio/__mica_scan.c wcsftime.c=src/time/strftime.c " +
+        "__mica_wscan_float.c=src/stdio/__mica_scan_float.c")
+
+    for s in c
+        if !["__format.c", "__mica_wformat.c", "__mica_wscan_float.c", "wcsftime.c"].contains(s.name) then continue
+
+        val text = libc_compiled(s).text
+
+        if s.name == "__format.c" then assert(text.contains(".global __format\n") && !text.contains("__mica_wformat"))
+
+        if s.name == "__mica_wformat.c" then assert(text.contains(".global __mica_wformat\n") && !text.contains(".global __format\n"))
+
+        if s.name == "__mica_wscan_float.c" then
+            assert(text.contains(".global __mica_wscan_float\n") && text.contains("__mica_wscan_get"))
+
+        if s.name == "wcsftime.c" then assert(text.contains(".global wcsftime\n") && !text.contains(".global strftime\n"))
+end files_a_source_built_twice_is_a_member_of_its_own

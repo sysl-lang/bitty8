@@ -224,7 +224,9 @@ lib_putchar_of_a_negative_c_answers_its_low_byte()
 // `calloc` and `realloc` — within its 768, `time.h` — its eleven members — within its 9856, of which
 // `strftime` within 3392, the multibyte and wide characters — `libc_multibyte_sources` with `wcstod` and
 // `wcstof`, their 62 members, the cores they share with strtol and strtod apart — within 4352, of which
-// `mbrtowc` within 384, and of the transcendental functions' C, exp — `exp`,
+// `mbrtowc` within 384, the wide input and output — the wide stream functions, the two wide families, the
+// wide builds of `__format`, `__mica_scan` and `__mica_scan_float`, the wide conversions and their hooks —
+// within 7808, `wcsftime` within `strftime`'s 3392, and of the transcendental functions' C, exp — `exp`,
 // `__mica_expk`, `__mica_poly`, `__mica_scaled` and `__mica_scale2` — within its 2752, sin — `sin`,
 // `__mica_rem_pio2`, the two kernels, `__mica_mul_dd`, `__mica_poly` and `__mica_tiny` — within its 7680, pow —
 // `pow`, `__mica_log_dd`, `__mica_logk`, `__mica_expk`, `__mica_mul_dd`, `__mica_poly`, `__mica_scaled` and `__mica_scale2`
@@ -279,12 +281,19 @@ lib_function_sizes_and_the_budgets()
     var float_scanf: i64 = 0
     var wide_total: i64 = 0
     var mbrtowc_total: i64 = 0
+    var wio_total: i64 = 0
+    var wcsftime_total: i64 = 0
     var wide_names: Buf[string] = buf()
 
     for s in libc_multibyte_sources() do wide_names.push(s.name)
 
     wide_names.push("wcstod.c")
     wide_names.push("wcstof.c")
+    val wio_names = ["__mica_wide.c", "fgetwc.c", "fgetws.c", "fputwc.c", "fputws.c", "fwide.c", "getwc.c", "getwchar.c",
+        "putwc.c", "putwchar.c", "ungetwc.c", "fwprintf.c", "wprintf.c", "swprintf.c", "vfwprintf.c", "vwprintf.c", "vswprintf.c",
+        "fwscanf.c", "wscanf.c", "swscanf.c", "vfwscanf.c", "vwscanf.c", "vswscanf.c", "__mica_format_wide.c", "__mica_scan_wide.c",
+        "__mica_wformat.c", "__mica_wscan.c", "__mica_wscan_float.c", "__mica_wide_hook.c", "__mica_scan_wide_hook.c",
+        "__mica_wscan_hook.c"]
 
     for i in 0..<sources.len()
         val name = sources[i].name
@@ -306,6 +315,7 @@ lib_function_sizes_and_the_budgets()
         if name == "strftime.c" then strftime_total += n
 
         if name == "mbrtowc.c" then mbrtowc_total += n
+        if name == "wcsftime.c" then wcsftime_total += n
 
         if i < console.len() then core_total += n
 
@@ -329,6 +339,10 @@ lib_function_sizes_and_the_budgets()
             if !is_float_member(name) then trans_total += n
         elif i >= sources.len() - trans_count - math_count then
             math_total += n
+        elif wio_names.contains(name) then
+            wio_total += n
+        elif name == "wcsftime.c" then
+            ()
         elif wide_names.contains(name) then
             wide_total += n
         elif i >= sources.len() - trans_count - math_count - float_count then
@@ -367,6 +381,7 @@ lib_function_sizes_and_the_budgets()
     print(s"libc size: signal.h ${signal_total} bytes, locale.h ${locale_total} bytes, time.h ${time_total} bytes, strftime ${strftime_total} bytes")
     print(s"libc size: sscanf ${scanf_total} bytes, scanf's floating conversions ${float_scanf} bytes")
     print(s"libc size: the multibyte and wide characters ${wide_total} bytes, mbrtowc ${mbrtowc_total} bytes")
+    print(s"libc size: the wide input and output ${wio_total} bytes, wcsftime ${wcsftime_total} bytes")
     print(s"libc size: math.h ${math_total} bytes, printf with floating conversions ${float_printf} bytes, strtod ${float_strtod} bytes")
     print(s"libc size: the transcendental functions ${trans_total} bytes, exp ${exp_total} bytes, sin ${sin_total} bytes, pow ${pow_total} bytes")
     print(s"libc size: the float members ${floats_total} bytes, expf ${expf_total} bytes, sinf ${sinf_total} bytes, powf ${powf_total} bytes")
@@ -390,11 +405,13 @@ lib_function_sizes_and_the_budgets()
     assert(strftime_total < 3392)
     assert(wide_total < 4352)
     assert(mbrtowc_total < 384)
+    assert(wio_total < 7808)
+    assert(wcsftime_total < 3392)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
 // library's C but its floating members comes out at least a tenth smaller than the generator writes it
-// (31823 bytes of 172496;`docs/libc.md` § Size budget). The floating members, mostly 64-bit arithmetic in
+// (42371 bytes of 184094;`docs/libc.md` § Size budget). The floating members, mostly 64-bit arithmetic in
 // helper calls, shrink less, and the whole is pinned. Each member's sizes with and without the pass,
 // and each rule's count and savings, are printed for the tables of `docs/libc.md` and `docs/cc.md`.
 @test
@@ -430,8 +447,8 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do print(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     print(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
-    assert_eq(off, 172496)
-    assert_eq(off_int, 31823)
+    assert_eq(off, 184094)
+    assert_eq(off_int, 42371)
     assert(on_int * 10 <= off_int * 9)
 
     for r in 0..<RULES.len
@@ -450,8 +467,8 @@ private val locale_sources = ["setlocale.c", "localeconv.c", "__mica_localeconv.
 private val time_sources = ["clock.c", "difftime.c", "mktime.c", "time.c", "asctime.c", "ctime.c", "gmtime.c", "localtime.c",
     "strftime.c", "__mica_tm.c", "__mica_time_names.c"]
 
-// Each function is its own member, named after it: the 376 C sources, then the 74 assembly members —
-// setjmp and longjmp, the float and scan hooks, the six inner loops of the decimal conversions, and the 64
+// Each function is its own member, named after it: the 405 C sources, then the 77 assembly members —
+// setjmp and longjmp, the float, scan and wide hooks, the six inner loops of the decimal conversions, and the 64
 // functions that are another under a second name. (`__mica_atan_k` also defines `__mica_atan_big`, which
 // shares its table.)
 @test
@@ -461,42 +478,57 @@ lib_archive_has_one_member_per_function()
 
     for i in 0..<m.len() do names = names + m[i].name + " "
 
-    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __mica_files.s __mica_flush.s __mica_put.s __mica_in.s __mica_get.s exit.s abort.s raise.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s strncmp.s strchr.s strrchr.s strstr.s strerror.s memchr.s strncat.s strspn.s strcspn.s strpbrk.s strtok.s strcoll.s strxfrm.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s isblank.s iscntrl.s isgraph.s isprint.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __mica_strto.s strtol.s strtoul.s llabs.s lldiv.s atoll.s __mica_strtoll.s strtoll.s strtoull.s imaxabs.s imaxdiv.s strtoimax.s strtoumax.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s div.s atexit.s _Exit.s getenv.s system.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s rewind.s fgetpos.s fsetpos.s gets.s freopen.s tmpnam.s tmpfile.s __mica_tmpname.s __mica_scan.s scanf.s vscanf.s sscanf.s vsscanf.s fscanf.s vfscanf.s __mica_assert.s signal.s setlocale.s localeconv.s __mica_localeconv.s " +
-        "clock.s difftime.s mktime.s time.s asctime.s ctime.s gmtime.s localtime.s strftime.s __mica_tm.s __mica_time_names.s " +
-        "mblen.s mbtowc.s wctomb.s mbstowcs.s wcstombs.s btowc.s wctob.s mbsinit.s mbrlen.s mbrtowc.s wcrtomb.s mbsrtowcs.s " +
-        "wcsrtombs.s wcscpy.s wcsncpy.s wmemcpy.s wmemmove.s wcscat.s wcsncat.s wcscmp.s wcscoll.s wcsncmp.s wcsxfrm.s wmemcmp.s " +
-        "wcschr.s wcscspn.s wcspbrk.s wcsrchr.s wcsspn.s wcsstr.s wcstok.s wmemchr.s wcslen.s wmemset.s wcstol.s wcstoll.s " +
-        "wcstoul.s wcstoull.s wcstoimax.s wcstoumax.s iswalnum.s iswalpha.s iswblank.s iswcntrl.s iswdigit.s iswgraph.s " +
-        "iswlower.s iswprint.s iswpunct.s iswspace.s iswupper.s iswxdigit.s iswctype.s wctype.s towlower.s towupper.s " +
-        "towctrans.s wctrans.s " +
-        "__mica_format_float.s __mica_scan_float.s __mica_fpwork.s __mica_unpack.s __mica_pack.s __mica_strtod.s strtod.s strtof.s atof.s " +
-        "wcstod.s wcstof.s __mica_integral.s " +
-        "__mica_remainder.s __mica_fma.s __mica_fpclassify.s __mica_fpclassifyf.s __mica_signbit.s __mica_signbitf.s __mica_islessgreater.s " +
-        "__mica_isunordered.s fabs.s floor.s ceil.s trunc.s round.s lround.s llround.s rint.s lrint.s llrint.s fmod.s remainder.s " +
-        "remquo.s sqrt.s frexp.s scalbln.s scalbn.s ilogb.s logb.s modf.s copysign.s nan.s nextafter.s fdim.s fmax.s fmin.s fma.s " +
-        "__mica_packf.s __mica_unpackf.s __mica_integralf.s __mica_remainderf.s " +
-        "fabsf.s floorf.s ceilf.s truncf.s roundf.s lroundf.s llroundf.s rintf.s lrintf.s llrintf.s fmodf.s remainderf.s remquof.s " +
-        "sqrtf.s frexpf.s scalblnf.s scalbnf.s ilogbf.s logbf.s modff.s copysignf.s nanf.s nextafterf.s nexttowardf.s fdimf.s " +
-        "fmaxf.s fminf.s fmaf.s __mica_mul_dd.s __mica_div_dd.s __mica_poly.s __mica_scale2.s __mica_scaled.s __mica_tiny.s " +
-        "__mica_expk.s __mica_logk.s __mica_log_dd.s __mica_rem_pio2.s __mica_sin_k.s __mica_cos_k.s __mica_atan_k.s " +
-        "__mica_asin_k.s __mica_sqrt_dd.s __mica_ehalf.s __mica_log_root.s __mica_erf_small.s __mica_erfc_core.s __mica_rgam.s " +
-        "__mica_gamma_small.s __mica_lgamma_big.s __mica_sinpi.s __mica_lgamma_neg.s exp.s exp2.s expm1.s log.s log2.s log10.s " +
-        "log1p.s pow.s cbrt.s hypot.s sin.s cos.s tan.s asin.s acos.s atan.s atan2.s sinh.s cosh.s tanh.s asinh.s acosh.s " +
-        "atanh.s erf.s erfc.s lgamma.s tgamma.s " +
-        "__mica_scaledf.s __mica_tinyf.s __mica_kindf.s __mica_mul_ff.s __mica_div_ff.s __mica_sqrt_ff.s __mica_expf_k.s " +
-        "__mica_logf_k.s __mica_rem_pio2f.s __mica_sinf_k.s __mica_cosf_k.s __mica_atanf_k.s __mica_asinf_k.s __mica_ehalff.s " +
-        "__mica_log_rootf.s __mica_erff_k.s __mica_erfcf_k.s __mica_rgamf.s __mica_gammaf_small.s __mica_lgammaf_big.s " +
-        "__mica_lgammaf_neg.s expf.s exp2f.s expm1f.s logf.s log2f.s log10f.s log1pf.s powf.s cbrtf.s " +
-        "hypotf.s sinf.s cosf.s tanf.s asinf.s acosf.s atanf.s atan2f.s sinhf.s coshf.s tanhf.s asinhf.s acoshf.s atanhf.s " +
-        "erff.s erfcf.s lgammaf.s tgammaf.s " +
-        "setjmp.s longjmp.s __mica_float_hook.s __mica_scan_hook.s __mica_halve12.s __mica_quadruple.s __mica_big_mul10.s " +
-        "__mica_big_mul125.s __mica_big_sub.s __mica_big_half.s fabsl.s floorl.s ceill.s truncl.s roundl.s lroundl.s llroundl.s rintl.s " +
-        "lrintl.s llrintl.s nearbyint.s nearbyintf.s nearbyintl.s fmodl.s remainderl.s remquol.s sqrtl.s frexpl.s ldexp.s ldexpf.s " +
-        "ldexpl.s scalbnl.s scalblnl.s ilogbl.s logbl.s modfl.s copysignl.s nanl.s nextafterl.s nexttoward.s nexttowardl.s fdiml.s " +
-        "fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s log10l.s log1pl.s powl.s cbrtl.s " +
-        "hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s coshl.s tanhl.s asinhl.s acoshl.s atanhl.s " +
-        "erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 450)
+    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __mica_files.s __mica_flush.s __mica_put.s __mica_in.s __mica_get.s " +
+        "exit.s abort.s raise.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s " +
+        "strncmp.s strchr.s strrchr.s strstr.s strerror.s memchr.s strncat.s strspn.s strcspn.s strpbrk.s strtok.s " +
+        "strcoll.s strxfrm.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s " +
+        "isblank.s iscntrl.s isgraph.s isprint.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __mica_strto.s " +
+        "strtol.s strtoul.s llabs.s lldiv.s atoll.s __mica_strtoll.s strtoll.s strtoull.s imaxabs.s imaxdiv.s " +
+        "strtoimax.s strtoumax.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s div.s atexit.s " +
+        "_Exit.s getenv.s system.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s " +
+        "fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s " +
+        "setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s rewind.s fgetpos.s " +
+        "fsetpos.s gets.s freopen.s tmpnam.s tmpfile.s __mica_tmpname.s __mica_scan.s scanf.s vscanf.s sscanf.s " +
+        "vsscanf.s fscanf.s vfscanf.s __mica_wide.s __mica_assert.s signal.s setlocale.s localeconv.s " +
+        "__mica_localeconv.s clock.s difftime.s mktime.s time.s asctime.s ctime.s gmtime.s localtime.s strftime.s " +
+        "__mica_tm.s __mica_time_names.s mblen.s mbtowc.s wctomb.s mbstowcs.s wcstombs.s btowc.s wctob.s mbsinit.s " +
+        "mbrlen.s mbrtowc.s wcrtomb.s mbsrtowcs.s wcsrtombs.s wcscpy.s wcsncpy.s wmemcpy.s wmemmove.s wcscat.s " +
+        "wcsncat.s wcscmp.s wcscoll.s wcsncmp.s wcsxfrm.s wmemcmp.s wcschr.s wcscspn.s wcspbrk.s wcsrchr.s wcsspn.s " +
+        "wcsstr.s wcstok.s wmemchr.s wcslen.s wmemset.s wcstol.s wcstoll.s wcstoul.s wcstoull.s fgetwc.s fgetws.s " +
+        "fputwc.s fputws.s fwide.s getwc.s getwchar.s putwc.s putwchar.s ungetwc.s fwprintf.s wprintf.s swprintf.s " +
+        "vfwprintf.s vwprintf.s vswprintf.s fwscanf.s wscanf.s swscanf.s vfwscanf.s vwscanf.s vswscanf.s " +
+        "__mica_format_wide.s __mica_scan_wide.s __mica_wformat.s __mica_wscan.s wcsftime.s wcstoimax.s wcstoumax.s " +
+        "iswalnum.s iswalpha.s iswblank.s iswcntrl.s iswdigit.s iswgraph.s iswlower.s iswprint.s iswpunct.s " +
+        "iswspace.s iswupper.s iswxdigit.s iswctype.s wctype.s towlower.s towupper.s towctrans.s wctrans.s " +
+        "__mica_format_float.s __mica_scan_float.s __mica_wscan_float.s __mica_fpwork.s __mica_unpack.s __mica_pack.s " +
+        "__mica_strtod.s strtod.s strtof.s atof.s wcstod.s wcstof.s __mica_integral.s __mica_remainder.s __mica_fma.s " +
+        "__mica_fpclassify.s __mica_fpclassifyf.s __mica_signbit.s __mica_signbitf.s __mica_islessgreater.s " +
+        "__mica_isunordered.s fabs.s floor.s ceil.s trunc.s round.s lround.s llround.s rint.s lrint.s llrint.s fmod.s " +
+        "remainder.s remquo.s sqrt.s frexp.s scalbln.s scalbn.s ilogb.s logb.s modf.s copysign.s nan.s nextafter.s " +
+        "fdim.s fmax.s fmin.s fma.s __mica_packf.s __mica_unpackf.s __mica_integralf.s __mica_remainderf.s fabsf.s " +
+        "floorf.s ceilf.s truncf.s roundf.s lroundf.s llroundf.s rintf.s lrintf.s llrintf.s fmodf.s remainderf.s " +
+        "remquof.s sqrtf.s frexpf.s scalblnf.s scalbnf.s ilogbf.s logbf.s modff.s copysignf.s nanf.s nextafterf.s " +
+        "nexttowardf.s fdimf.s fmaxf.s fminf.s fmaf.s __mica_mul_dd.s __mica_div_dd.s __mica_poly.s __mica_scale2.s " +
+        "__mica_scaled.s __mica_tiny.s __mica_expk.s __mica_logk.s __mica_log_dd.s __mica_rem_pio2.s __mica_sin_k.s " +
+        "__mica_cos_k.s __mica_atan_k.s __mica_asin_k.s __mica_sqrt_dd.s __mica_ehalf.s __mica_log_root.s " +
+        "__mica_erf_small.s __mica_erfc_core.s __mica_rgam.s __mica_gamma_small.s __mica_lgamma_big.s __mica_sinpi.s " +
+        "__mica_lgamma_neg.s exp.s exp2.s expm1.s log.s log2.s log10.s log1p.s pow.s cbrt.s hypot.s sin.s cos.s tan.s " +
+        "asin.s acos.s atan.s atan2.s sinh.s cosh.s tanh.s asinh.s acosh.s atanh.s erf.s erfc.s lgamma.s tgamma.s " +
+        "__mica_scaledf.s __mica_tinyf.s __mica_kindf.s __mica_mul_ff.s __mica_div_ff.s __mica_sqrt_ff.s " +
+        "__mica_expf_k.s __mica_logf_k.s __mica_rem_pio2f.s __mica_sinf_k.s __mica_cosf_k.s __mica_atanf_k.s " +
+        "__mica_asinf_k.s __mica_ehalff.s __mica_log_rootf.s __mica_erff_k.s __mica_erfcf_k.s __mica_rgamf.s " +
+        "__mica_gammaf_small.s __mica_lgammaf_big.s __mica_lgammaf_neg.s expf.s exp2f.s expm1f.s logf.s log2f.s " +
+        "log10f.s log1pf.s powf.s cbrtf.s hypotf.s sinf.s cosf.s tanf.s asinf.s acosf.s atanf.s atan2f.s sinhf.s " +
+        "coshf.s tanhf.s asinhf.s acoshf.s atanhf.s erff.s erfcf.s lgammaf.s tgammaf.s setjmp.s longjmp.s " +
+        "__mica_float_hook.s __mica_scan_hook.s __mica_wide_hook.s __mica_scan_wide_hook.s __mica_wscan_hook.s " +
+        "__mica_halve12.s __mica_quadruple.s __mica_big_mul10.s __mica_big_mul125.s __mica_big_sub.s " +
+        "__mica_big_half.s fabsl.s floorl.s ceill.s truncl.s roundl.s lroundl.s llroundl.s rintl.s lrintl.s llrintl.s " +
+        "nearbyint.s nearbyintf.s nearbyintl.s fmodl.s remainderl.s remquol.s sqrtl.s frexpl.s ldexp.s ldexpf.s " +
+        "ldexpl.s scalbnl.s scalblnl.s ilogbl.s logbl.s modfl.s copysignl.s nanl.s nextafterl.s nexttoward.s " +
+        "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +
+        "log10l.s log1pl.s powl.s cbrtl.s hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s " +
+        "coshl.s tanhl.s asinhl.s acoshl.s atanhl.s erfl.s erfcl.s lgammal.s tgammal.s ")
+    assert_eq(m.len(), 482)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

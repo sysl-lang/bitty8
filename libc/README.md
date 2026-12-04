@@ -2,7 +2,7 @@
 
 **mica** is a small C99 library — `string.h`, `ctype.h`, `stdlib.h`, `inttypes.h`, `stdio.h` (streams,
 files, temporary files and the `printf` and `scanf` families with exact floating conversions), `math.h` (the exact functions and
-the transcendental ones, each within 1 ulp, the float forms in float arithmetic of their own), `setjmp.h`, `assert.h`, `signal.h`, `locale.h` (the "C" locale), `time.h` (UTC, with a 64-bit `time_t`), `wchar.h` (but its wide input and output) and `wctype.h` (UTF-8 multibyte characters of the Basic Multilingual Plane, ASCII classified) and the freestanding headers —
+the transcendental ones, each within 1 ulp, the float forms in float arithmetic of their own), `setjmp.h`, `assert.h`, `signal.h`, `locale.h` (the "C" locale), `time.h` (UTC, with a 64-bit `time_t`), `wchar.h` (its wide input and output and the wprintf and wscanf families among it) and `wctype.h` (UTF-8 multibyte characters of the Basic Multilingual Plane, ASCII classified) and the freestanding headers —
 written as a portable core and a port for each target. It is the C library of the Bitty8 toolchain,
 which builds it as `libc.b8a`; `docs/libc.md` describes it as Bitty8 builds it, and its § Porting is
 the full account of what follows.
@@ -46,12 +46,20 @@ place:
   links it; with weak imports, and a compiler that imports `__mica_format_float` into a unit that may
   print a floating value, a program printing only integers links none of it.
 - **`__mica_scan_hook`**: the same for the scanf family's floating conversions, `__mica_scan_float`,
-  which a compiler imports into a unit that may read a floating value.
+  which a compiler imports into a unit that may read a floating value; **`__mica_wscan_hook`** for the
+  wscanf family's, `__mica_wscan_float`.
+- **`__mica_wide_hook`** and **`__mica_scan_wide_hook`**: the same for the printf family's `%lc` and
+  `%ls` (`__mica_format_wide`) and the scanf family's `%lc`, `%ls` and `%l[` (`__mica_scan_wide`).
 - **The inner loops** `__mica_halve12`, `__mica_quadruple` (printf's) and `__mica_big_mul10`,
   `__mica_big_mul125`, `__mica_big_sub`, `__mica_big_half` (strtod's), over the structs of
   `src/internal/__fp.h`.
 
-Bitty8's port supplies all of these, the hook through a weak import and the loops in assembly. The
+Bitty8's port supplies all of these, the hooks through weak imports and the loops in assembly.
+
+`src/stdio/__format.c`, `__mica_scan.c` and `__mica_scan_float.c` and `src/time/strftime.c` are each
+**built twice**: as they stand, the narrow functions, and with `__MICA_WIDE_BUILD` defined, the wide
+ones (`__mica_wformat`, `__mica_wscan`, `__mica_wscan_float`, `wcsftime`), each a member of its own
+(`docs/libc.md` § Porting). The
 Bitty8 suite also builds the library with none of the optional ones — the core's own C in their place
 — and holds printf's and strtod's hardest programs over it to the same output (`docs/libc.md`
 § Testing).
@@ -87,7 +95,6 @@ C99 and fitted to mica's conventions; where the upstream code was wrong for C99 
 | `src/signal/signal.c` | `platform/example/functions/signal/signal.c` |
 | `src/signal/raise.c` | `platform/example/functions/signal/raise.c` |
 | `include/locale.h` | `struct lconv` of `include/locale.h` |
-| `src/stdio/__mica_scan.c` | the scan list's membership test, `IN_SCANSET` of `functions/_PDCLIB/_PDCLIB_scan.c` |
 | `libccheck/…/tests_libc_c99small.sysl` (the Bitty8 suite) | the TEST sections of the files above |
 
 `strtok`, `isblank`, `iscntrl`, `isgraph`, `isprint`, `_Exit`, `getenv`, `system`, `abort`,
@@ -95,8 +102,10 @@ C99 and fitted to mica's conventions; where the upstream code was wrong for C99 
 `strtok_s` core, its `ctype.h` through a locale table, its `_Exit` flushes, its `getenv` and `system`
 reach a POSIX host, its `abort` calls `exit`, and its `setlocale` loads locale files.
 
-The rest of `stdio.h` — the scanf family's core but for the scan list, its floating conversions, its
-six entry points, `gets`, `freopen`, `tmpnam` and `tmpfile` — is mica's own. PDCLib's `_PDCLIB_scan`
+The rest of `stdio.h` — the scanf family's core, its scan list's membership test (which was adapted
+from PDCLib's `IN_SCANSET` until the core was written over both character widths), its floating
+conversions, its six entry points, `gets`, `freopen`, `tmpnam` and `tmpfile` — is mica's own.
+PDCLib's `_PDCLIB_scan`
 has no floating conversions, and against C99 its `%%` skips no white space, a `%c` that meets the end
 before its width is counted as assigned, `%n` stores an `int` whatever its length modifier, a sign or
 `0x` followed by the end is `EOF` rather than a matching failure, and a scan list with no closing `]`
@@ -108,4 +117,6 @@ works through a `FILE` structure mica's is not.
 `time.h` is mica's own, every file of it, written from C99 alone: nothing is taken from PDCLib,
 whose time functions are largely the IANA tzcode, nor from anywhere else. So are the multibyte and
 wide characters — `stdlib.h`'s multibyte functions, `wchar.h` and `wctype.h` — every file of them
-written from C99 alone, the numeric conversions through mica's own `strtol` and `strtod` cores.
+written from C99 alone, the numeric conversions through mica's own `strtol` and `strtod` cores, the
+wprintf and wscanf families through mica's own printf and scanf cores compiled a second time over
+`wchar_t`, and `wcsftime` its own `strftime` compiled so.

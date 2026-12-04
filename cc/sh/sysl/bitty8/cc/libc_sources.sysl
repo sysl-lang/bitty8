@@ -32,13 +32,16 @@ mica_text(path: string) -> string = embedded_text(MICA, "libc", path)
 // double` — and the path under `libc/` it is read from, empty for one written from the configuration
 // (`b8config.h`). A library built for `-mdouble=32` leaves each binary64 source out and defines its
 // function as the float one under a second name (`double32_aliases`). The `tier` is the math tier the
-// source is a member of (`MathTier`).
+// source is a member of (`MathTier`). `predefined` is what the source is compiled with before its first
+// line, as `-D` writes it: empty for a source's own build, the defines of another build of it
+// (`variant`), whose `name` is then the member's and not the file's.
 struct CSource
     name: string
     text: string
     binary64: bool = false
     path: string = ""
     tier: MathTier = MathTier.Both
+    predefined: string = ""
 
 // Which libraries of a binary64 `double` a source is a member of: both tiers', only the exact tier's —
 // a double transcendental function of `libc/src/math/` or a core only they reach — or only the small
@@ -60,6 +63,17 @@ private exact(path: string) -> CSource = CSource(file_name(path).unwrap(), mica_
 
 // The same for a source that is a member only of the small tier's library.
 private small(path: string) -> CSource = CSource(file_name(path).unwrap(), mica_text(path), true, path, MathTier.Small)
+
+// Another build of the core source at `path`, the member `name` — a C file's name, which it is
+// assembled under as `asm_name_of` makes it — compiled with each of `defines` defined as 1, as `-D`
+// defines a name (`docs/libc.md` § Porting: the formatted functions' cores are built twice, the second
+// time with `__MICA_WIDE_BUILD`).
+private variant(path: string, name: string, defines: []string) -> CSource
+    var b = str_builder()
+
+    for d in defines do b.push(s"#define ${d} 1\n")
+
+    CSource(name, mica_text(path), false, path, MathTier.Both, b.finish())
 
 // The port's assembly member at `path` under `libc/`, named by its file name.
 private port(path: string) -> AsmFile = AsmFile(file_name(path).unwrap(), mica_text(path))
@@ -342,6 +356,7 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     all.push(core("src/stdio/vsscanf.c"))
     all.push(core("src/stdio/fscanf.c"))
     all.push(core("src/stdio/vfscanf.c"))
+    all.push(core("src/stdio/__mica_wide.c"))
     all.push(core("src/assert/__mica_assert.c"))
     all.push(core("src/signal/signal.c"))
     all.push(core("src/locale/setlocale.c"))
@@ -386,9 +401,10 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
 end libc_c_sources
 
 // The multibyte and wide characters but their floating conversions: `stdlib.h`'s multibyte functions,
-// `wchar.h`'s conversions between the two, its wide string functions and its integer conversions,
-// `inttypes.h`'s `wcstoimax` and `wcstoumax`, and `wctype.h`'s functions (`docs/libc.md` § Multibyte
-// and wide characters).
+// `wchar.h`'s conversions between the two, its wide string functions, its integer conversions, its wide
+// input and output with the two families' wide conversions beneath them, and `wcsftime`, `inttypes.h`'s
+// `wcstoimax` and `wcstoumax`, and `wctype.h`'s functions (`docs/libc.md` § Multibyte and wide
+// characters).
 libc_multibyte_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
@@ -397,8 +413,16 @@ libc_multibyte_sources() -> Buf[CSource]
     for name in ["btowc", "wctob", "mbsinit", "mbrlen", "mbrtowc", "wcrtomb", "mbsrtowcs", "wcsrtombs", "wcscpy", "wcsncpy",
             "wmemcpy", "wmemmove", "wcscat", "wcsncat", "wcscmp", "wcscoll", "wcsncmp", "wcsxfrm", "wmemcmp", "wcschr",
             "wcscspn", "wcspbrk", "wcsrchr", "wcsspn", "wcsstr", "wcstok", "wmemchr", "wcslen", "wmemset", "wcstol",
-            "wcstoll", "wcstoul", "wcstoull"]
+            "wcstoll", "wcstoul", "wcstoull", "fgetwc", "fgetws", "fputwc", "fputws", "fwide", "getwc", "getwchar", "putwc",
+            "putwchar", "ungetwc", "fwprintf", "wprintf", "swprintf", "vfwprintf", "vwprintf", "vswprintf", "fwscanf",
+            "wscanf", "swscanf", "vfwscanf", "vwscanf", "vswscanf"]
         b.push(core(s"src/wchar/${name}.c"))
+
+    b.push(core("src/stdio/__mica_format_wide.c"))
+    b.push(core("src/stdio/__mica_scan_wide.c"))
+    b.push(variant("src/stdio/__format.c", "__mica_wformat.c", ["__MICA_WIDE_BUILD"]))
+    b.push(variant("src/stdio/__mica_scan.c", "__mica_wscan.c", ["__MICA_WIDE_BUILD"]))
+    b.push(variant("src/time/strftime.c", "wcsftime.c", ["__MICA_WIDE_BUILD"]))
 
     b.push(core("src/inttypes/wcstoimax.c"))
     b.push(core("src/inttypes/wcstoumax.c"))
@@ -410,7 +434,7 @@ libc_multibyte_sources() -> Buf[CSource]
     b
 end libc_multibyte_sources
 
-// The floating conversions: printf's formatter and scanf's, the work area the formatter shares with
+// The floating conversions: printf's formatter, scanf's and wscanf's, the work area the formatter shares with
 // strtod, the unpacking and the rounding cores every exact computation starts and ends in,
 // `stdlib.h`'s strtod, strtof and atof, and `wchar.h`'s wcstod and wcstof.
 libc_float_sources() -> Buf[CSource]
@@ -418,6 +442,7 @@ libc_float_sources() -> Buf[CSource]
 
     b.push(core("src/stdio/__mica_format_float.c"))
     b.push(core("src/stdio/__mica_scan_float.c"))
+    b.push(variant("src/stdio/__mica_scan_float.c", "__mica_wscan_float.c", ["__MICA_WIDE_BUILD"]))
     b.push(core("src/internal/__mica_fpwork.c"))
     b.push(wide("src/internal/__mica_unpack.c"))
     b.push(wide("src/internal/__mica_pack.c"))
@@ -662,13 +687,18 @@ end libc_transcendental_sources
 // The core's own C for the members a port may supply its own way (`docs/libc.md` § Porting):
 // `__mica_float_hook` as an ordinary reference to the floating formatter, which links it with
 // `__format`, and `__mica_scan_hook` likewise to scanf's floating conversions, linked with
-// `__mica_scan`; the formatter's inner loops `__mica_halve12` and `__mica_quadruple`; and strtod's,
+// `__mica_scan`, `__mica_wscan_hook` to the wscanf family's, linked with `__mica_wscan`;
+// `__mica_wide_hook` and `__mica_scan_wide_hook` the same for the two families' wide conversions; the
+// formatter's inner loops `__mica_halve12` and `__mica_quadruple`; and strtod's,
 // `__mica_big_mul10`, `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half`.
 libc_replaceable_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
     b.push(core("src/stdio/__mica_float_hook.c"))
     b.push(core("src/stdio/__mica_scan_hook.c"))
+    b.push(core("src/stdio/__mica_wide_hook.c"))
+    b.push(core("src/stdio/__mica_scan_wide_hook.c"))
+    b.push(core("src/stdio/__mica_wscan_hook.c"))
     b.push(core("src/stdio/__mica_halve12.c"))
     b.push(core("src/stdio/__mica_quadruple.c"))
     b.push(core("src/stdlib/__mica_big_mul10.c"))
@@ -719,7 +749,10 @@ libc_port_required(target: Target = default_target()) -> Buf[AsmFile] = ports(li
 // name (`docs/libc.md` § Porting): `__mica_float_hook`, the word through which `__format` reaches the
 // floating formatter by a weak import, so a program printing no floating value links none of it
 // (§ Floating conversions), and `__mica_scan_hook`, the same for scanf's floating conversions
-// (§ Formatted input); `__mica_halve12` and `__mica_quadruple`, the formatter's inner loops; and
+// (§ Formatted input), and `__mica_wscan_hook` for the wscanf family's; `__mica_wide_hook` and
+// `__mica_scan_wide_hook`, the same for the two families'
+// wide conversions, so a program converting no wide character links none of them (§ Formatted output,
+// § Formatted input); `__mica_halve12` and `__mica_quadruple`, the formatter's inner loops; and
 // `__mica_big_mul10`, `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half`, strtod's (§ strtod)
 // — the loops in assembly, which costs the same at either width of `int`.
 libc_port_override_paths() -> Buf[string]
@@ -727,6 +760,9 @@ libc_port_override_paths() -> Buf[string]
 
     p.push("arch/bitty8/src/__mica_float_hook.s")
     p.push("arch/bitty8/src/__mica_scan_hook.s")
+    p.push("arch/bitty8/src/__mica_wide_hook.s")
+    p.push("arch/bitty8/src/__mica_scan_wide_hook.s")
+    p.push("arch/bitty8/src/__mica_wscan_hook.s")
     p.push("arch/bitty8/src/__mica_halve12.s")
     p.push("arch/bitty8/src/__mica_quadruple.s")
     p.push("arch/bitty8/src/__mica_big_mul10.s")
@@ -841,7 +877,7 @@ libc_compiled(s: CSource, optimize: bool = true, debug: bool = false, target: Ta
 
     dirs.push("include")
 
-    val (g, c) = compile_file(&files, s.name, dirs, optimize, "", debug, target)
+    val (g, c) = compile_file(&files, s.name, dirs, optimize, s.predefined, debug, target)
 
     if !g.report.is_empty() then panic(s"b8cc refused ${s.name}:\n${g.report.render_in(c.parsed.sources.set)}")
 

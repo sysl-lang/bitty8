@@ -195,7 +195,7 @@ static char *exponent(char *end, int k)
     return end;
 }
 
-void __mica_format_float(int c, unsigned flags, int width, int prec, __mica_va_list *ap, int ldbl, __mica_put_n *put_n)
+int __mica_format_float(int c, unsigned flags, int width, int prec, __mica_va_list *ap, int ldbl, __mica_put_n *put_n)
 {
 #if __SIZEOF_DOUBLE__ == 4
     union __mica_fbits v;
@@ -384,4 +384,5 @@ void __mica_format_float(int c, unsigned flags, int width, int prec, __mica_va_l
         put_n(ts, (int)(te - 1 - ts), 1);
     }
     put_n(" ", pad, 0);
+    return 0;
 }

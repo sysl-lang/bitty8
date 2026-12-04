@@ -1,9 +1,11 @@
 /* Extended multibyte and wide character utilities (C99 §7.24, docs/libc.md § Multibyte and wide
-   characters), but for the wide input and output. wchar_t is @WCHAR_TYPE@, 16 bits and unsigned, and
-   holds one character of the Basic Multilingual Plane, U+0000 to U+FFFF, the surrogates D800-DFFF
-   aside; wint_t is unsigned int, and WEOF 0xFFFF, a noncharacter. The "C" locale's multibyte encoding
-   is UTF-8 of one to three bytes, MB_CUR_MAX; it has no shift states, so mbstate_t only holds a
-   character mbrtowc has read part of. Each function is its own member of libc.b8a. */
+   characters). wchar_t is @WCHAR_TYPE@, 16 bits and unsigned, and holds one character of the Basic
+   Multilingual Plane, U+0000 to U+FFFF, the surrogates D800-DFFF aside; wint_t is unsigned int, and
+   WEOF 0xFFFF, a noncharacter. The "C" locale's multibyte encoding is UTF-8 of one to three bytes,
+   MB_CUR_MAX; it has no shift states, so mbstate_t only holds a character mbrtowc has read part of. A
+   wide-oriented stream reads and writes that encoding (docs/libc.md § Streams). The stream functions
+   take stdio.h's FILE, which this header does not define (C99 §7.24.1p2). Each function is its own
+   member of libc.b8a. */
 #ifndef _WCHAR_H
 #define _WCHAR_H
 
@@ -26,10 +28,23 @@ typedef unsigned int wint_t;
 
 /* The bits of a character read so far and the continuation bytes it still needs, none in the initial
    state, which a zeroed mbstate_t describes. */
-typedef struct {
+#ifndef __MICA_MBSTATE
+#define __MICA_MBSTATE
+struct __mica_mbstate {
     unsigned short __wc;
     unsigned char __need;
-} mbstate_t;
+};
+#endif
+typedef struct __mica_mbstate mbstate_t;
+
+/* time.h's broken-down time, for wcsftime, and stdio.h's stream (C99 §7.24.1p2). */
+struct tm;
+struct __mica_file;
+
+#ifndef __MICA_VA_LIST
+#define __MICA_VA_LIST
+typedef char *__mica_va_list;
+#endif
 
 #define NULL ((void *)0)
 
@@ -38,6 +53,30 @@ typedef struct {
 #ifndef WEOF
 #define WEOF 0xFFFFu
 #endif
+
+int fwprintf(struct __mica_file *restrict stream, const wchar_t *restrict format, ...);
+int fwscanf(struct __mica_file *restrict stream, const wchar_t *restrict format, ...);
+int swprintf(wchar_t *restrict s, size_t n, const wchar_t *restrict format, ...);
+int swscanf(const wchar_t *restrict s, const wchar_t *restrict format, ...);
+int vfwprintf(struct __mica_file *restrict stream, const wchar_t *restrict format, __mica_va_list arg);
+int vfwscanf(struct __mica_file *restrict stream, const wchar_t *restrict format, __mica_va_list arg);
+int vswprintf(wchar_t *restrict s, size_t n, const wchar_t *restrict format, __mica_va_list arg);
+int vswscanf(const wchar_t *restrict s, const wchar_t *restrict format, __mica_va_list arg);
+int vwprintf(const wchar_t *restrict format, __mica_va_list arg);
+int vwscanf(const wchar_t *restrict format, __mica_va_list arg);
+int wprintf(const wchar_t *restrict format, ...);
+int wscanf(const wchar_t *restrict format, ...);
+
+wint_t fgetwc(struct __mica_file *stream);
+wchar_t *fgetws(wchar_t *restrict s, int n, struct __mica_file *restrict stream);
+wint_t fputwc(wchar_t c, struct __mica_file *stream);
+int fputws(const wchar_t *restrict s, struct __mica_file *restrict stream);
+int fwide(struct __mica_file *stream, int mode);
+wint_t getwc(struct __mica_file *stream);
+wint_t getwchar(void);
+wint_t putwc(wchar_t c, struct __mica_file *stream);
+wint_t putwchar(wchar_t c);
+wint_t ungetwc(wint_t c, struct __mica_file *stream);
 
 double wcstod(const wchar_t *restrict s, wchar_t **restrict end);
 float wcstof(const wchar_t *restrict s, wchar_t **restrict end);
@@ -68,6 +107,8 @@ wchar_t *wcstok(wchar_t *restrict s1, const wchar_t *restrict s2, wchar_t **rest
 wchar_t *wmemchr(const wchar_t *s, wchar_t c, size_t n);
 size_t wcslen(const wchar_t *s);
 wchar_t *wmemset(wchar_t *s, wchar_t c, size_t n);
+
+size_t wcsftime(wchar_t *restrict s, size_t maxsize, const wchar_t *restrict format, const struct tm *restrict timeptr);
 
 wint_t btowc(int c);
 int wctob(wint_t c);

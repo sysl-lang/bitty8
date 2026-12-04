@@ -6,4 +6,4 @@
    (docs/libc.md § Porting); Bitty8's is __mica_float_hook.s. */
 #include "__stdio.h"
 
-void (*const __mica_float_hook)(int, unsigned, int, int, __mica_va_list *, int, __mica_put_n *) = __mica_format_float;
+__mica_conv *const __mica_float_hook = __mica_format_float;

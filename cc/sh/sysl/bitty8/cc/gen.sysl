@@ -97,11 +97,9 @@ struct Gen
     marks: Buf[Mark]
     files: Buf[string]
     file_numbers: Map[string, i64]
-    // Whether the unit may reach a floating conversion of the printf family, and so imports the
-    // formatter that writes one; and of the scanf family, importing the conversions that read one
-    // (`note_call`, `note_function_use`).
-    float_format: bool
-    float_scan: bool
+    // The hooked conversions the unit may reach, and so imports (`HOOKED`, `note_call`,
+    // `note_function_use`).
+    imports: Buf[string]
     // A function holding a variable-length array addresses its frame from Y (`fp`, `docs/abi.md`
     // § Stack and frames). The frame offset of each such array's address, by its symbol; of each size
     // a variable-length array type reads, in bytes, by its index in `TypeTables.dims`; of SP as it was
@@ -129,7 +127,7 @@ struct Mark
 
 new_gen(c: Checked, optimize: bool, debug: bool) -> Gen =
     Gen(c, report(), buf(), buf(), buf(), buf(), 0, 0, 0, map(), map(), buf(), map(), 0, 0, 0, 0, buf(), buf(), buf(), t_void(), -1, "",
-        "", 0, optimize, new_peephole(), false, map(), debug, buf(), buf(), map(), false, false, false, map(), map(), buf(), buf(), buf(),
+        "", 0, optimize, new_peephole(), false, map(), debug, buf(), buf(), map(), buf(), false, map(), map(), buf(), buf(), buf(),
         map(), false, 0)
 
 // `c` generated; a unit with errors generates nothing. With `optimize` off the peephole pass does not
@@ -661,13 +659,10 @@ impl Gen
         // And for the small math tier (`docs/libc.md` § The small math tier).
         if self.target().small_math_tier() then b.push(s"        .global ${MATH_SMALL_MARK}\n")
 
-        // A unit that may print a floating value imports the formatter, which `__format` reaches only
-        // through a weak import (`docs/libc.md` § Floating conversions).
-        if self.float_format then b.push(s"        .global ${FLOAT_FORMAT}\n")
-
-        // And one that may read a floating value imports the scanf family's floating conversions, which
-        // `__mica_scan` reaches the same way (`docs/libc.md` § Formatted input).
-        if self.float_scan then b.push(s"        .global ${FLOAT_SCAN}\n")
+        // A unit that may reach a conversion the library's formatting cores reach only through a weak
+        // import imports it (`HOOKED`; `docs/libc.md` § Floating conversions, § Formatted input,
+        // § Formatted output).
+        for h in HOOKED do if self.imports.contains(h) then b.push(s"        .global ${h}\n")
 
         for i in 0..<self.files.len() do b.push(s"        .file ${i}, ${asm_string(self.files[i])}\n")
 

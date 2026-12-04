@@ -39,9 +39,21 @@ typedef @SIZE_TYPE@ size_t;
 #define SEEK_CUR 1
 #define SEEK_END 2
 
+/* wchar.h's mbstate_t: the bits of a character mbrtowc has read part of and the continuation bytes it
+   still needs, none in the initial state. */
+#ifndef __MICA_MBSTATE
+#define __MICA_MBSTATE
+struct __mica_mbstate {
+    unsigned short __wc;
+    unsigned char __need;
+};
+#endif
+
 /* A stream. Its buffer holds input, buf[pos..len), while the stream is reading and output,
    buf[0..len), otherwise; `one` is the one-byte buffer of an unbuffered stream and `back` ungetc's
-   byte. A slot of the table whose flags allow neither reading nor writing is free. */
+   byte. `state` is a wide-oriented stream's conversion state (C99 §7.19.2p6), and its __wc the wide
+   character ungetwc pushed back. A slot of the table whose flags allow neither reading nor writing is
+   free. */
 typedef struct __mica_file {
     unsigned char *buf;
     size_t size;
@@ -51,6 +63,7 @@ typedef struct __mica_file {
     unsigned flags;
     unsigned char one;
     unsigned char back;
+    struct __mica_mbstate state;
 } FILE;
 
 /* Every stream, stdin, stdout and stderr in the first three slots. */
@@ -64,7 +77,10 @@ extern FILE __mica_files[FOPEN_MAX];
 typedef long fpos_t;
 
 /* stdarg.h's va_list, which stdio.h may not define under that name (C99 §7.19.1p1). */
+#ifndef __MICA_VA_LIST
+#define __MICA_VA_LIST
 typedef char *__mica_va_list;
+#endif
 
 int remove(const char *filename);
 int rename(const char *old, const char *new);

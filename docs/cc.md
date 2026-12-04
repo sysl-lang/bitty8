@@ -927,6 +927,21 @@ so `%[aeEfgG]` and `%[]f]` hold no conversion. A unit importing one family's con
 nothing of the other's, and a call inside the definition of a function of either family forwards
 (`scn_the_units_that_import_the_conversions`, `scn_a_program_reading_no_float_links_no_float_code`).
 
+The wide families are read the same way, a wide literal (`L"…"`) one 16-bit character at a time, a
+character past U+007F being none of a directive's: a `fwprintf`, `wprintf` or `swprintf` format with a
+floating conversion, or any call of `vfwprintf`, `vwprintf` or `vswprintf`, imports
+`__mica_format_float`, which `__mica_wformat` reaches through the same hook as `__format`; and a
+`fwscanf`, `wscanf` or `swscanf` format with one, or any call of their `v` forms, imports the wscanf
+family's own, `__mica_wscan_float` (`libc.md` § Multibyte and wide characters).
+
+The narrow families' `%lc` and `%ls`, and the scanf family's `%l[`, are reached the same way: the
+generator writes `.global __mica_format_wide` into a unit that may reach a printf family `%lc` or `%ls`
+— `l` alone before `c` or `s`, `ll` being outside the set — and `.global __mica_scan_wide` into one that
+may reach a scanf family `%lc`, `%ls` or `%l[`, a format that is not a literal and a `v` function
+included, by the rules above. The wide families call both themselves and import neither
+(`wio_the_units_that_import_the_wide_conversions`, `wio_a_program_links_only_what_it_calls`). The five
+imports are `HOOKED` in `gen_float.sysl`, written in that order.
+
 ## The peephole pass
 
 `peephole.sysl` rewrites a whole function — the frame's set-up and give-back and the `RET` included —

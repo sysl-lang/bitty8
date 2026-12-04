@@ -4,19 +4,35 @@
    array's contents indeterminate, when they and it do not fit in maxsize. The E and O modifiers are
    read and ignored, as p7 says the "C" locale does. The one time zone is UTC: %z is "+0000" and %Z
    "UTC". %Y, %G and %C write a year before 0 with its sign; %y and %g the last two digits of its
-   magnitude. A conversion C99 does not define is written as it stands. */
+   magnitude. A conversion C99 does not define is written as it stands.
+
+   Compiled again with __MICA_WIDE_BUILD defined, it is wcsftime (C99 §7.24.5.1, docs/libc.md
+   § Porting): the format and the array are wide characters, the format's copied as they are, and
+   every character a conversion writes is ASCII. */
 #include "__time.h"
+
+/* A character of the format and the array, a literal of them, and the function. */
+#ifdef __MICA_WIDE_BUILD
+#include <wchar.h>
+#define CHAR wchar_t
+#define T(s) L##s
+#define STRFTIME wcsftime
+#else
+#define CHAR char
+#define T(s) s
+#define STRFTIME strftime
+#endif
 
 /* The array, how much of it is written, its size, and whether something did not fit. */
 struct out {
-    char *s;
+    CHAR *s;
     size_t n;
     size_t max;
     int full;
 };
 
 /* c, keeping room for the null character. */
-static void put(struct out *o, char c)
+static void put(struct out *o, CHAR c)
 {
     if (o->n + 1 < o->max)
         o->s[o->n++] = c;
@@ -85,7 +101,7 @@ static int iso_week(const struct tm *tm, long *year)
     return thursday / 7 + 1;
 }
 
-static void format(struct out *o, const char *f, const struct tm *tm)
+static void format(struct out *o, const CHAR *f, const struct tm *tm)
 {
     long y;
     int c;
@@ -109,7 +125,7 @@ static void format(struct out *o, const char *f, const struct tm *tm)
             text(o, (unsigned)tm->tm_mon < 12 ? __mica_time_names[7 + tm->tm_mon] : "?", c == 'B' ? 9 : 3);
             break;
         case 'c':
-            format(o, "%a %b %e %T %Y", tm);
+            format(o, T("%a %b %e %T %Y"), tm);
             break;
         case 'C':
             num(o, (tm->tm_year + 1900L) / 100, 0, 2);
@@ -119,13 +135,13 @@ static void format(struct out *o, const char *f, const struct tm *tm)
             break;
         case 'D':
         case 'x':
-            format(o, "%m/%d/%y", tm);
+            format(o, T("%m/%d/%y"), tm);
             break;
         case 'e':
             num(o, tm->tm_mday, 2, 1);
             break;
         case 'F':
-            format(o, "%Y-%m-%d", tm);
+            format(o, T("%Y-%m-%d"), tm);
             break;
         case 'g':
         case 'G':
@@ -157,10 +173,10 @@ static void format(struct out *o, const char *f, const struct tm *tm)
             text(o, tm->tm_hour < 12 ? "AM" : "PM", 2);
             break;
         case 'r':
-            format(o, "%I:%M:%S %p", tm);
+            format(o, T("%I:%M:%S %p"), tm);
             break;
         case 'R':
-            format(o, "%H:%M", tm);
+            format(o, T("%H:%M"), tm);
             break;
         case 'S':
             num(o, tm->tm_sec, 0, 2);
@@ -170,7 +186,7 @@ static void format(struct out *o, const char *f, const struct tm *tm)
             break;
         case 'T':
         case 'X':
-            format(o, "%H:%M:%S", tm);
+            format(o, T("%H:%M:%S"), tm);
             break;
         case 'u':
             num(o, tm->tm_wday ? tm->tm_wday : 7, 0, 1);
@@ -209,13 +225,13 @@ static void format(struct out *o, const char *f, const struct tm *tm)
             return;
         default:
             put(o, '%');
-            put(o, (char)c);
+            put(o, (CHAR)c);
             break;
         }
     }
 }
 
-size_t strftime(char *restrict s, size_t maxsize, const char *restrict format_,
+size_t STRFTIME(CHAR *restrict s, size_t maxsize, const CHAR *restrict format_,
                 const struct tm *restrict timeptr)
 {
     struct out o;
@@ -227,6 +243,6 @@ size_t strftime(char *restrict s, size_t maxsize, const char *restrict format_,
     format(&o, format_, timeptr);
     if (o.full || o.n >= maxsize)
         return 0;
-    s[o.n] = '\0';
+    s[o.n] = 0;
     return o.n;
 }

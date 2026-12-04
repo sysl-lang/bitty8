@@ -40,26 +40,35 @@ impl Gen
     // integer promotion, and `double` for a `float`.
     arg_promote(self, t: CType) -> CType = if self.is_float(t) then t_double() else self.promote(t)
 
-    // -- the printf and scanf families' floating conversions -----------------------------------------
+    // -- the formatted functions' hooked conversions --------------------------------------------------
     //
-    // `__format` writes a floating conversion through a weak import of `FLOAT_FORMAT`, and `__mica_scan`
-    // reads one through a weak import of `FLOAT_SCAN`, so a program links either only when one of its
-    // units imports it (`docs/libc.md` § Floating conversions, § Formatted input). A unit does when it
-    // may reach such a conversion of that family: a direct call of one of its functions whose format is
-    // not a string literal free of them, any call of a `v` one (its arguments were gathered
-    // elsewhere), or any other use of one of their names, which may become a call this unit cannot see
-    // — but not a call made inside the definition of a function of either family, which forwards. The
-    // names are the library's (C99 §7.1.3 reserves them), unless the unit defines its own with internal
-    // linkage.
+    // The library's formatting cores reach some conversions through a weak import (`HOOKED`), so a
+    // program links one only when one of its units imports it (`docs/libc.md` § Floating conversions,
+    // § Formatted input, § Formatted output): `__format` and `__mica_wformat` write a floating
+    // conversion through `FLOAT_FORMAT`; `__mica_scan` reads one through `FLOAT_SCAN` and
+    // `__mica_wscan` through `WIDE_FLOAT_SCAN`; and `__format` writes `%lc` and `%ls` through
+    // `WIDE_FORMAT`, `__mica_scan` reads `%lc`, `%ls` and `%l[` through `WIDE_SCAN`. A unit imports one
+    // when it may reach such a conversion of its family: a direct call of one of the family's functions
+    // whose format is not a string literal free of them, any call of a `v` one (its arguments were
+    // gathered elsewhere), or any other use of one of their names, which may become a call this unit
+    // cannot see — but not a call made inside the definition of a function of any of the families,
+    // which forwards. The names are the library's (C99 §7.1.3 reserves them), unless the unit defines
+    // its own with internal linkage.
 
-    // The unit imports the floating conversions of the family `f`.
-    private note_family(*self, f: Formatted)
-        if f.scan then self.float_scan = true else self.float_format = true
+    // The unit imports the hooked conversions of the family `f` that `r` says a call may reach.
+    private note_family(*self, f: Formatted, r: Reach)
+        if r.float then self.note_import(if !f.scan then FLOAT_FORMAT elif f.wide then WIDE_FLOAT_SCAN else FLOAT_SCAN)
+
+        if r.wide && !f.wide then self.note_import(if f.scan then WIDE_SCAN else WIDE_FORMAT)
+
+    // The unit imports `name`, once.
+    private note_import(*self, name: string)
+        if !self.imports.contains(name) then self.imports.push(name)
 
     // A use of the function `name` other than as the callee of a direct call.
     note_function_use(*self, name: string)
         formatted(name) match
-            Some(f) -> if self.external(name) then self.note_family(f)
+            Some(f) -> if self.external(name) then self.note_family(f, Reach(true, true))
             None -> ()
 
     // A direct call of the function `name` with `args`. Inside the definition of a function of either
@@ -71,8 +80,8 @@ impl Gen
 
         formatted(name) match
             Some(f) ->
-                if self.external(name) && (f.varargs_list || f.at >= args.len() || !literal_without_float(args[f.at], f.scan)) then
-                    self.note_family(f)
+                if self.external(name) then
+                    self.note_family(f, if f.varargs_list || f.at >= args.len() then Reach(true, true) else reach(args[f.at], f.scan))
             None -> ()
 
     // Whether the file-scope `name` has external linkage; a function declared only in a block does.
@@ -426,22 +435,33 @@ impl Gen
     end float_operand
 end Gen
 
-// The formatter of the printf family's floating conversions in mica, the C library (`docs/libc.md`
-// § Floating conversions), which a unit that may reach one imports.
+// The formatter of the printf and wprintf families' floating conversions in mica, the C library
+// (`docs/libc.md` § Floating conversions), which a unit that may reach one imports.
 val FLOAT_FORMAT = "__mica_format_float"
 
-// The floating conversions of the scanf family in mica (`docs/libc.md` § Formatted input), which a unit
-// that may reach one imports.
+// The floating conversions of the scanf family in mica (`docs/libc.md` § Formatted input), and of the
+// wscanf family, which a unit that may reach one imports.
 val FLOAT_SCAN = "__mica_scan_float"
+val WIDE_FLOAT_SCAN = "__mica_wscan_float"
 
-// A function of the printf family or, when `scan`, the scanf family: the index of its format argument,
-// and whether it takes a `va_list` rather than the values themselves.
+// The printf family's `%lc` and `%ls` in mica (`docs/libc.md` § Formatted output), and the scanf
+// family's `%lc`, `%ls` and `%l[` (§ Formatted input), which a unit that may reach one imports.
+val WIDE_FORMAT = "__mica_format_wide"
+val WIDE_SCAN = "__mica_scan_wide"
+
+// Every hooked conversion, in the order a unit's imports of them are written.
+val HOOKED = [FLOAT_FORMAT, FLOAT_SCAN, WIDE_FLOAT_SCAN, WIDE_FORMAT, WIDE_SCAN]
+
+// A function of the printf family or, when `scan`, the scanf family — of the wprintf or wscanf family
+// when `wide`: the index of its format argument, and whether it takes a `va_list` rather than the
+// values themselves.
 private struct Formatted
     at: usize
     varargs_list: bool
     scan: bool
+    wide: bool = false
 
-// The function `name` of either family; none for any other name.
+// The function `name` of any of the four families; none for any other name.
 private formatted(name: string) -> Option[Formatted] = name match
     "printf" -> Some(Formatted(0, false, false))
     "fprintf" -> Some(Formatted(1, false, false))
@@ -457,42 +477,73 @@ private formatted(name: string) -> Option[Formatted] = name match
     "vscanf" -> Some(Formatted(0, true, true))
     "vfscanf" -> Some(Formatted(1, true, true))
     "vsscanf" -> Some(Formatted(1, true, true))
+    "wprintf" -> Some(Formatted(0, false, false, true))
+    "fwprintf" -> Some(Formatted(1, false, false, true))
+    "swprintf" -> Some(Formatted(2, false, false, true))
+    "vwprintf" -> Some(Formatted(0, true, false, true))
+    "vfwprintf" -> Some(Formatted(1, true, false, true))
+    "vswprintf" -> Some(Formatted(2, true, false, true))
+    "wscanf" -> Some(Formatted(0, false, true, true))
+    "fwscanf" -> Some(Formatted(1, false, true, true))
+    "swscanf" -> Some(Formatted(1, false, true, true))
+    "vwscanf" -> Some(Formatted(0, true, true, true))
+    "vfwscanf" -> Some(Formatted(1, true, true, true))
+    "vswscanf" -> Some(Formatted(1, true, true, true))
     _ -> None
 
-// Whether `e` is a string literal holding no floating conversion: no `%`, after its flags, width,
-// precision and length modifier, is followed by one of `aAeEfFgG`. For a scanf format (`scan`) a
-// scan list — `[`, then a `^`, a `]` and any characters up to the next `]` — is passed over, its
-// characters being no conversion.
-private literal_without_float(e: Expr, scan: bool) -> bool
-    val bytes = e.kind match
-        StrLit(b, wide) -> if wide then return false else b
-        _ -> return false
+// What a format may reach of the hooked conversions: a floating one, and a `c` or `s` — or a scan
+// list — with the length modifier `l`.
+private struct Reach
+    float: bool
+    wide: bool
+
+// What the format `e` may reach: anything but for a string literal, narrow or wide, whose conversions
+// are read — a `%`, its flags, width, precision and length modifier, and the conversion. A floating
+// conversion is one of `aAeEfFgG`; a wide one is `c` or `s`, or for a scanf format (`scan`) `[`, after
+// `l` alone. A scan list — `[`, then a `^`, a `]` and any characters up to the next `]` — is passed over,
+// its characters being no conversion. A wide literal's characters are its 16-bit code units, and one
+// past U+007F is none of these.
+private reach(e: Expr, scan: bool) -> Reach
+    val (bytes, wide) = e.kind match
+        StrLit(b, w) -> (b, w)
+        _ -> return Reach(true, true)
+    val step: usize = if wide then 2 else 1
+    val n = bytes.len() / step
+    // The character at `k`, a wide one past U+007F as 0, which is none of these.
+    val at = (k: usize) -> if wide && bytes[2 * k + 1] != 0 then u8(0) else bytes[k * step]
+    var r = Reach(false, false)
     var i: usize = 0
 
-    while i < bytes.len()
-        if bytes[i] != u8('%') then
+    while i < n
+        if at(i) != u8('%') then
             i += 1
             continue
 
+        val start = i
         i += 1
 
-        while i < bytes.len() && is_spec_part(bytes[i]) do i += 1
+        while i < n && is_spec_part(at(i)) do i += 1
 
-        if i < bytes.len() && is_float_conversion(bytes[i]) then return false
+        if i < n && is_float_conversion(at(i)) then r.float = true
 
-        if scan && i < bytes.len() && bytes[i] == u8('[') then
+        val conversion = if i < n then at(i) else u8(0)
+        val l_alone = i >= start + 2 && at(i - 1) == u8('l') && at(i - 2) != u8('l')
+
+        if l_alone && (conversion == u8('c') || conversion == u8('s') || (scan && conversion == u8('['))) then r.wide = true
+
+        if scan && conversion == u8('[') then
             i += 1
 
-            if i < bytes.len() && bytes[i] == u8('^') then i += 1
+            if i < n && at(i) == u8('^') then i += 1
 
-            if i < bytes.len() && bytes[i] == u8(']') then i += 1
+            if i < n && at(i) == u8(']') then i += 1
 
-            while i < bytes.len() && bytes[i] != u8(']') do i += 1
+            while i < n && at(i) != u8(']') do i += 1
 
         i += 1
 
-    true
-end literal_without_float
+    r
+end reach
 
 // A flag, a digit, `*`, `.` or a length modifier: what may stand between `%` and its conversion.
 private is_spec_part(b: u8) -> bool = "-+ #0123456789*.hljztL".bytes.position(c -> c == b).is_some()

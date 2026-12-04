@@ -232,10 +232,9 @@ scn_scan_sets()
             pd(sscanf("abcdef", "%2[a-z]%s", s, t)); ps(s); ps("|"); ps(t); pd(sscanf("b", "%[a]", s));
             pd(sscanf("\x80\xff\x7f", "%[\x80-\xff]", s)); pm(s, 3);
             pd(sscanf("line one\nx", "%[^\n]", s)); ps(s); pd(sscanf("aaa", "%[a", s)); pd(sscanf("abcx", "%*[abc]%s", s)); ps(s); nl();
-            pd(sscanf("ab", "%ls", s)); pd(sscanf("ab", "%lc", s)); pd(sscanf("ab", "%l[ab]", s)); nl();
             return 0;
         }
-        """, "2 abcab100 2 x y|z1 ]a]1 ab\n1 abc1 -a-1 a-1 c1 b-\n2 ab|cdef0 1 128 255 0 \n1 line one0 1 x\n0 0 0 \n")
+        """, "2 abcab100 2 x y|z1 ]a]1 ab\n1 abc1 -a-1 a-1 c1 b-\n2 ab|cdef0 1 128 255 0 \n1 line one0 1 x\n")
 
 // -- floating values ----------------------------------------------------------------------------------
 

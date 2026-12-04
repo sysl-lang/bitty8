@@ -61,7 +61,7 @@ whose defaults in `libb8rt` halt. A program overrides either by defining it. Not
 | `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strcmp`, `strncmp`, `strcoll`, `strxfrm`, `strchr`, `strrchr`, `strstr`, `strspn`, `strcspn`, `strpbrk`, `strtok`, `strerror` |
 | `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isblank`, `iscntrl`, `isgraph`, `isprint`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
 | `stdlib.h` | `size_t`, `wchar_t`, `div_t`, `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`, `abort`, `getenv`, `system`, `MB_CUR_MAX`, `mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs` (§ Multibyte and wide characters) |
-| `wchar.h` | `wchar_t`, `size_t`, `mbstate_t`, `wint_t`, `NULL`, `WCHAR_MIN`, `WCHAR_MAX`, `WEOF`; `wcstod`, `wcstof`, `wcstold`, `wcstol`, `wcstoll`, `wcstoul`, `wcstoull`; `wcscpy`, `wcsncpy`, `wmemcpy`, `wmemmove`, `wcscat`, `wcsncat`, `wcscmp`, `wcscoll`, `wcsncmp`, `wcsxfrm`, `wmemcmp`, `wcschr`, `wcscspn`, `wcspbrk`, `wcsrchr`, `wcsspn`, `wcsstr`, `wcstok`, `wmemchr`, `wcslen`, `wmemset`; `btowc`, `wctob`, `mbsinit`, `mbrlen`, `mbrtowc`, `wcrtomb`, `mbsrtowcs`, `wcsrtombs` — all of C99 §7.24 but the wide input and output and `struct tm` (§ Multibyte and wide characters) |
+| `wchar.h` | `wchar_t`, `size_t`, `mbstate_t`, `wint_t`, `NULL`, `WCHAR_MIN`, `WCHAR_MAX`, `WEOF`; `wcstod`, `wcstof`, `wcstold`, `wcstol`, `wcstoll`, `wcstoul`, `wcstoull`; `wcscpy`, `wcsncpy`, `wmemcpy`, `wmemmove`, `wcscat`, `wcsncat`, `wcscmp`, `wcscoll`, `wcsncmp`, `wcsxfrm`, `wmemcmp`, `wcschr`, `wcscspn`, `wcspbrk`, `wcsrchr`, `wcsspn`, `wcsstr`, `wcstok`, `wmemchr`, `wcslen`, `wmemset`; `btowc`, `wctob`, `mbsinit`, `mbrlen`, `mbrtowc`, `wcrtomb`, `mbsrtowcs`, `wcsrtombs`; `struct tm`, `wcsftime`; `fwprintf`, `wprintf`, `swprintf`, `vfwprintf`, `vwprintf`, `vswprintf`, `fwscanf`, `wscanf`, `swscanf`, `vfwscanf`, `vwscanf`, `vswscanf`; `fgetwc`, `getwc`, `getwchar`, `fgetws`, `fputwc`, `putwc`, `putwchar`, `fputws`, `ungetwc`, `fwide` (§ Multibyte and wide characters, § Streams) — all of C99 §7.24 |
 | `wctype.h` | `wint_t`, `wctrans_t`, `wctype_t`, `WEOF`, `iswalnum` … `iswxdigit`, `iswctype`, `wctype`, `towlower`, `towupper`, `towctrans`, `wctrans` — ASCII alone classified and mapped, the "C" locale's (§ Multibyte and wide characters) — all of C99 §7.25 |
 | `signal.h` | `sig_atomic_t`, `SIG_DFL`, `SIG_ERR`, `SIG_IGN`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGINT`, `SIGSEGV`, `SIGTERM`, `signal`, `raise` (§ Signals) |
 | `locale.h` | `struct lconv`, `NULL`, the `LC_` macros, `setlocale`, `localeconv` — the "C" locale alone (§ Locales) |
@@ -173,9 +173,7 @@ numerator's sign. `qsort` is a heapsort — O(n log n)
 comparisons on any input, no recursion, no memory beyond its frame — so equal elements may end in
 any order; `bsearch` passes the key as the first argument of every comparison (C99 §7.20.5.1).
 
-Not provided: `fenv.h`, any locale but "C", and `wchar.h`'s wide input and output (`fwprintf`,
-`fwscanf`, `fgetwc`, `fputwc`, `fwide`, `swprintf`, `wcsftime` and the rest), with `struct tm`, which
-only `wcsftime` uses; `printf`'s and `scanf`'s `l` before `c`, `s` and `[`.
+Not provided: `fenv.h` and any locale but "C".
 
 ## Testing
 
@@ -276,11 +274,32 @@ for each is in `libc_replaceable_sources`:
   then links none of the formatter (Bitty8's `__mica_float_hook.s`, § Floating conversions).
 - **`__mica_scan_hook`**, the same for the scanf family: the pointer through which `__mica_scan`
   reaches `__mica_scan_float`, the floating conversions, which a compiler imports into a unit that may
-  read a floating value (Bitty8's `__mica_scan_hook.s`, § Formatted input).
+  read a floating value (Bitty8's `__mica_scan_hook.s`, § Formatted input). **`__mica_wscan_hook`**
+  is the same for the wscanf family's `__mica_wscan_float`.
+- **`__mica_wide_hook`** and **`__mica_scan_wide_hook`**, the same for the printf family's `%lc` and
+  `%ls` (`__mica_format_wide`) and the scanf family's `%lc`, `%ls` and `%l[` (`__mica_scan_wide`): a
+  compiler imports each into a unit that may reach such a conversion, and a program converting no wide
+  character links neither (Bitty8's `__mica_wide_hook.s` and `__mica_scan_wide_hook.s`, § Formatted
+  output, § Formatted input). The wide functions call them directly.
 - **The inner loops** `__mica_halve12` and `__mica_quadruple` (the formatter's) and
   `__mica_big_mul10`, `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half` (strtod's), each
   with the contract its C states, over the structs of `__fp.h`. Bitty8's are assembly, because at a
   32-bit `int` the C does every step in 32-bit arithmetic, some five times slower.
+
+**Sources built twice.** The formatted functions' cores serve both widths from one text: `__format.c`,
+`__mica_scan.c` and `__mica_scan_float.c` are written over the names `__stdio.h` gives a source built
+twice — `__MICA_CHAR` (a format's character), `__MICA_UCHAR`, `__MICA_SINK`, `__MICA_SCAN` and the
+functions' names — and compiled a second time with `__MICA_WIDE_BUILD` defined, into members of their
+own: `__mica_wformat`, `__mica_wscan` and `__mica_wscan_float`, the wprintf and wscanf families' cores,
+which read a wide format, write wide characters (`struct __mica_wsink`, through `fputwc` for a stream)
+and read them (`struct __mica_wscan`, through `fgetwc` and `ungetwc`). `strftime.c` is built twice the
+same way, its second build `wcsftime`, over names of its own (`CHAR`, `T`, `STRFTIME`). Where the builds differ the text
+says so under `#ifdef __MICA_WIDE_BUILD`: the sink's `put`, the wide build's c and s, which it always
+hands to `__mica_format_wide`, and the scanf store. The narrow members are compiled as before the wide
+build existed, so a program of the narrow functions links none of the wide code. The build names each
+second build as a source of its own with its defines (`variant` in `libc_sources.sysl`: the path it is
+read from, the member's name, the names defined, as `-D` defines them); a port's build does the same
+for these four.
 
 **Showing a port works.** The suite builds the portable library — the core's C for every member a port
 may supply, the port giving only what the core cannot (`libc_members(overrides = false)`,
@@ -290,7 +309,8 @@ same programs over its own members.
 **Which files the library is.** The build names every file it reads by its path under `libc/` — each
 header, each C source with whether it is binary64-only, the internal headers and the port's members —
 in member order, which is not the order of the paths (`libc_include`, `libc_c_sources` and the lists
-under it, `LIBC_INTERNAL_HEADERS`, `libc_port_required_paths`, `libc_port_override_paths`). The bytes
+under it, `LIBC_INTERNAL_HEADERS`, `libc_port_required_paths`, `libc_port_override_paths`); a source
+built twice is named once for each member. The bytes
 come from `libc/`'s directories read whole while the compiler is compiled (`MICA`, an `embed_dir`), a
 name with no file panicking with its path. The suite holds every file under them to being read by
 some configuration of the library, and read once (`tests_libc_files.sysl`), so a source added to the
@@ -370,6 +390,26 @@ or `EOF`. `fputs` answers 0 and `puts` — `fputs` and a newline — 0, or `EOF`
 written. `fwrite` answers its count of elements, fewer only when a write fails. Reading a stream not
 open for reading, or writing one not open for writing, sets its error indicator and EBADF and moves
 nothing. `fread` and `fwrite` take size × nmemb to fit the address space.
+
+**Orientation** (C99 §7.19.2p4-5). A stream has none until its first operation: a byte one — any
+read or write of the functions above, the printf and scanf families' among them — makes it
+byte-oriented, and a wide one — `wchar.h`'s `fgetwc`, `fputwc` and the rest, the wprintf and wscanf
+families' — wide-oriented. The other kind then fails on it: a wide operation on a byte stream, or a
+byte one on a wide stream, answers its failure (`EOF`, `WEOF`, a null pointer or a negative value),
+sets the error indicator and EBADF, and moves nothing. `fwide(f, mode)` asks with 0, and with a
+positive or a negative mode orients a stream that has none; it never changes an orientation. Only
+`freopen` clears one (its `fopen` starts the slot afresh). The two flags are `__MICA_BYTE` and
+`__MICA_WIDE`, which `__mica_put` and `__mica_in`, the byte paths every byte operation goes through,
+test and set; a wide operation clears `__MICA_WIDE` while it runs, so those paths serve it, and sets
+it again after (`__mica_wide`, `__MICA_WIDE_END`). A wide stream reads and writes the "C" locale's
+UTF-8 a byte at a time through `mbrtowc` and `wcrtomb`, with its own `mbstate_t`, the `state` every
+`FILE` holds (3 bytes): a character the buffer cuts, in either direction, is read or written whole,
+and one a failed read leaves unfinished waits in the state for the next call. An encoding error — a
+byte that cannot begin or continue a character, read and dropped with those before it, the end of the
+file inside a character, or a surrogate given to `fputwc` — answers `WEOF`, sets EILSEQ and, as for a
+failed read or write, the error indicator. `ungetwc` pushes back one wide character, kept in the
+state, which it leaves initial; `fgetws` stores at most n − 1 characters as `fgets` does. U+FFFF,
+being `WEOF` where `wint_t` is 16 bits, reads as `WEOF` with neither indicator set.
 
 **Updating.** A `+` stream follows C99 §7.19.5.3p6: between writing and reading it is flushed or
 positioned (`fflush`, `fseek`, `fsetpos` or `rewind`), and between reading and writing it is
@@ -527,9 +567,18 @@ root, `abort` — to this section.
   and precision the conversion takes without it. A signed value is sign-extended to 64 bits and an
   unsigned one zero-extended, so one walk of the digits, in 64-bit division, serves every width; the
   division helpers hand a value that fits 32 bits to `__udiv32` (`runtime.md`).
+- **`%lc` and `%ls`** (C99 §7.19.6.1p7-8) write a wide character and a wide string as their
+  multibyte characters, as `wcrtomb` makes them: the precision of `%ls` is the most bytes written, never
+  part of a character, and the width counts bytes; `%lc` writes its `wint_t` as `%ls` writes a string
+  of that one character, so `%lc` of 0 writes nothing. A character `wcrtomb` refuses — a surrogate —
+  is an encoding error: nothing more of the conversion is written, `errno` is EILSEQ, and the call
+  answers a negative value, the rest of its output written. They are `__mica_format_wide`'s, which
+  `__format` reaches through `__mica_wide_hook` as it reaches the floating formatter (§ Porting): b8cc
+  imports it into a unit that may reach one (`cc.md` § The printf family's floating conversions), so a
+  program with neither links none of it, nor `wcrtomb`.
 - **A null `%s`** is undefined in C; this library writes `(null)`, cut by a precision like any other
   string.
-- **Deliberately absent**: `l` before `c` and `s` (wide characters), and `l`, `ll` and `j` before
+- **Deliberately absent**: `ll`, `j` and `L` before `c` and `s`, and `l`, `ll` and `j` before
   `p`; `L` before anything but a floating conversion, and `h`, `hh`, `ll` and `j` before one; `z` and
   `t`; `%n`, with any modifier. A `%` sequence outside the set — an absent modifier
   or conversion, or a `%` that ends the format — is written as it stands, takes no argument, and is
@@ -588,7 +637,14 @@ assigned before it, 0 included.
   `__mica_strtod.c`), so every digit counts however many there are, and `%f` rounds the decimal to a
   float itself, never through a double. Beside a binary32 `double` (`-mdouble=32`) `%lf` and `%Lf` store
   a float.
-- **Absent**: `l` before `c`, `s` and `[` (wide characters), a matching failure. `L` before an integer
+- **`%lc`, `%ls` and `%l[`** (§7.19.6.2p12) read multibyte characters, gathered a byte at a time as
+  `mbrtowc` reads them, and store each as its wide character, `%ls` and `%l[` a null wide character
+  after them; the width counts bytes, so `%5lc` of `é€` stores two. A byte no character begins or
+  continues, and a character the width or the end of the input cuts, is an encoding error, which is an
+  input failure (§7.19.6.2p4) with EILSEQ. They are `__mica_scan_wide`'s, reached through
+  `__mica_scan_wide_hook`, which b8cc imports for a unit that may reach one; without it they are matching
+  failures.
+- **Absent**: `L` before an integer
   conversion stores a `long long`. A scan list with no closing `]`, or a conversion outside the set, is
   a matching failure (C99 leaves both undefined).
 
@@ -599,7 +655,8 @@ without weak imports, is an ordinary reference, § Porting). b8cc imports `__mic
 that may reach one (`cc.md` § The printf family's floating conversions), which pulls in strtod's core,
 its work area and its rounding. A program reading only integers, strings and scan sets links none of
 them, and a floating conversion in it — possible only through a call the compiler did not see — is a
-matching failure. With a 16-bit `int`, a program calling `sscanf("-1234", "%d", &a)` links 2615 bytes
+matching failure. The same holds for `%lc`, `%ls` and `%l[`, which pull in `__mica_scan_wide` and
+`mbrtowc`. With a 16-bit `int`, a program calling `sscanf("-1234", "%d", &a)` links 2615 bytes
 of the library's `.text` and runs 2192 instructions; `sscanf("1.25", "%f", &f)` links 10985 (strtod's
 core with it) and runs 21229; `scanf("%d", &a)` links 2612. With a 32-bit `int` they are 6066 bytes
 and 3674 instructions, 20598 and 32364, and 6063 (`scn_what_reading_a_value_costs` holds each within
@@ -1052,17 +1109,17 @@ holds each within its budget):
 
 | call | bytes | `.bss` | instructions |
 | --- | --- | --- | --- |
-| `printf("%f\n", 3.14159)` | 9135 → 7655 | 1059 → 403 | 39 966 → 12 471 |
-| `strtod("3.14159")` | 8651 → 6965 | 1073 → 413 | 29 230 → 11 429 |
-| `sin(2.5)` | 10 812 → 5461 | 261 → 261 | 79 073 → 25 240 |
-| `exp(0.75)` | 9010 → 4148 | 261 → 261 | 60 642 → 9361 |
-| `pow(2.5, 0.75)` | 18 111 → 8901 | 261 → 261 | 163 010 → 28 083 |
+| `printf("%f\n", 3.14159)` | 9225 → 7745 | 1059 → 403 | 39 988 → 12 493 |
+| `strtod("3.14159")` | 8947 → 7261 | 1077 → 417 | 29 449 → 11 648 |
+| `sin(2.5)` | 10 844 → 5493 | 261 → 261 | 79 073 → 25 240 |
+| `exp(0.75)` | 9042 → 4180 | 261 → 261 | 60 642 → 9361 |
+| `pow(2.5, 0.75)` | 18 143 → 8933 | 261 → 261 | 163 010 → 28 083 |
 
-printf's own floating members (`printf`, `vfprintf`, `__format`, the formatter and its loops) are 7336
-bytes and 5891; strtod's (with its packing and big-integer loops) 7470 and 5819. The whole library's
-`.text` is 160 981 bytes by default and 74 677 under `-mdouble=32`; with `-mint32`, 214 902 and 115 925.
+printf's own floating members (`printf`, `vfprintf`, `__format`, the formatter and its loops) are 7390
+bytes and 5945; strtod's (with its packing and big-integer loops) 7699 and 6048. The whole library's
+`.text` is 175 789 bytes by default and 89 388 under `-mdouble=32`; with `-mint32`, 245 802 and 146 711.
 Budgets: printf("%f") within 8192 bytes, strtod 7680, sin 5888, exp 4480, pow 9600, the library within
-82 432.
+90 112.
 
 ### The small math tier
 
@@ -1378,9 +1435,9 @@ unsigned and 127 where it is signed, and a unit may be compiled either way over 
 
 ## Multibyte and wide characters
 
-`stdlib.h`'s multibyte functions (C99 §7.20.7-8), `wchar.h` but its wide input and output (§7.24) and
-`wctype.h` (§7.25) are mica's own, written from C99's text alone, one function to a member
-(`libc/src/wchar/`, `libc/src/wctype/`, and `stdlib/` and `inttypes/` for theirs).
+`stdlib.h`'s multibyte functions (C99 §7.20.7-8), `wchar.h` (§7.24) and `wctype.h` (§7.25) are
+mica's own, written from C99's text alone, one function to a member (`libc/src/wchar/`,
+`libc/src/wctype/`, and `stdlib/`, `inttypes/` and `stdio/` for theirs).
 
 **The encoding.** The "C" locale's multibyte characters are UTF-8, and a wide character is one
 `wchar_t` (`abi.md` § Data types: 16 bits, unsigned) holding a character of the Basic Multilingual
@@ -1442,6 +1499,42 @@ no digit 1 and U+0120 no space. `wcstold` is `wcstod` under a second name, and w
 `double` `wcstod` and `wcstold` are `wcstof` (§ The 32-bit double). A program converting to an integer
 links none of the floating code.
 
+**Wide input and output.** `fgetwc`, `getwc`, `getwchar`, `fgetws`, `ungetwc`, `fputwc`, `putwc`,
+`putwchar`, `fputws` and `fwide` (§7.24.3) read and write a wide-oriented stream's UTF-8, as § Streams
+describes: each is a function, none a macro, and each is a wide operation. A wide stream's
+`mbstate_t` is the `FILE`'s own.
+
+**The wprintf and wscanf families** (§7.24.2) take every directive of the printf and scanf families,
+§ Formatted output and § Formatted input, over a wide format: `fwprintf`, `wprintf`, `swprintf` and
+their `v` forms write wide characters, each through `fputwc` for a stream, and `fwscanf`, `wscanf`,
+`swscanf` and theirs read them, from a stream through `fgetwc`, the one read past an item pushed back
+with `ungetwc`, or from a wide string, whose null wide character or U+FFFF (`WEOF`) is its end. Their
+cores are the narrow ones compiled a second time over `wchar_t` (§ Porting: `__mica_wformat`,
+`__mica_wscan`, `__mica_wscan_float`), so they parse, convert, round and fail exactly as the narrow
+ones do. What converts between the widths:
+
+- **Output.** `%c` writes its `int` as `btowc` makes it a wide character — a byte from 0x80 up, which
+  is none, an encoding error — and `%s` its multibyte string as `mbrtowc` reads it, the precision the
+  most wide characters written; `%lc` and `%ls` write their wide characters as they are, `%c` and `%lc`
+  of 0 a null wide character. The width counts wide characters. An encoding error writes nothing of its
+  conversion, sets EILSEQ and makes the answer negative; the rest of the output is written. `swprintf`
+  stores at most n − 1 wide characters and a null one, and output of n or more — unlike `snprintf` —
+  answers a negative value (§7.24.2.3p3); n of 0 stores nothing.
+- **Input.** `%c`, `%s` and `%[` store the multibyte characters of the wide characters they read, as
+  `wcrtomb` makes them, and with `l` the wide characters themselves; a scan list holds any wide
+  character, its ranges comparing `wchar_t` values. A surrogate stored as multibyte is an encoding
+  error, an input failure with EILSEQ.
+
+The narrow families' `%lc`, `%ls` and `%l[` and the wide families' `c`, `s` and `[` share their
+conversions, `__mica_format_wide` and `__mica_scan_wide`. A program of the wide functions links the
+floating formatter or reader only when b8cc imports it, as a narrow one does: `wprintf(L"%d", n)`
+links none of the floating code.
+
+**`wcsftime`** (§7.24.5.1) is `strftime.c` compiled a second time over `wchar_t` (§ Porting): the
+format's characters, any wide character among them, are copied as they are, and each conversion is
+written as `strftime` writes it; output and its null wide character that do not fit `maxsize` answer
+0. `wchar.h` declares `struct tm` as an incomplete type, which `time.h` completes.
+
 ## Time
 
 `time.h` (C99 §7.23) is mica's own, written from C99 alone. **`time_t` is a signed 64-bit `long
@@ -1485,7 +1578,8 @@ limit and reaches back before 1970; **`clock_t` is `unsigned long`** and **`CLOC
   and `%g` the last two digits of the year's magnitude, so year −250 is `-250 -02 50`. A conversion
   C99 does not define is written as it stands (`%q`), a `%` ending the format as itself. It answers 0
   when the characters and the null character do not fit in `maxsize`, and writes nothing when
-  `maxsize` is 0.
+  `maxsize` is 0. `wcsftime` is the same text compiled over wide characters (§ Multibyte and wide
+  characters).
 
 The calendar's arithmetic is `__mica_tm` (time to fields, which `gmtime` and `mktime` share; days
 counted from 0000-03-01 in 400-year eras of 146097 days, so a leap day ends its year), and the names
@@ -1644,7 +1738,7 @@ Target sizes: `crt0` under 64 bytes, `string.h` complete under 1324 bytes, `prin
 bytes, `printf` with its floating conversions under 8128, strtod under 8064, `sscanf` under 2496 and
 scanf's floating conversions under 1088 more, the stream core under
 1136 bytes, the allocator under 768, `time.h` under 9856 and its `strftime` under 3392, the multibyte and wide characters under 4352 and
-their `mbrtowc` under 384; of the transcendental functions' C, exp under 2752, sin under
+their `mbrtowc` under 384, the wide input and output under 7808 and `wcsftime` under 3392; of the transcendental functions' C, exp under 2752, sin under
 7680, pow under 11008, and the double ones together under 73728; of the float functions' own C
 (§ The float forms), expf under 2304, sinf under 3328, powf under 6272, and every float member of
 `math.h` together under 45952. Each budget is the measurement below with about a tenth more, room for
@@ -1696,16 +1790,16 @@ pass):
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_files` | 0 (0) | `__format` | 1803 (2064) | `fopen` | 335 (392) |
+| `__mica_files` | 0 (0) | `__format` | 1855 (2122) | `fopen` | 335 (392) |
 | `__mica_flush` | 118 (168) | `printf` | 28 (36) | `fclose` | 75 (104) |
-| `__mica_put` | 239 (287) | `vprintf` | 17 (19) | `fflush` | 76 (94) |
-| `__mica_in` | 88 (121) | `fprintf` | 27 (35) | `setvbuf` | 135 (157) |
+| `__mica_put` | 247 (293) | `vprintf` | 17 (19) | `fflush` | 76 (94) |
+| `__mica_in` | 94 (125) | `fprintf` | 27 (35) | `setvbuf` | 135 (157) |
 | `__mica_get` | 283 (367) | `vfprintf` | 126 (156) | `setbuf` | 29 (31) |
 | `fputc` | 39 (44) | `sprintf` | 27 (35) | `fgets` | 92 (125) |
 | `fgetc` | 35 (39) | `vsprintf` | 55 (66) | `fputs` | 42 (51) |
 | `putchar` | 13 (15) | `snprintf` | 30 (38) | `puts` | 41 (45) |
 | `getchar` | 9 (11) | `vsnprintf` | 66 (76) | `fread` | 41 (47) |
-| `putc` | 12 (14) | `__mica_scan` | 2180 (2475) | `fwrite` | 41 (47) |
+| `putc` | 12 (14) | `__mica_scan` | 2305 (2602) | `fwrite` | 41 (47) |
 | `getc` | 8 (10) | `scanf` | 28 (36) | `ungetc` | 64 (86) |
 | | | `vscanf` | 17 (19) | `feof`, `ferror` | 8 (15) each |
 | | | `fscanf` | 27 (35) | `clearerr` | 18 (24) |
@@ -1719,7 +1813,7 @@ pass):
 | | | | | `freopen` | 124 (150) |
 | | | | | `tmpnam`, `__mica_tmpname` | 104 (122), 97 (120) |
 | | | | | `tmpfile` | 275 (306) |
-| **total** | **844 (1076)** | **total** | **4528 (5202)** | **total** | **2468 (2942)** |
+| **total** | **858 (1086)** | **total** | **4705 (5387)** | **total** | **2468 (2942)** |
 
 `tmpfile`'s table of each stream's name is `FOPEN_MAX` shorts of `.bss`, and the hook through which
 `fclose` and `exit` remove one two bytes beside `exit`.
@@ -1766,9 +1860,26 @@ The multibyte and wide characters come to 3851 bytes (4542), and `wcstod` and `w
 conversions share `strtol`'s and `strtod`'s cores, which reading a wide string made 124 bytes larger
 each for `__mica_strto` and `__mica_strtoll` and 226 for `__mica_strtod`.
 
+| wide streams | bytes | wide families | bytes | built twice, conversions | bytes |
+| --- | --- | --- | --- | --- | --- |
+| `__mica_wide` | 78 (99) | `fwprintf`, `wprintf`, `swprintf` | 27 (35), 28 (36), 30 (38) | `__mica_wformat` | 1810 (2047) |
+| `fgetwc`, `getwc`, `getwchar` | 229 (290), 8 (10), 9 (11) | `vfwprintf`, `vwprintf`, `vswprintf` | 65 (74), 17 (19), 82 (94) | `__mica_wscan` | 2213 (2499) |
+| `fputwc`, `putwc`, `putwchar` | 126 (143), 12 (14), 13 (15) | `fwscanf`, `wscanf`, `swscanf` | 27 (35), 28 (36), 27 (35) | `__mica_wscan_float` | 985 (1045) |
+| `ungetwc` | 115 (144) | `vfwscanf`, `vwscanf`, `vswscanf` | 65 (74), 17 (19), 37 (41) | `__mica_format_wide` | 518 (598) |
+| `fgetws`, `fputws` | 124 (160), 71 (87) | | | `__mica_scan_wide` | 217 (252) |
+| `fwide` | 88 (129) | | | | |
+| **total** | **873 (1102)** | **total** | **450 (536)** | **total** | **5743 (6441)** |
+
+The wide input and output come to 7066 bytes (8079) and are held under 7808 (the three hooks, each two
+bytes of `.rodata`, apart); `wcsftime`, `strftime.c` built wide, is 3068 (3319), held under
+`strftime`'s 3392. `__mica_wformat`, `__mica_wscan` and `__mica_wscan_float` are `__format`,
+`__mica_scan` and `__mica_scan_float` built a second time (§ Porting), within a few bytes of them.
+A program calling `wprintf("%d")` links 3581 bytes of mica's `.text` (9357 with `-mint32`) and one
+calling `swscanf("%d")` 3986 (10093), against 2464 and 2958 for `printf` and `sscanf`.
+
 | floating conversions | bytes | assembly | bytes |
 | --- | --- | --- | --- |
-| `__mica_format_float` | 4690 (5273) | `__mica_halve12` | 123 |
+| `__mica_format_float` | 4692 (5278) | `__mica_halve12` | 123 |
 | `__mica_unpack` | 489 (495) | `__mica_quadruple` | 77 |
 | `__mica_pack` | 2096 (2149) | `__mica_big_mul10` | 70 |
 | `__mica_strtod` | 5286 (5819) | `__mica_big_mul125` | 78 |
@@ -1776,9 +1887,10 @@ each for `__mica_strto` and `__mica_strtoll` and 226 for `__mica_strtod`.
 | `__mica_fpwork` | 0 (784 bytes of `.bss`) | `__mica_big_half` | 21 |
 | `__mica_scan_float` | 985 (1045) | `__mica_float_hook` | 0 (2 bytes of `.rodata`) |
 | | | `__mica_scan_hook` | 0 (2 bytes of `.rodata`) |
+| | | `__mica_wide_hook`, `__mica_scan_wide_hook`, `__mica_wscan_hook` | 0 (2 bytes of `.rodata`) each |
 | | | each alias (`fabsl`, …) | 3 |
 | `wcstod`, `wcstof` | 89 (92), 46 (51) | | |
-| **total** | **13859 (15115)** | **total** | **429, and 111 of aliases** |
+| **total** | **13861 (15120)** | **total** | **429, and 111 of aliases** |
 
 | `math.h`: cores | bytes | `math.h`: double | bytes | `math.h`: float | bytes |
 | --- | --- | --- | --- | --- | --- |
@@ -1855,7 +1967,7 @@ bytes (5716).
 Positioning — `fseek`, `ftell`, `rewind`, `fgetpos` and `fsetpos` — is 695 of them (802), linked only
 by a program that positions; `ftell` is the largest, its corrections being 32-bit arithmetic on the
 position, and `fopen` carries the marking of an appending stream. Positioning is outside the stream
-core. `__mica_files` is data: the table, 8 slots of 14 bytes in `.data`, and the console buffers, 257
+core. `__mica_files` is data: the table, 8 slots of 17 bytes in `.data`, and the console buffers, 257
 bytes of `.bss`.
 
 **Built with `-mint32`** the library's C comes to 191240 bytes with the pass, against 146120, and the
@@ -1865,8 +1977,9 @@ against 4209; the float members, with more integer work, come to 52409 against 4
 against 323, `__mica_rem_pio2f` 3171 against 1632): every
 `int` local, argument and result is four bytes, held in X:D and computed in memory a byte at a time,
 and multiplication, division and variable shifts of an `int` call the 32-bit helpers. `__format` is
-4311 bytes (1803), `__mica_format_float` 10686 (4690), `__mica_strtod` 8972 (4847), `__mica_strto` 1205 (554), `__mica_strtoll` 1488 (834), `malloc` 1124 (459), `qsort` 823 (322), `fopen` 914
-(335), the stream core's `__mica_put` 759 (239); the ctype functions grow most for their size
+4458 bytes (1855), `__mica_format_float` 10691 (4692), `__mica_strtod` 9775 (5286), `__mica_strto` 1417 (678),
+`__mica_strtoll` 1700 (958), `malloc` 1124 (459), `qsort` 823 (322), `fopen` 914 (335), the stream core's
+`__mica_put` 823 (247); the ctype functions grow most for their size
 (`isalpha` 151 against 40), each now comparing a 32-bit argument. No budget holds them
 (`int32_library_sizes` prints every member both ways).
 
@@ -1876,9 +1989,9 @@ The stubs these call are `libb8host.b8a`'s, not counted here (`rt_host_library_m
 same tail), `_isatty` 20, `_exit` 6 and `_abort` 2.
 
 **The stream core** — `putchar`, `getchar`, `fputc`, `fgetc`, the five `__mica_` members, `exit`,
-`abort` and `raise` — comes to 1032 bytes of its 1136 (1294 without the pass). Every program carries part of it,
+`abort` and `raise` — comes to 1046 bytes of its 1136 (1304 without the pass). Every program carries part of it,
 since `exit` flushes the streams: a program that only writes links `putchar`, `fputc`, `__mica_put`,
-`__mica_flush` and `exit`, 483 bytes (609) — `exit`'s test of the `atexit` hook is nine of them — and
+`__mica_flush` and `exit`, 491 bytes (615) — `exit`'s test of the `atexit` hook is nine of them — and
 a program that links `abort` (an `assert` does) carries `raise` too: 134 bytes against the 4 `abort`
 was when it called `_abort` alone, and the 32-byte table (§ Signals). Reading adds `fgetc`, `__mica_in` and `__mica_get`, 406
 more (527).
