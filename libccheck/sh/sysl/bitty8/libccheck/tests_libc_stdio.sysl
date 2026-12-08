@@ -1,6 +1,9 @@
 module sh.sysl.bitty8.libccheck
 @tests
 
+import sysl.buf.{Buf, buf}
+import cc.sh.sysl.bitty8.cc.*
+
 // `stdio.h`'s printf family and `puts`, compiled by this compiler into `libc.b8a`, each conversion,
 // flag, width and precision held to what C99 §7.19.6.1 prints (`docs/libc.md` § printf subset), as
 // host clang's printf printed it when the test was written. The values are 16-bit ones (`int16_t`,
@@ -406,3 +409,25 @@ stdio_printf_crosses_its_buffer_at_every_offset()
             return 0;
         }
         """, want + "\n820 ")
+
+// What a program writing one `int` links of mica's `.text`, at either width of `int`, against the
+// same program without the call, printed for `docs/libc.md` § Size budget and held to what it is. On
+// the first revision of the instruction set the same four were 2009, 1937, 4848 and 4589 (its `CLR r`
+// a byte shorter than `LD r, #0`, its `CLR B / CLR A` a byte longer than `CLR D`); the runs take 18 to
+// 32 instructions fewer now.
+@test
+stdio_what_writing_an_int_costs()
+    val decls = "volatile int a = -1234;\n"
+    var got: Buf[string] = buf()
+
+    for target in [default_target(), int32_target()]
+        val members = libc_members(true, target, transcendental = false)
+
+        for (name, call) in [("printf(\"%d\")", "printf(\"%d\", a);"), ("sprintf(\"%d\")", "char s[8]; sprintf(s, \"%d\", a);")]
+            val c = cost_of(decls, call, members, target)
+
+            print(s"printf cost: int ${target.int_size * 8} bits, ${name}: ${c.bytes} bytes (${c.bss} bss, mica .text ${c.text}), ${c.steps} instructions")
+            got.push(s"${c.text}")
+
+    assert_eq(got.join(" "), "2020 1946 4856 4596")
+end stdio_what_writing_an_int_costs

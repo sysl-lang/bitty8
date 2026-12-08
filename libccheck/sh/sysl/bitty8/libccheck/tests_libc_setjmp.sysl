@@ -251,7 +251,7 @@ jmp_longjmp_gives_back_y()
         .back:  PUSH D
                 MOV  D, Y
                 ADD  B, [SP+0]
-                CLR  A
+                LD   A, #0
                 ADD  SP, #2
                 POP  Y
                 RET
@@ -275,7 +275,7 @@ jmp_longjmp_gives_back_y()
 jmp_the_peephole_pass_treats_setjmp_as_any_call()
     val e = line_effect(Inst.Call(0), "setjmp")
 
-    assert_eq(e.writes, R_D | R_X | FLAGS)
+    assert_eq(e.writes, R_D | R_X | FLAGS | F_H)
     assert_eq(e.reads, R_Y | R_SP)
     assert(e.call)
     assert(e.loads)
@@ -287,6 +287,7 @@ jmp_setjmp_and_longjmp_sizes()
     val m = libc_asm_members()
 
     assert_eq(m[0].name, "setjmp.s")
-    assert_eq(asm_text_bytes(m[0]), 15)
+    // 14 from 15: `CLR D` for the `CLR B / CLR A` the first revision had.
+    assert_eq(asm_text_bytes(m[0]), 14)
     assert_eq(m[1].name, "longjmp.s")
     assert_eq(asm_text_bytes(m[1]), 17)

@@ -30,13 +30,23 @@ length(op: u8) -> usize
     val m = op & 0x07
 
     if row <= 9 then
-        // `ST`'s m = 0 and 1 and `SUB`/`SBC`'s m = 1 are one-byte instructions in borrowed slots.
-        if row == 1 && m <= 1 then return 1
-        if (row == 4 || row == 5) && m == 1 then return 1
+        // Mode 4's column holds the 16-bit operations on D: one byte, two with an offset, three with
+        // a word.
+        if m == 4 then
+            return op match
+                0x04 | 0x0C | 0x14 | 0x1C | 0x64 | 0x6C | 0x8C -> 1
+                0x2C | 0x5C | 0x9C -> 3
+                _ -> 2
+
+        // `ST`'s m = 0 and 1 are `PUSH M`: `PUSH [nn]` three bytes, the indexed forms two.
+        if row == 1 && m <= 1 then return if op == 0x10 then 3 else 2
+        // `SUB`'s m = 1 is `ADD X, X` / `ADD X, Y`.
+        if row == 4 && m == 1 then return 1
 
         return 1 + mode_bytes(m)
 
     row match
+        0xB -> if low == 0xE then 2 else 1
         0xC | 0xD ->
             if low >= 12 then
                 if row == 0xC then 3 else 1
@@ -44,7 +54,7 @@ length(op: u8) -> usize
                 3
             else
                 2
-        0xE -> if low == 0xF then 1 else 2
+        0xE -> if low >= 0xD then 1 else 2
         0xF ->
             low match
                 0x0 | 0x1 | 0x9 | 0xA | 0xB -> 3
@@ -79,30 +89,30 @@ instruction(op: u8, b1: u8, b2: u8) -> Inst
     val nn = u16(b1) | (u16(b2) << 8)
     val o = i8.wrap(b1)
 
+    if row <= 9 && m == 4 then return on_d(op, b1, nn, o)
+
     row match
         0x0 -> Ld(r, src(m, b1, nn, o))
         0x1 ->
             m match
-                0 -> Unary(Clr, r)
-                1 -> Unary(Sar, r)
-                _ -> St(mem8(m, nn, o), r)
+                0 -> PushMem(if r == A then Mem16.Abs(nn) else Mem16.IdxY(o))
+                1 -> PushMem(if r == A then Mem16.IdxX(o) else Mem16.Stk(b1))
+                _ -> St(mem8(m, b1, nn, o), r)
         0x2 -> Alu(Add, r, src(m, b1, nn, o))
         0x3 -> Alu(Adc, r, src(m, b1, nn, o))
         0x4 ->
-            if m == 1 then AddPtrPtr(X, if r == A then X else Y)
-            else Sub(r, reg_mem(m, nn, o))
-        0x5 ->
-            if m == 1 then AddPtrPtr(Y, if r == A then X else Y)
-            else Sbc(r, reg_mem(m, nn, o))
+            if m == 1 then AddXPtr(if r == A then X else Y)
+            else Sub(r, reg_mem(m, b1, nn, o))
+        0x5 -> Alu(Sbc, r, src(m, b1, nn, o))
         0x6 -> Alu(And, r, src(m, b1, nn, o))
         0x7 -> Alu(Or, r, src(m, b1, nn, o))
         0x8 -> Alu(Xor, r, src(m, b1, nn, o))
         0x9 -> Alu(Cmp, r, src(m, b1, nn, o))
         0xA -> Unary(unary_op(m), r)
-        0xB -> row_b(low)
+        0xB -> row_b(low, b1)
         0xC ->
             if low >= 12 then LdImm16(word(low & 3), nn)
-            else LdMem16(word_mem(low >> 2), mem16(low & 3, nn, o))
+            else LdMem16(word_mem(low >> 2), mem16(low & 3, b1, nn, o))
         0xD ->
             if low >= 12 then
                 low match
@@ -111,41 +121,68 @@ instruction(op: u8, b1: u8, b2: u8) -> Inst
                     0xE -> MovDPtr(X)
                     _ -> MovDPtr(Y)
             else
-                StMem16(mem16(low & 3, nn, o), word_mem(low >> 2))
+                StMem16(mem16(low & 3, b1, nn, o), word_mem(low >> 2))
         0xE ->
-            if low == 0 then Jr(o)
-            elif low == 0xF then Hlt
-            else Branch(cond(low - 1), o)
+            low match
+                0x0 -> Jr(o)
+                0xD -> SarA
+                0xE -> Daa
+                0xF -> Hlt
+                _ -> Branch(cond(low - 1), o)
         _ -> row_f(low, nn)
 end instruction
 
-// Source mode `m` with its operand: `b1` is an immediate's byte, `nn` an absolute address, `o` an
-// offset.
+// Mode 4's column of rows 0–9: the 16-bit operations on D, `INC`/`DEC [SP+o]` (§8). `b1` is an
+// unsigned offset from SP, `o` the same byte as a signed offset from X, `nn` a word.
+private on_d(op: u8, b1: u8, nn: u16, o: i8) -> Inst = op match
+    0x04 -> ShiftD(Shl)
+    0x0C -> ShiftD(Rol)
+    0x14 -> ShiftD(Shr)
+    0x1C -> ShiftD(Ror)
+    0x24 -> AddD(DSrc.Stk(b1))
+    0x2C -> AddD(DSrc.Imm(nn))
+    0x34 -> AdcD(b1)
+    0x3C -> AddD(DSrc.IdxX(o))
+    0x44 -> SubD(DMem.Stk(b1))
+    0x4C -> SubD(DMem.IdxX(o))
+    0x54 -> SbcD(DStkImm.Stk(b1))
+    0x5C -> SbcD(DStkImm.Imm(nn))
+    0x64 -> ShiftD(Sar)
+    0x6C -> ClrD
+    0x74 -> IncStk(b1)
+    0x7C -> DecStk(b1)
+    0x84 -> CmpD(DSrc.IdxX(o))
+    0x8C -> NegD
+    0x94 -> CmpD(DSrc.Stk(b1))
+    _ -> CmpD(DSrc.Imm(nn))
+end on_d
+
+// Source mode `m` with its operand: `b1` is an immediate's byte or an offset from SP, `nn` an
+// absolute address, `o` an offset from X or Y.
 private src(m: u8, b1: u8, nn: u16, o: i8) -> Src = m match
     0 -> Other
     1 -> Imm(b1)
-    _ -> Mem(mem8(m, nn, o))
+    _ -> Mem(mem8(m, b1, nn, o))
 
-// Source mode `m` for `SUB`/`SBC`, whose m = 1 is never read here.
-private reg_mem(m: u8, nn: u16, o: i8) -> RegMem =
-    if m == 0 then Other else Mem(mem8(m, nn, o))
+// Source mode `m` for `SUB`, whose m = 1 is never read here.
+private reg_mem(m: u8, b1: u8, nn: u16, o: i8) -> RegMem =
+    if m == 0 then Other else Mem(mem8(m, b1, nn, o))
 
-// Memory mode `m`, 2–7.
-private mem8(m: u8, nn: u16, o: i8) -> Mem8 = m match
+// Memory mode `m`: 2, 3, 5, 6 or 7 (4 is never read here).
+private mem8(m: u8, b1: u8, nn: u16, o: i8) -> Mem8 = m match
     2 -> Abs(nn)
     3 -> IndX
-    4 -> IndY
     5 -> IdxX(o)
     6 -> IdxY(o)
-    _ -> Stk(o)
+    _ -> Stk(b1)
 end mem8
 
 // 16-bit memory mode `M`, 0–3.
-private mem16(mm: u8, nn: u16, o: i8) -> Mem16 = mm match
+private mem16(mm: u8, b1: u8, nn: u16, o: i8) -> Mem16 = mm match
     0 -> Abs(nn)
     1 -> IdxX(o)
     2 -> IdxY(o)
-    _ -> Stk(o)
+    _ -> Stk(b1)
 
 private unary_op(k: u8) -> UnaryOp = k match
     0 -> Inc
@@ -188,12 +225,10 @@ private cond(k: u8) -> Cond = k match
     8 -> LT
     9 -> GE
     10 -> GT
-    11 -> LE
-    12 -> HI
-    _ -> LS
+    _ -> LE
 end cond
 
-private row_b(low: u8) -> Inst = low match
+private row_b(low: u8, b1: u8) -> Inst = low match
     0x0 | 0x1 | 0x2 | 0x3 -> Push(stack_reg(low))
     0x4 | 0x5 | 0x6 | 0x7 -> Pop(stack_reg(low - 4))
     0x8 -> IncPtr(X)
@@ -202,7 +237,7 @@ private row_b(low: u8) -> Inst = low match
     0xB -> DecPtr(Y)
     0xC -> MovSpX
     0xD -> MovXSp
-    0xE -> Exg
+    0xE -> LeaX(b1)
     _ -> Nop
 end row_b
 
@@ -214,8 +249,8 @@ private row_f(low: u8, nn: u16) -> Inst = low match
     0x4 -> Ret
     0x5 -> Reti
     0x6 -> Trap
-    0x7 -> AddPtrD(X)
-    0x8 -> AddPtrD(Y)
+    0x7 -> AddXD
+    0x8 -> ExtX
     0x9 -> AddImm16(X, nn)
     0xA -> AddImm16(Y, nn)
     0xB -> AddImm16(SP, nn)

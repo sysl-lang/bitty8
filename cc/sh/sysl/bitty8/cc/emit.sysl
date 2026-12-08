@@ -21,7 +21,8 @@ enum Line
     Br(cc: string, target: string)
 
 // Memory an instruction reaches, as the generator names it: `[SP+o]`, `[X+o]`, `[X]` (whose 16-bit
-// form is `[X+0]`), `[Y+o]`, `[Y]`, or the object with static storage at `label + off`.
+// form is `[X+0]`), `[Y+o]`, `[Y]` (written `[Y+0]`, the machine having no mode of its own for it),
+// or the object with static storage at `label + off`.
 enum MemRef
     Stk(o: i64)
     IdxX(o: i64)
@@ -33,17 +34,17 @@ end MemRef
 
 // `m` as an 8-bit memory operand.
 mem8(m: MemRef) -> Mem8 = m match
-    Stk(o) -> Mem8.Stk(i8(o))
+    Stk(o) -> Mem8.Stk(u8(o))
     IdxX(o) -> Mem8.IdxX(i8(o))
     IndX -> Mem8.IndX
     IdxY(o) -> Mem8.IdxY(i8(o))
-    IndY -> Mem8.IndY
+    IndY -> Mem8.IdxY(0)
     Sym(_, off) -> Mem8.Abs(u16.wrap(off))
 end mem8
 
 // `m` as a 16-bit memory operand; `[X]` and `[Y]` are `[X+0]` and `[Y+0]` there.
 mem16(m: MemRef) -> Mem16 = m match
-    Stk(o) -> Mem16.Stk(i8(o))
+    Stk(o) -> Mem16.Stk(u8(o))
     IdxX(o) -> Mem16.IdxX(i8(o))
     IndX -> Mem16.IdxX(0)
     IdxY(o) -> Mem16.IdxY(i8(o))
@@ -62,7 +63,6 @@ abs_word(i: Inst) -> Option[u16] = i match
     St(m, _) -> mem8_word(m)
     Alu(_, _, s) -> src_word(s)
     Sub(_, s) -> reg_mem_word(s)
-    Sbc(_, s) -> reg_mem_word(s)
     LdMem16(_, m) -> mem16_word(m)
     StMem16(m, _) -> mem16_word(m)
     LdImm16(_, nn) -> Some(nn)
@@ -210,7 +210,7 @@ impl Gen
 
     // `SBC r, m`.
     sbc8(*self, r: Reg, m: MemRef)
-        self.ins_sym(Sbc(r, RegMem.Mem(mem8(m))), mem_sym(m))
+        self.ins_sym(Alu(AluOp.Sbc, r, Src.Mem(mem8(m))), mem_sym(m))
 
     // `LD p, m`.
     ld16(*self, p: WordMem, m: MemRef)

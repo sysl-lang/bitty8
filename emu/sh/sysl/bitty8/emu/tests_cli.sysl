@@ -12,9 +12,9 @@ import sysl.text.{Search, from_utf8_lossy}
 
 // Sums 1..10 and exits with the sum, the exit's block the word D pushes:
 //
-//     CLR A / LD B, #10 / loop: ADD A, B / DEC B / JNZ loop / EXG / PUSH D / MOV X, SP / TRAP 0
+//     CLR D / LD A, #10 / loop: ADD B, A / DEC A / JNZ loop / EXT X / PUSH D / MOV X, SP / TRAP 0
 private sum_program() -> Buf[u8]
-    var code = assemble([Unary(Clr, A), Ld(B, Imm(10)), Alu(Add, A, Other), Unary(Dec, B), Branch(NZ, -4), Exg,
+    var code = assemble([ClrD, Ld(A, Imm(10)), Alu(Add, B, Other), Unary(Dec, A), Branch(NZ, -4), ExtX,
         Push(StackReg.D), MovXSp, Trap])
 
     code.push(0)
@@ -49,7 +49,7 @@ sum_of_one_to_ten_exits_55()
 
     setup_bytes(&t, sum_program().view(), [])
     assert_eq(t.m.run(1000), Exited(55))
-    // CLR, LD, then ten rounds of ADD / DEC / JNZ, EXG, PUSH, MOV, TRAP.
+    // CLR, LD, then ten rounds of ADD / DEC / JNZ, EXT, PUSH, MOV, TRAP.
     assert_eq(t.m.instructions, 2 + 30 + 4)
 
 @test
@@ -235,9 +235,10 @@ trace_prints_each_instruction_with_the_registers()
     val r = run(sum_program().view(), Options("prog.bin", Some(0x0200), true, 0, None, None))
 
     assert_eq(r.status, 55)
-    assert(r.err.starts_with("0200  CLR A"))
-    assert(r.err.contains("\n0201  LD B, #0x0A"))
-    assert(r.err.contains("\n0203  ADD A, B       A=00 B=0A X=0000 Y=0000 SP=0000 F="))
+    assert(r.err.starts_with("0200  CLR D"))
+    assert(r.err.contains("\n0201  LD A, #0x0A"))
+    assert(r.err.contains("\n0203  ADD B, A       A=0A B=00 X=0000 Y=0000 SP=0000 F="))
+    assert(r.err.contains("\n0207  EXT X"))
     assert(r.err.contains("\n020A  TRAP"))
 
     var lines = 0

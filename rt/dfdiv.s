@@ -69,7 +69,7 @@ div:      LD   A, [Y+S]
           RET
 .afin:    CMP  B, #2         ; x / inf is 0
           JNZ  .bfin
-          CLR  A
+          LD   A, #0
           ST   [Y+C], A
           RET
 .bfin:    CMP  B, #0
@@ -97,7 +97,7 @@ div:      LD   A, [Y+S]
           ST   [Y+R+4], D
           LD   D, [Y+M+6]
           ST   [Y+R+6], D
-          CLR  A
+          LD   A, #0
           ST   [Y+R+8], A
           LD   A, [Y+M+0]    ; R < b's significand: R doubled, E one less
           CMP  A, [Y+BM+0]
@@ -123,7 +123,7 @@ div:      LD   A, [Y+S]
           ST   [Y+E], D
 .go:      LD   X, #64
 .step:    CALL __fp_shl1     ; the quotient doubled
-          CLR  B
+          LD   B, #0
           LD   A, [Y+R+0]    ; R -= b's significand
           SUB  A, [Y+BM+0]
           ST   [Y+R+0], A

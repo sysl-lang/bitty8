@@ -14,7 +14,7 @@ _start: LD   SP, #__stack_top
         TRAP
         .byte 3
 
-        CLR  A                  ; A = sum, B = count
+        LD   A, #0              ; A = sum, B = count
         LD   B, #7
         LD   X, #dst
 .sum:   ADD  A, [X]
@@ -23,7 +23,7 @@ _start: LD   SP, #__stack_top
         JNZ  .sum
 
         LD   B, A               ; exit(sum), the status pushed as its block
-        CLR  A
+        LD   A, #0
         PUSH D
         MOV  X, SP
         TRAP
@@ -31,7 +31,7 @@ _start: LD   SP, #__stack_top
 
 ; X = source, Y = destination, B = count (1–255)
 copy:   LD   A, [X]
-        ST   [Y], A
+        ST   [Y+0], A
         INC  X
         INC  Y
         DEC  B

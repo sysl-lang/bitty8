@@ -1,0 +1,164 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// `DAA` (`docs/bitty8.md` §5): every A × C × H, under F's other bits clear and set, against a model in
+// plain integers; the packed BCD sums worked by hand, through the `ADD` or `ADC` whose H it reads;
+// the four-digit chain of §9 and a subtraction by the ten's complement.
+
+import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, Mem8, AluOp}
+
+// What `DAA` leaves with A = `a` and F = `f`, written as the decimal-adjust rule of the 6800 and Z80
+// rather than as §5's nibble test: add 6 when the low digit overflowed (H) or is past 9, add 0x60
+// and carry when the byte overflowed (C) or is past 0x99. N and Z from the new A, V cleared, C set
+// or kept, I and H kept.
+private ref_daa(a: u8, f: u8) -> Out
+    val x = int(a)
+    val half = f & 0x20 != 0
+    var carry = f & 0x01 != 0
+    var add = 0
+
+    if half || x % 16 > 9 then add += 6
+
+    if carry || x > 0x99
+        add += 0x60
+        carry = true
+
+    val r = u8((x + add) % 256)
+
+    Out(r, (f & 0x30) | (if r >= 128 then 0x08 else 0) | (if r == 0 then 0x02 else 0) | (if carry then 0x01 else 0))
+end ref_daa
+
+// The model on values worked by hand from §5's rule.
+@test
+daa_model_worked_examples()
+    // 0x9A: lo 10 > 9 gives 0x06, hi 9 > 8 with lo > 9 gives 0x60; 0x9A + 0x66 = 0x100.
+    assert_eq(ref_daa(0x9A, 0x00), Out(0x00, 0x03))
+    assert_eq(ref_daa(0x7D, 0x00), Out(0x83, 0x08))
+    assert_eq(ref_daa(0x10, 0x20), Out(0x16, 0x20))
+    assert_eq(ref_daa(0x20, 0x01), Out(0x80, 0x09))
+    assert_eq(ref_daa(0x99, 0x00), Out(0x99, 0x08))
+    assert_eq(ref_daa(0xA0, 0x00), Out(0x00, 0x03))
+    assert_eq(ref_daa(0x00, 0x21), Out(0x66, 0x21))
+    assert_eq(ref_daa(0xFF, 0x1C), Out(0x65, 0x11))
+
+// Every A, C and H, with I, N, V and Z all clear and all set: 2,048 cases. A alone and F change;
+// B, X, Y, SP keep their values and PC steps one byte.
+@test
+daa_exhaustive()
+    var t = blank()
+
+    setup(&t, [Inst.Daa], [])
+
+    for x in 0..<256
+        for c in [u8(0), 0x01]
+            for h in [u8(0), 0x20]
+                for rest in [u8(0), 0x1E]
+                    val a = u8(x)
+                    val f = rest | c | h
+
+                    t.m.a = a
+                    t.m.b = a ^ 0x5A
+                    t.m.x = 0x1357
+                    t.m.y = 0x2468
+                    t.m.sp = 0x7FF0
+                    t.m.f = f
+                    t.m.pc = ORIGIN
+
+                    var want = regs(&t.m)
+                    val e = ref_daa(a, f)
+
+                    assert_eq(t.m.step(), Ran)
+                    want.a = e.r
+                    want.f = e.f
+                    want.pc = ORIGIN + 1
+                    if regs(&t.m) != want then assert_eq(s"DAA A=$a F=$f: ${regs(&t.m)}", s"DAA A=$a F=$f: $want")
+end daa_exhaustive
+
+// `ADD A, #b` then `DAA` from A = `a` and F = `f`: A, and F with I clear.
+private bcd_add(t: *Bench, a: u8, b: u8, f: u8) -> (u8, u8)
+    setup(t, [], [])
+    t.m.a = a
+    t.m.f = f
+    exec(&t.m, Inst.Alu(AluOp.Add, Reg.A, Src.Imm(b)))
+    exec(&t.m, Inst.Daa)
+    (t.m.a, t.m.f)
+
+@test
+daa_after_add_gives_the_decimal_sum()
+    var t = blank()
+
+    // 45 + 38 = 83: the low digit 0xD is past 9.
+    assert_eq(bcd_add(&t, 0x45, 0x38, 0), (u8(0x83), u8(0x08)))
+    // 99 + 1 = 100: both digits roll over, C carries the hundred, Z.
+    assert_eq(bcd_add(&t, 0x99, 0x01, 0), (u8(0x00), u8(0x03)))
+    // 8 + 8 = 16: the binary sum 0x10 looks decimal; only H, set by the ADD, says it is not.
+    assert_eq(bcd_add(&t, 0x08, 0x08, 0), (u8(0x16), u8(0x20)))
+    // 90 + 90 = 180: the ADD's carry says the high digit overflowed.
+    assert_eq(bcd_add(&t, 0x90, 0x90, 0), (u8(0x80), u8(0x09)))
+    // 58 + 46 = 104: 0x9E, the high digit 9 with the low past 9.
+    assert_eq(bcd_add(&t, 0x58, 0x46, 0), (u8(0x04), u8(0x01)))
+    // 99 + 99 = 198: H and C both from the ADD.
+    assert_eq(bcd_add(&t, 0x99, 0x99, 0), (u8(0x98), u8(0x29)))
+    // 40 + 40 = 80: the ADD's overflow, V, is cleared; nothing is adjusted.
+    assert_eq(bcd_add(&t, 0x40, 0x40, 0), (u8(0x80), u8(0x08)))
+    // 0 + 0 = 0, with C and Z coming in: the ADD clears C, Z is set afresh.
+    assert_eq(bcd_add(&t, 0x00, 0x00, 0x03), (u8(0x00), u8(0x02)))
+end daa_after_add_gives_the_decimal_sum
+
+// Z is the adjusted byte's own, not sticky; H passes through `DAA` untouched.
+@test
+daa_z_is_not_sticky_and_h_is_kept()
+    var t = blank()
+
+    setup(&t, [], [])
+    t.m.a = 0x9A
+    t.m.f = 0
+    exec(&t.m, Inst.Daa)
+    assert_eq(t.m.a, 0x00)
+    assert_eq(flags(&t.m), "ZC")
+
+    t.m.a = 0x12
+    t.m.f = FLAG_Z | FLAG_H
+    exec(&t.m, Inst.Daa)
+    assert_eq(t.m.a, 0x18)
+    assert_eq(t.m.f, FLAG_H)
+
+// §9's four-digit add: `LD A, [a] / ADD A, [b] / DAA / ST [c], A`, then `ADC` for the high digits.
+private bcd_word(t: *Bench, a: u16, b: u16) -> (u16, bool)
+    setup(t, [], [])
+    t.m.write16(0x3000, a)
+    t.m.write16(0x3002, b)
+    exec(&t.m, Inst.Ld(Reg.A, Src.Mem(Mem8.Abs(0x3000))))
+    exec(&t.m, Inst.Alu(AluOp.Add, Reg.A, Src.Mem(Mem8.Abs(0x3002))))
+    exec(&t.m, Inst.Daa)
+    exec(&t.m, Inst.St(Mem8.Abs(0x3004), Reg.A))
+    exec(&t.m, Inst.Ld(Reg.A, Src.Mem(Mem8.Abs(0x3001))))
+    exec(&t.m, Inst.Alu(AluOp.Adc, Reg.A, Src.Mem(Mem8.Abs(0x3003))))
+    exec(&t.m, Inst.Daa)
+    exec(&t.m, Inst.St(Mem8.Abs(0x3005), Reg.A))
+    (t.m.read16(0x3004), t.m.flag(FLAG_C))
+
+@test
+daa_chains_a_four_digit_sum()
+    var t = blank()
+
+    assert_eq(bcd_word(&t, 0x1999, 0x0001), (u16(0x2000), false))
+    assert_eq(bcd_word(&t, 0x9999, 0x0001), (u16(0x0000), true))
+    assert_eq(bcd_word(&t, 0x1234, 0x5678), (u16(0x6912), false))
+    assert_eq(bcd_word(&t, 0x5050, 0x4950), (u16(0x0000), true))
+    assert_eq(bcd_word(&t, 0x0909, 0x0909), (u16(0x1818), false))
+
+// BCD subtraction adds the ten's complement (§5): 45 − 17 = 45 + (0x99 − 0x17) + 1, C set meaning no
+// borrow; 17 − 45 leaves 72, the ten's complement of 28, with C clear.
+@test
+daa_subtracts_by_the_tens_complement()
+    var t = blank()
+
+    for (a, b, r, c) in [(u8(0x45), u8(0x17), u8(0x28), true), (u8(0x17), u8(0x45), u8(0x72), false)]
+        setup(&t, [], [])
+        t.m.a = a
+        exec(&t.m, Inst.Sec)
+        exec(&t.m, Inst.Alu(AluOp.Adc, Reg.A, Src.Imm(0x99 - b)))
+        exec(&t.m, Inst.Daa)
+        assert_eq(t.m.a, r)
+        assert_eq(t.m.flag(FLAG_C), c)

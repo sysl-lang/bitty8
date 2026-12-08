@@ -28,7 +28,7 @@ __mica_halve12:
         LD   X, [X+0]
         ADD  X, D              ; X: just past the digits
         LD   B, #12
-        CLR  A
+        LD   A, #0
 .pad:   ST   [X], A
         INC  X
         DEC  B
@@ -36,7 +36,7 @@ __mica_halve12:
         ST   [SP+4], X
         LD   X, [SP+12]
         LD   X, [X+0]          ; X: the next digit to read
-        CLR  B
+        LD   B, #0
         ST   [SP+2], D         ; r = 0 (A and B are both 0)
         ST   [SP+6], D         ; none dropped
 .lead:  CALL .step
@@ -50,14 +50,14 @@ __mica_halve12:
         SBC  A, [SP+5]
         JNZ  .lead
         JMP  .done
-.first: ST   [Y], A
+.first: ST   [Y+0], A
         INC  Y
 .main:  MOV  D, X
         CMP  B, [SP+4]
         SBC  A, [SP+5]
         JZ   .done
         CALL .step
-        ST   [Y], A
+        ST   [Y+0], A
         INC  Y
         JR   .main
 .done:  LD   X, [SP+12]

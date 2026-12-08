@@ -11,7 +11,7 @@ __b8_result:
         JN   .fail
         RET
 .fail:  NEG  B
-        CLR  A
+        LD   A, #0
         ST   [__b8_errno], D
         LD   D, #-1
         RET

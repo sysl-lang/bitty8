@@ -18,7 +18,7 @@ _start: LD   SP, #__stack_top
 
 ; B = command 0–255; the handler's RET returns to dispatch's caller.
 dispatch:
-        CLR  A
+        LD   A, #0
         SHL  B                  ; D = B × 2, carry into A
         ROL  A
         LD   X, #handlers
@@ -47,7 +47,7 @@ h3:     LD   B, #'d'
         RET
 
 ; putc(B): writes the byte B to fd 1, its block (fd, buffer, length) built on the stack.
-putc:   CLR  A
+putc:   LD   A, #0
         PUSH D                  ; the byte, at [SP+0]
         MOV  X, SP
         LD   D, #1

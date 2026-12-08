@@ -1,0 +1,375 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// The 16-bit operations on D (`docs/bitty8.md` §5, §6): `ADD`, `ADC`, `SUB`, `SBC`, `CMP` through each
+// source form they have, `NEG D`, the shifts and rotates, `CLR D` and `EXT X`. Each against a model
+// in plain integers over the boundary words and every F preload, and on values worked by hand.
+// N is bit 15, V the 16-bit signed overflow, C the carry or borrow out of bit 15, Z for all sixteen
+// bits (sticky on `ADC D` and `SBC D`), and H is left alone.
+
+import isa.sh.sysl.bitty8.isa.{Inst, ShiftOp, DSrc, DMem, DStkImm, Word}
+
+// The binary operations on D.
+private enum OpD derives Display
+    ADD
+    ADC
+    SUB
+    SBC
+    CMP
+end OpD
+
+// Where an operation's word comes from: `#nn`, `[SP+o]` or `[X+o]`.
+private enum Form derives Display
+    IMM
+    STK
+    IDX
+
+// A result word and the whole F it leaves.
+private struct Out16 derives Eq, Display
+    d: u16
+    f: u8
+
+private signed16(v: u16) -> int = if v >= 32768 then int(v) - 65536 else int(v)
+
+private word(v: int) -> u16 = u16(((v % 65536) + 65536) % 65536)
+
+// An exact sum or difference: C a carry out of 0–65535 or a borrow below 0, V the signed result
+// outside −32768–32767, Z sticky when `sticky`; I and H kept.
+private exact(f: u8, wide: int, swide: int, sticky: bool, borrow: bool) -> Out16
+    val r = word(wide)
+    val c = if borrow then wide < 0 else wide > 65535
+    val z = r == 0 && (!sticky || f & 0x02 != 0)
+    val v = swide < -32768 || swide > 32767
+
+    Out16(r, (f & 0x30) | (if r >= 32768 then 0x08 else 0) | (if z then 0x02 else 0) | (if v then 0x04 else 0) | (if c then 0x01 else 0))
+
+// What `op D, w` leaves with D = `d` and F = `f`; for CMP `d` is the discarded difference.
+private ref_d(op: OpD, d: u16, w: u16, f: u8) -> Out16
+    val cin = if f & 0x01 != 0 then 1 else 0
+
+    op match
+        ADD -> exact(f, int(d) + int(w), signed16(d) + signed16(w), false, false)
+        ADC -> exact(f, int(d) + int(w) + cin, signed16(d) + signed16(w) + cin, true, false)
+        SUB -> exact(f, int(d) - int(w), signed16(d) - signed16(w), false, true)
+        SBC -> exact(f, int(d) - int(w) - cin, signed16(d) - signed16(w) - cin, true, true)
+        CMP -> exact(f, int(d) - int(w), signed16(d) - signed16(w), false, true)
+
+// The instruction for `op` through `form`; the forms §8 gives each operation.
+private d_inst(op: OpD, form: Form, w: u16) -> Inst = op match
+    ADD -> form match
+        IMM -> Inst.AddD(DSrc.Imm(w))
+        STK -> Inst.AddD(DSrc.Stk(STK_O))
+        IDX -> Inst.AddD(DSrc.IdxX(IDX_O))
+    ADC -> Inst.AdcD(STK_O)
+    SUB -> if form == STK then Inst.SubD(DMem.Stk(STK_O)) else Inst.SubD(DMem.IdxX(IDX_O))
+    SBC -> if form == IMM then Inst.SbcD(DStkImm.Imm(w)) else Inst.SbcD(DStkImm.Stk(STK_O))
+    CMP -> form match
+        IMM -> Inst.CmpD(DSrc.Imm(w))
+        STK -> Inst.CmpD(DSrc.Stk(STK_O))
+        IDX -> Inst.CmpD(DSrc.IdxX(IDX_O))
+
+// The offsets the memory forms use: from SP past 127, read unsigned; from X negative.
+private val STK_O: u8 = 200
+private val IDX_O: i8 = -2
+
+// The pointers, and the operand addresses they give, worked by hand: SP + 200 and X − 2.
+private val DX: u16 = 0x3000
+private val DY: u16 = 0x4000
+private val DS: u16 = 0x5000
+private val AT_STK: u16 = 0x50C8
+private val AT_IDX: u16 = 0x2FFE
+
+// Each operation's forms, as §8 assigns them.
+private val CASES: [11](OpD, Form) = [(OpD.ADD, Form.IMM), (OpD.ADD, Form.STK), (OpD.ADD, Form.IDX), (OpD.ADC, Form.STK),
+    (OpD.SUB, Form.STK), (OpD.SUB, Form.IDX), (OpD.SBC, Form.IMM), (OpD.SBC, Form.STK), (OpD.CMP, Form.IMM),
+    (OpD.CMP, Form.STK), (OpD.CMP, Form.IDX)]
+
+// The words every operand runs through: zero, one, both byte boundaries, both signed boundaries and
+// their neighbours, all ones.
+private val WORDS: [11]u16 = [0x0000, 0x0001, 0x00FF, 0x0100, 0x7FFE, 0x7FFF, 0x8000, 0x8001, 0xFF00, 0xFFFE, 0xFFFF]
+
+// A machine with D = `d`, F = `f`, the pointers above, `w` where `form` reads it and a decoy where a
+// misread offset would land (SP − 56 for a signed reading of 200, X + 254 for an unsigned one of −2).
+private ready_d(t: *Bench, form: Form, d: u16, w: u16, f: u8)
+    ready_regs(t, Regs(u8(d >> 8), u8(d & 0xFF), DX, DY, DS, ORIGIN, f))
+    t.m.write16(DS - 56, w ^ 0x5A5A)
+    t.m.write16(DX + 254, w ^ 0xA5A5)
+    if form == STK then t.m.write16(AT_STK, w)
+    if form == IDX then t.m.write16(AT_IDX, w)
+
+// Runs `op D` through `form` and checks D, F, every other register, PC and the operand word.
+private check_d(t: *Bench, op: OpD, form: Form, d: u16, w: u16, f: u8)
+    ready_d(t, form, d, w, f)
+
+    var want = regs(&t.m)
+    val e = ref_d(op, d, w, f)
+    val i = d_inst(op, form, w)
+
+    exec(&t.m, i)
+
+    if op != CMP
+        want.a = u8(e.d >> 8)
+        want.b = u8(e.d & 0xFF)
+
+    want.f = e.f
+    want.pc = ORIGIN + (if form == IMM then 3 else 2)
+
+    if regs(&t.m) != want then assert_eq(s"$i D=$d w=$w F=$f: ${regs(&t.m)}", s"$i D=$d w=$w F=$f: $want")
+    if form == STK then assert_eq(t.m.read16(AT_STK), w)
+    if form == IDX then assert_eq(t.m.read16(AT_IDX), w)
+
+// The model on values worked by hand.
+@test
+d_model_worked_examples()
+    assert_eq(ref_d(ADD, 0x7FFF, 0x0001, 0), Out16(0x8000, 0x0C))
+    assert_eq(ref_d(ADD, 0xFFFF, 0x0001, 0), Out16(0x0000, 0x03))
+    assert_eq(ref_d(ADC, 0xFFFF, 0x0000, 0x03), Out16(0x0000, 0x03))
+    assert_eq(ref_d(SUB, 0x8000, 0x0001, 0x20), Out16(0x7FFF, 0x24))
+    assert_eq(ref_d(SBC, 0x0005, 0x0004, 0x01), Out16(0x0000, 0x00))
+    assert_eq(ref_d(CMP, 0x0001, 0x8000, 0x10), Out16(0x8001, 0x1D))
+
+// Every operation through every form it has, over every pair of boundary words and every F preload.
+@test
+d_operations_over_the_boundaries()
+    var t = blank()
+
+    for (op, form) in CASES
+        for d in WORDS
+            for w in WORDS
+                for f in F_SWEEP do check_d(&t, op, form, d, w, f)
+
+// The same instructions on values worked by hand from §6, each checking D and the whole of F.
+@test
+d_operations_worked_examples()
+    var t = blank()
+
+    // ADD D: bit 15's carry, the signed overflow, both; H is not the 8-bit half carry and stays.
+    for (form, d, w, f, r, rf) in [
+        (Form.IMM, u16(0x7FFF), u16(0x0001), u8(0x00), u16(0x8000), u8(0x0C)),
+        (Form.STK, u16(0xFFFF), u16(0x0001), u8(0x00), u16(0x0000), u8(0x03)),
+        (Form.IDX, u16(0x8000), u16(0x8000), u8(0x00), u16(0x0000), u8(0x07)),
+        (Form.IMM, u16(0x00FF), u16(0x0001), u8(0x00), u16(0x0100), u8(0x00)),
+        (Form.STK, u16(0x00FF), u16(0x0001), u8(0x20), u16(0x0100), u8(0x20)),
+        (Form.IMM, u16(0x1234), u16(0xFFFB), u8(0x0F), u16(0x122F), u8(0x01)),
+    ]
+        ready_d(&t, form, d, w, f)
+        exec(&t.m, d_inst(ADD, form, w))
+        assert_eq(s"ADD ${t.m.d()} ${t.m.f}", s"ADD $r $rf")
+
+    // ADC D: the carry in, Z sticky — set only when it was set.
+    for (d, w, f, r, rf) in [(u16(0xFFFF), u16(0x0000), u8(0x03), u16(0x0000), u8(0x03)),
+        (u16(0xFFFF), u16(0x0000), u8(0x01), u16(0x0000), u8(0x01)),
+        (u16(0x1234), u16(0x0001), u8(0x03), u16(0x1236), u8(0x00)),
+        (u16(0x7FFF), u16(0x0000), u8(0x01), u16(0x8000), u8(0x0C))]
+        ready_d(&t, STK, d, w, f)
+        exec(&t.m, Inst.AdcD(STK_O))
+        assert_eq(s"ADC ${t.m.d()} ${t.m.f}", s"ADC $r $rf")
+
+    // SUB D: the borrow out of bit 15, the signed overflow, equality.
+    for (form, d, w, r, rf) in [(Form.STK, u16(0x0000), u16(0x0001), u16(0xFFFF), u8(0x09)),
+        (Form.IDX, u16(0x8000), u16(0x0001), u16(0x7FFF), u8(0x04)),
+        (Form.STK, u16(0x1234), u16(0x1234), u16(0x0000), u8(0x02)),
+        (Form.IDX, u16(0x0100), u16(0x0001), u16(0x00FF), u8(0x00))]
+        ready_d(&t, form, d, w, 0x01)
+        exec(&t.m, d_inst(SUB, form, w))
+        assert_eq(s"SUB ${t.m.d()} ${t.m.f}", s"SUB $r $rf")
+
+    // SBC D: the borrow in, Z sticky; H kept.
+    for (form, d, w, f, r, rf) in [(Form.STK, u16(0x0005), u16(0x0005), u8(0x01), u16(0xFFFF), u8(0x09)),
+        (Form.IMM, u16(0x0005), u16(0x0004), u8(0x03), u16(0x0000), u8(0x02)),
+        (Form.STK, u16(0x0005), u16(0x0004), u8(0x01), u16(0x0000), u8(0x00)),
+        (Form.IMM, u16(0x0100), u16(0x0001), u8(0x20), u16(0x00FF), u8(0x20))]
+        ready_d(&t, form, d, w, f)
+        exec(&t.m, d_inst(SBC, form, w))
+        assert_eq(s"SBC ${t.m.d()} ${t.m.f}", s"SBC $r $rf")
+
+    // CMP D: the flags of D − w, D kept.
+    for (form, d, w, rf) in [(Form.IMM, u16(0x8000), u16(0x0001), u8(0x04)), (Form.STK, u16(0x0001), u16(0x8000), u8(0x0D)),
+        (Form.IDX, u16(0xBEEF), u16(0xBEEF), u8(0x02)), (Form.IMM, u16(0x0000), u16(0xFFFF), u8(0x01))]
+        ready_d(&t, form, d, w, 0)
+        exec(&t.m, d_inst(CMP, form, w))
+        assert_eq(s"CMP ${t.m.d()} ${t.m.f}", s"CMP $d $rf")
+end d_operations_worked_examples
+
+// A 32-bit compare `CMP D, [SP+lo] / SBC D, [SP+hi]` (after the low halves) leaves Z only when all
+// four bytes matched, and C the unsigned order; a 32-bit add `ADD D` / `ADC D` carries between the
+// halves.
+@test
+d_chains_a_32_bit_compare_and_add()
+    var t = blank()
+
+    for (a, b, z, c) in [(u32(0x12345678), u32(0x12345678), true, false), (u32(0x12345678), u32(0x12355678), false, true),
+        (u32(0x00010000), u32(0x0000FFFF), false, false), (u32(0xFFFF0000), u32(0x00000000), false, false),
+        (u32(0x00000000), u32(0x00010000), false, true)]
+        setup(&t, [], [])
+        t.m.write16(STACK, u16(b & 0xFFFF))
+        t.m.write16(STACK + 2, u16(b >> 16))
+        t.m.set_d(u16(a & 0xFFFF))
+        exec(&t.m, Inst.CmpD(DSrc.Stk(0)))
+        t.m.set_d(u16(a >> 16))
+        exec(&t.m, Inst.SbcD(DStkImm.Stk(2)))
+        assert_eq(s"$a $b ${t.m.flag(FLAG_Z)} ${t.m.flag(FLAG_C)}", s"$a $b $z $c")
+
+    setup(&t, [], [])
+    t.m.write16(STACK, 0x0001)
+    t.m.write16(STACK + 2, 0x0000)
+    t.m.set_d(0xFFFF)
+    exec(&t.m, Inst.AddD(DSrc.Stk(0)))
+    assert_eq(t.m.d(), 0x0000)
+    t.m.set_d(0x7FFF)
+    exec(&t.m, Inst.AdcD(2))
+    assert_eq(t.m.d(), 0x8000)
+    assert_eq(flags(&t.m), "NV")
+end d_chains_a_32_bit_compare_and_add
+
+// `NEG D`: 0 − D over every word, against the model, under every F preload.
+@test
+neg_d_exhaustive()
+    var t = blank()
+
+    setup(&t, [Inst.NegD], [])
+
+    for v in 0..<65536
+        for f in F_SWEEP
+            val d = u16(v)
+            val e = exact(f, 0 - int(d), 0 - signed16(d), false, true)
+
+            ready_word(&t.m, d, f)
+            assert_eq(t.m.step(), Ran)
+            if t.m.d() != e.d || t.m.f != e.f || t.m.pc != ORIGIN + 1 then assert_eq(s"NEG D=$d F=$f: ${t.m.d()} ${t.m.f}", s"NEG D=$d F=$f: ${e.d} ${e.f}")
+
+    // §6: C set unless D was 0, V only for 0x8000.
+    for (d, r, rf) in [(u16(0x0000), u16(0x0000), u8(0x02)), (u16(0x8000), u16(0x8000), u8(0x0D)),
+        (u16(0x0001), u16(0xFFFF), u8(0x09)), (u16(0xFFFF), u16(0x0001), u8(0x01))]
+        ready_word(&t.m, d, 0x20)
+        assert_eq(t.m.step(), Ran)
+        assert_eq(s"NEG $d: ${t.m.d()} ${t.m.f}", s"NEG $d: $r ${rf | 0x20}")
+end neg_d_exhaustive
+
+// D = `d`, F = `f`, PC at the instruction, X and Y given values the instructions here must keep.
+private ready_word(m: *Machine, d: u16, f: u8)
+    m.set_d(d)
+    m.f = f
+    m.x = 0x1357
+    m.y = 0x2468
+    m.pc = ORIGIN
+
+// What a shift or rotate of D leaves, from the numbers: the word and the bit shifted out.
+private ref_shift(op: ShiftOp, d: u16, f: u8) -> Out16
+    val x = int(d)
+    val cin = if f & 0x01 != 0 then 1 else 0
+    val (r, out) = op match
+        Shl -> (word(x * 2), x >= 32768)
+        Shr -> (word(x / 2), x % 2 == 1)
+        Sar -> (word(x / 2 + (if x >= 32768 then 32768 else 0)), x % 2 == 1)
+        Rol -> (word(x * 2 + cin), x >= 32768)
+        Ror -> (word(x / 2 + cin * 32768), x % 2 == 1)
+
+    Out16(r, (f & 0x30) | (if r >= 32768 then 0x08 else 0) | (if r == 0 then 0x02 else 0) | (if out then 0x01 else 0))
+
+// `op D` over every word and every F preload; X, Y and SP kept.
+private sweep_shift(op: ShiftOp)
+    var t = blank()
+
+    setup(&t, [Inst.ShiftD(op)], [])
+
+    for v in 0..<65536
+        for f in F_SWEEP
+            val d = u16(v)
+            val e = ref_shift(op, d, f)
+
+            ready_word(&t.m, d, f)
+            assert_eq(t.m.step(), Ran)
+            if t.m.d() != e.d || t.m.f != e.f || t.m.pc != ORIGIN + 1 || t.m.x != 0x1357 || t.m.y != 0x2468 || t.m.sp != STACK then
+                assert_eq(s"$op D=$d F=$f: ${t.m.d()} ${t.m.f}", s"$op D=$d F=$f: ${e.d} ${e.f}")
+
+@test
+shl_d_exhaustive() = sweep_shift(Shl)
+
+@test
+shr_d_exhaustive() = sweep_shift(Shr)
+
+@test
+sar_d_exhaustive() = sweep_shift(Sar)
+
+@test
+rol_d_exhaustive() = sweep_shift(Rol)
+
+@test
+ror_d_exhaustive() = sweep_shift(Ror)
+
+// The shifts on values worked by hand: the carry crosses from A into B and back, and out of D whole.
+@test
+shifts_on_d_worked_examples()
+    var t = blank()
+
+    for (op, d, f, r, rf) in [(ShiftOp.Shl, u16(0x0080), u8(0x00), u16(0x0100), u8(0x00)),
+        (ShiftOp.Shl, u16(0x8000), u8(0x00), u16(0x0000), u8(0x03)),
+        (ShiftOp.Shl, u16(0x4000), u8(0x01), u16(0x8000), u8(0x08)),
+        (ShiftOp.Shr, u16(0x0100), u8(0x00), u16(0x0080), u8(0x00)),
+        (ShiftOp.Shr, u16(0x8001), u8(0x00), u16(0x4000), u8(0x01)),
+        (ShiftOp.Sar, u16(0x8001), u8(0x00), u16(0xC000), u8(0x09)),
+        (ShiftOp.Sar, u16(0xFFFF), u8(0x00), u16(0xFFFF), u8(0x09)),
+        (ShiftOp.Sar, u16(0x7FFF), u8(0x00), u16(0x3FFF), u8(0x01)),
+        (ShiftOp.Rol, u16(0x8000), u8(0x01), u16(0x0001), u8(0x01)),
+        (ShiftOp.Rol, u16(0x0080), u8(0x01), u16(0x0101), u8(0x00)),
+        (ShiftOp.Ror, u16(0x0001), u8(0x01), u16(0x8000), u8(0x09)),
+        (ShiftOp.Ror, u16(0x0100), u8(0x00), u16(0x0080), u8(0x00)),
+        (ShiftOp.Shl, u16(0x0001), u8(0x24), u16(0x0002), u8(0x20))]
+        setup(&t, [Inst.ShiftD(op)], [])
+        ready_word(&t.m, d, f)
+        assert_eq(t.m.step(), Ran)
+        assert_eq(s"$op $d: ${t.m.d()} ${t.m.f}", s"$op $d: $r $rf")
+
+// `CLR D`: D zero, the flags of `LD D, #0` — N and V clear, Z set, C, I and H kept.
+@test
+clr_d_zeroes_d_as_ld_d_0_does()
+    var t = blank()
+
+    setup(&t, [Inst.ClrD], [])
+
+    for d in WORDS
+        for f in F_SWEEP
+            ready_word(&t.m, d, f)
+            assert_eq(t.m.step(), Ran)
+            assert_eq(t.m.d(), 0)
+            assert_eq(t.m.f, (f & 0x31) | 0x02)
+            assert_eq(t.m.pc, ORIGIN + 1)
+            assert_eq(t.m.x, 0x1357)
+
+    // Against `LD D, #0` itself, from the same start.
+    for f in F_SWEEP
+        setup(&t, [Inst.LdImm16(Word.D, 0)], [])
+        ready_word(&t.m, 0x8001, f)
+        assert_eq(t.m.step(), Ran)
+
+        val by_ld = t.m.f
+
+        setup(&t, [Inst.ClrD], [])
+        ready_word(&t.m, 0x8001, f)
+        assert_eq(t.m.step(), Ran)
+        assert_eq(t.m.f, by_ld)
+end clr_d_zeroes_d_as_ld_d_0_does
+
+// `EXT X`: X takes A's bit 7 in all sixteen bits; N is that bit, Z its inverse, V clear; C, I, H and
+// D kept. Every A, a B of each kind, every F preload.
+@test
+ext_x_exhaustive()
+    var t = blank()
+
+    setup(&t, [Inst.ExtX], [])
+
+    for x in 0..<256
+        for b in [u8(0x00), 0x80, 0xFF]
+            for f in F_SWEEP
+                val a = u8(x)
+                val neg = x >= 128
+
+                ready_word(&t.m, (u16(a) << 8) | u16(b), f)
+                assert_eq(t.m.step(), Ran)
+                assert_eq(t.m.x, if neg then u16(0xFFFF) else 0)
+                assert_eq(t.m.f, (f & 0x31) | (if neg then 0x08 else 0x02))
+                assert_eq(t.m.d(), (u16(a) << 8) | u16(b))
+                assert_eq(t.m.y, 0x2468)
+                assert_eq(t.m.pc, ORIGIN + 1)
+end ext_x_exhaustive

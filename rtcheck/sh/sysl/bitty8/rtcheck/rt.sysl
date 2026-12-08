@@ -99,14 +99,20 @@ member_object(a: Archive, archive: string, name: string) -> Object
 linked(program: string, m: MemoryMap) -> Linked = linked_with(program, m, false)
 
 // The same, with `libb8host.b8a` before `libb8rt.b8a` when `hosted`.
-linked_with(program: string, m: MemoryMap, hosted: bool) -> Linked
+linked_with(program: string, m: MemoryMap, hosted: bool) -> Linked =
+    linked_over(program, m, if hosted then Some(host_library()) else None)
+
+// The same, with `host` (a host library as some sysroot builds it) before `libb8rt.b8a`.
+linked_over(program: string, m: MemoryMap, host: Option[Archive]) -> Linked
     val lib = library()
     var inputs: Buf[Input] = buf()
 
     inputs.push(ObjectInput("crt0.b8o", member_object(lib, "libb8rt.b8a", "crt0.b8o")))
     inputs.push(ObjectInput("prog.b8o", assembled("prog.s", program)))
 
-    if hosted then inputs.push(ArchiveInput("libb8host.b8a", host_library()))
+    host match
+        Some(h) -> inputs.push(ArchiveInput("libb8host.b8a", h))
+        None -> ()
 
     inputs.push(ArchiveInput("libb8rt.b8a", lib))
 
@@ -120,7 +126,7 @@ linked_with(program: string, m: MemoryMap, hosted: bool) -> Linked
                 all.push(es[i])
 
             panic(s"the link failed:${all.finish()}")
-end linked_with
+end linked_over
 
 // Where the link put the symbol `name`.
 address_of(l: Linked, name: string) -> u16

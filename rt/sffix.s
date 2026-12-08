@@ -28,7 +28,7 @@ __fixsfsi:
           LD   A, #1
           JMP  sf_si
 __fixunssfsi:
-          CLR  A
+          LD   A, #0
 sf_si:    PUSH Y
           ADD  SP, #-FRAME
           ST   [SP+FLAG], A
@@ -49,7 +49,7 @@ __fixsfdi:
           LD   A, #1
           JMP  sf_di
 __fixunssfdi:
-          CLR  A
+          LD   A, #0
 sf_di:    PUSH Y
           ADD  SP, #-FRAME
           ST   [SP+FLAG], A
@@ -153,11 +153,11 @@ fix:      ST   [Y+WIDTH], A
           ST   [Y+R+4], X
           LD   A, [Y+R+7]
           ST   [Y+R+6], A
-          CLR  A
+          LD   A, #0
           ST   [Y+R+7], A
           ADD  B, #-8
           JMP  .bytes
-.bits:    CLR  A             ; then a bit at a time, X counting
+.bits:    LD   A, #0         ; then a bit at a time, X counting
           MOV  X, D
           JZ   .sign
 .bit:     LD   D, [Y+R+6]

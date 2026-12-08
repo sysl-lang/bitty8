@@ -99,28 +99,28 @@ __div64:  LD   D, [SP+2]     ; b == 0?
           RET
 
 ; The eight bytes at X negated: zero minus them, a byte at a time. Clobbers A and F.
-.neg:     CLR  A
+.neg:     LD   A, #0
           SUB  A, [X+0]
           ST   [X+0], A
-          CLR  A
+          LD   A, #0
           SBC  A, [X+1]
           ST   [X+1], A
-          CLR  A
+          LD   A, #0
           SBC  A, [X+2]
           ST   [X+2], A
-          CLR  A
+          LD   A, #0
           SBC  A, [X+3]
           ST   [X+3], A
-          CLR  A
+          LD   A, #0
           SBC  A, [X+4]
           ST   [X+4], A
-          CLR  A
+          LD   A, #0
           SBC  A, [X+5]
           ST   [X+5], A
-          CLR  A
+          LD   A, #0
           SBC  A, [X+6]
           ST   [X+6], A
-          CLR  A
+          LD   A, #0
           SBC  A, [X+7]
           ST   [X+7], A
           RET

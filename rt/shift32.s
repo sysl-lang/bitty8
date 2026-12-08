@@ -32,7 +32,7 @@ __shl32:  LD   D, [SP+6]
           ST   [SP+4], A
           LD   A, [SP+2]
           ST   [SP+3], A
-          CLR  A
+          LD   A, #0
           ST   [SP+2], A
           ADD  X, #-8
 .count:   INC  X
@@ -76,7 +76,7 @@ __shr32:  LD   D, [SP+6]
           ST   [SP+3], A
           LD   A, [SP+5]
           ST   [SP+4], A
-          CLR  A
+          LD   A, #0
           ST   [SP+5], A
           ADD  X, #-8
 .count:   INC  X
@@ -124,7 +124,7 @@ __sar32:  LD   D, [SP+6]
           LD   A, [SP+5]
           ST   [SP+4], A
           JN   .b_neg
-          CLR  A
+          LD   A, #0
           JR   .b_set
 .b_neg:   LD   A, #0xFF
 .b_set:   ST   [SP+5], A

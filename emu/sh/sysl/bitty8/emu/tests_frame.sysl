@@ -1,0 +1,170 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// The instructions on the frame (`docs/bitty8.md` §5): `INC`/`DEC [SP+o]`, `PUSH M` and
+// `LEA X, [SP+o]`, with the offset from SP read unsigned (§4).
+
+import isa.sh.sysl.bitty8.isa.{Inst, Mem16, UnaryOp, Cond}
+
+// The offsets every frame test reaches: both ends, and either side of the signed boundary.
+private val OFFSETS: [5]u8 = [0, 1, 127, 128, 255]
+
+private val FX: u16 = 0x3000
+private val FY: u16 = 0x4000
+private val FS: u16 = 0x5000
+
+private frame_bench(t: *Bench, f: u8) = ready_regs(t, Regs(0x12, 0x34, FX, FY, FS, ORIGIN, f))
+
+// `INC [SP+o]` and `DEC [SP+o]` over every byte, every offset and every F preload: the byte at SP + o
+// steps with the flags of `INC r` / `DEC r` (N, Z, V; C kept); its neighbours, the byte the offset
+// would name read signed, and every register but F stay.
+@test
+inc_and_dec_of_a_frame_byte_exhaustive()
+    var t = blank()
+
+    for up in [true, false]
+        for o in OFFSETS
+            val at = FS + u16(o)
+            val signed_at = FS +% u16.wrap(i16(i8.wrap(o)))
+
+            frame_bench(&t, 0)
+            emit_at(&t.m, ORIGIN, if up then Inst.IncStk(o) else Inst.DecStk(o))
+
+            for x in 0..<256
+                for f in F_SWEEP
+                    val v = u8(x)
+
+                    t.m.a = 0x12
+                    t.m.b = 0x34
+                    t.m.pc = ORIGIN
+                    t.m.f = f
+                    t.m.write(at, v)
+                    t.m.write(at - 1, 0xA5)
+                    t.m.write(at + 1, 0x5A)
+                    if signed_at != at then t.m.write(signed_at, 0xC3)
+
+                    var want = regs(&t.m)
+                    val e = ref_unary(if up then UnaryOp.Inc else UnaryOp.Dec, v, f)
+
+                    assert_eq(t.m.step(), Ran)
+                    want.f = e.f
+                    want.pc = ORIGIN + 2
+                    if regs(&t.m) != want || t.m.read(at) != e.r then
+                        assert_eq(s"$up [SP+$o]=$v F=$f: ${regs(&t.m)} ${t.m.read(at)}", s"$up [SP+$o]=$v F=$f: $want ${e.r}")
+                    assert_eq(t.m.read(at - 1), 0xA5)
+                    assert_eq(t.m.read(at + 1), 0x5A)
+                    if signed_at != at then assert_eq(t.m.read(signed_at), 0xC3)
+end inc_and_dec_of_a_frame_byte_exhaustive
+
+// The frame byte's boundaries worked by hand: the wrap at both ends, the signed overflow, and a
+// counter `DEC [SP+n] / JNZ` loop run to its end.
+@test
+inc_and_dec_of_a_frame_byte_worked_examples()
+    var t = blank()
+
+    for (up, v, f, r, rf) in [(true, u8(0xFF), u8(0x01), u8(0x00), u8(0x03)), (true, u8(0x7F), u8(0x00), u8(0x80), u8(0x0C)),
+        (false, u8(0x00), u8(0x00), u8(0xFF), u8(0x08)), (false, u8(0x80), u8(0x21), u8(0x7F), u8(0x25)),
+        (false, u8(0x01), u8(0x00), u8(0x00), u8(0x02))]
+        frame_bench(&t, f)
+        t.m.write(FS + 200, v)
+        exec(&t.m, if up then Inst.IncStk(200) else Inst.DecStk(200))
+        assert_eq(s"$up $v: ${t.m.read(FS + 200)} ${t.m.f}", s"$up $v: $r $rf")
+
+    // DEC [SP+3] / JNZ -4, the count 5 in the frame: five rounds, ten instructions.
+    setup(&t, [Inst.DecStk(3), Inst.Branch(Cond.NZ, -4), Inst.Nop], [])
+    t.m.write(STACK + 3, 5)
+    assert_eq(t.m.run(10), Ran)
+    assert_eq(t.m.pc, ORIGIN + 4)
+    assert_eq(t.m.read(STACK + 3), 0)
+end inc_and_dec_of_a_frame_byte_worked_examples
+
+// `PUSH M` pushes the word at M high byte first, so it lies on the stack as it lay in memory, `[SP+0]`
+// its low byte; SP drops by two; no register but SP and no flag changes. `[SP+o]` is SP before the
+// push.
+@test
+push_m_every_mode()
+    var t = blank()
+    val modes: [8]Mem16 = [Mem16.Abs(0x1234), Mem16.Abs(0xFFFF), Mem16.IdxX(-128), Mem16.IdxX(127), Mem16.IdxY(-1),
+        Mem16.Stk(2), Mem16.Stk(128), Mem16.Stk(255)]
+    val ats: [8]u16 = [0x1234, 0xFFFF, 0x2F80, 0x307F, 0x3FFF, 0x5002, 0x5080, 0x50FF]
+    val lens: [8]u16 = [3, 3, 2, 2, 2, 2, 2, 2]
+
+    for k in 0..<8
+        for f in F_EDGES
+            frame_bench(&t, f)
+            t.m.write(ats[k], 0xCD)
+            t.m.write(ats[k] +% 1, 0xAB)
+            // For `[SP+2]`, the word an offset counted from SP after the push would find.
+            t.m.write16(FS, 0x1111)
+
+            var want = regs(&t.m)
+
+            exec(&t.m, Inst.PushMem(modes[k]))
+            want.sp = FS - 2
+            want.pc = ORIGIN + lens[k]
+            assert_eq(s"PUSH ${modes[k]}: ${regs(&t.m)}", s"PUSH ${modes[k]}: $want")
+            assert_eq(t.m.read(FS - 2), 0xCD)
+            assert_eq(t.m.read(FS - 1), 0xAB)
+            assert_eq(t.m.read16(t.m.sp), 0xABCD)
+end push_m_every_mode
+
+// `PUSH [SP+0]` copies the top word; `PUSH [SP+2]` after it reaches the word below the copy, so a
+// frame offset counts from SP as it stands before each push.
+@test
+push_m_reads_the_frame_before_the_push()
+    var t = blank()
+
+    frame_bench(&t, 0)
+    t.m.write16(FS, 0x1111)
+    t.m.write16(FS + 2, 0x2222)
+    exec(&t.m, Inst.PushMem(Mem16.Stk(0)))
+    assert_eq(t.m.sp, FS - 2)
+    assert_eq(t.m.read16(FS - 2), 0x1111)
+    // From SP = FS − 2, [SP+4] is FS + 2; then from SP = FS − 4 the same offset is FS.
+    exec(&t.m, Inst.PushMem(Mem16.Stk(4)))
+    assert_eq(t.m.sp, FS - 4)
+    assert_eq(t.m.read16(FS - 4), 0x2222)
+    exec(&t.m, Inst.PushMem(Mem16.Stk(4)))
+    assert_eq(t.m.sp, FS - 6)
+    assert_eq(t.m.read16(FS - 6), 0x1111)
+    assert_eq(t.m.read16(FS), 0x1111)
+    assert_eq(t.m.read16(FS + 2), 0x2222)
+
+    // The pushed word wraps with SP: from SP = 1, the high byte lands at 0x0000 and the low at 0xFFFF.
+    frame_bench(&t, 0)
+    t.m.sp = 0x0001
+    t.m.write16(0x0081, 0xBEEF)
+    exec(&t.m, Inst.PushMem(Mem16.Stk(0x80)))
+    assert_eq(t.m.sp, 0xFFFF)
+    assert_eq(t.m.read(0xFFFF), 0xEF)
+    assert_eq(t.m.read(0x0000), 0xBE)
+end push_m_reads_the_frame_before_the_push
+
+// `LEA X, [SP+o]`: X takes SP plus the unsigned offset, wrapping past 0xFFFF; no other register and
+// no flag changes — not even Z for a zero address.
+@test
+lea_x_takes_the_address_of_a_frame_slot()
+    var t = blank()
+    val sps: [3]u16 = [0x5000, 0xFFF0, 0xFF01]
+
+    for sp in sps
+        for o in OFFSETS
+            for f in F_EDGES
+                frame_bench(&t, f)
+                t.m.sp = sp
+
+                var want = regs(&t.m)
+
+                exec(&t.m, Inst.LeaX(o))
+                want.x = sp +% u16(o)
+                want.pc = ORIGIN + 2
+                assert_eq(s"LEA X,[SP+$o] SP=$sp: ${regs(&t.m)}", s"LEA X,[SP+$o] SP=$sp: $want")
+
+    // Worked by hand: 0x5000 + 200, 0xFFF0 + 128 past the top, 0xFF01 + 255 exactly to zero.
+    for (sp, o, x) in [(u16(0x5000), u8(200), u16(0x50C8)), (u16(0xFFF0), u8(128), u16(0x0070)), (u16(0xFF01), u8(255), u16(0x0000))]
+        frame_bench(&t, 0)
+        t.m.sp = sp
+        exec(&t.m, Inst.LeaX(o))
+        assert_eq(t.m.x, x)
+        assert_eq(t.m.f, 0)
+end lea_x_takes_the_address_of_a_frame_slot

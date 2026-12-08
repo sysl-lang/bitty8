@@ -159,9 +159,12 @@ Example — `long f(int a, char b)` called as `f(1, 2)`:
 leaves all four flags right for the 16-bit result, so every conditional branch works. `SBC`
 writes A, so the compiler compares a disposable copy.
 
-Against a constant there is no `SBC r, #n`. Equality uses `CMP B, #lo` / `JNZ` / `CMP A, #hi`.
-Ordering adds the negated constant (`ADD B, #lo(-k)` / `ADC A, #hi(-k)`): Z is still right, and
-C is inverted (C = 1 means D ≥ k unsigned, for k ≠ 0).
+Against a constant b8cc does not write `SBC r, #n` (the machine has it, `bitty8.md` §5). Equality
+uses `CMP B, #lo` / `JNZ` / `CMP A, #hi`. Ordering adds the negated constant (`ADD B, #lo(-k)` /
+`ADC A, #hi(-k)`): Z is still right, and C is inverted (C = 1 means D ≥ k unsigned, for k ≠ 0).
+
+There is no condition for unsigned `>` or `<=` (C and Z together): the compiler compares the other
+way round, `b < a` or `b >= a`, which C answers alone.
 
 Two floating values are compared by `__cmpsf2` or `__cmpdf2`, which answer in D: −1 when a < b, 0
 when a == b, 1 when a > b, 2 when they are unordered (either is a NaN). One test of that answer is
@@ -471,5 +474,7 @@ default's (or `-mint32`'s, with which it composes) in every respect but these:
 
 ## Interrupt handlers
 
-IRQ entry saves only PC and F. A handler written in C is marked `__interrupt`; the compiler then
-saves and restores every register it uses (A, B, X, Y) and returns with `RETI`.
+IRQ entry saves only PC and F, and so does NMI's (`bitty8.md` §7). A handler written in C is marked
+`__interrupt`; the compiler then saves and restores every register it uses (A, B, X, Y) and returns
+with `RETI`, which serves either. Its vector is the program's to place: crt0's `.vectors` holds
+TRAP, RESET and IRQ at 0xFFFA, and NMI's word at 0xFFF8 lies outside it (`runtime.md` § Start-up).

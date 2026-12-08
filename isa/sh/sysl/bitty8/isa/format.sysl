@@ -8,11 +8,13 @@ module sh.sysl.bitty8.isa
 // - an immediate or an address is upper-case hexadecimal with `0x`, two digits for a byte and four
 //   for a word, holding the encoded bits: `#0x2A`, `#0xFB` (which `ADD A, #-5` encodes),
 //   `LD D, #0x1234`, `[0x0200]`, `JMP 0x8000`;
-// - an offset is signed decimal and always carries its sign: `[X+5]`, `[Y-3]`, `[SP+0]`, and a
-//   branch's offset from the next instruction, `JNZ -3`, `JR +0`.
+// - an offset from X or Y is signed decimal and always carries its sign: `[X+5]`, `[Y-3]`, and so
+//   is a branch's offset from the next instruction, `JNZ -3`, `JR +0`; an offset from SP is
+//   unsigned decimal after a `+`, `[SP+0]`, `[SP+200]`.
 //
 // A 16-bit access through X or Y always shows its offset, `[X+0]`, as §4 writes it; `[X]` is the
-// 8-bit mode m = 3. `C` and `NC` are written `JC` and `JNC`, not `JLO` and `JHS`.
+// 8-bit mode m = 3, and a byte at Y is `[Y+0]`. `C` and `NC` are written `JC` and `JNC`, not `JLO`
+// and `JHS`.
 
 private byte_hex(n: u8) -> string = f"0x${n}%02X"
 
@@ -25,13 +27,15 @@ private reg_text(r: Reg) -> string = if r == A then "A" else "B"
 // The register an `Other` source names: B for an instruction on A, A for one on B.
 private other_text(r: Reg) -> string = if r == A then "B" else "A"
 
+// An offset from SP, unsigned: `[SP+200]`.
+private stk(o: u8) -> string = s"[SP+$o]"
+
 private mem8_text(m: Mem8) -> string = m match
     Abs(nn) -> s"[${word_hex(nn)}]"
     IndX -> "[X]"
-    IndY -> "[Y]"
     IdxX(o) -> s"[X${signed(o)}]"
     IdxY(o) -> s"[Y${signed(o)}]"
-    Stk(o) -> s"[SP${signed(o)}]"
+    Stk(o) -> stk(o)
 end mem8_text
 
 private src_text(r: Reg, s: Src) -> string = s match
@@ -47,11 +51,17 @@ private mem16_text(m: Mem16) -> string = m match
     Abs(nn) -> s"[${word_hex(nn)}]"
     IdxX(o) -> s"[X${signed(o)}]"
     IdxY(o) -> s"[Y${signed(o)}]"
-    Stk(o) -> s"[SP${signed(o)}]"
+    Stk(o) -> stk(o)
+
+private d_src_text(s: DSrc) -> string = s match
+    Imm(nn) -> s"#${word_hex(nn)}"
+    Stk(o) -> stk(o)
+    IdxX(o) -> s"[X${signed(o)}]"
 
 private alu_name(op: AluOp) -> string = op match
     Add -> "ADD"
     Adc -> "ADC"
+    Sbc -> "SBC"
     And -> "AND"
     Or -> "OR"
     Xor -> "XOR"
@@ -67,11 +77,16 @@ private unary_name(op: UnaryOp) -> string = op match
     Shr -> "SHR"
     Rol -> "ROL"
     Ror -> "ROR"
-    Clr -> "CLR"
-    Sar -> "SAR"
 end unary_name
 
-// The branch mnemonic for `c`, `JZ` to `JLS`.
+private shift_name(op: ShiftOp) -> string = op match
+    Shl -> "SHL"
+    Shr -> "SHR"
+    Sar -> "SAR"
+    Rol -> "ROL"
+    Ror -> "ROR"
+
+// The branch mnemonic for `c`, `JZ` to `JLE`.
 cond_name(c: Cond) -> string = s"J${c}"
 
 // `i` as one line of assembly, with no label, no indentation and no comment.
@@ -80,24 +95,41 @@ format(i: Inst) -> string = i match
     St(dst, r) -> s"ST ${mem8_text(dst)}, ${reg_text(r)}"
     Alu(op, r, s) -> s"${alu_name(op)} ${reg_text(r)}, ${src_text(r, s)}"
     Sub(r, s) -> s"SUB ${reg_text(r)}, ${reg_mem_text(r, s)}"
-    Sbc(r, s) -> s"SBC ${reg_text(r)}, ${reg_mem_text(r, s)}"
     Unary(op, r) -> s"${unary_name(op)} ${reg_text(r)}"
-    Exg -> "EXG A, B"
+    SarA -> "SAR A"
+    Daa -> "DAA"
+    IncStk(o) -> s"INC ${stk(o)}"
+    DecStk(o) -> s"DEC ${stk(o)}"
     Push(p) -> s"PUSH $p"
+    PushMem(m) -> s"PUSH ${mem16_text(m)}"
     Pop(p) -> s"POP $p"
     IncPtr(p) -> s"INC $p"
     DecPtr(p) -> s"DEC $p"
     MovSpX -> "MOV SP, X"
     MovXSp -> "MOV X, SP"
+    LeaX(o) -> s"LEA X, ${stk(o)}"
     Nop -> "NOP"
     LdMem16(p, s) -> s"LD $p, ${mem16_text(s)}"
     LdImm16(p, nn) -> s"LD $p, #${word_hex(nn)}"
     StMem16(dst, p) -> s"ST ${mem16_text(dst)}, $p"
     MovPtrD(p) -> s"MOV $p, D"
     MovDPtr(p) -> s"MOV D, $p"
-    AddPtrPtr(p, q) -> s"ADD $p, $q"
-    AddPtrD(p) -> s"ADD $p, D"
+    AddXPtr(q) -> s"ADD X, $q"
+    AddXD -> "ADD X, D"
+    ExtX -> "EXT X"
     AddImm16(p, nn) -> s"ADD $p, #${word_hex(nn)}"
+    ShiftD(op) -> s"${shift_name(op)} D"
+    ClrD -> "CLR D"
+    NegD -> "NEG D"
+    AddD(s) -> s"ADD D, ${d_src_text(s)}"
+    AdcD(o) -> s"ADC D, ${stk(o)}"
+    SubD(s) -> s match
+        Stk(o) -> s"SUB D, ${stk(o)}"
+        IdxX(o) -> s"SUB D, [X${signed(o)}]"
+    SbcD(s) -> s match
+        Imm(nn) -> s"SBC D, #${word_hex(nn)}"
+        Stk(o) -> s"SBC D, ${stk(o)}"
+    CmpD(s) -> s"CMP D, ${d_src_text(s)}"
     Jr(o) -> s"JR ${signed(o)}"
     Branch(c, o) -> s"${cond_name(c)} ${signed(o)}"
     Hlt -> "HLT"

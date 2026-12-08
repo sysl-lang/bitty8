@@ -2,7 +2,7 @@ module sh.sysl.bitty8.emu
 @tests
 
 // TRAP, RETI, the IRQ entry, EI, DI and HLT of §7, and the one-byte housekeeping instructions CLC,
-// SEC, NOP and EXG — each checked against every register and the whole of F.
+// SEC and NOP — each checked against every register and the whole of F.
 
 import isa.sh.sysl.bitty8.isa.{Inst, StackReg}
 
@@ -23,7 +23,7 @@ private system_bench(t: *Bench, prog: []const Inst, f: u8)
 @test
 trap_enters_through_the_vector_whatever_i()
     var t = blank()
-    val fs: [4]u8 = [0x00, 0x1F, 0x10, 0x0F]
+    val fs: [4]u8 = [0x00, 0x3F, 0x10, 0x2F]
 
     for f in fs
         system_bench(&t, [Inst.Trap], f)
@@ -34,7 +34,7 @@ trap_enters_through_the_vector_whatever_i()
         assert_eq(t.m.step(), Ran)
         want.pc = HANDLER
         want.sp = STACK - 3
-        want.f = f & 0x0F
+        want.f = f & 0x2F
         assert_eq(regs(&t.m), want)
         assert_eq(t.m.read(STACK - 3), f)
         assert_eq(t.m.read16(STACK - 2), ORIGIN + 1)
@@ -76,12 +76,12 @@ hosted_unknown_service_changes_nothing()
         assert_eq(t.m.step(), UnknownService(0x77, ORIGIN))
         assert_eq(regs(&t.m), want)
 
-// RETI pops F (I included, bits 5–7 dropped), then PC.
+// RETI pops F (I and H included, bits 6–7 dropped), then PC.
 @test
 reti_restores_f_with_i_then_pc()
     var t = blank()
-    val bytes: [4]u8 = [0xFF, 0x00, 0xF0, 0x0B]
-    val fs: [4]u8 = [0x1F, 0x00, 0x10, 0x0B]
+    val bytes: [4]u8 = [0xFF, 0x00, 0xD0, 0x2B]
+    val fs: [4]u8 = [0x3F, 0x00, 0x10, 0x2B]
 
     for i in 0..<4
         system_bench(&t, [Inst.Reti], 0x15)
@@ -103,7 +103,7 @@ reti_restores_f_with_i_then_pc()
 irq_entry_pushes_pc_then_f_and_clears_only_i()
     var t = blank()
 
-    for f in [u8(0x10), u8(0x1F)]
+    for f in [u8(0x10), u8(0x3F)]
         system_bench(&t, [Inst.Nop], f)
         t.m.irq = true
 
@@ -112,7 +112,7 @@ irq_entry_pushes_pc_then_f_and_clears_only_i()
         assert_eq(t.m.step(), Interrupted)
         want.pc = HANDLER + 0x10
         want.sp = STACK - 3
-        want.f = f & 0x0F
+        want.f = f & 0x2F
         assert_eq(regs(&t.m), want)
         assert_eq(t.m.read(STACK - 3), f)
         assert_eq(t.m.read16(STACK - 2), ORIGIN)
@@ -131,7 +131,7 @@ irq_entry_pushes_pc_then_f_and_clears_only_i()
 ei_sets_i_at_once_and_delays_one_instruction()
     var t = blank()
 
-    for f in [u8(0x00), u8(0x0F)]
+    for f in [u8(0x00), u8(0x2F)]
         system_bench(&t, [Inst.Ei, Inst.Push(StackReg.F), Inst.Nop], f)
         t.m.irq = true
 
@@ -154,13 +154,13 @@ ei_sets_i_at_once_and_delays_one_instruction()
 di_clears_i_and_nothing_else()
     var t = blank()
 
-    for f in [u8(0x10), u8(0x1F)]
+    for f in [u8(0x10), u8(0x3F)]
         system_bench(&t, [Inst.Di, Inst.Nop], f)
 
         var want = regs(&t.m)
 
         assert_eq(t.m.step(), Ran)
-        want.f = f & 0x0F
+        want.f = f & 0x2F
         want.pc = ORIGIN + 1
         assert_eq(regs(&t.m), want)
 
@@ -173,7 +173,7 @@ di_clears_i_and_nothing_else()
 hlt_with_i_clear_continues()
     var t = blank()
 
-    for f in [u8(0x00), u8(0x0F)]
+    for f in [u8(0x00), u8(0x2F)]
         system_bench(&t, [Inst.Hlt, Inst.Nop], f)
 
         var want = regs(&t.m)
@@ -195,7 +195,7 @@ hlt_with_i_clear_continues()
 hlt_with_i_set_takes_the_interrupt()
     var t = blank()
 
-    for f in [u8(0x10), u8(0x1F)]
+    for f in [u8(0x10), u8(0x3F)]
         system_bench(&t, [Inst.Hlt, Inst.Nop], f)
         assert_eq(t.m.step(), Ran)
         assert_eq(t.m.step(), Halted)
@@ -205,7 +205,7 @@ hlt_with_i_set_takes_the_interrupt()
         assert_eq(t.m.step(), Interrupted)
         assert_eq(t.m.pc, HANDLER + 0x10)
         assert_eq(t.m.read16(STACK - 2), ORIGIN + 1)
-        assert_eq(t.m.f, f & 0x0F)
+        assert_eq(t.m.f, f & 0x2F)
 
 // A one-byte instruction that may change only F (to `f_after`) and A, B (to `a`, `b`).
 private one_byte(t: *Bench, i: Inst, f: u8, f_after: u8, a: u8, b: u8)
@@ -221,16 +221,10 @@ private one_byte(t: *Bench, i: Inst, f: u8, f_after: u8, a: u8, b: u8)
     assert_eq(s"$i F=$f: ${regs(&t.m)}", s"$i F=$f: $want")
 
 @test
-clc_sec_nop_exg()
+clc_sec_nop()
     var t = blank()
 
     for f in F_EDGES
-        one_byte(&t, Inst.Clc, f, f & 0x1E, 0x12, 0x34)
+        one_byte(&t, Inst.Clc, f, f & 0x3E, 0x12, 0x34)
         one_byte(&t, Inst.Sec, f, f | 0x01, 0x12, 0x34)
         one_byte(&t, Inst.Nop, f, f, 0x12, 0x34)
-        one_byte(&t, Inst.Exg, f, f, 0x34, 0x12)
-
-    // EXG twice is the identity.
-    system_bench(&t, [Inst.Exg, Inst.Exg], 0)
-    steps(&t.m, 2)
-    assert_eq(t.m.d(), 0x1234)

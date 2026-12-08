@@ -17,11 +17,12 @@ _sbrk:  LD   X, [brk]
         ADD  B, [SP+0]          ; D = old + incr
         ADC  A, [SP+1]
         JC   .refuse            ; past 0xFFFF
-        PUSH D
-        CMP  B, [limit]
-        SBC  A, [limit+1]       ; flags of new - top
+        PUSH D                  ; [SP+0..1] = the new break
+        LD   D, [limit]
+        CMP  B, [SP+0]
+        SBC  A, [SP+1]          ; flags of top - new
         POP  D
-        JHI  .refuse            ; new > top
+        JC   .refuse            ; top < new, so new > top
         JR   .take
 .down:  ADD  B, [SP+0]          ; D = old + incr, incr negative
         ADC  A, [SP+1]

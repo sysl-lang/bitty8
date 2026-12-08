@@ -13,12 +13,13 @@ private val MX: u16 = 0x3000
 private val MY: u16 = 0x4000
 private val MS: u16 = 0x5000
 
-// Mode k of §4 (0 other register, 1 immediate, 2–7 memory) and, for a memory mode, the address it
-// names with the pointers above — worked by hand, not computed.
+// Mode k of §4 (0 other register, 1 immediate, 2, 3, 5–7 memory) and, for a memory mode, the
+// address it names with the pointers above — worked by hand, not computed. Mode 4 holds the 16-bit
+// operations on D, so k = 4 here is a second `[SP+o]` with an offset past 127, read unsigned.
 private mem8(k: int) -> Mem8 = k match
     2 -> Mem8.Abs(0x1234)
     3 -> Mem8.IndX
-    4 -> Mem8.IndY
+    4 -> Mem8.Stk(200)
     5 -> Mem8.IdxX(-128)
     6 -> Mem8.IdxY(127)
     _ -> Mem8.Stk(5)
@@ -26,7 +27,7 @@ private mem8(k: int) -> Mem8 = k match
 private address(k: int) -> u16 = k match
     2 -> 0x1234
     3 -> 0x3000
-    4 -> 0x4000
+    4 -> 0x50C8
     5 -> 0x2F80
     6 -> 0x407F
     _ -> 0x5005
@@ -36,7 +37,6 @@ private length8(k: int) -> u16 = k match
     1 -> 2
     2 -> 3
     3 -> 1
-    4 -> 1
     _ -> 2
 
 private src(k: int, v: u8) -> Src = k match
@@ -73,7 +73,7 @@ private across_modes(op: Op8)
     var t = blank()
 
     for k in 0..<8
-        if k == 1 && (op == SUB || op == SBC) then continue
+        if k == 1 && op == SUB then continue
 
         for r in REGS
             for i in 0..<LHS.len
@@ -132,7 +132,7 @@ ld_every_mode_both_registers()
 
                     exec(&t.m, Inst.Ld(r, src(k, v)))
                     set8(&want, r, v)
-                    want.f = (f & 0x11) | (if v >= 0x80 then 0x08 else 0) | (if v == 0 then 0x02 else 0)
+                    want.f = (f & 0x31) | (if v >= 0x80 then 0x08 else 0) | (if v == 0 then 0x02 else 0)
                     want.pc = ORIGIN + length8(k)
                     assert_eq(s"LD $r mode $k: ${regs(&t.m)}", s"LD $r mode $k: $want")
 
@@ -158,16 +158,17 @@ st_every_mode_both_registers()
                     assert_eq(t.m.read(address(k) -% 1), decoy)
                     assert_eq(t.m.read(address(k) +% 1), decoy)
 
-// An indexed access at the given pointer value and offset, which must reach `at`.
+// An indexed access at the given pointer value and offset byte, which must reach `at`.
 private struct Indexed
     which: int
     base: u16
-    o: i8
+    o: u8
     at: u16
 
+// X and Y read the offset byte signed, SP unsigned (§4).
 private indexed_mode(c: Indexed) -> Mem8 = c.which match
-    0 -> Mem8.IdxX(c.o)
-    1 -> Mem8.IdxY(c.o)
+    0 -> Mem8.IdxX(i8.wrap(c.o))
+    1 -> Mem8.IdxY(i8.wrap(c.o))
     _ -> Mem8.Stk(c.o)
 
 private place_base(m: *Machine, c: Indexed)
@@ -175,16 +176,21 @@ private place_base(m: *Machine, c: Indexed)
     m.y = if c.which == 1 then c.base else 0x6100
     m.sp = if c.which == 2 then c.base else 0x6200
 
-// −128 and +127 from the middle of memory, past 0xFFFF and below 0x0000, for X, Y and SP.
+// The offset bytes 0x80 and 0x7F from the middle of memory, past 0xFFFF and below 0x0000, for X and
+// Y (−128 and +127); for SP, 0x80, 0x7F and 0xFF are +128, +127 and +255, wrapping only past 0xFFFF.
 private indexed_cases() -> [12]Indexed
     var cs: [12]Indexed = [Indexed(0, 0, 0, 0); 12]
 
-    for w in 0..<3
-        cs[w * 4] = Indexed(w, 0x1000, -128, 0x0F80)
-        cs[w * 4 + 1] = Indexed(w, 0x1000, 127, 0x107F)
-        cs[w * 4 + 2] = Indexed(w, 0xFFF0, 127, 0x006F)
-        cs[w * 4 + 3] = Indexed(w, 0x0010, -128, 0xFF90)
+    for w in 0..<2
+        cs[w * 4] = Indexed(w, 0x1000, 0x80, 0x0F80)
+        cs[w * 4 + 1] = Indexed(w, 0x1000, 0x7F, 0x107F)
+        cs[w * 4 + 2] = Indexed(w, 0xFFF0, 0x7F, 0x006F)
+        cs[w * 4 + 3] = Indexed(w, 0x0010, 0x80, 0xFF90)
 
+    cs[8] = Indexed(2, 0x1000, 0x80, 0x1080)
+    cs[9] = Indexed(2, 0x1000, 0x7F, 0x107F)
+    cs[10] = Indexed(2, 0xFFF0, 0xFF, 0x00EF)
+    cs[11] = Indexed(2, 0x0010, 0xFF, 0x010F)
     cs
 
 @test
@@ -204,7 +210,7 @@ indexed_offsets_reach_both_extremes_and_wrap()
 
             exec(&t.m, Inst.Ld(Reg.A, Src.Mem(indexed_mode(c))))
             want.a = 0x80
-            want.f = (f & 0x11) | 0x08
+            want.f = (f & 0x31) | 0x08
             want.pc = ORIGIN + 2
             assert_eq(s"LD A ${c.which} ${c.base} ${c.o}: ${regs(&t.m)}", s"LD A ${c.which} ${c.base} ${c.o}: $want")
 

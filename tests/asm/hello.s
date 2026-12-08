@@ -23,7 +23,7 @@ _start: LD   SP, #__stack_top
 
 ; putc(B): writes the byte B to fd 1; keeps X.
 putc:   PUSH X
-        CLR  A
+        LD   A, #0
         PUSH D                  ; the byte, at [SP+0]
         MOV  X, SP
         LD   D, #1

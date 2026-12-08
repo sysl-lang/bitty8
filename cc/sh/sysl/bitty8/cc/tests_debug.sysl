@@ -497,7 +497,8 @@ end dbg_peep_a_rewritten_run
 @test
 dbg_peep_an_added_line_takes_no_entry()
     assert_eq(tagged([op(AddImm16(AddReg.SP, 4)), op(Ret)], [1, 2]), "@1 POP X; POP X; @2 RET")
-    assert_eq(tagged([op(LdImm16(Word.D, 0)), op(Ret)], [3, -1]), "@3 CLR B; CLR A; RET")
+    // A line rewritten in place keeps its entry.
+    assert_eq(tagged([op(LdImm16(Word.D, 0)), op(Ret)], [3, -1]), "@3 CLR D; RET")
 end dbg_peep_an_added_line_takes_no_entry
 
 // A branch removed hands its entry to the label after it; one after the last line is dropped.

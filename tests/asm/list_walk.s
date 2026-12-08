@@ -18,14 +18,14 @@ _start: LD   SP, #__stack_top
         .byte 0
 
 ; B ← the number of nodes from X (not null)
-length: CLR  B
+length: LD   B, #0
 .walk:  INC  B
         LD   X, [X+2]           ; sets Z when the pointer is null
         JNZ  .walk
         RET
 
 ; B ← the low byte of the sum of the values from X (not null)
-total:  CLR  B
+total:  LD   B, #0
 .walk:  ADD  B, [X+0]
         LD   X, [X+2]
         JNZ  .walk

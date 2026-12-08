@@ -126,7 +126,7 @@ impl Gen
 
         for i in 1..<8 do self.alu8(Or, Reg.B, MemRef.Stk(i))
 
-        self.ins(Unary(Clr, Reg.A))
+        self.ld_imm8(Reg.A, 0)
         self.drop(8)
     end fold_llong_into_b
 
@@ -202,7 +202,7 @@ impl Gen
     // The value on the top negated: zero minus it, a byte at a time.
     negate_llong(*self)
         for i in 0..<8
-            self.ins(Unary(Clr, Reg.B))
+            self.ld_imm8(Reg.B, 0)
             self.op8(if i == 0 then "SUB" else "SBC", Reg.B, MemRef.Stk(i))
             self.st8(MemRef.Stk(i), Reg.B)
     end negate_llong

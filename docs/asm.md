@@ -49,9 +49,13 @@ parentheses group. Constant arithmetic is 64-bit and checked where it is used.
 | `A` `B` `D` `X` `Y` `SP` `F` | register (only where a register may stand) | |
 | `#e` | immediate | 8-bit −128…255, 16-bit −32768…65535, stored as two's-complement bits |
 | `[e]` | absolute address | −32768…65535 |
-| `[X]` `[Y]` | indirect (8-bit only; 16-bit writes `[X+0]`) | |
-| `[X+o]` `[Y-o]` `[SP+o]` | indexed; `o` a constant expression including its sign | −128…127 |
+| `[X]` | indirect (8-bit only; 16-bit writes `[X+0]`) | |
+| `[X+o]` `[Y-o]` | indexed; `o` a constant expression including its sign | −128…127 |
+| `[SP+o]` | indexed from SP; the offset is unsigned, and a negative one (a byte below SP) is refused | 0…255 |
 | `[SP]` | `[SP+0]` | |
+
+There is no `[Y]`: its slots hold the 16-bit operations on D (`bitty8.md` §4), so a byte at Y is
+`[Y+0]`, and `[Y]` alone is refused saying so.
 | branch operand | a constant is the offset from the next instruction (`JNZ -3`, `JR +0`); a label is a target | −128…127 |
 
 Inside brackets only `X`, `Y`, `SP` are registers, so `[b]` is the symbol `b`; a branch or jump takes
@@ -59,7 +63,10 @@ no register but `X`, so `JNZ a` branches to the label `a`.
 
 The instructions and their forms are `bitty8.md` §5; everything `isa.format` prints assembles back
 to the same bytes. `JLO` and `JHS` are `JC` and `JNC`. Forms the machine lacks are refused with the
-reason (`ST A, #1`: ST stores to memory; `SUB A, #1`: no immediate, add the negation).
+reason (`ST A, #1`: ST stores to memory; `SUB A, #1`: no immediate, add the negation). So are the
+first revision's instructions the second gave up (§10), each naming what to write: `CLR A`/`CLR B`
+(`LD r, #0`; `CLR D` remains), `EXG`, `JHI`/`JLS` (compare the other way round, then `JC`/`JNC`),
+`SAR B` (`SAR A` and `SAR D` remain) and `ADD Y, X`/`Y`/`D` (`ADD Y` takes only a constant).
 
 ## Directives
 

@@ -18,8 +18,8 @@ private val VALUES: [7]u16 = [0x0000, 0x0001, 0x00FF, 0x0100, 0x7FFF, 0x8000, 0x
 private val WORD_MEMS: [3]WordMem = [WordMem.D, WordMem.X, WordMem.Y]
 private val PTRS: [2]Ptr = [Ptr.X, Ptr.Y]
 
-// F after a 16-bit load or move into D, X or Y: N from bit 15, Z, V cleared, C and I kept.
-private loaded(f: u8, v: u16) -> u8 = (f & 0x11) | (if v >= 0x8000 then 0x08 else 0) | (if v == 0 then 0x02 else 0)
+// F after a 16-bit load or move into D, X or Y: N from bit 15, Z, V cleared, C, I and H kept.
+loaded(f: u8, v: u16) -> u8 = (f & 0x31) |(if v >= 0x8000 then 0x08 else 0) | (if v == 0 then 0x02 else 0)
 
 private wide_bench(t: *Bench, f: u8) = ready_regs(t, Regs(0x12, 0x34, WX, WY, WS, ORIGIN, f))
 
@@ -211,59 +211,56 @@ mov_every_pair()
             assert_eq(s"MOV X,SP #$v: ${regs(&t.m)}", s"MOV X,SP #$v: $want")
 end mov_every_pair
 
-// ADD X, D and ADD Y, D: the sum wraps, D and the flags are untouched.
+// ADD X, D: the sum wraps, D, Y and the flags are untouched.
 @test
-add_pointer_d()
+add_x_d()
     var t = blank()
     val ps: [3]u16 = [0x1000, 0xFFFF, 0x8000]
     val ds: [3]u16 = [0x0234, 0x0002, 0x8000]
     val sums: [3]u16 = [0x1234, 0x0001, 0x0000]
 
-    for p in PTRS
-        for i in 0..<3
-            for f in F_EDGES
-                wide_bench(&t, f)
-                t.m.set_d(ds[i])
-                if p == Ptr.X then t.m.x = ps[i] else t.m.y = ps[i]
+    for i in 0..<3
+        for f in F_EDGES
+            wide_bench(&t, f)
+            t.m.set_d(ds[i])
+            t.m.x = ps[i]
 
-                var want = regs(&t.m)
+            var want = regs(&t.m)
 
-                exec(&t.m, Inst.AddPtrD(p))
-                set_ptr(&want, p, sums[i])
-                want.pc = ORIGIN + 1
-                assert_eq(s"ADD $p,D: ${regs(&t.m)}", s"ADD $p,D: $want")
+            exec(&t.m, Inst.AddXD)
+            want.x = sums[i]
+            want.pc = ORIGIN + 1
+            assert_eq(s"ADD X,D: ${regs(&t.m)}", s"ADD X,D: $want")
 
-// ADD X, X / X, Y / Y, X / Y, Y: X, X doubles; the sum wraps; no flag moves.
+// ADD X, X / X, Y: X, X doubles; the sum wraps; Y and the flags are untouched.
 @test
-add_pointer_pointer()
+add_x_pointer()
     var t = blank()
     val xs: [2]u16 = [0x4321, 0x8001]
     val ys: [2]u16 = [0x0102, 0x7FFF]
 
-    for p in PTRS
-        for q in PTRS
-            for i in 0..<2
-                for f in F_EDGES
-                    wide_bench(&t, f)
-                    t.m.x = xs[i]
-                    t.m.y = ys[i]
+    for q in PTRS
+        for i in 0..<2
+            for f in F_EDGES
+                wide_bench(&t, f)
+                t.m.x = xs[i]
+                t.m.y = ys[i]
 
-                    var want = regs(&t.m)
-                    val pv = if p == Ptr.X then xs[i] else ys[i]
-                    val qv = if q == Ptr.X then xs[i] else ys[i]
+                var want = regs(&t.m)
+                val qv = if q == Ptr.X then xs[i] else ys[i]
 
-                    exec(&t.m, Inst.AddPtrPtr(p, q))
-                    set_ptr(&want, p, u16((int(pv) + int(qv)) % 65536))
-                    want.pc = ORIGIN + 1
-                    assert_eq(s"ADD $p,$q: ${regs(&t.m)}", s"ADD $p,$q: $want")
+                exec(&t.m, Inst.AddXPtr(q))
+                want.x = u16((int(xs[i]) + int(qv)) % 65536)
+                want.pc = ORIGIN + 1
+                assert_eq(s"ADD X,$q: ${regs(&t.m)}", s"ADD X,$q: $want")
 
     // X, X doubles X, with the carry out of bit 15 lost.
     wide_bench(&t, 0)
     t.m.x = 0x8001
-    exec(&t.m, Inst.AddPtrPtr(Ptr.X, Ptr.X))
+    exec(&t.m, Inst.AddXPtr(Ptr.X))
     assert_eq(t.m.x, 0x0002)
     assert_eq(t.m.f, 0)
-end add_pointer_pointer
+end add_x_pointer
 
 // ADD X/Y/SP, #nn: a signed 16-bit addend, wrapping both ways, no flag.
 @test
@@ -315,6 +312,6 @@ pointer_steps_set_z_only()
 
                     exec(&t.m, if up then Inst.IncPtr(p) else Inst.DecPtr(p))
                     set_ptr(&want, p, after)
-                    want.f = (f & 0x1D) | (if after == 0 then 0x02 else 0)
+                    want.f = (f & 0x3D) | (if after == 0 then 0x02 else 0)
                     want.pc = ORIGIN + 1
                     assert_eq(s"step $p $up #$before: ${regs(&t.m)}", s"step $p $up #$before: $want")

@@ -4,7 +4,7 @@ import sysl.buf.{Buf, buf}
 import sysl.container.{Map, map}
 import sysl.text.{StrBuilder, from_utf8_lossy, str_builder, to_upper}
 import sh.sysl.parsing.{Report, Span, error, report}
-import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, RegMem, Src, StackReg, UnaryOp, Word, WordMem}
+import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, Src, StackReg, UnaryOp, Word, WordMem}
 
 // The code generator: a type-checked translation unit straight to Bitty8 assembly text (`docs/asm.md`)
 // that follows `docs/abi.md`.
@@ -210,9 +210,7 @@ inverse(cc: string) -> string = cc match
     "LT" -> "GE"
     "GE" -> "LT"
     "GT" -> "LE"
-    "LE" -> "GT"
-    "HI" -> "LS"
-    _ -> "HI"
+    _ -> "GT"
 
 // The innermost function declarator of a definition's declarator: its name, parameters and whether
 // it is variadic.
@@ -350,7 +348,7 @@ impl Gen
     frame_x(*self, off: i64)
         if self.fp then
             self.ld_imm16(Word.X, off)
-            self.ins(AddPtrPtr(Ptr.X, Ptr.Y))
+            self.ins(AddXPtr(Ptr.Y))
         else
             self.ins(MovXSp)
             self.add_imm16(AddReg.X, self.depth + off)
@@ -421,12 +419,12 @@ impl Gen
 
     // B extended to all of D as a `t` holds it.
     extend_b(*self, t: CType)
-        if self.signed(t) then self.sext_b() else self.ins(Unary(Clr, Reg.A))
+        if self.signed(t) then self.sext_b() else self.ld_imm8(Reg.A, 0)
 
     sext_b(*self)
         val done = self.new_label()
 
-        self.ins(Unary(Clr, Reg.A))
+        self.ld_imm8(Reg.A, 0)
         self.alu_imm(Cmp, Reg.B, 0)
         self.br("NN", done)
         self.ins(Unary(Dec, Reg.A))
@@ -477,14 +475,14 @@ impl Gen
         if self.signed(to) then
             if !(from_one && self.signed(from)) then self.sext_b()
         elif !from_one || self.signed(from) then
-            self.ins(Unary(Clr, Reg.A))
+            self.ld_imm8(Reg.A, 0)
     end convert
 
     // D becomes 1 when it is not zero.
     bool_of_d(*self)
         self.ins(Alu(Or, Reg.B, Src.Other))
         self.ins(Unary(Neg, Reg.B))
-        self.ins(Unary(Clr, Reg.A))
+        self.ld_imm8(Reg.A, 0)
         self.ld_imm8(Reg.B, 0)
         self.ins(Alu(Adc, Reg.B, Src.Other))
 
@@ -492,9 +490,9 @@ impl Gen
     not_of_d(*self)
         self.ins(Alu(Or, Reg.B, Src.Other))
         self.ins(Unary(Neg, Reg.B))
-        self.ins(Unary(Clr, Reg.A))
+        self.ld_imm8(Reg.A, 0)
         self.ld_imm8(Reg.B, 1)
-        self.ins(Sbc(Reg.B, RegMem.Other))
+        self.ins(Alu(Sbc, Reg.B, Src.Other))
 
     // `n` bytes copied from the address in Y to the address in X; A, B, X and Y are clobbered.
     copy_y_to_x(*self, n: i64)
@@ -520,7 +518,7 @@ impl Gen
 
             self.ld_imm8(Reg.B, chunk)
             self.label(top)
-            self.ld8(Reg.A, MemRef.IndY)
+            self.ld8(Reg.A, MemRef.IdxY(0))
             self.st8(MemRef.IndX, Reg.A)
             self.ins(IncPtr(Ptr.X))
             self.ins(IncPtr(Ptr.Y))
@@ -563,7 +561,7 @@ impl Gen
             return
 
         self.frame_x(off)
-        self.ins(Unary(Clr, Reg.A))
+        self.ld_imm8(Reg.A, 0)
 
         var left = n
 
@@ -748,7 +746,7 @@ impl Gen
             if xd then lines.push(Line.Ins(StMem16(mem16(MemRef.IdxY(self.xd_slot)), WordMem.X), ""))
 
             lines.push(Line.Ins(LdImm16(Word.X, 0), ""))
-            lines.push(Line.Ins(AddPtrPtr(Ptr.X, Ptr.Y), ""))
+            lines.push(Line.Ins(AddXPtr(Ptr.Y), ""))
             lines.push(Line.Ins(MovSpX, ""))
 
             if xd then lines.push(Line.Ins(LdMem16(WordMem.X, mem16(MemRef.IdxY(self.xd_slot))), ""))
@@ -1215,7 +1213,7 @@ impl Gen
         self.gen_size(t)
         self.negate()
         self.ins(MovXSp)
-        self.ins(AddPtrD(Ptr.X))
+        self.ins(AddXD)
         self.ins(MovSpX)
         self.ins(MovDPtr(Ptr.X))
         self.st16(self.frame_mem(at), WordMem.D)

@@ -154,18 +154,22 @@ impl Gen
 
         if top + 1 == n && above == 0 then return
 
-        self.ld8(Reg.B, MemRef.Stk(top))
-
         if signed then
-            for _ in 0..<above do self.ins(Unary(Shl, Reg.B))
+            // The byte is shifted in A, which alone has an arithmetic shift, then sign-extended from B.
+            self.ld8(Reg.A, MemRef.Stk(top))
 
-            for _ in 0..<above do self.ins(Unary(Sar, Reg.B))
+            for _ in 0..<above do self.ins(Unary(Shl, Reg.A))
 
+            for _ in 0..<above do self.ins(SarA)
+
+            self.ins(Ld(Reg.B, Src.Other))
             self.sext_b()
         else
+            self.ld8(Reg.B, MemRef.Stk(top))
+
             if above > 0 then self.alu_imm(And, Reg.B, 0xFF >> above)
 
-            self.ins(Unary(Clr, Reg.A))
+            self.ld_imm8(Reg.A, 0)
 
         if above > 0 then self.st8(MemRef.Stk(top), Reg.B)
 
@@ -181,20 +185,24 @@ impl Gen
         self.field_base(f)
 
         if !long && n == 1 then
-            self.ld8(Reg.B, self.field_mem(f, 0))
-
             if signed then
-                for _ in 0..<8 - f.bit - f.width do self.ins(Unary(Shl, Reg.B))
+                // Shifted in A, which alone has an arithmetic shift, then sign-extended from B.
+                self.ld8(Reg.A, self.field_mem(f, 0))
 
-                for _ in 0..<8 - f.width do self.ins(Unary(Sar, Reg.B))
+                for _ in 0..<8 - f.bit - f.width do self.ins(Unary(Shl, Reg.A))
 
+                for _ in 0..<8 - f.width do self.ins(SarA)
+
+                self.ins(Ld(Reg.B, Src.Other))
                 return self.sext_b()
+
+            self.ld8(Reg.B, self.field_mem(f, 0))
 
             for _ in 0..<f.bit do self.ins(Unary(Shr, Reg.B))
 
             if f.bit + f.width < 8 then self.alu_imm(And, Reg.B, (i64(1) << f.width) - 1)
 
-            return self.ins(Unary(Clr, Reg.A))
+            return self.ld_imm8(Reg.A, 0)
 
         if !long && n == 2 then
             self.ld16(WordMem.D, self.field_mem(f, 0))

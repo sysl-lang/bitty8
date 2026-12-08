@@ -16,7 +16,7 @@ _start: LD   SP, #__stack_top
 
         PUSH D                  ; b of the last call
         ADD  B, #'0'            ; write the digit '0' + 7 to fd 1, the block built on the stack
-        CLR  A
+        LD   A, #0
         PUSH D                  ; the digit, at [SP+0]
         MOV  X, SP
         LD   D, #1

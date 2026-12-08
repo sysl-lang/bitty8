@@ -13,17 +13,31 @@ eight_bit_forms_format()
     assert_eq(format(Alu(Cmp, B, Imm(7))), "CMP B, #0x07")
     assert_eq(format(Ld(A, Mem(Abs(0x200)))), "LD A, [0x0200]")
     assert_eq(format(Ld(B, Mem(IndX))), "LD B, [X]")
-    assert_eq(format(Alu(Xor, A, Mem(IndY))), "XOR A, [Y]")
+    assert_eq(format(Alu(Xor, A, Mem(IdxY(0)))), "XOR A, [Y+0]")
     assert_eq(format(Alu(Adc, A, Mem(Stk(5)))), "ADC A, [SP+5]")
     assert_eq(format(Sub(B, Mem(IdxY(-3)))), "SUB B, [Y-3]")
-    assert_eq(format(Sbc(A, Other)), "SBC A, B")
+    assert_eq(format(Alu(Sbc, A, Other)), "SBC A, B")
+    assert_eq(format(Alu(Sbc, B, Imm(0x80))), "SBC B, #0x80")
     assert_eq(format(St(IdxX(0), A)), "ST [X+0], A")
     assert_eq(format(St(Abs(0xFFFF), B)), "ST [0xFFFF], B")
-    assert_eq(format(Unary(Clr, A)), "CLR A")
-    assert_eq(format(Unary(Sar, B)), "SAR B")
     assert_eq(format(Unary(Shl, A)), "SHL A")
-    assert_eq(format(Exg), "EXG A, B")
+    assert_eq(format(SarA), "SAR A")
+    assert_eq(format(Daa), "DAA")
+    assert_eq(format(IncStk(0)), "INC [SP+0]")
+    assert_eq(format(DecStk(255)), "DEC [SP+255]")
 end eight_bit_forms_format
+
+// An offset from SP is written unsigned, whatever its top bit.
+@test
+an_offset_from_sp_is_written_unsigned()
+    assert_eq(format(Ld(A, Mem(Stk(128)))), "LD A, [SP+128]")
+    assert_eq(format(St(Stk(255), B)), "ST [SP+255], B")
+    assert_eq(format(LdMem16(D, Stk(200))), "LD D, [SP+200]")
+    assert_eq(format(StMem16(Stk(127), X)), "ST [SP+127], X")
+    assert_eq(format(PushMem(Mem16.Stk(129))), "PUSH [SP+129]")
+    assert_eq(format(LeaX(254)), "LEA X, [SP+254]")
+    assert_eq(format(AddD(DSrc.Stk(255))), "ADD D, [SP+255]")
+end an_offset_from_sp_is_written_unsigned
 
 @test
 sixteen_bit_forms_format()
@@ -37,21 +51,46 @@ sixteen_bit_forms_format()
     assert_eq(format(MovDPtr(Y)), "MOV D, Y")
     assert_eq(format(MovSpX), "MOV SP, X")
     assert_eq(format(MovXSp), "MOV X, SP")
-    assert_eq(format(AddPtrPtr(X, X)), "ADD X, X")
-    assert_eq(format(AddPtrPtr(Y, X)), "ADD Y, X")
-    assert_eq(format(AddPtrD(Y)), "ADD Y, D")
+    assert_eq(format(AddXPtr(X)), "ADD X, X")
+    assert_eq(format(AddXPtr(Y)), "ADD X, Y")
+    assert_eq(format(AddXD), "ADD X, D")
+    assert_eq(format(ExtX), "EXT X")
     assert_eq(format(AddImm16(SP, 0xFFFC)), "ADD SP, #0xFFFC")
     assert_eq(format(IncPtr(X)), "INC X")
     assert_eq(format(DecPtr(Y)), "DEC Y")
     assert_eq(format(Push(F)), "PUSH F")
     assert_eq(format(Pop(D)), "POP D")
+    assert_eq(format(PushMem(Mem16.Abs(0x0200))), "PUSH [0x0200]")
+    assert_eq(format(PushMem(Mem16.IdxX(-2))), "PUSH [X-2]")
+    assert_eq(format(PushMem(Mem16.IdxY(0))), "PUSH [Y+0]")
 end sixteen_bit_forms_format
+
+@test
+operations_on_d_format()
+    assert_eq(format(ShiftD(Shl)), "SHL D")
+    assert_eq(format(ShiftD(Shr)), "SHR D")
+    assert_eq(format(ShiftD(Sar)), "SAR D")
+    assert_eq(format(ShiftD(Rol)), "ROL D")
+    assert_eq(format(ShiftD(Ror)), "ROR D")
+    assert_eq(format(ClrD), "CLR D")
+    assert_eq(format(NegD), "NEG D")
+    assert_eq(format(AddD(DSrc.Imm(0xFFFB))), "ADD D, #0xFFFB")
+    assert_eq(format(AddD(DSrc.IdxX(-1))), "ADD D, [X-1]")
+    assert_eq(format(AdcD(6)), "ADC D, [SP+6]")
+    assert_eq(format(SubD(DMem.Stk(4))), "SUB D, [SP+4]")
+    assert_eq(format(SubD(DMem.IdxX(127))), "SUB D, [X+127]")
+    assert_eq(format(SbcD(DStkImm.Imm(0))), "SBC D, #0x0000")
+    assert_eq(format(SbcD(DStkImm.Stk(9))), "SBC D, [SP+9]")
+    assert_eq(format(CmpD(DSrc.Imm(0x8000))), "CMP D, #0x8000")
+    assert_eq(format(CmpD(DSrc.Stk(2))), "CMP D, [SP+2]")
+    assert_eq(format(CmpD(DSrc.IdxX(0))), "CMP D, [X+0]")
+end operations_on_d_format
 
 @test
 control_flow_formats()
     assert_eq(format(Branch(NZ, -3)), "JNZ -3")
     assert_eq(format(Branch(C, 4)), "JC +4")
-    assert_eq(format(Branch(LS, 127)), "JLS +127")
+    assert_eq(format(Branch(LE, 127)), "JLE +127")
     assert_eq(format(Jr(0)), "JR +0")
     assert_eq(format(Jr(-128)), "JR -128")
     assert_eq(format(Jmp(0x8000)), "JMP 0x8000")
@@ -65,9 +104,9 @@ end control_flow_formats
 
 @test
 every_condition_has_its_mnemonic()
-    val names = ["JZ", "JNZ", "JC", "JNC", "JN", "JNN", "JV", "JNV", "JLT", "JGE", "JGT", "JLE", "JHI", "JLS"]
+    val names = ["JZ", "JNZ", "JC", "JNC", "JN", "JNN", "JV", "JNV", "JLT", "JGE", "JGT", "JLE"]
 
-    for k in 0..<14
+    for k in 0..<12
         val op = 0xE1 + u8(k)
         val bytes: []u8 = [op, 0xFE]
 
@@ -76,12 +115,49 @@ every_condition_has_its_mnemonic()
             Err(e) -> panic(s"refused: $e")
 end every_condition_has_its_mnemonic
 
+// The whole opcode map of §8, every opcode with operand bytes 0x34, 0x12 behind it, as text worked
+// from the map by hand: an immediate byte `#0x34`, a word `0x1234`, an offset `+52`.
+private val MAP: [256]string = [
+    "LD A, B", "LD A, #0x34", "LD A, [0x1234]", "LD A, [X]", "SHL D", "LD A, [X+52]", "LD A, [Y+52]", "LD A, [SP+52]",
+    "LD B, A", "LD B, #0x34", "LD B, [0x1234]", "LD B, [X]", "ROL D", "LD B, [X+52]", "LD B, [Y+52]", "LD B, [SP+52]",
+    "PUSH [0x1234]", "PUSH [X+52]", "ST [0x1234], A", "ST [X], A", "SHR D", "ST [X+52], A", "ST [Y+52], A", "ST [SP+52], A",
+    "PUSH [Y+52]", "PUSH [SP+52]", "ST [0x1234], B", "ST [X], B", "ROR D", "ST [X+52], B", "ST [Y+52], B", "ST [SP+52], B",
+    "ADD A, B", "ADD A, #0x34", "ADD A, [0x1234]", "ADD A, [X]", "ADD D, [SP+52]", "ADD A, [X+52]", "ADD A, [Y+52]", "ADD A, [SP+52]",
+    "ADD B, A", "ADD B, #0x34", "ADD B, [0x1234]", "ADD B, [X]", "ADD D, #0x1234", "ADD B, [X+52]", "ADD B, [Y+52]", "ADD B, [SP+52]",
+    "ADC A, B", "ADC A, #0x34", "ADC A, [0x1234]", "ADC A, [X]", "ADC D, [SP+52]", "ADC A, [X+52]", "ADC A, [Y+52]", "ADC A, [SP+52]",
+    "ADC B, A", "ADC B, #0x34", "ADC B, [0x1234]", "ADC B, [X]", "ADD D, [X+52]", "ADC B, [X+52]", "ADC B, [Y+52]", "ADC B, [SP+52]",
+    "SUB A, B", "ADD X, X", "SUB A, [0x1234]", "SUB A, [X]", "SUB D, [SP+52]", "SUB A, [X+52]", "SUB A, [Y+52]", "SUB A, [SP+52]",
+    "SUB B, A", "ADD X, Y", "SUB B, [0x1234]", "SUB B, [X]", "SUB D, [X+52]", "SUB B, [X+52]", "SUB B, [Y+52]", "SUB B, [SP+52]",
+    "SBC A, B", "SBC A, #0x34", "SBC A, [0x1234]", "SBC A, [X]", "SBC D, [SP+52]", "SBC A, [X+52]", "SBC A, [Y+52]", "SBC A, [SP+52]",
+    "SBC B, A", "SBC B, #0x34", "SBC B, [0x1234]", "SBC B, [X]", "SBC D, #0x1234", "SBC B, [X+52]", "SBC B, [Y+52]", "SBC B, [SP+52]",
+    "AND A, B", "AND A, #0x34", "AND A, [0x1234]", "AND A, [X]", "SAR D", "AND A, [X+52]", "AND A, [Y+52]", "AND A, [SP+52]",
+    "AND B, A", "AND B, #0x34", "AND B, [0x1234]", "AND B, [X]", "CLR D", "AND B, [X+52]", "AND B, [Y+52]", "AND B, [SP+52]",
+    "OR A, B", "OR A, #0x34", "OR A, [0x1234]", "OR A, [X]", "INC [SP+52]", "OR A, [X+52]", "OR A, [Y+52]", "OR A, [SP+52]",
+    "OR B, A", "OR B, #0x34", "OR B, [0x1234]", "OR B, [X]", "DEC [SP+52]", "OR B, [X+52]", "OR B, [Y+52]", "OR B, [SP+52]",
+    "XOR A, B", "XOR A, #0x34", "XOR A, [0x1234]", "XOR A, [X]", "CMP D, [X+52]", "XOR A, [X+52]", "XOR A, [Y+52]", "XOR A, [SP+52]",
+    "XOR B, A", "XOR B, #0x34", "XOR B, [0x1234]", "XOR B, [X]", "NEG D", "XOR B, [X+52]", "XOR B, [Y+52]", "XOR B, [SP+52]",
+    "CMP A, B", "CMP A, #0x34", "CMP A, [0x1234]", "CMP A, [X]", "CMP D, [SP+52]", "CMP A, [X+52]", "CMP A, [Y+52]", "CMP A, [SP+52]",
+    "CMP B, A", "CMP B, #0x34", "CMP B, [0x1234]", "CMP B, [X]", "CMP D, #0x1234", "CMP B, [X+52]", "CMP B, [Y+52]", "CMP B, [SP+52]",
+    "INC A", "DEC A", "NOT A", "NEG A", "SHL A", "SHR A", "ROL A", "ROR A",
+    "INC B", "DEC B", "NOT B", "NEG B", "SHL B", "SHR B", "ROL B", "ROR B",
+    "PUSH D", "PUSH X", "PUSH Y", "PUSH F", "POP D", "POP X", "POP Y", "POP F",
+    "INC X", "INC Y", "DEC X", "DEC Y", "MOV SP, X", "MOV X, SP", "LEA X, [SP+52]", "NOP",
+    "LD D, [0x1234]", "LD D, [X+52]", "LD D, [Y+52]", "LD D, [SP+52]", "LD X, [0x1234]", "LD X, [X+52]", "LD X, [Y+52]", "LD X, [SP+52]",
+    "LD Y, [0x1234]", "LD Y, [X+52]", "LD Y, [Y+52]", "LD Y, [SP+52]", "LD D, #0x1234", "LD X, #0x1234", "LD Y, #0x1234", "LD SP, #0x1234",
+    "ST [0x1234], D", "ST [X+52], D", "ST [Y+52], D", "ST [SP+52], D", "ST [0x1234], X", "ST [X+52], X", "ST [Y+52], X", "ST [SP+52], X",
+    "ST [0x1234], Y", "ST [X+52], Y", "ST [Y+52], Y", "ST [SP+52], Y", "MOV X, D", "MOV Y, D", "MOV D, X", "MOV D, Y",
+    "JR +52", "JZ +52", "JNZ +52", "JC +52", "JNC +52", "JN +52", "JNN +52", "JV +52",
+    "JNV +52", "JLT +52", "JGE +52", "JGT +52", "JLE +52", "SAR A", "DAA", "HLT",
+    "JMP 0x1234", "CALL 0x1234", "JMP X", "CALL X", "RET", "RETI", "TRAP", "ADD X, D",
+    "EXT X", "ADD X, #0x1234", "ADD Y, #0x1234", "ADD SP, #0x1234", "CLC", "SEC", "EI", "DI",
+]
+
 @test
-every_opcode_formats_to_text()
+every_opcode_formats_as_the_map_writes_it()
     for k in 0..<256
         val bytes: []u8 = [u8(k), 0x34, 0x12]
 
         decode(bytes, 0) match
-            Ok(d) -> assert(format(d.inst).len > 1)
+            Ok(d) -> assert_eq(format(d.inst), MAP[k], s"opcode $k")
             Err(e) -> panic(s"refused: $e")
-end every_opcode_formats_to_text
+end every_opcode_formats_as_the_map_writes_it

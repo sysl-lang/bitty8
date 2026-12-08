@@ -1,14 +1,14 @@
 module sh.sysl.bitty8.emu
 @tests
 
-// The control-flow instructions of §5: each of the 14 conditions against §5's table, both from the
+// The control-flow instructions of §5: each of the 12 conditions against §5's table, both from the
 // flags directly and from what `CMP a, b` means for every a and b; the extreme offsets and target
 // wraparound; JMP, CALL, RET through an address and through X. None of them touches a flag.
 
 import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, AluOp, Cond}
 
-private val CONDS: [14]Cond = [Cond.Z, Cond.NZ, Cond.C, Cond.NC, Cond.N, Cond.NN, Cond.V, Cond.NV,
-    Cond.LT, Cond.GE, Cond.GT, Cond.LE, Cond.HI, Cond.LS]
+private val CONDS: [12]Cond = [Cond.Z, Cond.NZ, Cond.C, Cond.NC, Cond.N, Cond.NN, Cond.V, Cond.NV,
+    Cond.LT, Cond.GE, Cond.GT, Cond.LE]
 
 // §5's "Taken when" column, read from F.
 private by_flags(c: Cond, f: u8) -> bool
@@ -30,8 +30,6 @@ private by_flags(c: Cond, f: u8) -> bool
         GE -> nf == vf
         GT -> !zf && nf == vf
         LE -> zf || nf != vf
-        HI -> !cf && !zf
-        LS -> cf || zf
 end by_flags
 
 private as_signed(v: u8) -> int = if v >= 128 then int(v) - 256 else int(v)
@@ -51,8 +49,6 @@ private by_meaning(c: Cond, a: u8, b: u8) -> bool
         NZ -> ua != ub
         C -> ua < ub
         NC -> ua >= ub
-        HI -> ua > ub
-        LS -> ua <= ub
         LT -> sa < sb
         GE -> sa >= sb
         GT -> sa > sb
@@ -72,7 +68,7 @@ every_condition_under_every_flag_combination()
     for c in CONDS
         setup(&t, [Inst.Branch(c, 0x10)], [])
 
-        for f in 0..<32
+        for f in 0..<64
             t.m.pc = ORIGIN
             t.m.f = u8(f)
 

@@ -12,7 +12,6 @@ setjmp: MOV  X, SP
         ST   [X+2], Y
         LD   D, [SP+0]          ; the return address
         ST   [X+4], D
-        CLR  B
-        CLR  A
+        CLR  D
         LD   X, #0              ; the high word of the 0 answered
         RET

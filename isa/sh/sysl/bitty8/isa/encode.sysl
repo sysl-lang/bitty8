@@ -19,14 +19,13 @@ private reg_bit(r: Reg) -> u8 = if r == A then 0 else 8
 
 private offset(o: i8) -> u8 = u8.wrap(o)
 
-// `base` (row and register bit) with memory mode `m` (2–7) and its operand bytes.
+// `base` (row and register bit) with memory mode `m` and its operand bytes.
 private with_mem8(base: u8, m: Mem8) -> Encoded = m match
     Abs(nn) -> three(base | 2, nn)
     IndX -> one(base | 3)
-    IndY -> one(base | 4)
     IdxX(o) -> two(base | 5, offset(o))
     IdxY(o) -> two(base | 6, offset(o))
-    Stk(o) -> two(base | 7, offset(o))
+    Stk(o) -> two(base | 7, o)
 end with_mem8
 
 private with_src(base: u8, s: Src) -> Encoded = s match
@@ -43,22 +42,32 @@ private with_mem16(base: u8, m: Mem16) -> Encoded = m match
     Abs(nn) -> three(base, nn)
     IdxX(o) -> two(base | 1, offset(o))
     IdxY(o) -> two(base | 2, offset(o))
-    Stk(o) -> two(base | 3, offset(o))
+    Stk(o) -> two(base | 3, o)
+
+// `PUSH M`: mode M in bits 3 and 0 of `10`, so `10` `[nn]`, `11` `[X+o]`, `18` `[Y+o]`, `19` `[SP+o]`.
+private push_mem(m: Mem16) -> Encoded = m match
+    Abs(nn) -> three(0x10, nn)
+    IdxX(o) -> two(0x11, offset(o))
+    IdxY(o) -> two(0x18, offset(o))
+    Stk(o) -> two(0x19, o)
 
 // The row of an `AluOp`.
 private alu_row(op: AluOp) -> u8 = op match
     Add -> 0x20
     Adc -> 0x30
+    Sbc -> 0x50
     And -> 0x60
     Or -> 0x70
     Xor -> 0x80
     Cmp -> 0x90
 end alu_row
 
-private unary(op: UnaryOp, r: Reg) -> u8 = op match
-    Clr -> 0x10 | reg_bit(r)
-    Sar -> 0x11 | reg_bit(r)
-    _ -> 0xA0 | reg_bit(r) | u8(int(op))
+private shift_d(op: ShiftOp) -> u8 = op match
+    Shl -> 0x04
+    Shr -> 0x14
+    Sar -> 0x64
+    Rol -> 0x0C
+    Ror -> 0x1C
 
 // 0 for X, 1 for Y.
 private ptr_bit(p: Ptr) -> u8 = if p == X then 0 else 1
@@ -69,24 +78,47 @@ encode(i: Inst) -> Encoded = i match
     St(dst, r) -> with_mem8(0x10 | reg_bit(r), dst)
     Alu(op, r, s) -> with_src(alu_row(op) | reg_bit(r), s)
     Sub(r, s) -> with_reg_mem(0x40 | reg_bit(r), s)
-    Sbc(r, s) -> with_reg_mem(0x50 | reg_bit(r), s)
-    Unary(op, r) -> one(unary(op, r))
-    Exg -> one(0xBE)
+    Unary(op, r) -> one(0xA0 | reg_bit(r) | u8(int(op)))
+    SarA -> one(0xED)
+    Daa -> one(0xEE)
+    IncStk(o) -> two(0x74, o)
+    DecStk(o) -> two(0x7C, o)
     Push(p) -> one(0xB0 | u8(int(p)))
+    PushMem(m) -> push_mem(m)
     Pop(p) -> one(0xB4 | u8(int(p)))
     IncPtr(p) -> one(0xB8 | ptr_bit(p))
     DecPtr(p) -> one(0xBA | ptr_bit(p))
     MovSpX -> one(0xBC)
     MovXSp -> one(0xBD)
+    LeaX(o) -> two(0xBE, o)
     Nop -> one(0xBF)
     LdMem16(p, s) -> with_mem16(0xC0 | (u8(int(p)) << 2), s)
     LdImm16(p, nn) -> three(0xCC | u8(int(p)), nn)
     StMem16(dst, p) -> with_mem16(0xD0 | (u8(int(p)) << 2), dst)
     MovPtrD(p) -> one(0xDC | ptr_bit(p))
     MovDPtr(p) -> one(0xDE | ptr_bit(p))
-    AddPtrPtr(p, q) -> one((if p == X then 0x41 else 0x51) | (ptr_bit(q) << 3))
-    AddPtrD(p) -> one(0xF7 + ptr_bit(p))
+    AddXPtr(q) -> one(0x41 | (ptr_bit(q) << 3))
+    AddXD -> one(0xF7)
+    ExtX -> one(0xF8)
     AddImm16(p, nn) -> three(0xF9 + u8(int(p)), nn)
+    ShiftD(op) -> one(shift_d(op))
+    ClrD -> one(0x6C)
+    NegD -> one(0x8C)
+    AddD(s) -> s match
+        Imm(nn) -> three(0x2C, nn)
+        Stk(o) -> two(0x24, o)
+        IdxX(o) -> two(0x3C, offset(o))
+    AdcD(o) -> two(0x34, o)
+    SubD(s) -> s match
+        Stk(o) -> two(0x44, o)
+        IdxX(o) -> two(0x4C, offset(o))
+    SbcD(s) -> s match
+        Imm(nn) -> three(0x5C, nn)
+        Stk(o) -> two(0x54, o)
+    CmpD(s) -> s match
+        Imm(nn) -> three(0x9C, nn)
+        Stk(o) -> two(0x94, o)
+        IdxX(o) -> two(0x84, offset(o))
     Jr(o) -> two(0xE0, offset(o))
     Branch(c, o) -> two(0xE1 + u8(int(c)), offset(o))
     Hlt -> one(0xEF)

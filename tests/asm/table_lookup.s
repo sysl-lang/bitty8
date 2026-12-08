@@ -18,7 +18,7 @@ _start: LD   SP, #__stack_top
 
 ; A ← table[B]
 lookup: LD   X, #table
-        CLR  A                  ; D = zero-extended B
+        LD   A, #0              ; D = zero-extended B
         ADD  X, D
         LD   A, [X]
         RET

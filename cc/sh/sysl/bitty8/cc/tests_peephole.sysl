@@ -2,7 +2,8 @@ module sh.sysl.bitty8.cc
 @tests
 
 import sysl.buf.{Buf, buf}
-import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Mem16, Mem8, Ptr, Reg, RegMem, Src, StackReg, UnaryOp, Word, WordMem}
+import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, DMem, DSrc, DStkImm, Inst, Mem16, Mem8, Ptr, Reg, RegMem, ShiftOp, Src, StackReg,
+    UnaryOp, Word, WordMem}
 
 // The peephole pass rule by rule (`peephole.sysl`): for each, lines it rewrites, and as separate
 // tests the near misses it must leave alone — a register or flag read later, a label or call
@@ -68,28 +69,78 @@ peep_effects_follow_the_flag_table()
     assert_eq(effect(Alu(Cmp, Reg.B, Src.Other)).writes, FLAGS)
     assert_eq(effect(StMem16(Mem16.IdxX(0), WordMem.D)).writes, 0)
     assert_eq(effect(StMem16(Mem16.IdxX(0), WordMem.D)).reads, R_D | R_X)
-    assert_eq(effect(Unary(Clr, Reg.A)).reads, 0)
+    assert_eq(effect(Ld(Reg.A, Imm(0))).reads, 0)
     assert_eq(effect(Unary(Rol, Reg.A)).reads, R_A | F_C)
     assert_eq(effect(IncPtr(Ptr.X)).writes, R_X | F_Z)
     assert_eq(effect(AddImm16(AddReg.SP, 2)).writes, R_SP)
     assert_eq(effect(LdImm16(Word.SP, 0)).writes, R_SP)
     assert_eq(effect(MovXSp).writes, R_X | F_NZV)
-    assert_eq(effect(Push(StackReg.F)).reads, FLAGS | R_SP)
+    assert_eq(effect(Push(StackReg.F)).reads, FLAGS | F_H | R_SP)
+    assert_eq(effect(Pop(StackReg.F)).writes, FLAGS | F_H | R_SP)
     assert(effect(Trap).other)
     assert(effect(Call(0)).call)
+
+// §6's H: an 8-bit ADD or ADC sets it, and nothing else the compiler writes does; DAA alone reads it.
+// SBC (now an ALU operation) reads C and the sticky Z and sets the four flags but not H.
+@test
+peep_effects_follow_the_flag_table_for_h()
+    assert_eq(F_H, 0x200)
+    assert_eq(EVERYTHING, 0x3FF)
+    assert_eq(effect(Alu(Add, Reg.B, Imm(1))).writes, R_B | FLAGS | F_H)
+    assert_eq(effect(Alu(Adc, Reg.A, Src.Other)).writes, R_A | FLAGS | F_H)
+    assert_eq(effect(Alu(Sbc, Reg.A, Src.Mem(Mem8.Stk(1)))).writes, R_A | FLAGS)
+    assert_eq(effect(Alu(Sbc, Reg.A, Src.Mem(Mem8.Stk(1)))).reads, R_A | R_SP | F_C | F_Z)
+    assert_eq(effect(Sub(Reg.B, RegMem.Other)).writes, R_B | FLAGS)
+    assert_eq(effect(Alu(Cmp, Reg.B, Imm(0))).writes, FLAGS)
+    assert_eq(effect(Unary(Neg, Reg.B)).writes, R_B | FLAGS)
+    assert_eq(effect(Unary(Shl, Reg.B)).writes, R_B | FLAGS)
+    assert_eq(effect(SarA).writes, R_A | FLAGS)
+    assert_eq(effect(Daa).reads, R_A | F_C | F_H)
+    assert_eq(effect(Daa).writes, R_A | FLAGS)
+    assert_eq(line_effect(Call(0), "strlen").writes & F_H, F_H)
+end peep_effects_follow_the_flag_table_for_h
+
+// §6 for the instructions b8cc does not write but the table still describes.
+@test
+peep_effects_of_the_operations_on_d_and_the_frame()
+    assert_eq(effect(ClrD).writes, R_D | F_NZV)
+    assert_eq(effect(ClrD).reads, 0)
+    assert_eq(effect(ExtX).reads, R_A)
+    assert_eq(effect(ExtX).writes, R_X | F_NZV)
+    assert_eq(effect(LeaX(4)).writes, R_X)
+    assert_eq(effect(LeaX(4)).reads, R_SP)
+    assert_eq(effect(AddXPtr(Ptr.Y)).reads, R_X | R_Y)
+    assert_eq(effect(AddXPtr(Ptr.Y)).writes, R_X)
+    assert_eq(effect(AddXD).reads, R_X | R_D)
+    assert_eq(effect(AddD(DSrc.Imm(1))).writes, R_D | FLAGS)
+    assert(!effect(AddD(DSrc.Imm(1))).loads)
+    assert(effect(AddD(DSrc.IdxX(0))).loads)
+    assert_eq(effect(AddD(DSrc.IdxX(0))).reads, R_D | R_X)
+    assert_eq(effect(AdcD(2)).reads, R_D | R_SP | F_C | F_Z)
+    assert_eq(effect(SbcD(DStkImm.Imm(1))).reads, R_D | F_C | F_Z)
+    assert_eq(effect(SubD(DMem.Stk(2))).reads, R_D | R_SP)
+    assert_eq(effect(CmpD(DSrc.Stk(2))).writes, FLAGS)
+    assert_eq(effect(ShiftD(ShiftOp.Shl)).reads, R_D)
+    assert_eq(effect(ShiftD(ShiftOp.Ror)).reads, R_D | F_C)
+    assert_eq(effect(NegD).writes, R_D | FLAGS)
+    assert_eq(effect(IncStk(3)).writes, F_NZV)
+    assert(effect(IncStk(3)).stores)
+    assert_eq(effect(PushMem(Mem16.IdxY(2))).reads, R_Y | R_SP)
+    assert(effect(PushMem(Mem16.IdxY(2))).stores)
+end peep_effects_of_the_operations_on_d_and_the_frame
 
 @test
 peep_a_c_call_reads_no_register_and_a_helper_reads_d_and_x()
     assert_eq(line_effect(Call(0), "strlen").reads & (R_D | R_X), 0)
     assert_eq(line_effect(Call(0), "__mul16").reads & (R_D | R_X), R_D | R_X)
     assert_eq(line_effect(CallX, "").reads & R_X, R_X)
-    assert_eq(line_effect(Call(0), "strlen").writes, R_D | R_X | FLAGS)
+    assert_eq(line_effect(Call(0), "strlen").writes, R_D | R_X | FLAGS | F_H)
 
 @test
 peep_liveness_follows_branches_and_the_return()
     var b: Buf[Line] = buf()
 
-    b.extend([op(LdImm16(Word.X, 1)), jump("Z", ".L1"), op(Unary(Clr, Reg.B)), lab(".L1"), op(Ret)])
+    b.extend([op(LdImm16(Word.X, 1)), jump("Z", ".L1"), op(Ld(Reg.B, Imm(0))), lab(".L1"), op(Ret)])
 
     val live = live_after(b, R_D | R_Y | R_SP)
 
@@ -154,8 +205,8 @@ peep_jump_to_ret_leaves_a_jump_to_an_epilogue()
 @test
 peep_dead_removes_a_write_nothing_reads()
     assert_eq(peep([op(LdImm16(Word.X, 5)), op(Ret)]), "RET")
-    // `CLR A` after a byte load whose A the store never reads.
-    assert_eq(peep([op(Ld(Reg.B, Src.Mem(Mem8.Stk(2)))), op(Unary(Clr, Reg.A)), op(St(Mem8.Stk(4), Reg.B)), op(LdImm16(Word.D, 7)), op(Ret)]),
+    // `LD A, #0` after a byte load whose A the store never reads.
+    assert_eq(peep([op(Ld(Reg.B, Src.Mem(Mem8.Stk(2)))), op(Ld(Reg.A, Imm(0))), op(St(Mem8.Stk(4), Reg.B)), op(LdImm16(Word.D, 7)), op(Ret)]),
         "LD B, [SP+2]; ST [SP+4], B; LD D, #0x0007; RET")
 
 @test
@@ -191,7 +242,7 @@ peep_offset_fold_moves_a_constant_into_the_offset()
     assert_eq(s, "MOV X, D; LD D, [X+2]; RET")
     assert_eq(p.count("offset_fold"), 1)
     assert_eq(peep([op(Alu(Add, Reg.B, Imm(3))), op(Alu(Adc, Reg.A, Imm(0))), op(MovPtrD(Ptr.X)), op(Ld(Reg.B, Src.Mem(Mem8.IndX))),
-        op(Unary(Clr, Reg.A)), op(Ret)]), "MOV X, D; LD B, [X+3]; CLR A; RET")
+        op(Ld(Reg.A, Imm(0))), op(Ret)]), "MOV X, D; LD B, [X+3]; LD A, #0x00; RET")
     // -1 and an offset of 2 meet at [X+1].
     assert_eq(peep([op(Alu(Add, Reg.B, Imm(0xFF))), op(Alu(Adc, Reg.A, Imm(0xFF))), op(MovPtrD(Ptr.X)),
         op(LdMem16(WordMem.D, Mem16.IdxX(2))), op(Ret)]), "MOV X, D; LD D, [X+1]; RET")
@@ -211,6 +262,12 @@ peep_offset_fold_keeps_the_carry_when_it_is_read_later()
     untouched([op(Alu(Add, Reg.B, Imm(2))), op(Alu(Adc, Reg.A, Imm(0))), op(MovPtrD(Ptr.X)), op(LdMem16(WordMem.D, Mem16.IdxX(0))),
         op(Alu(Adc, Reg.A, Imm(0))), op(Ret)])
 
+// The ADD and ADC set H (§6); a `PUSH F` after the load reads it, so they stay.
+@test
+peep_offset_fold_keeps_h_when_it_is_read_later()
+    untouched([op(Alu(Add, Reg.B, Imm(2))), op(Alu(Adc, Reg.A, Imm(0))), op(MovPtrD(Ptr.X)), op(LdMem16(WordMem.D, Mem16.IdxX(0))),
+        op(Push(StackReg.F)), op(Pop(StackReg.X)), op(Ret)])
+
 @test
 peep_offset_fold_needs_the_offset_to_fit()
     untouched([op(Alu(Add, Reg.B, Imm(0x80))), op(Alu(Adc, Reg.A, Imm(0))), op(MovPtrD(Ptr.X)), op(LdMem16(WordMem.D, Mem16.IdxX(0))),
@@ -224,10 +281,10 @@ peep_offset_fold_leaves_a_store()
 
 @test
 peep_load_to_pointer_loads_x_directly()
-    val (s, p) = peeped([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(MovPtrD(Ptr.X)), op(Ld(Reg.B, Src.Mem(Mem8.IndX))), op(Unary(Clr, Reg.A)),
+    val (s, p) = peeped([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(MovPtrD(Ptr.X)), op(Ld(Reg.B, Src.Mem(Mem8.IndX))), op(Ld(Reg.A, Imm(0))),
         op(Ret)])
 
-    assert_eq(s, "LD X, [SP+2]; LD B, [X]; CLR A; RET")
+    assert_eq(s, "LD X, [SP+2]; LD B, [X]; LD A, #0x00; RET")
     assert_eq(p.count("load_to_pointer"), 1)
     assert_eq(peep([Line.Ins(LdImm16(Word.D, 0), "table"), op(MovPtrD(Ptr.X)), op(LdMem16(WordMem.D, Mem16.IdxX(0))), op(Ret)]),
         "LD X, #table; LD D, [X+0]; RET")
@@ -258,7 +315,7 @@ peep_pushed_copy_of_a_constant_becomes_immediates()
 @test
 peep_pushed_copy_of_a_static_word_reads_its_bytes()
     assert_eq(peep([Line.Ins(LdMem16(WordMem.D, Mem16.Abs(4)), "tab"), op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))),
-        op(Alu(Cmp, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Sbc(Reg.A, RegMem.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), jump("C", ".L1"),
+        op(Alu(Cmp, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Alu(Sbc, Reg.A, Src.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), jump("C", ".L1"),
         op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)]), "LD D, [SP+2]; CMP B, [tab+4]; SBC A, [tab+5]; JC .L1; INC B; .L1:; RET")
 
 @test
@@ -268,10 +325,11 @@ peep_pushed_copy_with_no_use_drops_the_push_and_pop()
     assert_eq(peep([op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))), op(Pop(StackReg.X)), op(Ret)], R_D, false),
         "LD D, [SP+2]; RET")
 
+// The machine has `SBC r, #n`, but b8cc does not write it: a constant read by SBC stays on the stack.
 @test
-peep_pushed_copy_keeps_a_constant_sbc_cannot_take()
+peep_pushed_copy_keeps_a_constant_for_sbc()
     untouched([op(LdImm16(Word.D, 0x1234)), op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))),
-        op(Alu(Cmp, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Sbc(Reg.A, RegMem.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), jump("C", ".L1"),
+        op(Alu(Cmp, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Alu(Sbc, Reg.A, Src.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), jump("C", ".L1"),
         op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)])
 
 @test
@@ -393,31 +451,43 @@ peep_store_load_keeps_the_load_in_a_volatile_function()
 
 @test
 peep_char_test_lets_the_load_set_the_flags()
-    val (s, p) = peeped([op(Ld(Reg.B, Src.Mem(Mem8.IndX))), op(Unary(Clr, Reg.A)), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
+    val (s, p) = peeped([op(Ld(Reg.B, Src.Mem(Mem8.IndX))), op(Ld(Reg.A, Imm(0))), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
         op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)])
 
-    assert_eq(s, "CLR A; LD B, [X]; JZ .L1; INC B; .L1:; RET")
+    assert_eq(s, "LD A, #0x00; LD B, [X]; JZ .L1; INC B; .L1:; RET")
     assert_eq(p.count("char_test"), 1)
-    assert_eq(peep([op(Alu(And, Reg.B, Imm(0x0F))), op(Unary(Clr, Reg.A)), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
-        op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)]), "CLR A; AND B, #0x0F; JZ .L1; INC B; .L1:; RET")
+    assert_eq(peep([op(Alu(And, Reg.B, Imm(0x0F))), op(Ld(Reg.A, Imm(0))), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
+        op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)]), "LD A, #0x00; AND B, #0x0F; JZ .L1; INC B; .L1:; RET")
 
 @test
 peep_char_test_keeps_a_load_of_a()
-    untouched([op(Ld(Reg.B, Src.Other)), op(Unary(Clr, Reg.A)), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"), op(Unary(Inc, Reg.B)),
+    untouched([op(Ld(Reg.B, Src.Other)), op(Ld(Reg.A, Imm(0))), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"), op(Unary(Inc, Reg.B)),
         lab(".L1"), op(Ret)])
+
+// A load of A other than 0 is not the zero extension the rule removes the test after.
+@test
+peep_char_test_needs_a_to_be_zero()
+    untouched([op(Ld(Reg.B, Src.Mem(Mem8.IndX))), op(Ld(Reg.A, Imm(1))), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
+        op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)])
 
 @test
 peep_high_test_lets_the_operation_on_a_set_the_flags()
-    val (s, p) = peeped([op(Unary(Clr, Reg.B)), op(Alu(And, Reg.A, Imm(0x01))), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
+    val (s, p) = peeped([op(Ld(Reg.B, Imm(0))), op(Alu(And, Reg.A, Imm(0x01))), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
         op(LdImm16(Word.Y, 1)), lab(".L1"), op(Ret)], 0)
 
-    // With the OR gone, nothing reads the 0 in B, and `dead` takes the `CLR B` too.
+    // With the OR gone, nothing reads the 0 in B, and `dead` takes the `LD B, #0` too.
     assert_eq(s, "AND A, #0x01; JZ .L1; LD Y, #0x0001; .L1:; RET")
     assert_eq(p.count("high_test"), 1)
 
+// B loaded with anything but 0 is not ORed in harmlessly.
+@test
+peep_high_test_needs_b_to_be_zero()
+    untouched([op(Ld(Reg.B, Imm(2))), op(Alu(And, Reg.A, Imm(0x01))), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
+        op(LdImm16(Word.Y, 1)), lab(".L1"), op(Ret)], 0)
+
 @test
 peep_high_test_keeps_the_or_when_b_is_read()
-    untouched([op(Unary(Clr, Reg.B)), op(Alu(And, Reg.A, Imm(0x01))), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
+    untouched([op(Ld(Reg.B, Imm(0))), op(Alu(And, Reg.A, Imm(0x01))), op(Alu(Or, Reg.B, Src.Other)), jump("Z", ".L1"),
         op(LdImm16(Word.D, 1)), lab(".L1"), op(Ret)])
 
 // -- zero_test --------------------------------------------------------------------------------------
@@ -461,8 +531,14 @@ peep_zero_test_keeps_the_test_of_or_a_when_z_is_read()
 
 @test
 peep_zero_test_keeps_the_test_of_add_when_c_is_read()
-    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Add, Reg.B, Imm(0))), op(Alu(Adc, Reg.A, Imm(0))), jump("HI", ".L1"),
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Add, Reg.B, Imm(0))), op(Alu(Adc, Reg.A, Imm(0))), jump("C", ".L1"),
         op(LdImm16(Word.Y, 3)), lab(".L1"), op(Ret)], 0)
+
+// The ADD and ADC clear H, which a `PUSH F` reads (§6): the test stays when H is live.
+@test
+peep_zero_test_keeps_the_test_of_add_when_h_is_read()
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Alu(Add, Reg.B, Imm(0))), op(Alu(Adc, Reg.A, Imm(0))), op(Push(StackReg.F)),
+        op(Pop(StackReg.X)), jump("GT", ".L1"), op(LdImm16(Word.Y, 3)), lab(".L1"), op(Ret)], 0)
 
 @test
 peep_zero_test_keeps_the_test_after_a_call()
@@ -479,9 +555,16 @@ peep_zero_test_keeps_the_test_across_a_label()
 peep_clear_writes_zero_with_clr()
     val (s, p) = peeped([op(LdImm16(Word.D, 0)), op(Ret)])
 
-    assert_eq(s, "CLR B; CLR A; RET")
+    assert_eq(s, "CLR D; RET")
     assert_eq(p.count("clear"), 1)
-    assert_eq(peep([op(Ld(Reg.B, Imm(0))), op(Ret)]), "CLR B; RET")
+
+// A byte has no CLR: `LD r, #0` stays as it is, and so does a word other than 0 or than D.
+@test
+peep_clear_leaves_a_byte_and_other_words()
+    untouched([op(Ld(Reg.B, Imm(0))), op(Ret)])
+    untouched([op(Ld(Reg.A, Imm(0))), op(Ret)])
+    untouched([op(LdImm16(Word.D, 1)), op(Ret)])
+    untouched([op(LdImm16(Word.X, 0)), op(Ret)], R_D | R_X)
 
 @test
 peep_clear_keeps_the_address_of_a_symbol()

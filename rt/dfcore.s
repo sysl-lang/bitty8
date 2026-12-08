@@ -35,7 +35,7 @@ __fp_unpack_d:
           LD   A, [X+7]
           AND  A, #0x80
           ST   [Y+S], A
-          CLR  A
+          LD   A, #0
           ST   [Y+M+0], A
           LD   A, [X+0]
           ST   [Y+M+1], A
@@ -188,7 +188,7 @@ __fp_shr1:
 ; out. T holds the bits lost meanwhile.
 __fp_shr:
           MOV  X, D
-          CLR  B
+          LD   B, #0
           ST   [Y+T], B
           CMP  A, #0
           JNZ  .all
@@ -215,7 +215,7 @@ __fp_shr:
           ST   [Y+M+5], A
           LD   A, [Y+M+7]
           ST   [Y+M+6], A
-          CLR  A
+          LD   A, #0
           ST   [Y+M+7], A
           ADD  X, #-8
           JMP  .bytes
@@ -232,7 +232,7 @@ __fp_shr:
           RET
 .all:     CALL __fp_mzero
           ST   [Y+T], A
-          CLR  A
+          LD   A, #0
           ST   [Y+M+0], A
           ST   [Y+M+1], A
           ST   [Y+M+2], A
@@ -271,7 +271,7 @@ __fp_norm:
           ST   [Y+M+2], A
           LD   A, [Y+M+0]
           ST   [Y+M+1], A
-          CLR  A
+          LD   A, #0
           ST   [Y+M+0], A
           LD   D, [Y+E]
           ADD  B, #lo(-8)
@@ -297,7 +297,7 @@ __fp_pack_d:
           LD   A, [Y+C]
           CMP  A, #1
           JZ   .finite
-          CLR  B
+          LD   B, #0
           ST   [Y+M+0], B
           ST   [Y+M+1], B
           ST   [Y+M+2], B
@@ -349,7 +349,7 @@ __fp_pack_d:
           ADD  B, #2
           ADC  A, #0
           CALL __fp_shrj
-          CLR  A
+          LD   A, #0
           ST   [Y+T], A
           ST   [Y+T+1], A
 .round:   LD   A, [Y+M+1]    ; round bit: M bit 10; sticky: bits 9..0; even: bit 11
@@ -361,7 +361,7 @@ __fp_pack_d:
           JZ   .down
           LD   A, #1
           JMP  .shift
-.down:    CLR  A
+.down:    LD   A, #0
 .shift:   ST   [Y+M+0], A    ; M >> 8 over bytes 1..7, the rounding increment parked in byte 0
           LD   A, [Y+M+1]
           LD   B, [Y+M+2]
@@ -376,7 +376,7 @@ __fp_pack_d:
           ST   [Y+M+5], B
           LD   B, [Y+M+7]
           ST   [Y+M+6], B
-          CLR  B
+          LD   B, #0
           ST   [Y+M+7], B
           LD   B, [Y+M+0]    ; B = the increment, A = the old byte 1, whose top 5 bits stay
           ST   [Y+M+0], A
@@ -427,7 +427,7 @@ __fp_pack_d:
 ; M, a 64-bit integer, made the slot's value: negative when A is nonzero (signed) and M's bit 63 is
 ; set, in which case M is negated to its magnitude.
 __fp_from_int:
-          CLR  B
+          LD   B, #0
           ST   [Y+S], B
           CMP  A, #0
           JZ   .mag
@@ -448,28 +448,28 @@ __fp_from_int:
 
 ; M negated.
 __fp_neg:
-          CLR  A
+          LD   A, #0
           SUB  A, [Y+M+0]
           ST   [Y+M+0], A
-          CLR  A
+          LD   A, #0
           SBC  A, [Y+M+1]
           ST   [Y+M+1], A
-          CLR  A
+          LD   A, #0
           SBC  A, [Y+M+2]
           ST   [Y+M+2], A
-          CLR  A
+          LD   A, #0
           SBC  A, [Y+M+3]
           ST   [Y+M+3], A
-          CLR  A
+          LD   A, #0
           SBC  A, [Y+M+4]
           ST   [Y+M+4], A
-          CLR  A
+          LD   A, #0
           SBC  A, [Y+M+5]
           ST   [Y+M+5], A
-          CLR  A
+          LD   A, #0
           SBC  A, [Y+M+6]
           ST   [Y+M+6], A
-          CLR  A
+          LD   A, #0
           SBC  A, [Y+M+7]
           ST   [Y+M+7], A
           RET
@@ -486,7 +486,7 @@ __fp_fix:
           JZ   .finite
           CMP  A, #2
           JZ   .sat
-.zero:    CLR  A             ; a zero, a NaN, or under 1 in magnitude
+.zero:    LD   A, #0         ; a zero, a NaN, or under 1 in magnitude
           ST   [Y+M+0], A
           ST   [Y+M+1], A
           ST   [Y+M+2], A
@@ -515,7 +515,7 @@ __fp_fix:
 .fits:    LD   A, #63        ; M >> (63 - E)
           SUB  A, B
           LD   B, A
-          CLR  A
+          LD   A, #0
           CALL __fp_shr
           LD   A, [Y+S]
           CMP  A, #0
@@ -538,7 +538,7 @@ __fp_fix:
           JZ   .hi0
           LD   A, #0xFF
           JMP  .hi
-.hi0:     CLR  A
+.hi0:     LD   A, #0
 .hi:      ST   [Y+M+4], A
           ST   [Y+M+5], A
           ST   [Y+M+6], A
@@ -550,7 +550,7 @@ __fp_fix:
           LD   A, #0xFF
           LD   B, #0x7F
           JMP  .fill
-.smin:    CLR  A
+.smin:    LD   A, #0
           LD   B, #0x80
 .fill:    ST   [Y+M+0], A
           ST   [Y+M+1], A
@@ -567,7 +567,7 @@ __fp_fix:
           LD   A, #0xFF
           CMP  B, #0x80
           JZ   .neg32
-          CLR  A
+          LD   A, #0
 .neg32:   ST   [Y+M+4], A
           ST   [Y+M+5], A
           ST   [Y+M+6], A

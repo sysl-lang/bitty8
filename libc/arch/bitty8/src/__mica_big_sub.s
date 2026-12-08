@@ -11,7 +11,7 @@
 __mica_big_sub:
         PUSH Y
         ADD  SP, #-4
-        CLR  A
+        LD   A, #0
         ST   [SP+0], A
         LD   X, [SP+10]
         LD   D, [X+2]
@@ -28,9 +28,9 @@ __mica_big_sub:
         LD   A, [SP+0]
         SHR  A                 ; C = the borrow
         LD   A, [X]
-        SBC  A, [Y]
+        SBC  A, [Y+0]
         ST   [X], A
-        CLR  A
+        LD   A, #0
         ROL  A
         ST   [SP+0], A
         INC  X

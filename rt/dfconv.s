@@ -25,7 +25,7 @@ __floatsidf:
           LD   A, #1
           JMP  si_df
 __floatunsidf:
-          CLR  A
+          LD   A, #0
 si_df:    PUSH Y
           ADD  SP, #-FRAME
           ST   [SP+FLAG], A
@@ -40,7 +40,7 @@ __floatdidf:
           LD   A, #1
           JMP  di_df
 __floatundidf:
-          CLR  A
+          LD   A, #0
 di_df:    PUSH Y
           ADD  SP, #-FRAME
           ST   [SP+FLAG], A
@@ -55,7 +55,7 @@ __fixdfsi:
           LD   A, #1
           JMP  df_si
 __fixunsdfsi:
-          CLR  A
+          LD   A, #0
 df_si:    PUSH Y
           ADD  SP, #-FRAME
           ST   [SP+FLAG], A
@@ -72,7 +72,7 @@ __fixdfdi:
           LD   A, #1
           JMP  df_di
 __fixunsdfdi:
-          CLR  A
+          LD   A, #0
 df_di:    PUSH Y
           ADD  SP, #-FRAME
           ST   [SP+FLAG], A
@@ -116,7 +116,7 @@ load4:    LD   D, [Y+ARGS+0]
           JNN  .zero
           LD   A, #0xFF
           JMP  .fill
-.zero:    CLR  A
+.zero:    LD   A, #0
 .fill:    ST   [Y+M+4], A
           ST   [Y+M+5], A
           ST   [Y+M+6], A

@@ -367,10 +367,12 @@ gen_bit_field_access_sizes()
     val store_long = access_cost(decls, "g.l = 5; return 0;", "g.m = 5; return 0;")
     val step = access_cost(decls, "return ++g.u;", "return ++g.n;")
 
-    // Measured: a read within a byte 4 bytes, a signed one across two 17, a store into one byte 14 and
-    // into two 38, a 20-bit `long` read 54 and store 78, a prefix `++` within a byte 23.
-    assert(read_byte <= 4 && read_word <= 17 && store_byte <= 14 && store_word <= 38)
-    assert(read_long <= 54 && store_long <= 78 && step <= 23)
+    // Measured: a read within a byte 4 bytes, a signed one across two 16, a store into one byte 14 and
+    // into two 38, a 20-bit `long` read 54 and store 80, a prefix `++` within a byte 24. A byte has no
+    // `CLR` (`docs/bitty8.md` §10): each zero byte the store and the `++` write is `LD r, #0`, one byte
+    // more; the signed read shifts its high byte in A (`SAR A`) and is one byte less.
+    assert(read_byte <= 4 && read_word <= 16 && store_byte <= 14 && store_word <= 38)
+    assert(read_long <= 54 && store_long <= 80 && step <= 24)
     assert(read_byte > 0 && read_long > read_word)
 end gen_bit_field_access_sizes
 

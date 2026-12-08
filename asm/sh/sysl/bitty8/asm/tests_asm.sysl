@@ -31,7 +31,7 @@ end asm_every_opcode_assembles_back_from_its_text
 asm_example_block_copy()
     val text = """
         copy:   LD   A, [X]
-                ST   [Y], A
+                ST   [Y+0], A
                 INC  X
                 INC  Y
                 DEC  B
@@ -39,8 +39,8 @@ asm_example_block_copy()
                 RET
         """
 
-    // LD A,[X] 03; ST [Y],A 14; INC X B8; INC Y B9; DEC B A9; JNZ from 7 back to 0 is -7; RET F4.
-    assert_eq(text_hex(text), "03 14 B8 B9 A9 E2 F9 F4")
+    // LD A,[X] 03; ST [Y+0],A 16 00; INC X B8; INC Y B9; DEC B A9; JNZ from 8 back to 0 is -8; RET F4.
+    assert_eq(text_hex(text), "03 16 00 B8 B9 A9 E2 F8 F4")
 end asm_example_block_copy
 
 @test
@@ -48,49 +48,107 @@ asm_example_table_lookup()
     val text = """
         table   .equ 0x1234
                 LD   X, #table
-                CLR  A          ; D = zero-extended B
+                LD   A, #0      ; D = zero-extended B
                 ADD  X, D
                 LD   A, [X]
         """
 
-    assert_eq(text_hex(text), "CD 34 12 10 F7 03")
+    assert_eq(text_hex(text), "CD 34 12 01 00 F7 03")
 end asm_example_table_lookup
 
 @test
 asm_example_jump_table()
     val text = """
         handlers .equ 0x2000
-                CLR  A
-                SHL  B          ; D = B × 2, carry into A
-                ROL  A
+                LD   A, #0
+                SHL  D          ; D = B × 2
                 LD   X, #handlers
                 ADD  X, D
                 LD   X, [X+0]
                 JMP  X
         """
 
-    assert_eq(text_hex(text), "10 AC A6 CD 00 20 F7 C5 00 F2")
+    assert_eq(text_hex(text), "01 00 04 CD 00 20 F7 C5 00 F2")
 end asm_example_jump_table
 
 @test
 asm_example_32_bit_add()
     val text = """
-        a       .equ 0x0300
-        b       .equ 0x0304
-        c       .equ 0x0308
-                LD   D, [a]
-                ADD  B, [b]      ; low byte
-                ADC  A, [b+1]
-                ST   [c], D
-                LD   D, [a+2]
-                ADC  B, [b+2]
-                ADC  A, [b+3]
-                ST   [c+2], D
+        a       .equ 2
+        b       .equ 6
+        c       .equ 10
+                LD   D, [SP+a]
+                ADD  D, [SP+b]      ; low word
+                ST   [SP+c], D
+                LD   D, [SP+a+2]
+                ADC  D, [SP+b+2]    ; high word, with the carry
+                ST   [SP+c+2], D
         """
 
-    assert_eq(text_hex(text),
-        "C0 00 03 2A 04 03 32 05 03 D0 08 03 C0 02 03 3A 06 03 32 07 03 D0 0A 03")
+    assert_eq(text_hex(text), "C3 02 24 06 D3 0A C3 04 34 08 D3 0C")
 end asm_example_32_bit_add
+
+@test
+asm_example_16_by_16_multiply()
+    val text = """
+        p       .equ 0
+        n       .equ 2
+        x       .equ 4
+        y       .equ 6
+                CLR  D
+                ST   [SP+p], D
+                LD   B, #16
+                ST   [SP+n], B
+        loop:   LD   D, [SP+p]
+                SHL  D              ; p = 2p
+                ST   [SP+p], D
+                LD   D, [SP+y]
+                SHL  D              ; C = y's top bit
+                ST   [SP+y], D
+                JNC  skip
+                LD   D, [SP+p]
+                ADD  D, [SP+x]      ; p = p + x
+                ST   [SP+p], D
+        skip:   DEC  [SP+n]
+                JNZ  loop
+        """
+
+    // loop is at 7; JNC from 19 to skip at 25 is +6; JNZ from 29 back to 7 is -22.
+    assert_eq(text_hex(text),
+        "6C D3 00 09 10 1F 02 C3 00 04 D3 00 C3 06 04 D3 06 E4 06 C3 00 24 04 D3 00 7C 02 E2 EA")
+end asm_example_16_by_16_multiply
+
+@test
+asm_example_bcd_add()
+    val text = """
+        a       .equ 0x0300
+        b       .equ 0x0302
+        c       .equ 0x0304
+                LD   A, [a]      ; low two digits
+                ADD  A, [b]
+                DAA
+                ST   [c], A
+                LD   A, [a+1]    ; high two digits
+                ADC  A, [b+1]
+                DAA
+                ST   [c+1], A
+        """
+
+    assert_eq(text_hex(text), "02 00 03 22 02 03 EE 12 04 03 02 01 03 32 03 03 EE 12 05 03")
+end asm_example_bcd_add
+
+@test
+asm_example_local_value_and_address()
+    val text = """
+                LEA  X, [SP+200] ; &buf, 200 bytes up the frame
+                PUSH X
+                PUSH [SP+42]     ; x, at [SP+40] before the push above
+                CALL 0x1000
+                ADD  SP, #4
+        """
+
+    assert_eq(text_hex(text), "BE C8 B1 19 2A F1 00 10 FB 04 00")
+end asm_example_local_value_and_address
 
 @test
 asm_example_c_function()
@@ -105,14 +163,13 @@ asm_example_c_function()
 
         ; callee: [SP+0..1] = return address
         add:    LD   D, [SP+2]  ; a
-                ADD  B, [SP+4]  ; + b, low byte
-                ADC  A, [SP+5]  ; high byte
+                ADD  D, [SP+4]  ; + b
                 RET
         """
     val o = assembled(text)
 
     assert_eq(hex(o.sections[0].bytes.view()),
-        "CC 04 00 B0 CC 03 00 B0 F1 00 00 FB 04 00 C3 02 2F 04 37 05 F4")
+        "CC 04 00 B0 CC 03 00 B0 F1 00 00 FB 04 00 C3 02 24 04 F4")
 
     // `add` is in this section, but where the section goes is the linker's: CALL takes an ABS16.
     assert_eq(o.relocs.len(), 1)
@@ -389,7 +446,6 @@ asm_a_mode_an_instruction_lacks_is_refused_with_the_reason()
     assert_refused(" ST A, #1\n", "there is no ST to a register or an immediate")
     assert_refused(" SUB A, #1\n", "SUB has no immediate form")
     assert_refused(" SUB A, #1\n", "ADD A, #-n")
-    assert_refused(" SBC B, #1\n", "SBC has no immediate form")
     assert_refused(" ST [X], #1\n", "ST stores a register")
     assert_refused(" LD SP, [X+0]\n", "SP has no memory load")
     assert_refused(" ST [X+0], SP\n", "SP has no memory store")
@@ -398,10 +454,10 @@ asm_a_mode_an_instruction_lacks_is_refused_with_the_reason()
     assert_refused(" LD A, X\n", "X is not an 8-bit source")
     assert_refused(" LD A, 5\n", "write #n for a constant")
     assert_refused(" LD D, X\n", "MOV D, X")
-    assert_refused(" ADC X, #1\n", "ADC works on A or B")
+    assert_refused(" ADC X, #1\n", "ADC works on A, B or D")
     assert_refused(" ADD SP, X\n", "ADD SP takes only a constant")
-    assert_refused(" INC SP\n", "INC steps A, B, X or Y")
-    assert_refused(" PUSH A\n", "PUSH takes D, X, Y or F")
+    assert_refused(" INC SP\n", "INC steps A, B, X, Y or a frame byte [SP+o]")
+    assert_refused(" PUSH A\n", "PUSH takes D, X, Y, F or a word in memory")
     assert_refused(" MOV Y, SP\n", "MOV moves")
     assert_refused(" JMP [0x1234]\n", "JMP takes an address")
     assert_refused(" JR #3\n", "JR takes a label or an offset")
@@ -427,13 +483,93 @@ asm_value_ranges()
     assert_refused(" LD D, #65536\n", "does not fit 16 bits")
     assert_refused(" LD D, #-32769\n", "does not fit 16 bits")
     assert_eq(text_hex(" ADD SP, #-4\n ADD A, #-5\n"), "FB FC FF 21 FB")
-    assert_refused(" LD A, [X+128]\n", "an offset is −128…127")
+    assert_refused(" LD A, [X+128]\n", "an offset from X or Y is −128…127")
+    assert_refused(" LD A, [Y-129]\n", "an offset from X or Y is −128…127")
     assert_eq(text_hex(" LD A, [X-128]\n LD A, [Y+127]\n"), "05 80 06 7F")
     assert_refused(" .byte 256\n", "does not fit a byte")
     assert_refused(" .word 65536\n", "does not fit 16 bits")
     assert_refused(" LD A, #label\nlabel:\n", "take lo(label) or hi(label)")
     assert_refused(" LD D, #lo(label)\nlabel:\n", "lo() gives one byte")
 end asm_value_ranges
+
+// An offset from SP is unsigned, 0…255, in every instruction that takes one (bitty8.md §4); a
+// negative one names a byte below SP, which is never the program's, and is refused saying so.
+@test
+asm_an_offset_from_sp_is_0_to_255()
+    assert_eq(text_hex(" LD A, [SP+0]\n LD B, [SP+128]\n ST [SP+255], A\n LD A, [SP]\n"), "07 00 0F 80 17 FF 07 00")
+    assert_eq(text_hex(" LD D, [SP+200]\n ST [SP+255], X\n LD Y, [SP]\n"), "C3 C8 D7 FF CB 00")
+    assert_eq(text_hex(" PUSH [SP+255]\n LEA X, [SP+128]\n INC [SP+200]\n DEC [SP]\n"), "19 FF BE 80 74 C8 7C 00")
+    assert_eq(text_hex(" ADD D, [SP+129]\n ADC D, [SP+130]\n SUB D, [SP+131]\n SBC D, [SP+132]\n CMP D, [SP+133]\n"),
+        "24 81 34 82 44 83 54 84 94 85")
+    assert_eq(text_hex(" ADD A, [SP+2*100]\n"), "27 C8")
+
+    for text in [" LD A, [SP-1]\n", " ST [SP-128], B\n", " LD D, [SP-2]\n", " PUSH [SP-2]\n", " LEA X, [SP-4]\n",
+        " INC [SP-1]\n", " ADD D, [SP-2]\n", " CMP D, [SP-2]\n"]
+        assert_refused(text, "is below SP: an offset from SP is 0…255")
+
+    for text in [" LD A, [SP+256]\n", " LD D, [SP+256]\n", " PUSH [SP+300]\n", " LEA X, [SP+256]\n", " DEC [SP+256]\n",
+        " ADC D, [SP+256]\n"]
+        assert_refused(text, "does not fit: an offset from SP is 0…255")
+end asm_an_offset_from_sp_is_0_to_255
+
+// `[Y]` lost its mode to the operations on D: written alone it is refused, naming `[Y+0]`.
+@test
+asm_a_bare_y_is_refused_naming_y_plus_0()
+    for text in [" LD A, [Y]\n", " ST [Y], B\n", " ADD A, [Y]\n", " CMP B, [Y]\n", " SUB A, [Y]\n", " SBC A, [Y]\n"]
+        assert_refused(text, "[Y] has no mode of its own: a byte at Y is [Y+0]")
+
+    assert_refused(" LD D, [Y]\n", "writes its offset, [Y+0]")
+    assert_refused(" PUSH [Y]\n", "writes its offset, [Y+0]")
+    assert_eq(text_hex(" LD A, [Y+0]\n ST [Y+0], B\n LD D, [Y+0]\n PUSH [Y+0]\n"), "06 00 1E 00 C2 00 18 00")
+end asm_a_bare_y_is_refused_naming_y_plus_0
+
+// The mnemonics and forms revision 2 gave up are refused, each saying what to write instead.
+@test
+asm_removed_instructions_are_refused()
+    assert_refused(" CLR A\n", "CLR clears D alone: a byte is cleared with LD A, #0")
+    assert_refused(" CLR B\n", "LD B, #0")
+    assert_refused(" CLR X\n", "CLR clears D: CLR D")
+    assert_refused(" EXG A, B\n", "EXG is not an instruction")
+    assert_refused(" JHI 4\n", "JHI is not an instruction: for unsigned a > b compare the other way round, CMP b, a, then JC")
+    assert_refused(" JLS 4\n", "JLS is not an instruction: for unsigned a <= b compare the other way round, CMP b, a, then JNC")
+    assert_refused(" SAR B\n", "SAR shifts A or D, not B")
+    assert_refused(" ADD Y, X\n", "ADD Y adds only a constant")
+    assert_refused(" ADD Y, Y\n", "ADD Y adds only a constant")
+    assert_refused(" ADD Y, D\n", "ADD Y adds only a constant")
+end asm_removed_instructions_are_refused
+
+// Every revision-2 form by its text, byte for byte against §8.
+@test
+asm_the_new_forms_assemble()
+    assert_eq(text_hex(" SHL D\n ROL D\n SHR D\n ROR D\n SAR D\n CLR D\n NEG D\n"), "04 0C 14 1C 64 6C 8C")
+    assert_eq(text_hex(" ADD D, #0x1234\n ADD D, #-5\n ADD D, [X-1]\n"), "2C 34 12 2C FB FF 3C FF")
+    assert_eq(text_hex(" SUB D, [X+3]\n SBC D, #0x0100\n CMP D, #0x8000\n CMP D, [X+0]\n"), "4C 03 5C 00 01 9C 00 80 84 00")
+    assert_eq(text_hex(" PUSH [0x0200]\n PUSH [X-2]\n PUSH [Y+5]\n PUSH [SP+3]\n"), "10 00 02 11 FE 18 05 19 03")
+    assert_eq(text_hex(" SBC A, #1\n SBC B, #0xFF\n SAR A\n DAA\n EXT X\n LEA X, [SP]\n"), "51 01 59 FF ED EE F8 BE 00")
+    assert_eq(text_hex(" ADD X, X\n ADD X, Y\n ADD X, D\n ADD Y, #2\n"), "41 49 F7 FA 02 00")
+end asm_the_new_forms_assemble
+
+// The forms the operations on D and the new instructions lack, each refused with the reason.
+@test
+asm_the_new_forms_refuse_what_they_lack()
+    assert_refused(" SUB D, #1\n", "SUB D has no immediate form: add the negated constant instead, as ADD D, #-k")
+    assert_refused(" ADC D, #1\n", "ADC D takes only [SP+o]")
+    assert_refused(" ADC D, [X+0]\n", "ADC D takes only [SP+o]")
+    assert_refused(" SBC D, [X+0]\n", "SBC D takes #nn or [SP+o]")
+    assert_refused(" ADD D, [Y+0]\n", "ADD D takes #nn, [SP+o] or [X+o]")
+    assert_refused(" CMP D, [0x0200]\n", "CMP D takes #nn, [SP+o] or [X+o]")
+    assert_refused(" ADD D, [X]\n", "writes its offset, [X+0]")
+    assert_refused(" AND D, #1\n", "there is no 16-bit logic on D")
+    assert_refused(" NOT D\n", "there is no 16-bit logic on D")
+    assert_refused(" SHL X\n", "SHL works on A, B or D")
+    assert_refused(" INC [X+0]\n", "INC steps A, B, X, Y or a frame byte [SP+o]")
+    assert_refused(" DEC [0x0200]\n", "DEC steps A, B, X, Y or a frame byte [SP+o]")
+    assert_refused(" LEA Y, [SP+2]\n", "LEA loads X")
+    assert_refused(" LEA X, [X+2]\n", "LEA takes the address of a frame slot")
+    assert_refused(" EXT D\n", "EXT widens A's sign into X")
+    assert_refused(" PUSH [X]\n", "writes its offset, [X+0]")
+    assert_refused(" PUSH #3\n", "PUSH takes D, X, Y, F or a word in memory")
+end asm_the_new_forms_refuse_what_they_lack
 
 @test
 asm_a_constant_defined_in_terms_of_itself_is_refused()

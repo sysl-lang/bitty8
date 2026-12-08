@@ -730,7 +730,7 @@ impl Gen
         if op == And then
             if v == 0xFF then return
 
-            if v == 0 then return self.ins(Unary(Clr, r))
+            if v == 0 then return self.ld_imm8(r, 0)
         elif v == 0 then
             return
 
@@ -748,7 +748,7 @@ impl Gen
         if dir == "<<" then
             if left >= 8 then
                 self.ins(Ld(Reg.A, Src.Other))
-                self.ins(Unary(Clr, Reg.B))
+                self.ld_imm8(Reg.B, 0)
                 left -= 8
 
                 while left > 0
@@ -764,23 +764,25 @@ impl Gen
 
             return
 
-        val hi = if signed then UnaryOp.Sar else UnaryOp.Shr
-
         if left >= 8 then
-            self.ins(Ld(Reg.B, Src.Other))
-
-            if signed then self.sext_b() else self.ins(Unary(Clr, Reg.A))
-
             left -= 8
 
-            while left > 0
-                self.ins(Unary(hi, Reg.B))
-                left -= 1
+            if signed then
+                // The high byte shifts in A, which alone has an arithmetic shift, and is then extended.
+                for _ in 0..<left do self.ins(SarA)
+
+                self.ins(Ld(Reg.B, Src.Other))
+                return self.sext_b()
+
+            self.ins(Ld(Reg.B, Src.Other))
+            self.ld_imm8(Reg.A, 0)
+
+            for _ in 0..<left do self.ins(Unary(Shr, Reg.B))
 
             return
 
         while left > 0
-            self.ins(Unary(hi, Reg.A))
+            if signed then self.ins(SarA) else self.ins(Unary(Shr, Reg.A))
             self.ins(Unary(Ror, Reg.B))
             left -= 1
     end shift_const
@@ -822,7 +824,12 @@ impl Gen
             Some(v) -> return push_steps(out, [Step.Value(r), Step.Compared(Compare.WordConst(swapped(op), word(self.target().wrap(k, v)), signed), target, when)])
             None -> ()
 
-        push_steps(out, [Step.Value(r), Step.PushD,Step.Value(l), Step.Compared(Compare.Words(op, signed), target, when)])
+        // An unsigned `<=` or `>` has no condition of its own (C alone or with Z would be needed), so
+        // it compares the other way round, `r >= l` or `r < l`, which C answers alone.
+        if !signed && (op == "<=" || op == ">") then
+            return push_steps(out, [Step.Value(l), Step.PushD, Step.Value(r), Step.Compared(Compare.Words(swapped(op), signed), target, when)])
+
+        push_steps(out, [Step.Value(r), Step.PushD, Step.Value(l), Step.Compared(Compare.Words(op, signed), target, when)])
     end compare
 
     // The comparison `how` of the operands just generated: the code that sets the flags, and the
@@ -1209,13 +1216,14 @@ moved(p: Place, off: i64) -> Place = p match
     Frame(o) -> Place.Frame(o + off)
     Static(l, o) -> Place.Static(l, o + off)
 
-// The branch condition for `l op r` after `CMP`/`SBC` of `l` against `r`.
+// The branch condition for `l op r` after `CMP`/`SBC` of `l` against `r`. An unsigned `<=` or `>`
+// is never asked for: the machine has no condition for it, and `compare` turns the operands round.
 condition(op: string, signed: bool) -> string = op match
     "==" -> "Z"
     "!=" -> "NZ"
     "<" -> if signed then "LT" else "C"
-    "<=" -> if signed then "LE" else "LS"
-    ">" -> if signed then "GT" else "HI"
+    "<=" -> if signed then "LE" else panic("an unsigned <= compares the other way round")
+    ">" -> if signed then "GT" else panic("an unsigned > compares the other way round")
     _ -> if signed then "GE" else "NC"
 
 // The runtime helper for `op` (`docs/runtime.md`).

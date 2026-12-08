@@ -7,7 +7,7 @@ module sh.sysl.bitty8.emu
 // `tests_model.sysl`. Each case checks the result, the whole of F, the other data register, the
 // pointers and the PC advance.
 
-import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, UnaryOp}
+import isa.sh.sysl.bitty8.isa.{Inst, Reg, Src, UnaryOp, AluOp}
 
 // What one executed case left.
 private struct Seen derives Eq, Display
@@ -149,16 +149,62 @@ not_exhaustive() = sweep_unary_both(Not)
 neg_exhaustive() = sweep_unary_both(Neg)
 
 @test
-clr_exhaustive() = sweep_unary_both(Clr)
-
-@test
 shl_exhaustive() = sweep_unary_both(Shl)
 
 @test
 shr_exhaustive() = sweep_unary_both(Shr)
 
+// `SAR A` (`ED`) over every value of A and every F preload; B, the pointers and F's other bits kept.
 @test
-sar_exhaustive() = sweep_unary_both(Sar)
+sar_a_exhaustive()
+    var t = blank()
+
+    setup(&t, [Inst.SarA], [])
+    t.m.x = PX
+    t.m.y = PY
+    t.m.sp = PSP
+
+    val p = pointers(&t.m)
+
+    for x in 0..<256
+        for f in F_SWEEP
+            val a = u8(x)
+            val other = a ^ 0xA5
+            val got = run_case(&t.m, Reg.A, a, other, f)
+            val e = ref_sar(a, f)
+            val want = Seen(e.r, other, e.f, ORIGIN + 1, p)
+
+            if got != want then assert_eq(s"SAR A with A=$a F=$f: $got", s"SAR A with A=$a F=$f: $want")
+end sar_a_exhaustive
+
+// `SBC r, #n` (`51`/`59`) over every register value and immediate and every F preload.
+@test
+sbc_immediate_exhaustive()
+    var t = blank()
+
+    setup(&t, [], [])
+    t.m.x = PX
+    t.m.y = PY
+    t.m.sp = PSP
+
+    val p = pointers(&t.m)
+
+    for r in [Reg.A, Reg.B]
+        for y in 0..<256
+            val n = u8(y)
+
+            emit_at(&t.m, ORIGIN, Inst.Alu(AluOp.Sbc, r, Src.Imm(n)))
+
+            for x in 0..<256
+                for f in F_SWEEP
+                    val a = u8(x)
+                    val other = a ^ 0x3C
+                    val got = run_case(&t.m, r, a, other, f)
+                    val e = ref8(SBC, a, n, f)
+                    val want = Seen(e.r, other, e.f, ORIGIN + 2, p)
+
+                    if got != want then assert_eq(s"SBC $r,#$n with $r=$a F=$f: $got", s"SBC $r,#$n with $r=$a F=$f: $want")
+end sbc_immediate_exhaustive
 
 @test
 rol_exhaustive() = sweep_unary_both(Rol)

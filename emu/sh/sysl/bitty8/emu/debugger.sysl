@@ -814,7 +814,7 @@ impl Debugger
         val m = self.m
 
         self.say(f"A=0x${m.a}%02X B=0x${m.b}%02X D=0x${m.d()}%04X X=0x${m.x}%04X Y=0x${m.y}%04X SP=0x${m.sp}%04X PC=${self.where(m.pc)}")
-        self.say(f"F=0x${m.f}%02X  I=${self.bit(FLAG_I)} N=${self.bit(FLAG_N)} V=${self.bit(FLAG_V)} Z=${self.bit(FLAG_Z)} C=${self.bit(FLAG_C)}")
+        self.say(f"F=0x${m.f}%02X  H=${self.bit(FLAG_H)} I=${self.bit(FLAG_I)} N=${self.bit(FLAG_N)} V=${self.bit(FLAG_V)} Z=${self.bit(FLAG_Z)} C=${self.bit(FLAG_C)}")
 
     private do_set(*self, w: []string)
         if w.len != 3 then return self.error("set takes a register and a value: set REG VALUE")

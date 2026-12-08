@@ -66,7 +66,7 @@ div:      LD   A, [Y+S]
           RET
 .afin:    CMP  B, #2         ; x / inf is 0
           JNZ  .bfin
-          CLR  A
+          LD   A, #0
           ST   [Y+C], A
           RET
 .bfin:    CMP  B, #0
@@ -111,7 +111,7 @@ div:      LD   A, [Y+S]
           ST   [Y+M+2], A
           CALL .byte
           ST   [Y+M+1], A
-          CLR  A
+          LD   A, #0
           ST   [Y+M+0], A
           SEC                ; M = (1, the 24 bits) << 7: the round bit is the last quotient bit
           LD   D, [Y+M+2]

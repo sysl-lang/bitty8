@@ -344,7 +344,7 @@ What that cannot see: a program the host and the emulator both get wrong the sam
 `long`-width cases beyond the ones written out.
 
 The peephole pass and the emitter work on instructions and read no field: a signed `char` is
-sign-extended by the generator (`CLR A / CMP B, #0 / JNN / DEC A`), which `char_test` (the fold of
+sign-extended by the generator (`LD A, #0 / CMP B, #0 / JNN / DEC A`), which `char_test` (the fold of
 a zero-extended byte's test) does not match, so it fires for `unsigned char` and, by default, for
 plain `char`.
 
@@ -974,19 +974,28 @@ The rules, each with its soundness argument beside it in the source, and what th
 | `add_via_x` | `LD D, m / ADD / ADC / ST m2, D` (or `PUSH D`) → `LD X, m / INC X / ST m2, X` | 76 | 154 |
 | `post_step` | `x++` whose old value is used: `MOV X, D / INC X / ST m, X` instead of a push and pop | 36 | 139 |
 | `stack_adjust` | `ADD SP, #n` for n of −4 to −1 as pushes, 2 and 4 as `POP X` | 76 | 123 |
-| `clear` | `LD D, #0` → `CLR B / CLR A`, `LD r, #0` → `CLR r` | 121 | 121 |
+| `clear` | `LD D, #0` → `CLR D` (a byte has no `CLR`: `LD r, #0` stays) | 121 | 121 |
 | `zero_test` | a test of D whose flags a load into D already set | 58 | 69 |
 | `store_load` | `ST m, r / LD r, m` → `ST m, r` | 32 | 63 |
-| `char_test` | `LD B, s / CLR A / OR B, A` → `CLR A / LD B, s` | 49 | 49 |
+| `char_test` | `LD B, s / LD A, #0 / OR B, A` → `LD A, #0 / LD B, s` | 49 | 49 |
 | `branch_over_jump` | `Jcc L1 / JR L2 / L1:` → `J!cc L2` | 8 | 16 |
 | `jump_to_ret` | `JR L` where L is a `RET` | 12 | 12 |
-| `high_test` | `CLR B / op A, s / OR B, A` → `CLR B / op A, s` | 7 | 7 |
+| `high_test` | `LD B, #0 / op A, s / OR B, A` → `LD B, #0 / op A, s` | 7 | 7 |
 | `unreachable` | lines after `JR` or `RET` no branch reaches | 3 | 0 |
 
 The library's C is 10856 bytes of `.text` with the pass, 12611 without (`libc.md` § Size budget), and runs
 in fewer instructions: the allocator's fixed-seed stress test takes 10,271,227 steps against
-12,308,945, `printf` across its buffer at every offset 145,251 against 191,504. `clear` is the one
-rule that trades a step for a byte.
+12,308,945, `printf` across its buffer at every offset 145,251 against 191,504. The counts are the
+first revision of the instruction set's, when `clear` wrote `CLR B / CLR A` and traded a step for a
+byte; on the second, `CLR D` is one instruction for one and saves two bytes each time.
+
+The effect table the pass reasons with is `bitty8.md` §6 with H, the half carry, among the flags: an
+8-bit `ADD` or `ADC` writes it, `DAA` and `PUSH F` read it, a call leaves it unknown, and a rule that
+removes an `ADD`/`ADC` pair (`offset_fold`, `zero_test`, `add_via_x`, `post_step`) needs it dead too.
+b8cc writes none of the second revision's new instructions — the operations on D, `PUSH M`, `LEA`,
+`INC`/`DEC [SP+o]`, `EXT X`, `SBC r, #n` — but `CLR D`, and keeps its frame offsets within 127,
+though the machine reads an offset from SP to 255. An unsigned `<=` or `>`, which has no condition
+of its own, is compared the other way round.
 
 ## Debug information
 

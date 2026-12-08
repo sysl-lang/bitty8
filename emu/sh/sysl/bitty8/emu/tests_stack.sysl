@@ -72,12 +72,12 @@ pop_words_low_byte_first_touching_no_flag()
             assert_eq(s"POP $p: ${regs(&t.m)}", s"POP $p: $want")
 
 @test
-pop_f_masks_bits_5_to_7()
+pop_f_masks_bits_6_and_7()
     var t = blank()
-    val bytes: [4]u8 = [0xFF, 0xE0, 0x15, 0x00]
-    val fs: [4]u8 = [0x1F, 0x00, 0x15, 0x00]
+    val bytes: [5]u8 = [0xFF, 0xC0, 0x15, 0x00, 0xE0]
+    val fs: [5]u8 = [0x3F, 0x00, 0x15, 0x00, 0x20]
 
-    for i in 0..<4
+    for i in 0..<5
         stack_bench(&t, 0x7FFF, 0x0A)
         t.m.write(0x7FFF, bytes[i])
 

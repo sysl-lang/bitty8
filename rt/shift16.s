@@ -18,7 +18,7 @@ __shl16:  PUSH D             ; value
           MOV  X, D          ; X = count - 8
           POP  D
           LD   A, B          ; D <<= 8
-          CLR  B
+          LD   B, #0
           JR   .count
 .bits:    POP  D
 .count:   INC  X
@@ -44,7 +44,7 @@ __shr16:  PUSH D
           MOV  X, D
           POP  D
           LD   B, A          ; D >>= 8
-          CLR  A
+          LD   A, #0
           JR   .count
 .bits:    POP  D
 .count:   INC  X
@@ -71,7 +71,7 @@ __sar16:  PUSH D
           POP  D
           LD   B, A          ; D >>= 8, A becomes the sign
           JN   .neg
-          CLR  A
+          LD   A, #0
           JR   .count
 .neg:     LD   A, #0xFF
           JR   .count

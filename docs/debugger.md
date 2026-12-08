@@ -94,7 +94,7 @@ before then.
 | `finish` | `fin` | run until the current call returns, then show D and where it returned to |
 | `bt` | | PC and each open call's return address, innermost first, with their places |
 | `list [LOC]` | `l` | ten source lines around LOC; without it, the next ten, or around PC after a stop |
-| `regs` | `r` | A, B, D, X, Y, SP, PC, and F with each flag by name |
+| `regs` | `r` | A, B, D, X, Y, SP, PC, and F with each flag by name, H (the half carry) among them |
 | `set REG VALUE` | | set A, B, D, X, Y, SP, PC or F (any case); VALUE a number or a LOC |
 | `x LOC [LEN]` | | dump LEN bytes (16) from LOC, 16 a row, in hex and ASCII |
 | `print LOC` | `p` | LOC's address, its first 8 bytes and its first word |
@@ -118,7 +118,7 @@ line number, and no line information is loaded`. A count or a VALUE is decimal o
 
 **A line names every address `addresses_of` gives it** — a `for` line has its first clause, its test
 and its third clause. `break` sets a breakpoint on each, one number for all (`breakpoint 1 at
-main.c:14, 4 locations: 0x0065 <main+1>, …`), and any of them stops it; the other commands take the
+main.c:14, 4 locations: 0x0067 <main+1>, …`), and any of them stops it; the other commands take the
 first. **A line with no code** — a blank line, a declaration without an initializer, a statement the
 peephole pass left without an instruction of its own (`cc.md` § Debug information) — moves to the
 next line of the file with some, and the command says so first: `main.c:18 has no code; using
@@ -147,7 +147,7 @@ Every stop prints its reason on one line; with line information, PC's place and 
 breakpoint 1
 fact (main.c:9)
 9	    return n * fact(n - 1);
-=> 0x0054 <fact.L3+0>  LD X, [SP+2]
+=> 0x0056 <fact.L3+0>  LD X, [SP+2]
 ```
 
 Where PC has no line — the start-up code, a library function built without `-g` — the place and text
@@ -198,7 +198,7 @@ it:
 
 ```
 ; main.c:7
-   0x0048 <fact+0>  LD D, [SP+2]
+   0x004A <fact+0>  LD D, [SP+2]
 ```
 
 ## Calls: the open frames
@@ -217,10 +217,10 @@ records a function's frame size, so a return address cannot be found from SP or 
 instead watched every call open, so it lists them:
 
 ```
-#0  0x0048 <fact+0>  fact (main.c:7)
-#1  0x005B <fact.L3+7>  fact (main.c:9)
-#2  0x0093 <main.L7+16>  main (main.c:15)
-#3  0x003D <_start.main+3>
+#0  0x004A <fact+0>  fact (main.c:7)
+#1  0x005D <fact.L3+7>  fact (main.c:9)
+#2  0x0095 <main.L7+16>  main (main.c:15)
+#3  0x003F <_start.main+3>
 ```
 
 Line 0 is PC; each further line is a frame's return address, with the place of the call — the
@@ -273,6 +273,6 @@ before any stop with a line, around `main`'s. PC's line is marked `=>`:
 
 A listing stops at the file's end; one starting past it is an error, `line 20 is past the end of
 main.c (19 lines)`. `info line LOC` says where each statement of LOC's line starts and ends (`main.c:7
-starts at 0x0048 <fact+0> and ends at 0x0050 <fact+8>`), or, for an address, the statement it is in;
+starts at 0x004A <fact+0> and ends at 0x0052 <fact+8>`), or, for an address, the statement it is in;
 `info source` gives the `.dbg` and its counts, the current source file, and where it was read from
 or looked for.

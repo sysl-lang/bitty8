@@ -4,9 +4,9 @@ module sh.sysl.bitty8.isa
 //
 // **Every instruction form in the opcode map (§8) is one variant of `Inst`, operands included**, and
 // the types are drawn so that only encodable instructions can be written: `ST` takes a `Mem8` (an
-// 8-bit memory mode, m = 2–7) because it has no register or immediate form, `SUB` and `SBC` take a
-// `RegMem` because they have no immediate, `LD p, M` takes a `WordMem` because SP has no 16-bit
-// memory load. So `encode` is total, `decode` is total over all 256 opcodes, and
+// 8-bit memory mode) because it has no register or immediate form, `SUB` takes a `RegMem` because it
+// has no immediate, `LD p, M` takes a `WordMem` because SP has no 16-bit memory load, and each
+// 16-bit operation on D takes exactly the sources it has. So `encode` is total, `decode` is total over all 256 opcodes, and
 // `decode(encode(i)) == i` for every value of the type.
 //
 // The four functions over it are `decode` (bytes → instruction and length, `decode.sysl`), `encode`
@@ -50,45 +50,45 @@ enum StackReg derives Display
     Y
     F
 
-// An 8-bit memory operand — source modes m = 2–7 (§4). These are exactly `ST`'s destinations.
+// An 8-bit memory operand — memory modes m = 2, 3, 5, 6 and 7 (§4). These are exactly `ST`'s
+// destinations. Mode 4's slots hold the 16-bit operations on D, so Y has no offset-free form: a
+// byte at Y is `IdxY(0)`, `[Y+0]`.
 //
-// An offset `o` is signed 8-bit, −128 to +127, and an absolute address `nn` is a 16-bit word stored
-// low byte first.
+// An offset from X or Y is signed 8-bit, −128 to +127; an offset from SP is unsigned, 0 to 255. An
+// absolute address `nn` is a 16-bit word stored low byte first.
 enum Mem8 derives Eq, Display
     // m = 2, `[nn]`.
     Abs(nn: u16)
     // m = 3, `[X]`.
     IndX
-    // m = 4, `[Y]`.
-    IndY
     // m = 5, `[X+o]`.
     IdxX(o: i8)
     // m = 6, `[Y+o]`.
     IdxY(o: i8)
     // m = 7, `[SP+o]`.
-    Stk(o: i8)
+    Stk(o: u8)
 end Mem8
 
-// An 8-bit source operand: every one of the eight modes of §4.
+// An 8-bit source operand: register, immediate, or one of the memory modes of §4.
 enum Src derives Eq, Display
     // m = 0, the other data register: B for an instruction on A, A for one on B.
     Other
     // m = 1, `#n`.
     Imm(n: u8)
-    // m = 2–7.
+    // m = 2, 3, 5–7.
     Mem(m: Mem8)
 end Src
 
-// An 8-bit source with no immediate — what `SUB` and `SBC` take, their m = 1 slots being reassigned
-// (§8).
+// An 8-bit source with no immediate — what `SUB` takes, its m = 1 slots holding `ADD X, X` and
+// `ADD X, Y` (§8).
 enum RegMem derives Eq, Display
     // m = 0, the other data register.
     Other
-    // m = 2–7.
+    // m = 2, 3, 5–7.
     Mem(m: Mem8)
 
 // A 16-bit memory operand, mode `M` (§4). `[X]` with no offset does not exist here: a 16-bit access
-// through X is `[X+0]`.
+// through X is `[X+0]`. The offset from SP is unsigned.
 enum Mem16 derives Eq, Display
     // M = 0, `[nn]`.
     Abs(nn: u16)
@@ -97,22 +97,38 @@ enum Mem16 derives Eq, Display
     // M = 2, `[Y+o]`.
     IdxY(o: i8)
     // M = 3, `[SP+o]`.
-    Stk(o: i8)
+    Stk(o: u8)
 end Mem16
 
-// The 8-bit operations that take every source mode, immediate included. `SUB` and `SBC`, which take
-// no immediate, are `Inst.Sub` and `Inst.Sbc`.
+// The source of `ADD D` and `CMP D` (§5): `#nn`, `[SP+o]` or `[X+o]`.
+enum DSrc derives Eq, Display
+    Imm(nn: u16)
+    Stk(o: u8)
+    IdxX(o: i8)
+
+// The source of `SUB D` (§5): `[SP+o]` or `[X+o]` — a constant is `ADD D, #-k`.
+enum DMem derives Eq, Display
+    Stk(o: u8)
+    IdxX(o: i8)
+
+// The source of `SBC D` (§5): `#nn` or `[SP+o]`.
+enum DStkImm derives Eq, Display
+    Imm(nn: u16)
+    Stk(o: u8)
+
+// The 8-bit operations that take every source mode, immediate included. `SUB`, which takes no
+// immediate, is `Inst.Sub`.
 enum AluOp derives Display
     Add
     Adc
+    Sbc
     And
     Or
     Xor
     Cmp
 end AluOp
 
-// The 8-bit unary operations (§5). The first eight are row `A` in this order (`A0`–`A7` on A,
-// `A8`–`AF` on B); `Clr` and `Sar` sit in `ST`'s reassigned slots `10`/`18` and `11`/`19`.
+// The 8-bit unary operations of row `A` (§8), in its order: `A0`–`A7` on A, `A8`–`AF` on B.
 enum UnaryOp derives Display
     Inc
     Dec
@@ -122,11 +138,19 @@ enum UnaryOp derives Display
     Shr
     Rol
     Ror
-    Clr
-    Sar
 end UnaryOp
 
-// The fourteen branch conditions (§5), in opcode order: `E1` is `Z`, `EE` is `LS`. `C` and `NC` are
+// The shifts and rotates of D (§5): `SHL D` `04`, `SHR D` `14`, `SAR D` `64`, `ROL D` `0C`,
+// `ROR D` `1C`.
+enum ShiftOp derives Display
+    Shl
+    Shr
+    Sar
+    Rol
+    Ror
+end ShiftOp
+
+// The twelve branch conditions (§5), in opcode order: `E1` is `Z`, `EC` is `LE`. `C` and `NC` are
 // also written `LO` and `HS`; `format` writes `C` and `NC`.
 enum Cond derives Display
     Z
@@ -141,33 +165,37 @@ enum Cond derives Display
     GE
     GT
     LE
-    HI
-    LS
 end Cond
 
 // One Bitty8 instruction with its operands — every form of §8.
 //
 // Immediates and addresses hold their bits: `Imm(n)` is the byte as encoded and `nn` the word as
 // encoded, so `ADD A, #-5` is `Alu(Add, A, Imm(0xFB))` and `ADD SP, #-4` is `AddImm16(SP, 0xFFFC)`.
-// An offset `o` — an indexed mode's or a branch's — is signed, and a branch's is counted from the
-// next instruction.
+// An offset from X or Y, or a branch's, is signed, and a branch's is counted from the next
+// instruction; an offset from SP is unsigned.
 enum Inst derives Eq, Display
-    // `LD r, src` — `00`–`0F`.
+    // `LD r, src` — row `0` but mode 4.
     Ld(r: Reg, src: Src)
-    // `ST dst, r` — `12`–`17`, `1A`–`1F`.
+    // `ST dst, r` — `12`, `13`, `15`–`17`, `1A`, `1B`, `1D`–`1F`.
     St(dst: Mem8, r: Reg)
-    // `ADD ADC AND OR XOR CMP r, src` — rows `2`, `3`, `6`–`9`.
+    // `ADD ADC SBC AND OR XOR CMP r, src` — rows `2`, `3`, `5`–`9` but mode 4.
     Alu(op: AluOp, r: Reg, src: Src)
-    // `SUB r, src` — row `4` but `41`/`49`.
+    // `SUB r, src` — row `4` but `41`/`49` and mode 4.
     Sub(r: Reg, src: RegMem)
-    // `SBC r, src` — row `5` but `51`/`59`.
-    Sbc(r: Reg, src: RegMem)
-    // `INC DEC NOT NEG SHL SHR ROL ROR CLR SAR r` — row `A`, `10`/`18`, `11`/`19`.
+    // `INC DEC NOT NEG SHL SHR ROL ROR r` — row `A`.
     Unary(op: UnaryOp, r: Reg)
-    // `EXG A, B` — `BE`.
-    Exg
+    // `SAR A` — `ED`.
+    SarA
+    // `DAA` — `EE`.
+    Daa
+    // `INC [SP+o]` — `74`.
+    IncStk(o: u8)
+    // `DEC [SP+o]` — `7C`.
+    DecStk(o: u8)
     // `PUSH p` — `B0`–`B3`.
     Push(p: StackReg)
+    // `PUSH M` — `10` `[nn]`, `11` `[X+o]`, `18` `[Y+o]`, `19` `[SP+o]`.
+    PushMem(src: Mem16)
     // `POP p` — `B4`–`B7`.
     Pop(p: StackReg)
     // `INC X` / `INC Y` — `B8`/`B9`.
@@ -178,6 +206,8 @@ enum Inst derives Eq, Display
     MovSpX
     // `MOV X, SP` — `BD`.
     MovXSp
+    // `LEA X, [SP+o]` — `BE`.
+    LeaX(o: u8)
     // `NOP` — `BF`.
     Nop
     // `LD p, M` — `C0`–`CB`.
@@ -190,15 +220,33 @@ enum Inst derives Eq, Display
     MovPtrD(p: Ptr)
     // `MOV D, X` / `MOV D, Y` — `DE`/`DF`.
     MovDPtr(p: Ptr)
-    // `ADD p, q` over pointers — `41` X,X, `49` X,Y, `51` Y,X, `59` Y,Y.
-    AddPtrPtr(p: Ptr, q: Ptr)
-    // `ADD X, D` / `ADD Y, D` — `F7`/`F8`.
-    AddPtrD(p: Ptr)
+    // `ADD X, X` / `ADD X, Y` — `41`/`49`.
+    AddXPtr(q: Ptr)
+    // `ADD X, D` — `F7`.
+    AddXD
+    // `EXT X` — `F8`.
+    ExtX
     // `ADD p, #nn` — `F9`–`FB`.
     AddImm16(p: AddReg, nn: u16)
+    // `SHL SHR SAR ROL ROR D` — `04`, `14`, `64`, `0C`, `1C`.
+    ShiftD(op: ShiftOp)
+    // `CLR D` — `6C`.
+    ClrD
+    // `NEG D` — `8C`.
+    NegD
+    // `ADD D, s` — `2C` `#nn`, `24` `[SP+o]`, `3C` `[X+o]`.
+    AddD(src: DSrc)
+    // `ADC D, [SP+o]` — `34`.
+    AdcD(o: u8)
+    // `SUB D, s` — `44` `[SP+o]`, `4C` `[X+o]`.
+    SubD(src: DMem)
+    // `SBC D, s` — `5C` `#nn`, `54` `[SP+o]`.
+    SbcD(src: DStkImm)
+    // `CMP D, s` — `9C` `#nn`, `94` `[SP+o]`, `84` `[X+o]`.
+    CmpD(src: DSrc)
     // `JR o` — `E0`.
     Jr(o: i8)
-    // `Jcc o` — `E1`–`EE`.
+    // `Jcc o` — `E1`–`EC`.
     Branch(c: Cond, o: i8)
     // `HLT` — `EF`.
     Hlt

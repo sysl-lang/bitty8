@@ -66,21 +66,21 @@ private run(s: *Session, cmds: []const string) -> string
 
     from_utf8_lossy(s.out.view())
 
-// Sums 10 down to 1 into A, then exits with D:
+// Sums 10 down to 1 into B, then exits with D:
 //
-//     start: CLR A / LD B, #10 / loop: ADD A, B / DEC B / JNZ loop / done: EXG / PUSH D / MOV X, SP / TRAP 0
+//     start: CLR D / LD A, #10 / loop: ADD B, A / DEC A / JNZ loop / done: EXT X / PUSH D / MOV X, SP / TRAP 0
 private sum_prog() -> Prog
     var p = prog()
 
     p.label("start")
-    p.put(Unary(Clr, A))
-    p.put(Ld(B, Imm(10)))
+    p.put(ClrD)
+    p.put(Ld(A, Imm(10)))
     p.label("loop")
-    p.put(Alu(Add, A, Other))
-    p.put(Unary(Dec, B))
+    p.put(Alu(Add, B, Other))
+    p.put(Unary(Dec, A))
     p.put(Branch(NZ, -4))
     p.label("done")
-    p.put(Exg)
+    p.put(ExtX)
     p.put(Push(StackReg.D))
     p.put(MovXSp)
     p.put(Trap)
@@ -99,7 +99,7 @@ private exit_d_prog() -> Prog
     p.byte(SERVICE_EXIT)
     p
 
-// `start: EI / body: NOP / NOP / HLT / handler: CLR A / ST [SP+0], A / RETI`, the IRQ vector at
+// `start: EI / body: NOP / NOP / HLT / handler: CLR D / ST [SP+0], A / RETI`, the IRQ vector at
 // `handler`, which clears the saved F so the return leaves interrupts off.
 private irq_prog(s: *Session)
     var p = prog()
@@ -114,7 +114,7 @@ private irq_prog(s: *Session)
 
     val handler = p.here()
 
-    p.put(Unary(Clr, A))
+    p.put(ClrD)
     p.put(St(Stk(0), A))
     p.put(Reti)
     open(s, &p)
@@ -190,9 +190,9 @@ debugger_opens_at_the_entry_and_shows_the_registers()
     var p = sum_prog()
 
     open(&s, &p)
-    assert_eq(from_utf8_lossy(s.out.view()), "entry\n=> 0x0200 <start+0>  CLR A\n")
+    assert_eq(from_utf8_lossy(s.out.view()), "entry\n=> 0x0200 <start+0>  CLR D\n")
     assert_eq(run(&s, ["regs"]),
-        "A=0x00 B=0x00 D=0x0000 X=0x0000 Y=0x0000 SP=0x8000 PC=0x0200 <start+0>\nF=0x00  I=0 N=0 V=0 Z=0 C=0\n")
+        "A=0x00 B=0x00 D=0x0000 X=0x0000 Y=0x0000 SP=0x8000 PC=0x0200 <start+0>\nF=0x00  H=0 I=0 N=0 V=0 Z=0 C=0\n")
     assert_eq(run(&s, ["r"]), run(&s, ["regs"]))
 
 @test
@@ -201,10 +201,10 @@ debugger_steps_and_names_branch_targets()
     var p = sum_prog()
 
     open(&s, &p)
-    assert_eq(run(&s, ["step 2"]), "step\n=> 0x0203 <loop+0>  ADD A, B\n")
-    assert_eq(run(&s, ["s", "s"]), "step\n=> 0x0204 <loop+1>  DEC B\nstep\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n")
+    assert_eq(run(&s, ["step 2"]), "step\n=> 0x0203 <loop+0>  ADD B, A\n")
+    assert_eq(run(&s, ["s", "s"]), "step\n=> 0x0204 <loop+1>  DEC A\nstep\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n")
     assert_eq(run(&s, ["regs"]),
-        "A=0x0A B=0x09 D=0x0A09 X=0x0000 Y=0x0000 SP=0x8000 PC=0x0205 <loop+2>\nF=0x00  I=0 N=0 V=0 Z=0 C=0\n")
+        "A=0x09 B=0x0A D=0x090A X=0x0000 Y=0x0000 SP=0x8000 PC=0x0205 <loop+2>\nF=0x00  H=0 I=0 N=0 V=0 Z=0 C=0\n")
 
 @test
 debugger_an_empty_line_repeats_a_step_or_next_and_nothing_else()
@@ -212,9 +212,9 @@ debugger_an_empty_line_repeats_a_step_or_next_and_nothing_else()
     var p = sum_prog()
 
     open(&s, &p)
-    assert_eq(run(&s, ["step 2", ""]), "step\n=> 0x0203 <loop+0>  ADD A, B\nstep\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n")
+    assert_eq(run(&s, ["step 2", ""]), "step\n=> 0x0203 <loop+0>  ADD B, A\nstep\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n")
     assert_eq(run(&s, ["n", "", "   "]),
-        "next\n=> 0x0203 <loop+0>  ADD A, B\nnext\n=> 0x0204 <loop+1>  DEC B\nnext\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n")
+        "next\n=> 0x0203 <loop+0>  ADD B, A\nnext\n=> 0x0204 <loop+1>  DEC A\nnext\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n")
     // After any other command an empty line does nothing.
     assert_eq(run(&s, ["regs", ""]), run(&s, ["regs"]))
 
@@ -232,8 +232,8 @@ debugger_set_then_continue()
 
     open(&s, &p)
     assert_eq(run(&s, ["set d 0x0007"]), "d = 0x0007\n")
-    assert_eq(run(&s, ["set A 2", "set b 0x09", "set F 0x13", "regs"]),
-        "A = 0x02\nb = 0x09\nF = 0x13\nA=0x02 B=0x09 D=0x0209 X=0x0000 Y=0x0000 SP=0x8000 PC=0x0200 <start+0>\nF=0x13  I=1 N=0 V=0 Z=1 C=1\n")
+    assert_eq(run(&s, ["set A 2", "set b 0x09", "set F 0x33", "regs"]),
+        "A = 0x02\nb = 0x09\nF = 0x33\nA=0x02 B=0x09 D=0x0209 X=0x0000 Y=0x0000 SP=0x8000 PC=0x0200 <start+0>\nF=0x33  H=1 I=1 N=0 V=0 Z=1 C=1\n")
     assert_eq(run(&s, ["set x 0x1234", "set y 4660", "set sp 0x7000"]), "x = 0x1234\ny = 0x1234\nsp = 0x7000\n")
 
     val out = run(&s, ["continue"])
@@ -249,9 +249,9 @@ debugger_set_refuses_what_does_not_fit()
     var p = exit_d_prog()
 
     open(&s, &p)
-    assert_eq(run(&s, ["set a 0x100", "set f 0x20", "set pc 0x10000", "set q 1", "set d", "set d 1z"]),
+    assert_eq(run(&s, ["set a 0x100", "set f 0x40", "set pc 0x10000", "set q 1", "set d", "set d 1z"]),
         "error: set: 0x100 does not fit a (at most 0xFF)\n" +
-        "error: set: 0x20 does not fit f (at most 0x1F)\n" +
+        "error: set: 0x40 does not fit f (at most 0x3F)\n" +
         "error: set: 0x10000 does not fit pc (at most 0xFFFF)\n" +
         "error: set: no register 'q'; A, B, D, X, Y, SP, PC and F can be set\n" +
         "error: set takes a register and a value: set REG VALUE\n" +
@@ -285,7 +285,7 @@ debugger_steps_into_an_irq()
     irq_prog(&s)
     s.d.m.irq = true
     assert_eq(run(&s, ["step", "step", "step"]),
-        "step\n=> 0x0201 <body+0>  NOP\nstep\n=> 0x0202 <body+1>  NOP\nstep\n=> 0x0204 <handler+0>  CLR A\n")
+        "step\n=> 0x0201 <body+0>  NOP\nstep\n=> 0x0202 <body+1>  NOP\nstep\n=> 0x0204 <handler+0>  CLR D\n")
     assert_eq(s.d.m.sp, STACK - 3)
     assert_eq(s.d.m.read16(STACK - 2), 0x0202)
     assert(!s.d.m.flag(FLAG_I))
@@ -303,7 +303,7 @@ debugger_bt_lists_the_open_frames_without_line_information()
     irq_prog(&s)
     assert_eq(run(&s, ["bt"]), "#0  0x0200 <start+0>\n")
     s.d.m.irq = true
-    assert_eq(run(&s, ["step 3", "bt"]), "step\n=> 0x0204 <handler+0>  CLR A\n#0  0x0204 <handler+0>\n#1  0x0202 <body+1>  [interrupted]\n")
+    assert_eq(run(&s, ["step 3", "bt"]), "step\n=> 0x0204 <handler+0>  CLR D\n#0  0x0204 <handler+0>\n#1  0x0202 <body+1>  [interrupted]\n")
     assert_eq(run(&s, ["finish", "bt"]), "finish: returned, D = 0x0000\n=> 0x0202 <body+1>  NOP\n#0  0x0202 <body+1>\n")
 
 // `stepi`/`si` and `nexti`/`ni` are the instruction steps, which `step` and `next` are without line
@@ -315,9 +315,9 @@ debugger_stepi_and_nexti_step_by_instruction()
 
     open(&s, &p)
     assert_eq(run(&s, ["stepi 2", "si", ""]),
-        "step\n=> 0x0203 <loop+0>  ADD A, B\nstep\n=> 0x0204 <loop+1>  DEC B\nstep\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n")
+        "step\n=> 0x0203 <loop+0>  ADD B, A\nstep\n=> 0x0204 <loop+1>  DEC A\nstep\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n")
     assert_eq(run(&s, ["nexti", "ni 2", "si x", "ni 1 2"]),
-        "next\n=> 0x0203 <loop+0>  ADD A, B\nnext\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n" +
+        "next\n=> 0x0203 <loop+0>  ADD B, A\nnext\n=> 0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n" +
         "error: si: 'x' is not a positive count\nerror: nexti takes one count: nexti [N]\n")
     assert_eq(run(&s, ["list", "info line", "info source", "info line 0x0200 1"]),
         "error: list: no line information is loaded\nerror: info line: no line information is loaded\n" +
@@ -345,7 +345,7 @@ debugger_watch_fired_by_an_interrupt_entry()
     s.d.m.irq = true
     assert_eq(run(&s, ["watch 0x7FFE 2", "continue"]),
         "watchpoint 1 on 0x7FFE <handler+32250>, 2 bytes\n" +
-        "watchpoint 1: 0x7FFE <handler+32250> written by the interrupt entry, now 02 02\n=> 0x0204 <handler+0>  CLR A\n")
+        "watchpoint 1: 0x7FFE <handler+32250> written by the interrupt entry, now 02 02\n=> 0x0204 <handler+0>  CLR D\n")
 
 // HLT with I clear can never wake; with I set nothing in the emulator raises the line either. Each
 // stop says which, and a further `continue` stops there again.
@@ -425,7 +425,7 @@ debugger_a_bad_command_is_an_error_and_the_session_goes_on()
     assert_eq(run(&s, ["frob", "step", "bt now", "break", "continue now", "step 0", "next x", "step 1 2", "info", "info frames",
             "delete 1 2", "delete q", "regs now", "finish now", "watch", "x", "print", "disas a b c"]),
         "error: unknown command 'frob'; help lists the commands\n" +
-        "step\n=> 0x0201 <start+1>  LD B, #0x0A\n" +
+        "step\n=> 0x0201 <start+1>  LD A, #0x0A\n" +
         "error: bt takes nothing\n" +
         "error: break takes one location: break LOC\n" +
         "error: continue takes nothing\n" +
@@ -442,7 +442,7 @@ debugger_a_bad_command_is_an_error_and_the_session_goes_on()
         "error: x takes a location and a length: x LOC [LEN]\n" +
         "error: print takes one location: print LOC\n" +
         "error: disas takes a location and a count: disas [LOC [N]]\n")
-    assert_eq(run(&s, ["step"]), "step\n=> 0x0203 <loop+0>  ADD A, B\n")
+    assert_eq(run(&s, ["step"]), "step\n=> 0x0203 <loop+0>  ADD B, A\n")
 end debugger_a_bad_command_is_an_error_and_the_session_goes_on
 
 @test
@@ -518,12 +518,12 @@ debugger_works_with_addresses_alone()
     var p = sum_prog()
 
     open(&s, &p, bare = true)
-    assert_eq(from_utf8_lossy(s.out.view()), "entry\n=> 0x0200  CLR A\n")
+    assert_eq(from_utf8_lossy(s.out.view()), "entry\n=> 0x0200  CLR D\n")
     assert_eq(run(&s, ["break loop"]), "error: no symbol 'loop' (no symbols are loaded)\n")
     assert_eq(run(&s, ["break 0x0205", "continue", "regs"]),
         "breakpoint 1 at 0x0205\nbreakpoint 1\n=> 0x0205  JNZ -4  ; 0x0203\n" +
-        "A=0x0A B=0x09 D=0x0A09 X=0x0000 Y=0x0000 SP=0x8000 PC=0x0205\nF=0x00  I=0 N=0 V=0 Z=0 C=0\n")
-    assert_eq(run(&s, ["disas 0x0205 2"]), "=> 0x0205  JNZ -4  ; 0x0203\n   0x0207  EXG A, B\n")
+        "A=0x09 B=0x0A D=0x090A X=0x0000 Y=0x0000 SP=0x8000 PC=0x0205\nF=0x00  H=0 I=0 N=0 V=0 Z=0 C=0\n")
+    assert_eq(run(&s, ["disas 0x0205 2"]), "=> 0x0205  JNZ -4  ; 0x0203\n   0x0207  EXT X\n")
 
 // `x` dumps rows of 16, the last one padded; `print` shows the address, 8 bytes and the first word.
 @test
@@ -565,15 +565,15 @@ debugger_lists_and_deletes_breakpoints()
         "error: breakpoint 1 is already at 0x0203 <loop+0>\n" +
         "watchpoint 2 on 0x7FFE <done+32247>, 2 bytes\n" +
         "breakpoint 3 at 0x0207 <done+0>\n" +
-        "breakpoint 1\n=> 0x0203 <loop+0>  ADD A, B\n" +
-        "breakpoint 1\n=> 0x0203 <loop+0>  ADD A, B\n" +
+        "breakpoint 1\n=> 0x0203 <loop+0>  ADD B, A\n" +
+        "breakpoint 1\n=> 0x0203 <loop+0>  ADD B, A\n" +
         "1  break  0x0203 <loop+0>, hit 2\n" +
         "2  watch  0x7FFE <done+32247>, 2 bytes, hit 0\n" +
         "3  break  0x0207 <done+0>, hit 0\n")
     assert_eq(run(&s, ["delete 1", "delete 1", "info breakpoints", "c"]),
         "deleted 1\nerror: no breakpoint or watchpoint 1\n" +
         "2  watch  0x7FFE <done+32247>, 2 bytes, hit 0\n3  break  0x0207 <done+0>, hit 0\n" +
-        "breakpoint 3\n=> 0x0207 <done+0>  EXG A, B\n")
+        "breakpoint 3\n=> 0x0207 <done+0>  EXT X\n")
     assert_eq(run(&s, ["d", "info break", "b loop"]),
         "deleted every breakpoint and watchpoint (2)\nno breakpoints or watchpoints\nbreakpoint 4 at 0x0203 <loop+0>\n")
 end debugger_lists_and_deletes_breakpoints
@@ -587,17 +587,17 @@ debugger_disassembles_around_pc_and_from_a_location()
 
     open(&s, &p)
     assert_eq(run(&s, ["disas"]),
-        "=> 0x0200 <start+0>  CLR A\n" +
-        "   0x0201 <start+1>  LD B, #0x0A\n" +
-        "   0x0203 <loop+0>  ADD A, B\n" +
-        "   0x0204 <loop+1>  DEC B\n" +
+        "=> 0x0200 <start+0>  CLR D\n" +
+        "   0x0201 <start+1>  LD A, #0x0A\n" +
+        "   0x0203 <loop+0>  ADD B, A\n" +
+        "   0x0204 <loop+1>  DEC A\n" +
         "   0x0205 <loop+2>  JNZ -4  ; 0x0203 <loop+0>\n" +
-        "   0x0207 <done+0>  EXG A, B\n" +
+        "   0x0207 <done+0>  EXT X\n" +
         "   0x0208 <done+1>  PUSH D\n" +
         "   0x0209 <done+2>  MOV X, SP\n")
     assert_eq(run(&s, ["break done+2", "c", "disas"]),
         "breakpoint 1 at 0x0209 <done+2>\nbreakpoint 1\n=> 0x0209 <done+2>  MOV X, SP\n" +
-        "   0x0207 <done+0>  EXG A, B\n" +
+        "   0x0207 <done+0>  EXT X\n" +
         "   0x0208 <done+1>  PUSH D\n" +
         "=> 0x0209 <done+2>  MOV X, SP\n" +
         "   0x020A <done+3>  TRAP  ; service 0, exit\n" +
@@ -606,7 +606,7 @@ debugger_disassembles_around_pc_and_from_a_location()
         "   0x020E <done+7>  LD A, B\n" +
         "   0x020F <done+8>  LD A, B\n")
     assert_eq(run(&s, ["disas loop 2", "disas 0xFFFF 3"]),
-        "   0x0203 <loop+0>  ADD A, B\n   0x0204 <loop+1>  DEC B\n   0xFFFF <done+65016>  LD A, B\n")
+        "   0x0203 <loop+0>  ADD B, A\n   0x0204 <loop+1>  DEC A\n   0xFFFF <done+65016>  LD A, B\n")
 end debugger_disassembles_around_pc_and_from_a_location
 
 // `step` over a TRAP runs the system call as one step, the service byte skipped.

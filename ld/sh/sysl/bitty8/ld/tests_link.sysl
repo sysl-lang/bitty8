@@ -443,9 +443,8 @@ end lnk_example_c_function_linked_at_its_final_address
 @test
 lnk_example_jump_table_linked_at_its_final_address()
     val dispatch = """
-                CLR  A
-                SHL  B          ; D = B × 2, carry into A
-                ROL  A
+                LD   A, #0
+                SHL  D          ; D = B × 2
                 LD   X, #handlers
                 ADD  X, D
                 LD   X, [X+0]
@@ -454,7 +453,7 @@ lnk_example_jump_table_linked_at_its_final_address()
     val table = """
                 .global copy
         copy:   LD   A, [X]
-                ST   [Y], A
+                ST   [Y+0], A
                 INC  X
                 INC  Y
                 DEC  B
@@ -466,10 +465,10 @@ lnk_example_jump_table_linked_at_its_final_address()
         """
     val l = linked_with(map_of(ram_1200), [object_file("dispatch.b8o", dispatch), object_file("table.b8o", table)])
 
-    // dispatch 0x1200–0x1209, copy 0x120A–0x1211, handlers at 0x1212.
-    assert_eq(bytes_at(l, 0x1200, 10), "10 AC A6 CD 12 12 F7 C5 00 F2")
-    assert_eq(bytes_at(l, 0x120A, 8), "03 14 B8 B9 A9 E2 F9 F4")
-    assert_eq(bytes_at(l, 0x1212, 4), "0A 12 0A 12")
+    // dispatch 0x1200–0x1209, copy 0x120A–0x1212, handlers at 0x1213.
+    assert_eq(bytes_at(l, 0x1200, 10), "01 00 04 CD 13 12 F7 C5 00 F2")
+    assert_eq(bytes_at(l, 0x120A, 9), "03 16 00 B8 B9 A9 E2 F8 F4")
+    assert_eq(bytes_at(l, 0x1213, 4), "0A 12 0A 12")
 end lnk_example_jump_table_linked_at_its_final_address
 
 // -- weak imports ---------------------------------------------------------------------------------

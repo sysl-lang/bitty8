@@ -21,64 +21,75 @@ every_opcode_decodes_to_its_own_length()
         assert(d.len >= 1 && d.len <= 3)
 end every_opcode_decodes_to_its_own_length
 
+// The length of every opcode, a row of §8 a string, worked from the opcode map: 8-bit source modes
+// m = 0 and 3 take no byte, 1 and 5–7 one, 2 two; mode 4's column holds the operations on D (one
+// byte bare, two with an offset, three with a word); `PUSH M` in `10`/`11`/`18`/`19`; `LEA` two.
+private val LENGTHS: [16]string = [
+    "1231122212311222", "3231122222311222", "1231222212313222", "1231222212312222",
+    "1131222211312222", "1231222212313222", "1231122212311222", "1231222212312222",
+    "1231222212311222", "1231222212313222", "1111111111111111", "1111111111111121",
+    "3222322232223333", "3222322232221111", "2222222222222111", "3311111113331111",
+]
+
 @test
-the_length_table_follows_the_modes()
-    // 8-bit source modes: m = 0, 3, 4 take no byte, 1 and 5–7 one, 2 two.
-    assert_eq(length(0x00), 1)
-    assert_eq(length(0x01), 2)
-    assert_eq(length(0x02), 3)
-    assert_eq(length(0x03), 1)
-    assert_eq(length(0x04), 1)
-    assert_eq(length(0x05), 2)
-    assert_eq(length(0x06), 2)
-    assert_eq(length(0x0F), 2)
-    // The borrowed slots are one byte, whatever mode their position names.
-    assert_eq(length(0x10), 1)
-    assert_eq(length(0x19), 1)
-    assert_eq(length(0x41), 1)
-    assert_eq(length(0x59), 1)
-    assert_eq(length(0x12), 3)
-    assert_eq(length(0x1F), 2)
-    // Row A and B are one byte.
-    assert_eq(length(0xA0), 1)
-    assert_eq(length(0xBF), 1)
-    // 16-bit memory: [nn] three, indexed two; LD p, #nn three; MOV one.
-    assert_eq(length(0xC0), 3)
-    assert_eq(length(0xC5), 2)
-    assert_eq(length(0xCF), 3)
-    assert_eq(length(0xD8), 3)
-    assert_eq(length(0xDB), 2)
-    assert_eq(length(0xDC), 1)
-    // Branches two, HLT one.
-    assert_eq(length(0xE0), 2)
-    assert_eq(length(0xEE), 2)
-    assert_eq(length(0xEF), 1)
-    // Row F: JMP/CALL nn and ADD p, #nn three, the rest one.
-    assert_eq(length(0xF0), 3)
-    assert_eq(length(0xF1), 3)
-    assert_eq(length(0xF2), 1)
-    assert_eq(length(0xF8), 1)
-    assert_eq(length(0xF9), 3)
-    assert_eq(length(0xFB), 3)
-    assert_eq(length(0xFC), 1)
-end the_length_table_follows_the_modes
+the_length_of_every_opcode()
+    for k in 0..<256
+        val want = usize(LENGTHS[k >> 4][k & 15] - u8('0'))
+
+        assert_eq(length(u8(k)), want, s"opcode $k")
+end the_length_of_every_opcode
 
 @test
 the_spec_examples_decode_as_written()
     // §8: `0x2D` = `0010 1101` = ADD, B, mode 5.
     assert_eq(decoded(0x2D), Decoded(Alu(Add, B, Mem(IdxX(0x34))), 2))
-    assert_eq(decoded(0x41).inst, AddPtrPtr(X, X))
-    assert_eq(decoded(0x49).inst, AddPtrPtr(X, Y))
-    assert_eq(decoded(0x51).inst, AddPtrPtr(Y, X))
-    assert_eq(decoded(0x59).inst, AddPtrPtr(Y, Y))
+    assert_eq(decoded(0x41), Decoded(AddXPtr(X), 1))
+    assert_eq(decoded(0x49), Decoded(AddXPtr(Y), 1))
     assert_eq(decoded(0xCF), Decoded(LdImm16(SP, 0x1234), 3))
     assert_eq(decoded(0xEF), Decoded(Hlt, 1))
     assert_eq(decoded(0xFF), Decoded(Di, 1))
-    assert_eq(decoded(0x10), Decoded(Unary(Clr, A), 1))
-    assert_eq(decoded(0x18).inst, Unary(Clr, B))
-    assert_eq(decoded(0x11).inst, Unary(Sar, A))
-    assert_eq(decoded(0x19).inst, Unary(Sar, B))
 end the_spec_examples_decode_as_written
+
+@test
+the_reassigned_slots_decode()
+    // `PUSH M`: bits 3 and 0 of `10` are the mode.
+    assert_eq(decoded(0x10), Decoded(PushMem(Mem16.Abs(0x1234)), 3))
+    assert_eq(decoded(0x11), Decoded(PushMem(Mem16.IdxX(0x34)), 2))
+    assert_eq(decoded(0x18), Decoded(PushMem(Mem16.IdxY(0x34)), 2))
+    assert_eq(decoded(0x19), Decoded(PushMem(Mem16.Stk(0x34)), 2))
+    // `SBC r, #n` is back in its field-rule slot.
+    assert_eq(decoded(0x51), Decoded(Alu(Sbc, A, Imm(0x34)), 2))
+    assert_eq(decoded(0x59), Decoded(Alu(Sbc, B, Imm(0x34)), 2))
+    assert_eq(decoded(0xBE), Decoded(LeaX(0x34), 2))
+    assert_eq(decoded(0xED), Decoded(SarA, 1))
+    assert_eq(decoded(0xEE), Decoded(Daa, 1))
+    assert_eq(decoded(0xF7), Decoded(AddXD, 1))
+    assert_eq(decoded(0xF8), Decoded(ExtX, 1))
+end the_reassigned_slots_decode
+
+@test
+mode_4s_column_holds_the_operations_on_d()
+    assert_eq(decoded(0x04), Decoded(ShiftD(Shl), 1))
+    assert_eq(decoded(0x0C), Decoded(ShiftD(Rol), 1))
+    assert_eq(decoded(0x14), Decoded(ShiftD(Shr), 1))
+    assert_eq(decoded(0x1C), Decoded(ShiftD(Ror), 1))
+    assert_eq(decoded(0x24), Decoded(AddD(DSrc.Stk(0x34)), 2))
+    assert_eq(decoded(0x2C), Decoded(AddD(DSrc.Imm(0x1234)), 3))
+    assert_eq(decoded(0x34), Decoded(AdcD(0x34), 2))
+    assert_eq(decoded(0x3C), Decoded(AddD(DSrc.IdxX(0x34)), 2))
+    assert_eq(decoded(0x44), Decoded(SubD(DMem.Stk(0x34)), 2))
+    assert_eq(decoded(0x4C), Decoded(SubD(DMem.IdxX(0x34)), 2))
+    assert_eq(decoded(0x54), Decoded(SbcD(DStkImm.Stk(0x34)), 2))
+    assert_eq(decoded(0x5C), Decoded(SbcD(DStkImm.Imm(0x1234)), 3))
+    assert_eq(decoded(0x64), Decoded(ShiftD(Sar), 1))
+    assert_eq(decoded(0x6C), Decoded(ClrD, 1))
+    assert_eq(decoded(0x74), Decoded(IncStk(0x34), 2))
+    assert_eq(decoded(0x7C), Decoded(DecStk(0x34), 2))
+    assert_eq(decoded(0x84), Decoded(CmpD(DSrc.IdxX(0x34)), 2))
+    assert_eq(decoded(0x8C), Decoded(NegD, 1))
+    assert_eq(decoded(0x94), Decoded(CmpD(DSrc.Stk(0x34)), 2))
+    assert_eq(decoded(0x9C), Decoded(CmpD(DSrc.Imm(0x1234)), 3))
+end mode_4s_column_holds_the_operations_on_d
 
 @test
 the_rows_decode_by_their_nibbles()
@@ -86,16 +97,16 @@ the_rows_decode_by_their_nibbles()
     assert_eq(decoded(0x09).inst, Ld(B, Imm(0x34)))
     assert_eq(decoded(0x02).inst, Ld(A, Mem(Abs(0x1234))))
     assert_eq(decoded(0x03).inst, Ld(A, Mem(IndX)))
-    assert_eq(decoded(0x0C).inst, Ld(B, Mem(IndY)))
     assert_eq(decoded(0x0E).inst, Ld(B, Mem(IdxY(0x34))))
     assert_eq(decoded(0x17).inst, St(Stk(0x34), A))
     assert_eq(decoded(0x1A).inst, St(Abs(0x1234), B))
     assert_eq(decoded(0x40).inst, Sub(A, Other))
     assert_eq(decoded(0x4B).inst, Sub(B, Mem(IndX)))
-    assert_eq(decoded(0x58).inst, Sbc(B, Other))
+    assert_eq(decoded(0x58).inst, Alu(Sbc, B, Other))
+    assert_eq(decoded(0x5F).inst, Alu(Sbc, B, Mem(Stk(0x34))))
     assert_eq(decoded(0x3A).inst, Alu(Adc, B, Mem(Abs(0x1234))))
     assert_eq(decoded(0x61).inst, Alu(And, A, Imm(0x34)))
-    assert_eq(decoded(0x7C).inst, Alu(Or, B, Mem(IndY)))
+    assert_eq(decoded(0x7E).inst, Alu(Or, B, Mem(IdxY(0x34))))
     assert_eq(decoded(0x80).inst, Alu(Xor, A, Other))
     assert_eq(decoded(0x99).inst, Alu(Cmp, B, Imm(0x34)))
     assert_eq(decoded(0xA0).inst, Unary(Inc, A))
@@ -108,7 +119,6 @@ the_rows_decode_by_their_nibbles()
     assert_eq(decoded(0xBA).inst, DecPtr(X))
     assert_eq(decoded(0xBC).inst, MovSpX)
     assert_eq(decoded(0xBD).inst, MovXSp)
-    assert_eq(decoded(0xBE).inst, Exg)
     assert_eq(decoded(0xBF).inst, Nop)
     assert_eq(decoded(0xC0).inst, LdMem16(D, Abs(0x1234)))
     assert_eq(decoded(0xC5).inst, LdMem16(X, IdxX(0x34)))
@@ -123,7 +133,7 @@ the_rows_decode_by_their_nibbles()
     assert_eq(decoded(0xE1).inst, Branch(Z, 0x34))
     assert_eq(decoded(0xE2).inst, Branch(NZ, 0x34))
     assert_eq(decoded(0xE9).inst, Branch(LT, 0x34))
-    assert_eq(decoded(0xEE).inst, Branch(LS, 0x34))
+    assert_eq(decoded(0xEC).inst, Branch(LE, 0x34))
     assert_eq(decoded(0xF0).inst, Jmp(0x1234))
     assert_eq(decoded(0xF1).inst, Call(0x1234))
     assert_eq(decoded(0xF2).inst, JmpX)
@@ -131,8 +141,6 @@ the_rows_decode_by_their_nibbles()
     assert_eq(decoded(0xF4).inst, Ret)
     assert_eq(decoded(0xF5).inst, Reti)
     assert_eq(decoded(0xF6).inst, Trap)
-    assert_eq(decoded(0xF7).inst, AddPtrD(X))
-    assert_eq(decoded(0xF8).inst, AddPtrD(Y))
     assert_eq(decoded(0xF9).inst, AddImm16(X, 0x1234))
     assert_eq(decoded(0xFB).inst, AddImm16(SP, 0x1234))
     assert_eq(decoded(0xFC).inst, Clc)
@@ -141,15 +149,34 @@ the_rows_decode_by_their_nibbles()
 end the_rows_decode_by_their_nibbles
 
 @test
-an_offset_byte_reads_signed()
+an_offset_from_x_or_y_reads_signed()
     val back: []u8 = [0xE2, 0xFD]
     val low: []u8 = [0x0D, 0x80]
-    val high: []u8 = [0x07, 0x7F]
+    val high: []u8 = [0x0E, 0x7F]
+    val word: []u8 = [0xC5, 0xFF]
+    val dx: []u8 = [0x3C, 0x80]
 
     assert_eq(decode(back, 0), Ok(Decoded(Branch(NZ, -3), 2)))
     assert_eq(decode(low, 0), Ok(Decoded(Ld(B, Mem(IdxX(-128))), 2)))
-    assert_eq(decode(high, 0), Ok(Decoded(Ld(A, Mem(Stk(127))), 2)))
-end an_offset_byte_reads_signed
+    assert_eq(decode(high, 0), Ok(Decoded(Ld(B, Mem(IdxY(127))), 2)))
+    assert_eq(decode(word, 0), Ok(Decoded(LdMem16(X, IdxX(-1)), 2)))
+    assert_eq(decode(dx, 0), Ok(Decoded(AddD(DSrc.IdxX(-128)), 2)))
+end an_offset_from_x_or_y_reads_signed
+
+// §4: an offset from SP is unsigned in every instruction that takes one.
+@test
+an_offset_from_sp_reads_unsigned()
+    val cases: [][2]u8 = [[0x07, 0x80], [0x0F, 0xFF], [0xC3, 0xC8], [0xD3, 0x80], [0x19, 0xFF], [0xBE, 0xC8],
+        [0x24, 0xFF], [0x34, 0x80], [0x44, 0x81], [0x54, 0xFE], [0x74, 0xFF], [0x7C, 0x80], [0x94, 0x90]]
+    val want: []Inst = [Ld(A, Mem(Stk(128))), Ld(B, Mem(Stk(255))), LdMem16(D, Stk(200)), StMem16(Stk(128), D),
+        PushMem(Mem16.Stk(255)), LeaX(200), AddD(DSrc.Stk(255)), AdcD(128), SubD(DMem.Stk(129)),
+        SbcD(DStkImm.Stk(254)), IncStk(255), DecStk(128), CmpD(DSrc.Stk(144))]
+
+    for k in 0..<cases.len
+        val bytes: []u8 = [cases[k][0], cases[k][1]]
+
+        assert_eq(decode(bytes, 0), Ok(Decoded(want[k], 2)))
+end an_offset_from_sp_reads_unsigned
 
 @test
 an_address_reads_low_byte_first()
@@ -173,6 +200,8 @@ truncated_input_is_refused()
     val word: []u8 = [0xCC, 0x34]
     val opcode_only: []u8 = [0x01]
     val tail: []u8 = [0xBF, 0xF0, 0x00]
+    val push: []u8 = [0x10, 0x34]
+    val lea: []u8 = [0xBE]
 
     assert_eq(decode(empty, 0), Err(Truncated(0, 1, 0)))
     assert_eq(decode(word, 0), Err(Truncated(0, 3, 2)))
@@ -180,6 +209,8 @@ truncated_input_is_refused()
     assert_eq(decode(word, 9), Err(Truncated(9, 1, 0)))
     assert_eq(decode(opcode_only, 0), Err(Truncated(0, 2, 1)))
     assert_eq(decode(tail, 1), Err(Truncated(1, 3, 2)))
+    assert_eq(decode(push, 0), Err(Truncated(0, 3, 2)))
+    assert_eq(decode(lea, 0), Err(Truncated(0, 2, 1)))
     // The byte before is complete and still decodes.
     assert_eq(decode(tail, 0), Ok(Decoded(Nop, 1)))
 end truncated_input_is_refused

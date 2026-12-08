@@ -9,7 +9,7 @@ module sh.sysl.bitty8.rtcheck
 import sysl.buf.{Buf, buf}
 import sysl.text.str_builder
 import ld.sh.sysl.bitty8.ld.default_map
-import obj.sh.sysl.bitty8.obj.read
+import obj.sh.sysl.bitty8.obj.{Archive, read}
 
 // `with_equ` rewrites the value of one `.equ` line and nothing else; the default values give back the
 // sources as they are, so a default sysroot's stubs are the files' own.
@@ -93,10 +93,13 @@ rt_host_library_member_sizes()
 
         s.push("\n")
 
-    assert_eq(s.finish(), "__b8_errno.b8o .text=14 .bss=2\n_read.b8o .text=9\n_write.b8o .text=9\n_open.b8o .text=9\n" +
-        "_close.b8o .text=9\n_lseek.b8o .text=21\n_isatty.b8o .text=20\n_unlink.b8o .text=9\n_rename.b8o .text=9\n" +
+    // `__b8_errno` and `_isatty` one byte more for `LD A, #0` (no `CLR A` on the second revision of
+    // the instruction set), `_sbrk` two more for comparing the limit against the new break, not the
+    // other way round (no `JHI`).
+    assert_eq(s.finish(), "__b8_errno.b8o .text=15 .bss=2\n_read.b8o .text=9\n_write.b8o .text=9\n_open.b8o .text=9\n" +
+        "_close.b8o .text=9\n_lseek.b8o .text=21\n_isatty.b8o .text=21\n_unlink.b8o .text=9\n_rename.b8o .text=9\n" +
         "_time.b8o .text=6\n_clock.b8o .text=6\n_exit.b8o .text=6\n" +
-        "_abort.b8o .text=2\n_sbrk.b8o .text=64 .data=2 .rodata=2\n")
+        "_abort.b8o .text=2\n_sbrk.b8o .text=66 .data=2 .rodata=2\n")
 
 // One `_sbrk(incr)` per entry of `incrs`, from `main`, each with `__b8_errno` cleared first; the
 // answer and `__b8_errno` after it are stored as two words at `r` + 4 × the entry's place. Every call
@@ -126,8 +129,11 @@ struct Sbrk derives Eq, Display
     errno: u16
 
 // `incrs` run as `sbrk_program` lays them out; answers each call and `__heap_start`.
-private sbrk_run(incrs: []const u16, bss: usize = 0) -> (Buf[Sbrk], u16)
-    val l = linked_with(sbrk_program(incrs, bss), default_map(), true)
+private sbrk_run(incrs: []const u16, bss: usize = 0) -> (Buf[Sbrk], u16) = sbrk_run_over(incrs, bss, host_library())
+
+// The same over the host library `host`.
+private sbrk_run_over(incrs: []const u16, bss: usize, host: Archive) -> (Buf[Sbrk], u16)
+    val l = linked_over(sbrk_program(incrs, bss), default_map(), Some(host))
     val r = address_of(l, "r")
     val f = run_linked(l, [], 2_000_000)
     var out: Buf[Sbrk] = buf()
@@ -136,7 +142,44 @@ private sbrk_run(incrs: []const u16, bss: usize = 0) -> (Buf[Sbrk], u16)
     for i in 0..<incrs.len do out.push(Sbrk(word(r + u16(4 * i)), word(r + u16(4 * i + 2))))
 
     (out, address_of(l, "__heap_start"))
-end sbrk_run
+end sbrk_run_over
+
+// The none host's `_sbrk` over a heap whose top is `top`.
+private sbrk_none(incrs: []const u16, top: u64, bss: usize = 0) -> (Buf[Sbrk], u16) =
+    sbrk_run_over(incrs, bss, archive_named("libb8host.b8a", host_sources_configured("none", false, HOSTED_MARGIN, top)))
+
+// No system: the break grows to `top` exactly and a byte past it is refused, moving nothing — the
+// limit compared against the new break, an unsigned `top < new`. With `top` 0xFFFF the whole space
+// above `__heap_start` is the heap, and with `top` at `__heap_start` no growth at all is. `.bss` is
+// padded so each growth is a count an `int` holds; every run makes five calls, so the program, and
+// `__heap_start` before the padding, is the same size each time.
+@test
+rt_sbrk_of_no_system_grows_to_the_top_and_no_further()
+    val (_, h0) = sbrk_none([u16(0), 0, 0, 0, 0], NONE_TOP)
+    // __heap_start at 0xEF00: 0x100 bytes below the default top, 0xF000.
+    val (got, h) = sbrk_none([u16(0x101), 0x100, 1, 0 -% 0x100, 0], NONE_TOP, usize(0xEF00 - h0))
+
+    assert_eq(h, 0xEF00)
+    assert_eq(got[0], REFUSED)
+    assert_eq(got[1], Sbrk(0xEF00, 0))
+    assert_eq(got[2], REFUSED)
+    assert_eq(got[3], Sbrk(0xF000, 0))
+    assert_eq(got[4], Sbrk(0xEF00, 0))
+
+    // __heap_start at 0x8100 and the top 0xFFFF: 0x7EFF bytes, the last address included.
+    val (all, h2) = sbrk_none([u16(0x7EFF), 1, 0, 0, 0], 0xFFFF, usize(0x8100 - h0))
+
+    assert_eq(h2, 0x8100)
+    assert_eq(all[0], Sbrk(0x8100, 0))
+    assert_eq(all[1], REFUSED)
+    assert_eq(all[2], Sbrk(0xFFFF, 0))
+
+    // The top at __heap_start: nothing to grow into, though a growth of 0 is served.
+    val (none, _) = sbrk_none([u16(1), 0, 0, 0, 0], u64(h0))
+
+    assert_eq(none[0], REFUSED)
+    assert_eq(none[1], Sbrk(h0, 0))
+end rt_sbrk_of_no_system_grows_to_the_top_and_no_further
 
 // (void *)-1 with ENOMEM.
 private val REFUSED: Sbrk = Sbrk(0xFFFF, 12)

@@ -30,7 +30,7 @@ __sf_unpack:
           LD   A, [X+3]
           AND  A, #0x80
           ST   [Y+S], A
-          CLR  A
+          LD   A, #0
           ST   [Y+M+0], A
           LD   A, [X+0]
           ST   [Y+M+1], A
@@ -42,7 +42,7 @@ __sf_unpack:
           LD   A, [X+3]
           ROL  A             ; A = the biased exponent (the sign shifted out)
           LD   B, A
-          CLR  A             ; D = the biased exponent
+          LD   A, #0         ; D = the biased exponent
           CMP  B, #0xFF
           JZ   .special
           CMP  B, #0
@@ -88,7 +88,7 @@ __sf_norm:
           ST   [Y+M+2], D
           LD   A, [Y+M+0]
           ST   [Y+M+1], A
-          CLR  A
+          LD   A, #0
           ST   [Y+M+0], A
           LD   D, [Y+E]
           ADD  B, #lo(-8)
@@ -122,7 +122,7 @@ __sf_shrj:
           CMP  B, #32
           JNC  .all
           MOV  X, D          ; X counts
-          CLR  A
+          LD   A, #0
           ST   [Y+T], A      ; T: nonzero once a 1 is lost
 .bytes:   MOV  D, X          ; a byte at a time while 8 or more remain
           CMP  B, #8
@@ -134,7 +134,7 @@ __sf_shrj:
           ST   [Y+M+0], D
           LD   A, [Y+M+3]
           ST   [Y+M+2], A
-          CLR  A
+          LD   A, #0
           ST   [Y+M+3], A
           ADD  X, #-8
           JMP  .bytes
@@ -178,7 +178,7 @@ __sf_pack:
           LD   A, [Y+C]
           CMP  A, #1
           JZ   .finite
-          CLR  B
+          LD   B, #0
           ST   [Y+M+0], B
           ST   [Y+M+1], B
           ST   [Y+M+2], B
@@ -220,7 +220,7 @@ __sf_pack:
           ADD  B, #2
           ADC  A, #0
           CALL __sf_shrj
-          CLR  A
+          LD   A, #0
           ST   [Y+T], A
 .round:   LD   A, [Y+M+0]    ; round bit: M bit 7; sticky: bits 6..0; even: bit 8
           CMP  A, #0x80
@@ -231,7 +231,7 @@ __sf_pack:
           JMP  .add
 .up:      LD   A, #1
           JMP  .add
-.down:    CLR  A
+.down:    LD   A, #0
 .add:     ADD  A, [Y+M+1]    ; the significand M >> 8, plus the rounding
           ST   [Y+M+0], A
           LD   A, [Y+M+2]
@@ -240,11 +240,11 @@ __sf_pack:
           LD   A, [Y+M+3]
           ADC  A, #0
           ST   [Y+M+2], A
-          CLR  A
+          LD   A, #0
           ADC  A, #0
           ST   [Y+M+3], A
           LD   A, [Y+T]      ; + field << 23
-          CLR  B
+          LD   B, #0
           SHR  A
           ROR  B
           ADD  B, [Y+M+2]

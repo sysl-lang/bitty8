@@ -23,7 +23,7 @@ ARGS    .equ 52          ; the first argument byte, from Y: the frame, the saved
 
 __subdf3: LD   A, #0x80
           JMP  addd
-__adddf3: CLR  A
+__adddf3: LD   A, #0
 addd:     PUSH Y
           ADD  SP, #-FRAME
           ST   [SP+FLIP], A

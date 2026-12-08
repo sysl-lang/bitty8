@@ -12,7 +12,7 @@ _isatty:
         JN   .fail
         RET
 .fail:  NEG  B                  ; errno is below 128: -D is -B with A cleared
-        CLR  A
+        LD   A, #0
         ST   [__b8_errno], D
         LD   D, #0
         RET

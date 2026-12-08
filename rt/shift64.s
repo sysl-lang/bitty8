@@ -30,11 +30,11 @@ __shl64:  LD   D, [SP+2]
           ST   [SP+6], A
           LD   A, [SP+4]
           ST   [SP+5], A
-          CLR  A
+          LD   A, #0
           ST   [SP+4], A
           ADD  B, #-8
           JR   .bytes
-.bits:    CLR  A
+.bits:    LD   A, #0
           MOV  X, D
           JZ   .done
 .bit:     LD   D, [SP+4]
@@ -84,11 +84,11 @@ __shr64:  LD   D, [SP+2]
           ST   [SP+9], A
           LD   A, [SP+11]
           ST   [SP+10], A
-          CLR  A
+          LD   A, #0
           ST   [SP+11], A
           ADD  B, #-8
           JR   .bytes
-.bits:    CLR  A
+.bits:    LD   A, #0
           MOV  X, D
           JZ   .done
 .bit:     LD   D, [SP+10]
@@ -139,13 +139,13 @@ __sar64:  LD   D, [SP+2]
           LD   A, [SP+11]    ; N = the sign
           ST   [SP+10], A
           JN   .neg
-          CLR  A
+          LD   A, #0
           JR   .top
 .neg:     LD   A, #0xFF
 .top:     ST   [SP+11], A
           ADD  B, #-8
           JR   .bytes
-.bits:    CLR  A
+.bits:    LD   A, #0
           MOV  X, D
           JZ   .done
 .bit:     LD   D, [SP+10]

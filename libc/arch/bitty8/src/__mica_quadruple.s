@@ -20,7 +20,7 @@ __mica_quadruple:
         LD   D, [X+8]
         ADD  SP, #-2
         ST   [SP+0], B
-        CLR  A
+        LD   A, #0
         ST   [SP+1], A
 .limb:  LD   D, [Y+0]
         SHL  B
@@ -48,7 +48,7 @@ __mica_quadruple:
         JNZ  .limb
         LD   B, [SP+1]
         JZ   .end
-        CLR  A
+        LD   A, #0
         ST   [Y+0], D
         LD   X, [SP+6]
         LD   D, [X+8]

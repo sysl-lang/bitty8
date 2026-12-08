@@ -1820,7 +1820,7 @@ pass):
 
 | `assert.h` | bytes | `setjmp.h` (assembly) | bytes | `signal.h` | bytes | `locale.h` | bytes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `__mica_assert` | 168 (175) | `setjmp` | 15 | `raise` | 122 (135) | `setlocale` | 43 (60) |
+| `__mica_assert` | 168 (177) | `setjmp` | 14 | `raise` | 122 (135) | `setlocale` | 43 (60) |
 | | | `longjmp` | 17 | `signal` | 88 (96) | `localeconv` | 9 (11) |
 | | | | | | | `__mica_localeconv` | 48 (63) |
 | | | | | **total** | **210 (231)** | **total** | **100 (134)** |

@@ -1,0 +1,202 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// The non-maskable interrupt (`docs/bitty8.md` §7): an edge on the NMI line latches one request,
+// taken between instructions whatever I is, through the vector at 0xFFF8; the latch clears on entry;
+// NMI before IRQ; not held back by EI; it wakes HLT; entry clears I, and RETI returns.
+
+import isa.sh.sysl.bitty8.isa.{Inst, StackReg}
+
+// The NMI handler is `INC B / RETI`, the IRQ handler `INC A / RETI`.
+private val NMI_HANDLER: u16 = 0x0400
+private val IRQ_HANDLER: u16 = 0x0300
+
+private nmi_bench(t: *Bench, prog: []const Inst, f: u8)
+    setup(t, prog, [])
+    t.m.f = f
+    t.m.write16(NMI_VECTOR, NMI_HANDLER)
+    t.m.write16(IRQ_VECTOR, IRQ_HANDLER)
+    t.m.write16(TRAP_VECTOR, 0x0500)
+    t.m.write(NMI_HANDLER, 0xA8)
+    t.m.write(NMI_HANDLER + 1, 0xF5)
+    t.m.write(IRQ_HANDLER, 0xA0)
+    t.m.write(IRQ_HANDLER + 1, 0xF5)
+
+// The entry pushes PC then F, clears I and nothing else, and loads PC from 0xFFF8, with I set or
+// clear; no instruction runs. The handler's RETI restores F, I included, and PC.
+@test
+nmi_enters_through_its_vector_whatever_i()
+    var t = blank()
+
+    for f in [u8(0x00), 0x3F, 0x10, 0x2F]
+        nmi_bench(&t, [Inst.Nop, Inst.Nop], f)
+
+        var want = regs(&t.m)
+
+        t.m.set_nmi(true)
+        assert_eq(t.m.step(), Interrupted)
+        want.pc = NMI_HANDLER
+        want.sp = STACK - 3
+        want.f = f & 0x2F
+        assert_eq(regs(&t.m), want)
+        assert_eq(t.m.read(STACK - 3), f)
+        assert_eq(t.m.read16(STACK - 2), ORIGIN)
+        assert_eq(t.m.instructions, 0)
+        assert_eq(t.m.interrupts, 1)
+
+        steps(&t.m, 2)
+        assert_eq(t.m.b, 1)
+        assert_eq(t.m.pc, ORIGIN)
+        assert_eq(t.m.sp, STACK)
+        assert_eq(t.m.f, f)
+end nmi_enters_through_its_vector_whatever_i
+
+// Edge-triggered: a line held asserted gives one interrupt; releasing it latches nothing; the next
+// assertion gives the next one. An assertion released again before the boundary is still taken,
+// and two assertions with no release between are one.
+@test
+nmi_is_edge_triggered()
+    var t = blank()
+
+    nmi_bench(&t, [Inst.Nop, Inst.Nop, Inst.Nop, Inst.Nop], 0)
+    t.m.set_nmi(true)
+    assert_eq(t.m.step(), Interrupted)
+    steps(&t.m, 2)
+    assert_eq(t.m.pc, ORIGIN)
+    // Still asserted: nothing more.
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN + 1)
+    t.m.set_nmi(true)
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN + 2)
+    t.m.set_nmi(false)
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN + 3)
+    assert_eq(t.m.interrupts, 1)
+
+    // A pulse between two boundaries.
+    t.m.set_nmi(true)
+    t.m.set_nmi(false)
+    assert_eq(t.m.step(), Interrupted)
+    assert_eq(t.m.read16(t.m.sp +% 1), ORIGIN + 3)
+    steps(&t.m, 2)
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN + 4)
+    assert_eq(t.m.interrupts, 2)
+end nmi_is_edge_triggered
+
+// With both pending, NMI is taken first; inside its handler I is clear, so IRQ waits for its RETI.
+@test
+nmi_is_taken_before_irq()
+    var t = blank()
+
+    nmi_bench(&t, [Inst.Nop, Inst.Nop], FLAG_I)
+    t.m.irq = true
+    t.m.set_nmi(true)
+
+    assert_eq(t.m.step(), Interrupted)
+    assert_eq(t.m.pc, NMI_HANDLER)
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, NMI_HANDLER + 1)
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN)
+    assert(t.m.flag(FLAG_I))
+
+    // RETI has restored I: the IRQ still asserted is taken at the next boundary.
+    assert_eq(t.m.step(), Interrupted)
+    assert_eq(t.m.pc, IRQ_HANDLER)
+    assert_eq(t.m.read16(t.m.sp +% 1), ORIGIN)
+    assert_eq(t.m.interrupts, 2)
+    assert_eq(t.m.b, 1)
+
+// The IRQ check skipped after EI does not hold NMI back: the boundary right after EI takes it.
+@test
+nmi_is_not_held_back_after_ei()
+    var t = blank()
+
+    nmi_bench(&t, [Inst.Ei, Inst.Push(StackReg.F), Inst.Nop], 0)
+    steps(&t.m, 1)
+    t.m.set_nmi(true)
+    assert_eq(t.m.step(), Interrupted)
+    assert_eq(t.m.pc, NMI_HANDLER)
+    assert_eq(t.m.read16(STACK - 2), ORIGIN + 1)
+    // F was saved with I set by EI.
+    assert_eq(t.m.read(STACK - 3), FLAG_I)
+
+    // An IRQ at the same boundary waits, as §7 says; NMI does not change that.
+    nmi_bench(&t, [Inst.Ei, Inst.Nop, Inst.Nop], 0)
+    t.m.irq = true
+    steps(&t.m, 1)
+    steps(&t.m, 1)
+    assert_eq(t.m.pc, ORIGIN + 2)
+    assert_eq(t.m.step(), Interrupted)
+    assert_eq(t.m.pc, IRQ_HANDLER)
+
+// HLT wakes on a latched NMI and takes it whatever I is; the RETI returns after HLT.
+@test
+nmi_wakes_hlt()
+    var t = blank()
+
+    for f in [u8(0x00), FLAG_I]
+        nmi_bench(&t, [Inst.Hlt, Inst.Nop], f)
+        steps(&t.m, 1)
+        assert_eq(t.m.step(), Halted)
+        assert_eq(t.m.step(), Halted)
+
+        t.m.set_nmi(true)
+        assert_eq(t.m.step(), Interrupted)
+        assert_eq(t.m.pc, NMI_HANDLER)
+        assert_eq(t.m.read16(STACK - 2), ORIGIN + 1)
+        assert(!t.m.halted)
+
+        steps(&t.m, 2)
+        assert_eq(t.m.pc, ORIGIN + 1)
+        assert_eq(t.m.f, f)
+        steps(&t.m, 1)
+        assert_eq(t.m.pc, ORIGIN + 2)
+
+    // A line held from before the HLT latched once and was taken then; it does not wake HLT again.
+    nmi_bench(&t, [Inst.Hlt, Inst.Nop], 0)
+    t.m.set_nmi(true)
+    assert_eq(t.m.step(), Interrupted)
+    steps(&t.m, 2)
+    steps(&t.m, 1)
+    assert_eq(t.m.step(), Halted)
+end nmi_wakes_hlt
+
+// A new assertion while the NMI handler runs is taken in turn: an NMI handler is interrupted by the
+// next NMI, never by IRQ.
+@test
+nmi_nests_inside_its_own_handler()
+    var t = blank()
+
+    nmi_bench(&t, [Inst.Nop], FLAG_I)
+    t.m.irq = true
+    t.m.set_nmi(true)
+    assert_eq(t.m.step(), Interrupted)
+    t.m.set_nmi(false)
+    t.m.set_nmi(true)
+    assert_eq(t.m.step(), Interrupted)
+    assert_eq(t.m.pc, NMI_HANDLER)
+    assert_eq(t.m.read16(t.m.sp +% 1), NMI_HANDLER)
+    assert_eq(t.m.sp, STACK - 6)
+    // Both handlers run to their RETIs; then the IRQ.
+    steps(&t.m, 2)
+    assert_eq(t.m.pc, NMI_HANDLER)
+    steps(&t.m, 2)
+    assert_eq(t.m.pc, ORIGIN)
+    assert_eq(t.m.b, 2)
+    assert_eq(t.m.step(), Interrupted)
+    assert_eq(t.m.pc, IRQ_HANDLER)
+
+// Reset drops a latched NMI.
+@test
+reset_drops_a_latched_nmi()
+    var t = blank()
+
+    nmi_bench(&t, [Inst.Nop], 0)
+    t.m.set_nmi(true)
+    t.m.reset()
+    assert_eq(t.m.step(), Ran)
+    assert_eq(t.m.pc, ORIGIN + 1)
+    assert_eq(t.m.interrupts, 0)

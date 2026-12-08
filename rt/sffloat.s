@@ -24,7 +24,7 @@ __floatsisf:
           LD   A, #1
           JMP  si_sf
 __floatunsisf:
-          CLR  A
+          LD   A, #0
 si_sf:    PUSH Y
           ADD  SP, #-FRAME
           ST   [SP+FLAG], A
@@ -35,7 +35,7 @@ si_sf:    PUSH Y
           ST   [Y+M+0], D
           LD   D, [Y+ARGS+2]
           ST   [Y+M+2], D
-          CLR  B
+          LD   B, #0
           ST   [Y+S], B
           LD   A, [Y+FLAG]
           JZ   .mag
@@ -68,7 +68,7 @@ __floatdisf:
           LD   A, #1
           JMP  di_sf
 __floatundisf:
-          CLR  A
+          LD   A, #0
 di_sf:    PUSH Y
           ADD  SP, #-FRAME
           ST   [SP+FLAG], A
@@ -83,7 +83,7 @@ di_sf:    PUSH Y
           ST   [Y+W+4], D
           LD   D, [Y+ARGS+6]
           ST   [Y+W+6], D
-          CLR  B
+          LD   B, #0
           ST   [Y+S], B
           LD   A, [Y+FLAG]
           JZ   .mag
@@ -127,7 +127,7 @@ di_sf:    PUSH Y
           ST   [Y+W+2], D
           LD   A, [Y+W+0]
           ST   [Y+W+1], A
-          CLR  A
+          LD   A, #0
           ST   [Y+W+0], A
           ADD  X, #-8
           JMP  .bytes

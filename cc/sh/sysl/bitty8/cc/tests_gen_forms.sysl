@@ -1,0 +1,124 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// The code generator over the second revision of the instruction set (`docs/bitty8.md` §10): an
+// unsigned `<=` or `>`, which has no condition, compares the other way round; a byte is cleared with
+// `LD r, #0` and D with `CLR D`; an arithmetic shift of a byte is `SAR A`; a byte at Y is `[Y+0]`.
+// The runs are held to values worked by hand from C99; the texts to the instructions the machine has.
+
+// Every ordered pair of 0, 1, 0x7FFF, 0x8000 and 0xFFFF: `(a <= b) * 2 + (a > b)` as a value, and
+// each as a branch, counted. The values are in ascending order, so `a <= b` holds when a's place is
+// at most b's: 2 on and above the diagonal, 1 below it; 15 pairs `<=`, 10 `>`.
+@test
+gen_forms_unsigned_le_and_gt_at_every_boundary()
+    val _ = runs(raw"""
+        int main(void) {
+            volatile uint16_t v[5] = {0, 1, 0x7FFF, 0x8000, 0xFFFF};
+            int i, j, le = 0, gt = 0;
+            for (i = 0; i < 5; i++) {
+                for (j = 0; j < 5; j++) {
+                    uint16_t a = v[i], b = v[j];
+                    pu((a <= b) * 2 + (a > b));
+                    if (a <= b) le++;
+                    if (a > b) gt++;
+                    if (!(a > b)) le += 100;
+                }
+                nl();
+            }
+            pd(le); pd(gt);
+            return 0;
+        }
+        """, "2 2 2 2 2 \n1 2 2 2 2 \n1 1 2 2 2 \n1 1 1 2 2 \n1 1 1 1 2 \n1515 10 ")
+
+// A pointer comparison is unsigned too: `p > q` and `p <= q` across 0x8000.
+@test
+gen_forms_pointer_le_and_gt()
+    val _ = runs(raw"""
+        int main(void) {
+            char *volatile p = (char *)0x7FFF;
+            char *volatile q = (char *)0x8000;
+            pu(p > q); pu(p <= q); pu(q > p); pu(q <= p); pu(p <= p); pu(p > p);
+            return 0;
+        }
+        """, "0 1 1 0 1 0 ")
+
+// The operands of an unsigned `<=` or `>` turned round are still each evaluated once (which first
+// C leaves unspecified, so only the count is held).
+@test
+gen_forms_turned_operands_are_evaluated_once()
+    val _ = runs(raw"""
+        volatile unsigned n;
+        unsigned next(void) { return ++n; }
+        int main(void) {
+            volatile unsigned r = (next() > next()) + (next() <= next()) * 2;
+            pu(n);
+            return 0;
+        }
+        """, "4 ")
+
+// A signed right shift by 8 to 15 shifts the high byte in A (`SAR A`) and extends it; an unsigned one
+// shifts B logically. −1234 is 0xFB2E.
+@test
+gen_forms_shifts_right_by_a_byte_and_more()
+    val _ = runs(raw"""
+        int main(void) {
+            volatile int16_t s = -1234, t = 1234;
+            volatile uint16_t u = 0xFB2E;
+            pd(s >> 8); pd(s >> 9); pd(s >> 12); pd(s >> 15); pd(s >> 3);
+            pd(t >> 8); pd(t >> 10); pd(t >> 15);
+            pu(u >> 8); pu(u >> 12); pu(u >> 15);
+            return 0;
+        }
+        """, "-5 -3 -1 -1 -155 4 1 0 251 15 1 ")
+
+// A signed bit-field within a byte is shifted in A and extended from B; an unsigned one is masked.
+@test
+gen_forms_bit_fields_within_a_byte()
+    val _ = runs(raw"""
+        struct s { unsigned pad : 2; int v : 5; unsigned w : 1; } g;
+        int main(void) {
+            volatile int k = -7;
+            g.pad = 3; g.w = 1;
+            g.v = k; pd(g.v);
+            g.v = 15; pd(g.v);
+            g.v = -16; pd(g.v);
+            g.v = 0; pd(g.v);
+            pu(g.pad); pu(g.w);
+            return 0;
+        }
+        """, "-7 15 -16 0 3 1 ")
+
+// What b8cc writes, at -O0 and -O1, holds no instruction the second revision gave up, and an unsigned
+// `>` or `<=` is a `JC` or `JNC` after operands turned round.
+@test
+gen_forms_the_text_holds_no_removed_instruction()
+    val text = raw"""
+        struct s { int v : 5; } g;
+        unsigned char c; volatile unsigned a, b; volatile int x; long l; long long ll;
+        char d[40], e[40];
+        struct big { char m[20]; } p, q;
+        int f(void) {
+            int r = 0;
+            if (a > b) r++;
+            if (a <= b) r--;
+            r += a > b;
+            r += g.v + (x >> 9) + c;
+            l = -l; ll = -ll;
+            p = q;
+            return r + !x + (x != 0);
+        }
+        """
+
+    for optimize in [false, true]
+        val g = b8_compile_named(test_file(prelude + text), "t.c", optimize)
+        val lines = g.text.split("\n")
+
+        for line in lines
+            val t = line.trim()
+
+            for bad in ["CLR A", "CLR B", "JHI", "JLS", "SAR B", "EXG", "[Y]", "ADD Y, X", "ADD Y, Y", "ADD Y, D"]
+                if t.contains(bad) then panic(s"-O${if optimize then 1 else 0} wrote '${t}'")
+
+        assert(g.text.contains("SAR A"))
+        assert(g.text.contains("JC") || g.text.contains("JNC"))
+end gen_forms_the_text_holds_no_removed_instruction

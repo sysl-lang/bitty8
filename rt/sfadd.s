@@ -26,7 +26,7 @@ ARGS    .equ 29          ; the first argument byte, from Y: the frame, the saved
 
 __subsf3: LD   A, #0x80
           JMP  adds
-__addsf3: CLR  A
+__addsf3: LD   A, #0
 adds:     PUSH Y
           ADD  SP, #-FRAME
           ST   [SP+FLIP], A

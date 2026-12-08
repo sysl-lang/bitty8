@@ -98,10 +98,11 @@ RESET lands on `_start`, which:
    (`libc.md` § Streams); without a C library the archive's own `exit` member is pulled, which
    makes the pushed status service 0's block (`abi.md` § System calls) and ends the program.
 
-Its `.vectors` section is `__trap`, `_start`, `__irq`. The archive's `__trap` and `__irq` are each
-`DI` then `HLT` for ever; each is its own member, pulled only when the program does not define the
-name, so a program overrides either by defining it. Hosted, the emulator serves TRAP itself and the
-TRAP vector is never used.
+Its `.vectors` section is `__trap`, `_start`, `__irq`, placed at 0xFFFA. The archive's `__trap` and
+`__irq` are each `DI` then `HLT` for ever; each is its own member, pulled only when the program does
+not define the name, so a program overrides either by defining it. Hosted, the emulator serves TRAP
+itself and the TRAP vector is never used. The NMI vector at 0xFFF8 (`bitty8.md` §3) is not part of
+the section and crt0 sets nothing there: nothing in the toolchain or the emulator's runs raises NMI.
 
 ## Helper conventions
 
@@ -220,7 +221,7 @@ helper too, as it does for a `long`.
 | `__mul64` | Shift-and-add from b's low bit up, over a product P of eight bytes on the stack: b shifts right in its slot (`SHR`/`ROR` chains), a set bit adds a to P (`ADD`/`ADC` chains), and a doubles in its slot. The loop ends as soon as b is zero, so a multiplier of k bits takes k steps, about 60 instructions each. |
 | `__udiv64` | When a and b both fit 32 bits and b is not zero, `__udiv32` on copies of their low halves. Otherwise restoring division over 64 steps: the remainder R (on the stack) and the dividend N (in a's slot) shift left together as one 128-bit value, N's freed low bit taking each quotient bit; a trial `SUB`/`SBC` chain sets only the flags, and the subtraction is made in place when it fits. A remainder that overflows 64 bits always fits and is reduced without a trial. About 70 instructions per step. It leaves the quotient in a's slot and the remainder in b's. |
 | `__umod64` | Pushes a copy of its operands, calls `__udiv64`, and writes the copy's b slot over a. |
-| `__div64` | A zero divisor writes −1 over a and a over b at once. Otherwise the signs go into Y (saved), each negative operand is negated in place by a local eight-byte negation (`CLR`, `SUB`/`SBC`, `ST` per byte, through X), the magnitudes are divided by `__udiv64` on a copy, and the quotient is negated when the signs differ and the remainder when a was negative. `LLONG_MIN`'s magnitude is 2^63 unsigned, so `LLONG_MIN ÷ −1` comes out as `LLONG_MIN`, remainder 0. |
+| `__div64` | A zero divisor writes −1 over a and a over b at once. Otherwise the signs go into Y (saved), each negative operand is negated in place by a local eight-byte negation (`LD A, #0`, `SUB`/`SBC`, `ST` per byte, through X), the magnitudes are divided by `__udiv64` on a copy, and the quotient is negated when the signs differ and the remainder when a was negative. `LLONG_MIN`'s magnitude is 2^63 unsigned, so `LLONG_MIN ÷ −1` comes out as `LLONG_MIN`, remainder 0. |
 | `__mod64` | Pushes a copy of its operands, calls `__div64`, and writes the copy's b slot over a. |
 | `__shl64`, `__shr64`, `__sar64` | A count with a nonzero high byte or of 64 or more fills a with 0 (or its sign). Otherwise the value moves a byte at a time while 8 or more bits remain (the top byte of an arithmetic shift taking the sign), then shifts one bit at a time through `LD`/`ROL`/`ST` (or `SHR`, `SAR` / `ROR`) chains over its four words, X counting. At most 7 byte moves and 7 bit steps. |
 
@@ -252,9 +253,10 @@ top half, so `sfdf` converts by moving four bytes (and jamming the low four, nar
 **A program of floats links no binary64 code.** No `sf*` member refers to a `df*` one or to
 `sfdf`, so `__mulsf3` pulls `sfmul` and `sfcore` and nothing of `__muldf3`; a program of doubles
 pulls the `df*` members alone. A program calling the four operations, comparisons, every conversion
-between `float` and the integers and a few of `math.h`'s float functions links 1887 bytes of soft
+between `float` and the integers and a few of `math.h`'s float functions links 1909 bytes of soft
 float (it was 3157 when each member held a helper's float and double forms side by side); one doing
-the same in `double` links 2501 (3157). libccheck's `trnf_float_programs_link_no_double_runtime`
+the same in `double` links 2534 (3157). Both were 1887 and 2501 on the first revision of the
+instruction set, whose `CLR A`/`CLR B` were a byte shorter than the `LD r, #0` written now. libccheck's `trnf_float_programs_link_no_double_runtime`
 holds both, and rtcheck's `rt_float_members_within_their_byte_budget` holds the float members under
 2048 bytes.
 
@@ -302,14 +304,14 @@ The members' bytes (`.text`):
 
 | Member | Bytes | | Member | Bytes |
 | --- | --- | --- | --- | --- |
-| `sfcore` | 396 | | `dfcore` | 929 |
-| `sfadd` | 277 | | `dfadd` | 387 |
-| `sfmul` | 205 | | `dfmul` | 363 |
-| `sfdiv` | 251 | | `dfdiv` | 387 |
+| `sfcore` | 406 | | `dfcore` | 952 |
+| `sfadd` | 278 | | `dfadd` | 388 |
+| `sfmul` | 205 | | `dfmul` | 364 |
+| `sfdiv` | 253 | | `dfdiv` | 390 |
 | `sfcmp` | 168 | | `dfcmp` | 236 |
-| `sffloat` | 267 | | `dfconv` | 199 |
-| `sffix` | 323 | | `sfdf` | 103 |
-| **float, together** | **1887** | | **double, together** | **2501** |
+| `sffloat` | 272 | | `dfconv` | 204 |
+| `sffix` | 327 | | `sfdf` | 103 |
+| **float, together** | **1909** | | **double, together** | **2534** |
 
 `rtcheck` holds every helper bit for bit to results captured once from the host's `f32` and `f64`
 arithmetic (sysl's, which is IEEE's: it was probed first for ties to even into the subnormals, signed
@@ -332,9 +334,9 @@ it must not read.
 - The 32-bit helpers live in memory: 16-bit `LD`/`ST` of D through `[SP+o]` leave C alone, so a
   four-byte shift or add is a chain of `LD D` / `ROL B` / `ROL A` / `ST` with the carry crossing
   each load and store.
-- Without `SBC r, #n`, a 16-bit ordered compare against a constant goes through
-  `ADD B, #lo(-k)` / `ADC A, #hi(-k)` with inverted C (`abi.md`). No helper needs it, but
-  compiled code will; measure how often once the compiler runs.
+- b8cc does not write `SBC r, #n`, which the machine has (`bitty8.md` §5): a 16-bit ordered compare
+  against a constant goes through `ADD B, #lo(-k)` / `ADC A, #hi(-k)` with inverted C (`abi.md`).
+  No helper needs it.
 - The soft-float core keeps its operands in a frame addressed through `[Y+o]` with `.equ` offsets,
   so every multi-byte step is an unrolled `LD`/op/`ST` chain; `INC`/`DEC` and loads leaving C alone
   is what lets a carry cross them. Two things cost it code: a load sets Z, so no equality test of a

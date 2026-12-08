@@ -558,7 +558,7 @@ end soft_float_members
 // and a few of math.h's float functions — links the runtime's narrow float members alone: no double
 // member, no double symbol in its link map, its soft float within 2048 bytes (1887; it was 3157 when
 // every member held both formats, `docs/runtime.md` § Soft float). A program of doubles links the
-// double members alone (2501 bytes).
+// double members alone (2534 bytes).
 @test
 trnf_float_programs_link_no_double_runtime()
     val text = raw"""
@@ -602,7 +602,9 @@ trnf_float_programs_link_no_double_runtime()
     val (doubles, double_bytes) = soft_float_members(dl)
 
     assert_eq(doubles, "dfadd dfmul dfdiv dfcmp dfconv dfcore")
-    assert_eq(double_bytes, 2501)
+    // 2534 from 2501: the double cores' zero bytes are `LD r, #0`, as the instruction set's second
+    // revision has no `CLR A`/`CLR B` (`docs/bitty8.md` §10).
+    assert_eq(double_bytes, 2534)
 end trnf_float_programs_link_no_double_runtime
 
 // What each float function costs on the runtime's narrow helpers, at a 16-bit `int`: one call at an

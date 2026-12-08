@@ -128,22 +128,22 @@ sbc_subtracts_the_borrow()
     var t = blank()
 
     ready(&t, 0, 0, FLAG_C | FLAG_Z)
-    exec(&t.m, Sbc(A, Other))
+    exec(&t.m, Alu(Sbc, A, Other))
     assert_eq(t.m.a, 0xFF)
     assert_eq(flags(&t.m), "NC")
 
     ready(&t, 5, 4, FLAG_C | FLAG_Z)
-    exec(&t.m, Sbc(A, Other))
+    exec(&t.m, Alu(Sbc, A, Other))
     assert_eq(t.m.a, 0)
     assert_eq(flags(&t.m), "Z")
 
     ready(&t, 5, 4, FLAG_C)
-    exec(&t.m, Sbc(A, Other))
+    exec(&t.m, Alu(Sbc, A, Other))
     assert_eq(t.m.a, 0)
     assert_eq(flags(&t.m), "")
 
     ready(&t, 0x80, 0, FLAG_C)
-    exec(&t.m, Sbc(A, Other))
+    exec(&t.m, Alu(Sbc, A, Other))
     assert_eq(t.m.a, 0x7F)
     assert_eq(flags(&t.m), "V")
 
@@ -175,7 +175,7 @@ private compare16(t: *Bench, d: u16, w: u16)
     t.m.set_d(d)
     t.m.write16(0x3000, w)
     exec(&t.m, Alu(Cmp, B, Mem(Abs(0x3000))))
-    exec(&t.m, Sbc(A, Mem(Abs(0x3001))))
+    exec(&t.m, Alu(Sbc, A, Mem(Abs(0x3001))))
 
 @test
 sixteen_bit_compare_z_needs_both_bytes()
@@ -270,16 +270,6 @@ not_neg_clr()
     assert_eq(t.m.b, 0xFF)
     assert_eq(flags(&t.m), "NC")
 
-    ready(&t, 0x9C, 0, FLAG_N | FLAG_V | FLAG_C)
-    exec(&t.m, Unary(Clr, A))
-    assert_eq(t.m.a, 0)
-    assert_eq(flags(&t.m), "ZC")
-
-    ready(&t, 0, 0x9C, 0)
-    exec(&t.m, Unary(Clr, B))
-    assert_eq(t.m.b, 0)
-    assert_eq(flags(&t.m), "Z")
-
 @test
 shifts_and_rotates_go_through_carry()
     var t = blank()
@@ -299,15 +289,17 @@ shifts_and_rotates_go_through_carry()
     assert_eq(t.m.a, 0x40)
     assert_eq(flags(&t.m), "C")
 
-    ready(&t, 0x81, 0, 0)
-    exec(&t.m, Unary(Sar, A))
+    ready(&t, 0x81, 0x5A, 0)
+    exec(&t.m, SarA)
     assert_eq(t.m.a, 0xC0)
+    assert_eq(t.m.b, 0x5A)
     assert_eq(flags(&t.m), "NC")
 
-    ready(&t, 0x02, 0, FLAG_C)
-    exec(&t.m, Unary(Sar, A))
+    ready(&t, 0x02, 0, FLAG_C | FLAG_H)
+    exec(&t.m, SarA)
     assert_eq(t.m.a, 0x01)
     assert_eq(flags(&t.m), "")
+    assert(t.m.flag(FLAG_H))
 
     ready(&t, 0x80, 0, FLAG_C)
     exec(&t.m, Unary(Rol, A))
@@ -474,13 +466,10 @@ pointer_inc_and_dec_set_z_only()
     assert_eq(flags(&t.m), "")
 
 @test
-exg_clc_sec_and_stores_touch_no_other_flag()
+clc_sec_and_stores_touch_no_other_flag()
     var t = blank()
 
-    ready(&t, 0x12, 0x34, FLAG_N | FLAG_Z | FLAG_V)
-    exec(&t.m, Exg)
-    assert_eq(t.m.d(), 0x3412)
-    assert_eq(flags(&t.m), "NZV")
+    ready(&t, 0x34, 0x12, FLAG_N | FLAG_Z | FLAG_V | FLAG_H)
 
     exec(&t.m, Sec)
     assert_eq(flags(&t.m), "NZVC")
@@ -496,4 +485,55 @@ exg_clc_sec_and_stores_touch_no_other_flag()
 
     exec(&t.m, Nop)
     assert_eq(flags(&t.m), "NZV")
-    assert_eq(t.m.instructions, 6)
+    assert(t.m.flag(FLAG_H))
+    assert_eq(t.m.instructions, 5)
+
+// H (§2) is the carry out of bit 3 of an 8-bit `ADD` or `ADC`, set and cleared by each, the carry-in
+// counted; every other instruction leaves it alone.
+@test
+add_and_adc_set_h_from_bit_3()
+    var t = blank()
+
+    ready(&t, 0x0F, 0x01, 0)
+    exec(&t.m, Alu(Add, A, Other))
+    assert_eq(t.m.a, 0x10)
+    assert(t.m.flag(FLAG_H))
+
+    ready(&t, 0x0E, 0x01, FLAG_H)
+    exec(&t.m, Alu(Add, A, Other))
+    assert_eq(t.m.a, 0x0F)
+    assert(!t.m.flag(FLAG_H))
+
+    // A carry out of bit 7 with none out of bit 3.
+    ready(&t, 0xF0, 0x10, FLAG_H)
+    exec(&t.m, Alu(Add, A, Other))
+    assert_eq(t.m.a, 0x00)
+    assert_eq(flags(&t.m), "ZC")
+    assert(!t.m.flag(FLAG_H))
+
+    // The carry-in alone takes 0x0F over.
+    ready(&t, 0x0F, 0x00, FLAG_C)
+    exec(&t.m, Alu(Adc, A, Other))
+    assert_eq(t.m.a, 0x10)
+    assert(t.m.flag(FLAG_H))
+
+    ready(&t, 0x0F, 0x00, 0)
+    exec(&t.m, Alu(Adc, A, Other))
+    assert(!t.m.flag(FLAG_H))
+
+    ready(&t, 0, 0x08, 0)
+    exec(&t.m, Alu(Add, B, Imm(0x08)))
+    assert_eq(t.m.b, 0x10)
+    assert(t.m.flag(FLAG_H))
+
+    // SUB, SBC, CMP, NEG, INC and the logic leave it as it was, set or clear.
+    for h in [u8(0), FLAG_H]
+        ready(&t, 0x10, 0x01, h)
+        exec(&t.m, Sub(A, RegMem.Other))
+        exec(&t.m, Alu(Sbc, A, Imm(0x01)))
+        exec(&t.m, Alu(Cmp, A, Imm(0x0F)))
+        exec(&t.m, Unary(Neg, B))
+        exec(&t.m, Unary(Inc, A))
+        exec(&t.m, Alu(Xor, A, Imm(0xFF)))
+        assert_eq(t.m.f & FLAG_H, h)
+end add_and_adc_set_h_from_bit_3

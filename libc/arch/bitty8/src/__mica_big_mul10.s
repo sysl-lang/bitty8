@@ -24,8 +24,8 @@ __mica_big_mul10:
         CMP  B, [SP+4]
         SBC  A, [SP+5]
         JZ   .done
-        LD   B, [Y]
-        CLR  A
+        LD   B, [Y+0]
+        LD   A, #0
         SHL  B
         ROL  A
         ST   [SP+0], D
@@ -37,13 +37,13 @@ __mica_big_mul10:
         ADC  A, [SP+1]
         ADD  B, [SP+2]
         ADC  A, #0
-        ST   [Y], B
+        ST   [Y+0], B
         ST   [SP+2], A
         INC  Y
         JR   .top
 .done:  LD   A, [SP+2]
         JZ   .end
-        ST   [Y], A
+        ST   [Y+0], A
         LD   X, [SP+10]
         LD   D, [X+2]
         ADD  B, #1

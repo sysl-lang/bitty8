@@ -31,25 +31,31 @@ end every_opcode_encodes_back_to_its_bytes
 
 // One instruction of every form, with offsets at both ends of their range.
 private samples() -> []Inst = [
-    Ld(A, Other), Ld(B, Imm(0x2A)), Ld(A, Mem(Abs(0xBEEF))), Ld(B, Mem(IndX)), Ld(A, Mem(IndY)),
+    Ld(A, Other), Ld(B, Imm(0x2A)), Ld(A, Mem(Abs(0xBEEF))), Ld(B, Mem(IndX)),
     Ld(B, Mem(IdxX(-128))), Ld(A, Mem(IdxY(127))), Ld(B, Mem(Stk(0))),
-    St(Abs(0x0200), A), St(IndX, B), St(IndY, A), St(IdxX(5), B), St(IdxY(-1), A), St(Stk(4), B),
-    Alu(Add, B, Mem(IdxX(5))), Alu(Adc, A, Imm(0)), Alu(And, B, Other), Alu(Or, A, Mem(IndY)),
-    Alu(Xor, B, Mem(Abs(1))), Alu(Cmp, A, Mem(Stk(-2))),
-    Sub(A, Other), Sub(B, Mem(Stk(3))), Sbc(A, Mem(Abs(0xFFFF))), Sbc(B, Mem(IndX)),
+    St(Abs(0x0200), A), St(IndX, B), St(IdxX(5), B), St(IdxY(-1), A), St(Stk(255), B),
+    Alu(Add, B, Mem(IdxX(5))), Alu(Adc, A, Imm(0)), Alu(And, B, Other), Alu(Or, A, Mem(IdxY(0))),
+    Alu(Xor, B, Mem(Abs(1))), Alu(Cmp, A, Mem(Stk(128))),
+    Alu(Sbc, A, Mem(Abs(0xFFFF))), Alu(Sbc, B, Mem(IndX)), Alu(Sbc, A, Imm(0xFF)),
+    Sub(A, Other), Sub(B, Mem(Stk(3))),
     Unary(Inc, A), Unary(Dec, B), Unary(Not, A), Unary(Neg, B), Unary(Shl, A), Unary(Shr, B),
-    Unary(Rol, A), Unary(Ror, B), Unary(Clr, A), Unary(Clr, B), Unary(Sar, A), Unary(Sar, B),
-    Exg, Push(D), Push(X), Push(Y), Push(F), Pop(D), Pop(X), Pop(Y), Pop(F),
-    IncPtr(X), IncPtr(Y), DecPtr(X), DecPtr(Y), MovSpX, MovXSp, Nop,
+    Unary(Rol, A), Unary(Ror, B), SarA, Daa, IncStk(0), DecStk(255),
+    Push(D), Push(X), Push(Y), Push(F), Pop(D), Pop(X), Pop(Y), Pop(F),
+    PushMem(Mem16.Abs(0x1234)), PushMem(Mem16.IdxX(-1)), PushMem(Mem16.IdxY(127)), PushMem(Mem16.Stk(200)),
+    IncPtr(X), IncPtr(Y), DecPtr(X), DecPtr(Y), MovSpX, MovXSp, LeaX(255), Nop,
     LdMem16(D, Abs(0x1234)), LdMem16(X, IdxX(0)), LdMem16(Y, IdxY(-7)), LdMem16(D, Stk(2)),
     LdImm16(D, 0x1234), LdImm16(X, 0), LdImm16(Y, 0xFFFF), LdImm16(SP, 0xFF00),
-    StMem16(Abs(0x8000), X), StMem16(IdxX(1), Y), StMem16(IdxY(2), D), StMem16(Stk(-128), X),
+    StMem16(Abs(0x8000), X), StMem16(IdxX(1), Y), StMem16(IdxY(2), D), StMem16(Stk(128), X),
     MovPtrD(X), MovPtrD(Y), MovDPtr(X), MovDPtr(Y),
-    AddPtrPtr(X, X), AddPtrPtr(X, Y), AddPtrPtr(Y, X), AddPtrPtr(Y, Y), AddPtrD(X), AddPtrD(Y),
+    AddXPtr(X), AddXPtr(Y), AddXD, ExtX,
     AddImm16(X, 0x0002), AddImm16(Y, 0xFFFE), AddImm16(SP, 0xFFFC),
+    ShiftD(Shl), ShiftD(Shr), ShiftD(Sar), ShiftD(Rol), ShiftD(Ror), ClrD, NegD,
+    AddD(DSrc.Imm(0x8000)), AddD(DSrc.Stk(255)), AddD(DSrc.IdxX(-128)), AdcD(129),
+    SubD(DMem.Stk(0)), SubD(DMem.IdxX(127)), SbcD(DStkImm.Imm(0xFFFF)), SbcD(DStkImm.Stk(4)),
+    CmpD(DSrc.Imm(0)), CmpD(DSrc.Stk(130)), CmpD(DSrc.IdxX(-2)),
     Jr(-128),Branch(Z, 1), Branch(NZ, -3), Branch(C, 127), Branch(NC, 0), Branch(N, 2),
     Branch(NN, 3), Branch(V, 4), Branch(NV, 5), Branch(LT, 6), Branch(GE, 7), Branch(GT, 8),
-    Branch(LE, 9), Branch(HI, 10), Branch(LS, -10),
+    Branch(LE, 9),
     Hlt, Jmp(0xC000), Call(0x0010), JmpX, CallX, Ret, Reti, Trap, Clc, Sec, Ei, Di,
 ]
 
@@ -84,10 +90,18 @@ encodings_spelled_out()
     assert_eq(encode(LdImm16(D, 0x1234)), Encoded([0xCC, 0x34, 0x12], 3))
     assert_eq(encode(Branch(NZ, -3)), Encoded([0xE2, 0xFD, 0], 2))
     assert_eq(encode(St(Abs(0x0200), B)), Encoded([0x1A, 0x00, 0x02], 3))
-    assert_eq(encode(StMem16(Stk(-1), Y)), Encoded([0xDB, 0xFF, 0], 2))
-    assert_eq(encode(AddPtrPtr(Y, X)), Encoded([0x51, 0, 0], 1))
-    assert_eq(encode(Unary(Sar, B)), Encoded([0x19, 0, 0], 1))
+    assert_eq(encode(StMem16(Stk(255), Y)), Encoded([0xDB, 0xFF, 0], 2))
+    assert_eq(encode(AddXPtr(Y)), Encoded([0x49, 0, 0], 1))
+    assert_eq(encode(SarA), Encoded([0xED, 0, 0], 1))
     assert_eq(encode(Unary(Ror, A)), Encoded([0xA7, 0, 0], 1))
     assert_eq(encode(Pop(F)), Encoded([0xB7, 0, 0], 1))
     assert_eq(encode(AddImm16(SP, 0xFFFC)), Encoded([0xFB, 0xFC, 0xFF], 3))
+    assert_eq(encode(PushMem(Mem16.Abs(0x0200))), Encoded([0x10, 0x00, 0x02], 3))
+    assert_eq(encode(PushMem(Mem16.IdxY(-2))), Encoded([0x18, 0xFE, 0], 2))
+    assert_eq(encode(LeaX(200)), Encoded([0xBE, 0xC8, 0], 2))
+    assert_eq(encode(AddD(DSrc.Imm(0xFFFB))), Encoded([0x2C, 0xFB, 0xFF], 3))
+    assert_eq(encode(SbcD(DStkImm.Imm(0x0100))), Encoded([0x5C, 0x00, 0x01], 3))
+    assert_eq(encode(CmpD(DSrc.IdxX(-1))), Encoded([0x84, 0xFF, 0], 2))
+    assert_eq(encode(DecStk(128)), Encoded([0x7C, 0x80, 0], 2))
+    assert_eq(encode(Alu(Sbc, B, Imm(5))), Encoded([0x59, 0x05, 0], 2))
 end encodings_spelled_out

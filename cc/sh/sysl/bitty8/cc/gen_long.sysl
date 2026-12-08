@@ -224,7 +224,7 @@ impl Gen
         self.push_long()
 
         for i in 0..<4
-            self.ins(Unary(Clr, Reg.B))
+            self.ld_imm8(Reg.B, 0)
             self.op8(if i == 0 then "SUB" else "SBC", Reg.B, MemRef.Stk(i))
             self.st8(MemRef.Stk(i), Reg.B)
 

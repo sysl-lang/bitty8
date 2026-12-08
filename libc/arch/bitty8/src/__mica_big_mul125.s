@@ -11,7 +11,7 @@
 __mica_big_mul125:
         PUSH Y
         ADD  SP, #-8
-        CLR  A
+        LD   A, #0
         ST   [SP+4], A
         LD   X, [SP+12]
         LD   D, [X+2]
@@ -23,16 +23,16 @@ __mica_big_mul125:
         CMP  B, [SP+6]
         SBC  A, [SP+7]
         JZ   .done
-        LD   B, [Y]
+        LD   B, [Y+0]
         ST   [SP+0], B
-        CLR  A
+        LD   A, #0
         SHL  B
         ROL  A
         SHL  B
         ROL  A
         ST   [SP+2], D         ; 4b
         LD   A, [SP+0]
-        CLR  B
+        LD   B, #0
         SHR  A
         ROR  B                 ; D = 128b
         SUB  B, [SP+2]
@@ -41,13 +41,13 @@ __mica_big_mul125:
         ADC  A, #0
         ADD  B, [SP+4]
         ADC  A, #0
-        ST   [Y], B
+        ST   [Y+0], B
         ST   [SP+4], A
         INC  Y
         JR   .top
 .done:  LD   A, [SP+4]
         JZ   .end
-        ST   [Y], A
+        ST   [Y+0], A
         LD   X, [SP+12]
         LD   D, [X+2]
         ADD  B, #1

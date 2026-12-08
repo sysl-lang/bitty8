@@ -2,7 +2,8 @@ module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
 import sysl.container.{Map, map}
-import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Mem16, Mem8, Ptr, Reg, RegMem, Src, StackReg, UnaryOp, Word, WordMem}
+import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, DMem, DSrc, DStkImm, Inst, Mem16, Mem8, Ptr, Reg, RegMem, ShiftOp, Src, StackReg,
+    UnaryOp, Word, WordMem}
 
 // The peephole pass: a function's lines (`emit.sysl`), prologue and epilogue included, rewritten into
 // shorter code that leaves every register, flag and byte of memory a later instruction reads as it
@@ -36,10 +37,12 @@ val F_N: u16 = 0x020
 val F_Z: u16 = 0x040
 val F_V: u16 = 0x080
 val F_C: u16 = 0x100
+val F_H: u16 = 0x200
 val R_D: u16 = 0x003
 val F_NZV: u16 = 0x0E0
+// N, Z, V and C, which arithmetic sets; H is apart, set by an 8-bit `ADD`/`ADC` alone (§6).
 val FLAGS: u16 = 0x1E0
-val EVERYTHING: u16 = 0x1FF
+val EVERYTHING: u16 = 0x3FF
 
 // The rules, in the order they are tried at each line; `Peephole` counts each by its index here.
 val RULES = ["jump_next", "branch_over_jump", "unreachable", "jump_to_ret", "dead", "offset_fold", "load_to_pointer",
@@ -82,7 +85,7 @@ private stack_bits(p: StackReg) -> u16 = p match
     D -> R_D
     X -> R_X
     Y -> R_Y
-    F -> FLAGS
+    F -> FLAGS | F_H
 
 private add_bits(p: AddReg) -> u16 = p match
     X -> R_X
@@ -93,7 +96,6 @@ private add_bits(p: AddReg) -> u16 = p match
 private mem8_bits(m: Mem8) -> u16 = m match
     Abs(_) -> 0
     IndX -> R_X
-    IndY -> R_Y
     IdxX(_) -> R_X
     IdxY(_) -> R_Y
     Stk(_) -> R_SP
@@ -114,6 +116,12 @@ private reg_mem_bits(r: Reg, s: RegMem) -> u16 = s match
     Other -> other_bit(r)
     Mem(m) -> mem8_bits(m)
 
+// The registers the word a 16-bit operation on D reads names.
+private d_src_bits(s: DSrc) -> u16 = s match
+    Imm(_) -> 0
+    Stk(_) -> R_SP
+    IdxX(_) -> R_X
+
 private src_loads(s: Src) -> bool = s is Src.Mem(_)
 
 private reg_mem_loads(s: RegMem) -> bool = s is RegMem.Mem(_)
@@ -126,12 +134,12 @@ effect(i: Inst) -> Effect = i match
     Ld(r, s) -> Effect(src_bits(r, s), reg_bit(r) | F_NZV, src_loads(s), false, false, false)
     St(m, r) -> Effect(reg_bit(r) | mem8_bits(m), 0, false, true, false, false)
     Alu(op, r, s) -> op match
-        Add -> on_reg(r, src_bits(r, s), FLAGS, src_loads(s))
-        Adc -> on_reg(r, src_bits(r, s) | F_C | F_Z, FLAGS, src_loads(s))
+        Add -> on_reg(r, src_bits(r, s), FLAGS | F_H, src_loads(s))
+        Adc -> on_reg(r, src_bits(r, s) | F_C | F_Z, FLAGS | F_H, src_loads(s))
+        Sbc -> on_reg(r, src_bits(r, s) | F_C | F_Z, FLAGS, src_loads(s))
         Cmp -> Effect(reg_bit(r) | src_bits(r, s), FLAGS, src_loads(s), false, false, false)
         _ -> on_reg(r, src_bits(r, s), F_NZV, src_loads(s))
     Sub(r, s) -> on_reg(r, reg_mem_bits(r, s), FLAGS, reg_mem_loads(s))
-    Sbc(r, s) -> on_reg(r, reg_mem_bits(r, s) | F_C | F_Z, FLAGS, reg_mem_loads(s))
     Unary(op, r) -> op match
         Inc -> on_reg(r, 0, F_NZV, false)
         Dec -> on_reg(r, 0, F_NZV, false)
@@ -139,11 +147,23 @@ effect(i: Inst) -> Effect = i match
         Neg -> on_reg(r, 0, FLAGS, false)
         Shl -> on_reg(r, 0, FLAGS, false)
         Shr -> on_reg(r, 0, FLAGS, false)
-        Sar -> on_reg(r, 0, FLAGS, false)
         Rol -> on_reg(r, F_C, FLAGS, false)
         Ror -> on_reg(r, F_C, FLAGS, false)
-        Clr -> plain(0, reg_bit(r) | F_NZV)
-    Exg -> plain(R_D, R_D)
+    SarA -> on_reg(Reg.A, 0, FLAGS, false)
+    Daa -> plain(R_A | F_C | F_H, R_A | FLAGS)
+    IncStk(_) -> Effect(R_SP, F_NZV, true, true, false, false)
+    DecStk(_) -> Effect(R_SP, F_NZV, true, true, false, false)
+    PushMem(m) -> Effect(mem16_bits(m) | R_SP, R_SP, true, true, false, false)
+    LeaX(_) -> plain(R_SP, R_X)
+    ExtX -> plain(R_A, R_X | F_NZV)
+    ShiftD(op) -> plain(if op == ShiftOp.Rol || op == ShiftOp.Ror then R_D | F_C else R_D, R_D | FLAGS)
+    ClrD -> plain(0, R_D | F_NZV)
+    NegD -> plain(R_D, R_D | FLAGS)
+    AddD(s) -> Effect(R_D | d_src_bits(s), R_D | FLAGS, !(s is DSrc.Imm(_)), false, false, false)
+    AdcD(_) -> Effect(R_D | R_SP | F_C | F_Z, R_D | FLAGS, true, false, false, false)
+    SubD(m) -> Effect(R_D | (if m is DMem.Stk(_) then R_SP else R_X), R_D | FLAGS, true, false, false, false)
+    SbcD(s) -> Effect(R_D | F_C | F_Z | (if s is DStkImm.Stk(_) then R_SP else 0), R_D | FLAGS, s is DStkImm.Stk(_), false, false, false)
+    CmpD(s) -> Effect(R_D | d_src_bits(s), FLAGS, !(s is DSrc.Imm(_)), false, false, false)
     Push(p) -> Effect(stack_bits(p) | R_SP, R_SP, false, true, false, false)
     Pop(p) -> Effect(R_SP, stack_bits(p) | R_SP, true, false, false, false)
     IncPtr(p) -> plain(ptr_bit(p), ptr_bit(p) | F_Z)
@@ -156,11 +176,11 @@ effect(i: Inst) -> Effect = i match
     StMem16(m, p) -> Effect(word_mem_bits(p) | mem16_bits(m), 0, false, true, false, false)
     MovPtrD(p) -> plain(R_D, ptr_bit(p) | F_NZV)
     MovDPtr(p) -> plain(ptr_bit(p), R_D | F_NZV)
-    AddPtrPtr(p, q) -> plain(ptr_bit(p) | ptr_bit(q), ptr_bit(p))
-    AddPtrD(p) -> plain(ptr_bit(p) | R_D, ptr_bit(p))
+    AddXPtr(q) -> plain(R_X | ptr_bit(q), R_X)
+    AddXD -> plain(R_X | R_D, R_X)
     AddImm16(p, _) -> plain(add_bits(p), add_bits(p))
-    Call(_) -> Effect(R_D | R_X | R_Y | R_SP, R_D | R_X | FLAGS, true, true, true, false)
-    CallX -> Effect(R_X | R_Y | R_SP, R_D | R_X | FLAGS, true, true, true, false)
+    Call(_) -> Effect(R_D | R_X | R_Y | R_SP, R_D | R_X | FLAGS | F_H, true, true, true, false)
+    CallX -> Effect(R_X | R_Y | R_SP, R_D | R_X | FLAGS | F_H, true, true, true, false)
     Clc -> plain(0, F_C)
     Sec -> plain(0, F_C)
     _ -> Effect(EVERYTHING, EVERYTHING, true, true, false, true)
@@ -200,8 +220,6 @@ cond_reads(cc: string) -> u16 = cc match
     "GE" -> F_N | F_V
     "GT" -> F_Z | F_N | F_V
     "LE" -> F_Z | F_N | F_V
-    "HI" -> F_C | F_Z
-    "LS" -> F_C | F_Z
     _ -> FLAGS
 end cond_reads
 
@@ -283,7 +301,6 @@ access(i: Inst) -> Option[Access] = i match
     St(m, _) -> Some(Access.Narrow(m))
     Alu(_, _, s) -> src_access(s)
     Sub(_, s) -> reg_mem_access(s)
-    Sbc(_, s) -> reg_mem_access(s)
     LdMem16(_, m) -> Some(Access.Wide(m))
     StMem16(m, _) -> Some(Access.Wide(m))
     _ -> None
@@ -304,7 +321,6 @@ with_access(i: Inst, a: Access) -> Inst = a match
         St(_, r) -> St(m, r)
         Alu(op, r, _) -> Alu(op, r, Src.Mem(m))
         Sub(r, _) -> Sub(r, RegMem.Mem(m))
-        Sbc(r, _) -> Sbc(r, RegMem.Mem(m))
         _ -> i
     Wide(m) -> i match
         LdMem16(p, _) -> LdMem16(p, m)
@@ -322,8 +338,8 @@ private stack_access(i: Inst) -> Option[(i64, bool)] = access(i) match
 
 // `i` with its `[SP+o]` operand moved to `[SP+o2]`.
 private with_stack(i: Inst, o2: i64) -> Inst = access(i) match
-    Some(Narrow(_)) -> with_access(i, Access.Narrow(Mem8.Stk(i8(o2))))
-    Some(Wide(_)) -> with_access(i, Access.Wide(Mem16.Stk(i8(o2))))
+    Some(Narrow(_)) -> with_access(i, Access.Narrow(Mem8.Stk(u8(o2))))
+    Some(Wide(_)) -> with_access(i, Access.Wide(Mem16.Stk(u8(o2))))
     None -> i
 
 // The byte `b` (0 or 1) of the word at `m`, as an 8-bit operand; None where the offset would not fit.
@@ -331,14 +347,15 @@ private byte_of(m: Mem16, b: i64) -> Option[Mem8] = m match
     Abs(nn) -> Some(Mem8.Abs(nn +% u16(b)))
     IdxX(o) -> if i64(o) + b > 127 then None else Some(Mem8.IdxX(i8(i64(o) + b)))
     IdxY(o) -> if i64(o) + b > 127 then None else Some(Mem8.IdxY(i8(i64(o) + b)))
-    Stk(o) -> if i64(o) + b > 127 then None else Some(Mem8.Stk(i8(i64(o) + b)))
+    // b8cc keeps its frame offsets within 127 (docs/cc.md), though the machine reads them to 255.
+    Stk(o) -> if i64(o) + b > 127 then None else Some(Mem8.Stk(u8(i64(o) + b)))
 end byte_of
 
-// `i`, an 8-bit read of memory, reading the constant `n` instead; None for `SUB` and `SBC`, which
-// take no immediate.
+// `i`, an 8-bit read of memory, reading the constant `n` instead; None for `SUB`, which takes no
+// immediate, and for `SBC`, whose immediate form b8cc does not write.
 private with_imm(i: Inst, n: u8) -> Option[Inst] = i match
     Ld(r, _) -> Some(Ld(r, Imm(n)))
-    Alu(op, r, _) -> Some(Alu(op, r, Imm(n)))
+    Alu(op, r, _) -> if op == AluOp.Sbc then None else Some(Alu(op, r, Imm(n)))
     _ -> None
 
 // The instructions that add `k` to X: `INC X` or `DEC X`, once or twice, for ±1 and ±2, else
@@ -544,7 +561,7 @@ impl Pass
             Some(Alu(Adc, Reg.A, _)) -> lo match
                 Some(Alu(Add, Reg.B, _)) -> true
                 _ -> false
-            Some(Sbc(Reg.A, _)) -> lo match
+            Some(Alu(Sbc, Reg.A, _)) -> lo match
                 Some(Sub(Reg.B, _)) -> true
                 _ -> false
             _ -> false
@@ -583,7 +600,7 @@ impl Pass
             Some(Pop(StackReg.D)) -> ()
             _ -> return false
 
-        if !self.dead(i + 4, R_X | FLAGS) then return false
+        if !self.dead(i + 4, R_X | FLAGS | F_H) then return false
 
         val to = m match
             Stk(o) -> if o < 2 then return false else Mem16.Stk(o - 2)
@@ -619,7 +636,7 @@ impl Pass
             Some(Push(StackReg.D)) -> Line.Ins(Push(StackReg.X), "")
             _ -> return false
 
-        if !self.dead(i + 3, R_D | R_X | FLAGS) then return false
+        if !self.dead(i + 3, R_D | R_X | FLAGS | F_H) then return false
 
         var out: Buf[Line] = buf()
 
@@ -759,8 +776,8 @@ impl Pass
 
     // `ADD B, #lo / ADC A, #hi / MOV X, D / LD r, [X+o]` (or `[X]`) is `MOV X, D / LD r, [X+k+o]`
     // with k = hi:lo, when k+o fits an offset: the load reads the same address. Afterwards X differs
-    // (D+k against D), C differs (the ADC's against what it was), and the byte of D the load does not
-    // write differs — each must be dead after the load. N, Z and V are the load's in both.
+    // (D+k against D), C and H differ (the ADC's against what they were), and the byte of D the load
+    // does not write differs — each must be dead after the load. N, Z and V are the load's in both.
     offset_fold(*self, i: usize) -> bool
         val lo = self.at(i) match
             Some(Alu(Add, Reg.B, Imm(n))) -> n
@@ -786,7 +803,7 @@ impl Pass
 
         if d < -128 || d > 127 then return false
 
-        val keeps = R_X | F_C | R_D
+        val keeps = R_X | F_C | F_H | R_D
         val loaded = effect(ld).writes
 
         if !self.dead(i + 3, keeps & ~loaded) then return false
@@ -1027,9 +1044,9 @@ impl Pass
             _ -> false
     end store_load
 
-    // `op B, s / CLR A / OR B, A`, where `op B, s` is `LD`, `AND`, `OR` or `XOR` and s does not read
-    // A, is `CLR A / op B, s`: A ends 0 and B the same byte, and the OR's flags — N and Z from B, V
-    // cleared, C kept — are exactly what the load or the logic operation sets (§6).
+    // `op B, s / LD A, #0 / OR B, A`, where `op B, s` is `LD`, `AND`, `OR` or `XOR` and s does not
+    // read A, is `LD A, #0 / op B, s`: A ends 0 and B the same byte, and the OR's flags — N and Z from
+    // B, V cleared, C kept — are exactly what the load or the logic operation sets (§6).
     char_test(*self, i: usize) -> bool
         val first = self.at(i) match
             Some(x) -> x
@@ -1044,7 +1061,7 @@ impl Pass
         if src is Src.Other then return false
 
         self.at(i + 1) match
-            Some(Unary(Clr, Reg.A)) -> ()
+            Some(Ld(Reg.A, Imm(0))) -> ()
             _ -> return false
 
         self.at(i + 2) match
@@ -1053,20 +1070,20 @@ impl Pass
 
         val s = self.sym(i)
 
-        self.set(i, Unary(Clr, Reg.A), "")
+        self.set(i, Ld(Reg.A, Imm(0)), "")
         self.set(i + 1, first, s)
 
         self.drop_line(i + 2)
         true
     end char_test
 
-    // `CLR B / op A, s / OR B, A`, where `op A, s` is `LD`, `AND`, `OR` or `XOR` and s is not B, tests
-    // the byte `op` leaves in A: the OR's N and Z are from that byte, V cleared and C kept, which is
-    // what `op` set. Only B differs without the OR (0 against the byte), so the OR is removed when B
+    // `LD B, #0 / op A, s / OR B, A`, where `op A, s` is `LD`, `AND`, `OR` or `XOR` and s is not B,
+    // tests the byte `op` leaves in A: the OR's N and Z are from that byte, V cleared and C kept, which
+    // is what `op` set. Only B differs without the OR (0 against the byte), so the OR is removed when B
     // is dead after it.
     high_test(*self, i: usize) -> bool
         self.at(i) match
-            Some(Unary(Clr, Reg.B)) -> ()
+            Some(Ld(Reg.B, Imm(0))) -> ()
             _ -> return false
 
         val src = self.at(i + 1) match
@@ -1094,15 +1111,15 @@ impl Pass
     // - `OR B, A` sets the same Z and V; it is removed when B (which it ORs A into) and N (from the
     //   OR'd byte) are dead after it;
     // - `OR A, #0` sets the same N and V; removed when Z (from A alone) is dead after it;
-    // - `ADD B, #0 / ADC A, #0` sets the same N, Z (sticky over both bytes) and V; removed when C
-    //   (which it clears) is dead after it.
+    // - `ADD B, #0 / ADC A, #0` sets the same N, Z (sticky over both bytes) and V; removed when C and
+    //   H (which it clears) are dead after it.
     zero_test(*self, i: usize) -> bool
         val (n, kept): (usize, u16) = self.at(i) match
             Some(Alu(Or, Reg.B, Other)) -> (1, R_B | F_N)
             Some(Alu(Or, Reg.A, Imm(0))) -> (1, F_Z)
             Some(Alu(Add, Reg.B, Imm(0))) ->
                 self.at(i + 1) match
-                    Some(Alu(Adc, Reg.A, Imm(0))) -> (2, F_C)
+                    Some(Alu(Adc, Reg.A, Imm(0))) -> (2, F_C | F_H)
                     _ -> return false
             _ -> return false
 
@@ -1144,18 +1161,14 @@ impl Pass
         true
     end zero_test
 
-    // `LD D, #0` is `CLR B / CLR A` and `LD r, #0` is `CLR r`: the same registers, and the same flags —
-    // N clear, Z set, V clear, C kept.
+    // `LD D, #0` is `CLR D`, one byte for three: the same register and the same flags — N clear, Z
+    // set, V clear, C and H kept (§6).
     clear(*self, i: usize) -> bool
         if self.sym(i) != "" then return false
 
         self.at(i) match
             Some(LdImm16(Word.D, 0)) ->
-                self.set(i, Unary(Clr, Reg.B), "")
-                self.insert_line(i + 1, Line.Ins(Unary(Clr, Reg.A), ""))
-                true
-            Some(Ld(r, Imm(0))) ->
-                self.set(i, Unary(Clr, r), "")
+                self.set(i, ClrD, "")
                 true
             _ -> false
     end clear

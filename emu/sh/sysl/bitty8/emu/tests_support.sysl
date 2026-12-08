@@ -64,6 +64,12 @@ exec(m: *Machine, i: Inst)
 
     assert_eq(m.step(), Ran)
 
+// Writes `i`'s bytes at `at`, leaving PC and the registers alone.
+emit_at(m: *Machine, at: u16, i: Inst)
+    val e = encode(i)
+
+    for k in 0..<e.len do m.write(at +% u16(k), e.bytes[k])
+
 // Steps `n` instructions, each of which must just run.
 steps(m: *Machine, n: int)
     for _ in 0..<n do assert_eq(m.step(), Ran)

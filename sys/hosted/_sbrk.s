@@ -23,11 +23,12 @@ _sbrk:  LD   X, [brk]
         ADD  X, #2 - margin     ; the lowest the stack may reach: SP at the call, less the margin
         PUSH X                  ; [SP+0..1] = that limit
         PUSH D                  ; [SP+0..1] = the new break, the limit at [SP+2..3]
-        CMP  B, [SP+2]
-        SBC  A, [SP+3]          ; flags of new - limit
+        LD   D, [SP+2]
+        CMP  B, [SP+0]
+        SBC  A, [SP+1]          ; flags of limit - new
         POP  D
         POP  X
-        JHI  .refuse            ; new > limit
+        JC   .refuse            ; limit < new, so new > limit
         JR   .take
 .down:  ADD  B, [SP+0]          ; D = old + incr, incr negative
         ADC  A, [SP+1]

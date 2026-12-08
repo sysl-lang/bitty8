@@ -694,7 +694,11 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by the wide input and output (`docs/libc.md`
+// numbers, made on purpose. Each was last moved by the second revision of the instruction set
+// (`docs/bitty8.md` §10): a byte is cleared with `LD r, #0` (no `CLR A`/`CLR B`), `LD D, #0` is
+// `CLR D`, `[Y]` is `[Y+0]`, an unsigned `>` or `<=` compares the other way round, and an
+// arithmetic shift of a byte is `SAR A`, so the members holding any of these changed and none were
+// added or removed. Before that, by the wide input and output (`docs/libc.md`
 // § Multibyte and wide characters, § Streams): 32 new members — four of them the wide builds of
 // `__format.c`, `__mica_scan.c`, `__mica_scan_float.c` and `strftime.c` — and of the old ones
 // `__format` and `__mica_scan` (their `%lc`, `%ls` and `%l[` hooks, and the scan list written anew),
@@ -720,8 +724,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__mica_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 2082143721971976392)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 10196275373544942102)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 2325113322427220748)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 16459507463118316237)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain

@@ -54,11 +54,11 @@ push_and_pop_touch_no_flag_but_pop_f()
     exec(&t.m, Pop(F))
     assert_eq(t.m.f, FLAG_N | FLAG_C | FLAG_I)
 
-    // Bits 5–7 of F read as 0.
+    // Bits 6–7 of F read as 0; bit 5, H, is kept.
     t.m.write(t.m.sp -% 1, 0xFF)
     t.m.sp -%= 1
     exec(&t.m, Pop(F))
-    assert_eq(t.m.f, FLAG_MASK)
+    assert_eq(t.m.f, 0x3F)
 
 @test
 call_and_ret()
@@ -169,14 +169,6 @@ every_condition_taken_and_not_taken()
     assert(!branch_taken(LE, n | v))
     assert(!branch_taken(LE, 0))
 
-    assert(branch_taken(HI, 0))
-    assert(branch_taken(HI, n | v))
-    assert(!branch_taken(HI, c))
-    assert(!branch_taken(HI, z))
-    assert(branch_taken(LS, c))
-    assert(branch_taken(LS, z))
-    assert(!branch_taken(LS, n | v))
-
 // `CMP A, B` with A and B as given, then which of the comparison branches would be taken.
 private after_cmp(a: u8, b: u8, c: Cond) -> bool
     var t = blank()
@@ -189,11 +181,10 @@ private after_cmp(a: u8, b: u8, c: Cond) -> bool
 
 @test
 compare_branches_signed_and_unsigned()
-    // 0x80 against 0x01: unsigned 128 > 1, signed −128 < 1.
-    assert(after_cmp(0x80, 0x01, HI))
+    // 0x80 against 0x01: unsigned 128 > 1 (the reversed compare borrows), signed −128 < 1.
+    assert(after_cmp(0x01, 0x80, C))
     assert(after_cmp(0x80, 0x01, NC))
     assert(!after_cmp(0x80, 0x01, C))
-    assert(!after_cmp(0x80, 0x01, LS))
     assert(after_cmp(0x80, 0x01, LT))
     assert(after_cmp(0x80, 0x01, LE))
     assert(!after_cmp(0x80, 0x01, GT))
@@ -201,27 +192,24 @@ compare_branches_signed_and_unsigned()
 
     // 0x01 against 0x80: unsigned less, signed greater.
     assert(after_cmp(0x01, 0x80, C))
-    assert(after_cmp(0x01, 0x80, LS))
-    assert(!after_cmp(0x01, 0x80, HI))
+    assert(after_cmp(0x80, 0x01, NC))
     assert(after_cmp(0x01, 0x80, GT))
     assert(after_cmp(0x01, 0x80, GE))
     assert(!after_cmp(0x01, 0x80, LT))
 
     // Equal.
     assert(after_cmp(0x42, 0x42, Z))
-    assert(after_cmp(0x42, 0x42, LS))
     assert(after_cmp(0x42, 0x42, LE))
     assert(after_cmp(0x42, 0x42, GE))
     assert(after_cmp(0x42, 0x42, NC))
     assert(!after_cmp(0x42, 0x42, NZ))
-    assert(!after_cmp(0x42, 0x42, HI))
     assert(!after_cmp(0x42, 0x42, GT))
     assert(!after_cmp(0x42, 0x42, LT))
     assert(!after_cmp(0x42, 0x42, C))
 
     // −1 against −2, both negative.
     assert(after_cmp(0xFF, 0xFE, GT))
-    assert(after_cmp(0xFF, 0xFE, HI))
+    assert(after_cmp(0xFE, 0xFF, C))
     assert(after_cmp(0xFE, 0xFF, LT))
     assert(after_cmp(0xFE, 0xFF, C))
 
@@ -230,24 +218,20 @@ pointer_arithmetic_sets_no_flag()
     var t = blank()
 
     setup(&t, [], [])
-    t.m.f = FLAG_Z | FLAG_C
+    t.m.f = FLAG_Z | FLAG_C | FLAG_H
     t.m.x = 0x1234
     t.m.y = 0x0100
 
-    exec(&t.m, AddPtrPtr(X, X))
+    exec(&t.m, AddXPtr(X))
     assert_eq(t.m.x, 0x2468)
-    exec(&t.m, AddPtrPtr(X, Y))
+    exec(&t.m, AddXPtr(Y))
     assert_eq(t.m.x, 0x2568)
-    exec(&t.m, AddPtrPtr(Y, X))
-    assert_eq(t.m.y, 0x2668)
-    exec(&t.m, AddPtrPtr(Y, Y))
-    assert_eq(t.m.y, 0x4CD0)
+    assert_eq(t.m.y, 0x0100)
 
     t.m.set_d(0xFFFF)
-    exec(&t.m, AddPtrD(X))
+    exec(&t.m, AddXD)
     assert_eq(t.m.x, 0x2567)
-    exec(&t.m, AddPtrD(Y))
-    assert_eq(t.m.y, 0x4CCF)
+    assert_eq(t.m.d(), 0xFFFF)
 
     exec(&t.m, AddImm16(SP, 0xFFFC))
     assert_eq(t.m.sp, STACK - 4)
@@ -256,13 +240,13 @@ pointer_arithmetic_sets_no_flag()
     exec(&t.m, AddImm16(X, 0xE000))
     assert_eq(t.m.x, 0x0567)
     exec(&t.m, AddImm16(Y, 0x0001))
-    assert_eq(t.m.y, 0x4CD0)
+    assert_eq(t.m.y, 0x0101)
 
-    assert_eq(flags(&t.m), "ZC")
+    assert_eq(t.m.f, FLAG_Z | FLAG_C | FLAG_H)
 
     // A sum that wraps to zero still sets nothing.
     t.m.f = 0
     t.m.x = 0x8000
-    exec(&t.m, AddPtrPtr(X, X))
+    exec(&t.m, AddXPtr(X))
     assert_eq(t.m.x, 0)
     assert_eq(flags(&t.m), "")

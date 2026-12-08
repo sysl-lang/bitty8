@@ -18,7 +18,7 @@ _start: LD   SP, #__stack_top
         JNZ  .zbyte
         CMP  A, #hi(__bss_end)
         JZ   .init
-.zbyte: CLR  A
+.zbyte: LD   A, #0
         ST   [X], A
         INC  X
         JR   .zero
@@ -39,7 +39,7 @@ _start: LD   SP, #__stack_top
         ADC  A, #-1
         ST   [SP+0], D
         LD   A, [X]
-        ST   [Y], A
+        ST   [Y+0], A
         INC  X
         INC  Y
         JR   .cbyte

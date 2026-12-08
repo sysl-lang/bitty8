@@ -12,8 +12,9 @@ open questions.
 ## The machine
 
 Two 8-bit data registers A and B, which pair as a 16-bit D; two 16-bit pointers X and Y; a stack
-pointer; 64 KB of little-endian memory. Every 8-bit ALU operation takes the same eight source
-modes, including stack-relative `[SP+o]`, and all 256 opcodes sit on one page with no prefixes.
+pointer; 64 KB of little-endian memory. Every 8-bit ALU operation takes the same seven source
+modes, including stack-relative `[SP+o]` with an unsigned offset; the eighth mode's slots hold the
+16-bit operations on D, and all 256 opcodes sit on one page with no prefixes.
 The full specification is [`docs/bitty8.md`](docs/bitty8.md).
 
 ## Layout

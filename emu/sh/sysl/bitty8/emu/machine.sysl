@@ -12,19 +12,21 @@ module sh.sysl.bitty8.emu
 // every register and flag but D, the call's result, is left as it was (`services.sysl`).
 
 import isa.sh.sysl.bitty8.isa.{Inst, Reg, Word, WordMem, Ptr, AddReg, StackReg, Mem8, Src, RegMem, Mem16,
-    AluOp, UnaryOp, Cond, instruction, length}
+    AluOp, UnaryOp, ShiftOp, Cond, DSrc, DMem, DStkImm, instruction, length}
 import sysl.buf.{Buf, buf, buf_filled}
 import sysl.io.Reader
 
-// The bits of F (§2). Bits 5–7 read as 0 and ignore writes.
+// The bits of F (§2). Bits 6–7 read as 0 and ignore writes.
 val FLAG_C: u8 = 0x01
 val FLAG_Z: u8 = 0x02
 val FLAG_V: u8 = 0x04
 val FLAG_N: u8 = 0x08
 val FLAG_I: u8 = 0x10
-val FLAG_MASK: u8 = 0x1F
+val FLAG_H: u8 = 0x20
+val FLAG_MASK: u8 = 0x3F
 
 // The vectors (§3), each a little-endian word.
+val NMI_VECTOR: u16 = 0xFFF8
 val TRAP_VECTOR: u16 = 0xFFFA
 val RESET_VECTOR: u16 = 0xFFFC
 val IRQ_VECTOR: u16 = 0xFFFE
@@ -33,9 +35,9 @@ val IRQ_VECTOR: u16 = 0xFFFE
 enum Event derives Eq, Display
     // Executed one instruction.
     Ran
-    // Entered an interrupt: pushed PC and F, cleared I, loaded PC from the IRQ vector.
+    // Entered an interrupt: pushed PC and F, cleared I, loaded PC from the NMI or IRQ vector.
     Interrupted
-    // Waiting in HLT for the IRQ line; nothing executed.
+    // Waiting in HLT for the IRQ line or an NMI; nothing executed.
     Halted
     // The program called hosted `exit` with this status.
     Exited(status: u16)
@@ -59,10 +61,14 @@ struct Machine
 
     // The IRQ line, level-sensitive: asserted while true, sampled between instructions.
     irq: bool
-    // Stopped in HLT until the IRQ line is asserted.
+    // The NMI line as `set_nmi` last left it: only its rising edge matters.
+    nmi: bool
+    // An NMI request latched by an assertion of the line and not yet taken (§7).
+    nmi_latch: bool
+    // Stopped in HLT until the IRQ line is asserted or an NMI is latched.
     halted: bool
-    // Set by EI: the boundary right after it samples no interrupt, so EI takes effect after the
-    // instruction that follows it.
+    // Set by EI: the boundary right after it samples no IRQ, so EI takes effect after the
+    // instruction that follows it. An NMI is not held back.
     shadow: bool
     // TRAP serves the ABI's system calls itself rather than going through the TRAP vector.
     hosted: bool
@@ -102,7 +108,7 @@ val CYCLES_PER_SECOND: u64 = 300_000
 // reading from `input`, with no root, no terminals and the host's clock. Call `reset` once the image
 // is loaded.
 machine(out: *Writer, err: *Writer, input: *Reader) -> Machine =
-    Machine(0, 0, 0, 0, 0, 0, 0, buf_filled(65536, u8(0)), false, false, false, true, 0, 0, out, err, input,
+    Machine(0, 0, 0, 0, 0, 0, 0, buf_filled(65536, u8(0)), false, false, false, false, false, true, 0, 0, out, err, input,
         None, 0, console_files(), None, false, buf())
 
 // The sign extension of an 8-bit offset to a 16-bit addend.
@@ -143,14 +149,22 @@ impl Machine
 
         true
 
-    // Reset (§3): PC from the RESET vector, I clear, out of HLT, no cycles counted. The other
-    // registers keep whatever they held, the spec leaving them undefined.
+    // Reset (§3): PC from the RESET vector, I clear, out of HLT, no NMI pending, no cycles counted.
+    // The other registers keep whatever they held, the spec leaving them undefined.
     reset(*self)
         self.pc = self.read16(RESET_VECTOR)
         self.f &= ~FLAG_I
         self.halted = false
         self.shadow = false
+        self.nmi_latch = false
         self.instructions = 0
+
+    // Drives the NMI line (§7). It is edge-triggered: asserting it while it was not latches one
+    // request, which the next boundary takes; holding it asserted, or releasing it, latches nothing.
+    set_nmi(*self, on: bool)
+        if on && !self.nmi then self.nmi_latch = true
+
+        self.nmi = on
 
     // Push is decrement-then-write (§3).
     push8(*self, v: u8)
@@ -183,14 +197,23 @@ impl Machine
 
     // One step: an interrupt entry, a wait in HLT, or one instruction.
     //
-    // The IRQ line is sampled first, between instructions, when I is set — except at the boundary
-    // right after EI. In HLT nothing runs until the line is asserted; then the interrupt is taken if
-    // I is set and execution simply continues after HLT if it is not.
+    // A latched NMI is taken first, between instructions, whatever I is and even at the boundary
+    // right after EI; its entry clears the latch. Then the IRQ line is sampled when I is set —
+    // except at the boundary right after EI. In HLT nothing runs until the IRQ line is asserted or an
+    // NMI is latched; an NMI is then taken, and an IRQ is taken if I is set while execution simply
+    // continues after HLT if it is not.
     step(*self) -> Event
         if self.halted
-            if !self.irq then return Halted
+            if !self.irq && !self.nmi_latch then return Halted
 
             self.halted = false
+
+        if self.nmi_latch
+            self.nmi_latch = false
+            self.shadow = false
+            self.enter(NMI_VECTOR)
+            self.interrupts += 1
+            return Interrupted
 
         if self.shadow
             self.shadow = false
@@ -231,19 +254,27 @@ impl Machine
     // The register an `Other` source names: B for an instruction on A, A for one on B.
     other(self, r: Reg) -> u8 = if r == Reg.A then self.b else self.a
 
+    // An offset from SP reads unsigned (§4).
+    stk(self, o: u8) -> u16 = self.sp +% u16(o)
+
     addr8(self, m: Mem8) -> u16 = m match
         Abs(nn) -> nn
         IndX -> self.x
-        IndY -> self.y
         IdxX(o) -> self.x +% widen(o)
         IdxY(o) -> self.y +% widen(o)
-        Stk(o) -> self.sp +% widen(o)
+        Stk(o) -> self.stk(o)
 
     addr16(self, m: Mem16) -> u16 = m match
         Abs(nn) -> nn
         IdxX(o) -> self.x +% widen(o)
         IdxY(o) -> self.y +% widen(o)
-        Stk(o) -> self.sp +% widen(o)
+        Stk(o) -> self.stk(o)
+
+    // The word a 16-bit operation on D reads.
+    d_src(self, s: DSrc) -> u16 = s match
+        Imm(nn) -> nn
+        Stk(o) -> self.read16(self.stk(o))
+        IdxX(o) -> self.read16(self.x +% widen(o))
 
     src8(self, r: Reg, s: Src) -> u8 = s match
         Other -> self.other(r)
@@ -275,7 +306,8 @@ impl Machine
         self.set_flag(FLAG_Z, v == 0)
         self.set_flag(FLAG_V, false)
 
-    // `r + s + carry_in` with N, Z, V, C — Z sticky when `sticky` (ADC).
+    // `r + s + carry_in` with N, Z, V, C and H, the carry out of bit 3 — Z sticky when `sticky`
+    // (ADC).
     add8(*self, r: u8, s: u8, carry_in: u8, sticky: bool) -> u8
         val sum = u16(r) + u16(s) + u16(carry_in)
         val v = u8.wrap(sum)
@@ -284,6 +316,71 @@ impl Machine
         self.set_flag(FLAG_Z, v == 0 && (!sticky || self.flag(FLAG_Z)))
         self.set_flag(FLAG_V, (r ^ v) & (s ^ v) & 0x80 != 0)
         self.set_flag(FLAG_C, sum > 0xFF)
+        self.set_flag(FLAG_H, (r & 0x0F) + (s & 0x0F) + carry_in > 0x0F)
+        v
+
+    // `r + s + carry_in` over 16 bits with N from bit 15, Z for all sixteen bits (sticky when
+    // `sticky`, `ADC D`), V the 16-bit signed overflow and C the carry out of bit 15; H left alone.
+    add16(*self, r: u16, s: u16, carry_in: u8, sticky: bool) -> u16
+        val sum = u32(r) + u32(s) + u32(carry_in)
+        val v = u16.wrap(sum)
+
+        self.set_flag(FLAG_N, v & 0x8000 != 0)
+        self.set_flag(FLAG_Z, v == 0 && (!sticky || self.flag(FLAG_Z)))
+        self.set_flag(FLAG_V, (r ^ v) & (s ^ v) & 0x8000 != 0)
+        self.set_flag(FLAG_C, sum > 0xFFFF)
+        v
+
+    // `r − s − borrow_in` over 16 bits, C the borrow out of bit 15 — Z sticky when `sticky`
+    // (`SBC D`); H left alone.
+    sub16(*self, r: u16, s: u16, borrow_in: u8, sticky: bool) -> u16
+        val v = r -% s -% u16(borrow_in)
+
+        self.set_flag(FLAG_N, v & 0x8000 != 0)
+        self.set_flag(FLAG_Z, v == 0 && (!sticky || self.flag(FLAG_Z)))
+        self.set_flag(FLAG_V, (r ^ s) & (r ^ v) & 0x8000 != 0)
+        self.set_flag(FLAG_C, u32(r) < u32(s) + u32(borrow_in))
+        v
+
+    // A shift or rotate of D: N from bit 15, Z, V cleared, C the bit shifted out.
+    shifted16(*self, v: u16, out: bool)
+        self.set_d(v)
+        self.nz16(v)
+        self.set_flag(FLAG_C, out)
+
+    shift_d(*self, op: ShiftOp)
+        val x = self.d()
+
+        op match
+            Shl -> self.shifted16(x << 1, x & 0x8000 != 0)
+            Shr -> self.shifted16(x >> 1, x & 1 != 0)
+            Sar -> self.shifted16((x >> 1) | (x & 0x8000), x & 1 != 0)
+            Rol -> self.shifted16((x << 1) | u16(self.carry()), x & 0x8000 != 0)
+            Ror -> self.shifted16((x >> 1) | (u16(self.carry()) << 15), x & 1 != 0)
+
+    // `DAA` (§5): the correction from C, H and A's nibbles; N and Z from the new A, V cleared, C set
+    // or kept, H left alone.
+    daa(*self)
+        val x = self.a
+        val lo = x & 0x0F
+        val hi = x >> 4
+        var c: u8 = if self.flag(FLAG_H) || lo > 9 then 0x06 else 0
+
+        if self.flag(FLAG_C) || hi > 9 || (hi > 8 && lo > 9) then c |= 0x60
+
+        val v = x +% c
+
+        self.a = v
+        self.nz8(v)
+        self.set_flag(FLAG_V, false)
+        if c & 0x60 != 0 then self.set_flag(FLAG_C, true)
+
+    // `INC`/`DEC` of a byte: N, Z, V (stepping across 0x7F/0x80), C left alone.
+    step8(*self, x: u8, up: bool) -> u8
+        val v = if up then x +% 1 else x -% 1
+
+        self.nz8(v)
+        self.set_flag(FLAG_V, x == (if up then 0x7F else 0x80))
         v
 
     // `r − s − borrow_in` with N, Z, V and C as the borrow — Z sticky when `sticky` (SBC).
@@ -304,6 +401,7 @@ impl Machine
         op match
             Add -> self.set_reg(r, self.add8(x, s, 0, false))
             Adc -> self.set_reg(r, self.add8(x, s, self.carry(), true))
+            Sbc -> self.set_reg(r, self.sub8(x, s, self.carry(), true))
             Cmp -> self.sub8(x, s, 0, false)
             And -> self.logic(r, x & s)
             Or -> self.logic(r, x | s)
@@ -324,30 +422,14 @@ impl Machine
         val x = self.reg(r)
 
         op match
-            Inc ->
-                val v = x +% 1
-
-                self.set_reg(r, v)
-                self.nz8(v)
-                self.set_flag(FLAG_V, x == 0x7F)
-            Dec ->
-                val v = x -% 1
-
-                self.set_reg(r, v)
-                self.nz8(v)
-                self.set_flag(FLAG_V, x == 0x80)
+            Inc -> self.set_reg(r, self.step8(x, true))
+            Dec -> self.set_reg(r, self.step8(x, false))
             Not -> self.logic(r, ~x)
             Neg -> self.set_reg(r, self.sub8(0, x, 0, false))
             Shl -> self.shifted(r, (x & 0x7F) << 1, x & 0x80 != 0)
             Shr -> self.shifted(r, x >> 1, x & 1 != 0)
-            Sar -> self.shifted(r, (x >> 1) | (x & 0x80), x & 1 != 0)
             Rol -> self.shifted(r, ((x & 0x7F) << 1) | self.carry(), x & 0x80 != 0)
             Ror -> self.shifted(r, (x >> 1) | (self.carry() << 7), x & 1 != 0)
-            Clr ->
-                self.set_reg(r, 0)
-                self.set_flag(FLAG_N, false)
-                self.set_flag(FLAG_Z, true)
-                self.set_flag(FLAG_V, false)
     end unary
 
     taken(self, c: Cond) -> bool
@@ -369,8 +451,6 @@ impl Machine
             GE -> nf == vf
             GT -> !zf && nf == vf
             LE -> zf || nf != vf
-            HI -> !cf && !zf
-            LS -> cf || zf
     end taken
 
     // Executes `inst`, which started at `at`; PC already holds the next instruction's address.
@@ -385,18 +465,24 @@ impl Machine
             St(m, r) -> self.write(self.addr8(m), self.reg(r))
             Alu(op, r, s) -> self.alu(op, r, self.src8(r, s))
             Sub(r, s) -> self.set_reg(r, self.sub8(self.reg(r), self.reg_mem8(r, s), 0, false))
-            Sbc(r, s) -> self.set_reg(r, self.sub8(self.reg(r), self.reg_mem8(r, s), self.carry(), true))
             Unary(op, r) -> self.unary(op, r)
-            Exg ->
-                val t = self.a
+            SarA -> self.shifted(Reg.A, (self.a >> 1) | (self.a & 0x80), self.a & 1 != 0)
+            Daa -> self.daa()
+            IncStk(o) ->
+                val at = self.stk(o)
 
-                self.a = self.b
-                self.b = t
+                self.write(at, self.step8(self.read(at), true))
+            DecStk(o) ->
+                val at = self.stk(o)
+
+                self.write(at, self.step8(self.read(at), false))
             Push(p) -> p match
                 D -> self.push16(self.d())
                 X -> self.push16(self.x)
                 Y -> self.push16(self.y)
                 F -> self.push8(self.f)
+            // The word is read before the push, so `[SP+o]` is SP before it.
+            PushMem(m) -> self.push16(self.read16(self.addr16(m)))
             Pop(p) -> p match
                 D -> self.set_d(self.pop16())
                 X -> self.x = self.pop16()
@@ -416,6 +502,7 @@ impl Machine
             MovXSp ->
                 self.x = self.sp
                 self.nz16(self.x)
+            LeaX(o) -> self.x = self.stk(o)
             Nop -> ()
             LdMem16(p, m) ->
                 val v = self.read16(self.addr16(m))
@@ -444,12 +531,35 @@ impl Machine
             MovDPtr(p) ->
                 self.set_d(self.ptr(p))
                 self.nz16(self.d())
-            AddPtrPtr(p, q) -> self.set_ptr(p, self.ptr(p) +% self.ptr(q))
-            AddPtrD(p) -> self.set_ptr(p, self.ptr(p) +% self.d())
+            AddXPtr(q) -> self.x +%= self.ptr(q)
+            AddXD -> self.x +%= self.d()
+            ExtX ->
+                self.x = if self.a & 0x80 != 0 then 0xFFFF else 0
+                self.nz16(self.x)
             AddImm16(p, nn) -> p match
                 X -> self.x +%= nn
                 Y -> self.y +%= nn
                 SP -> self.sp +%= nn
+            ShiftD(op) -> self.shift_d(op)
+            ClrD ->
+                self.set_d(0)
+                self.nz16(0)
+            NegD -> self.set_d(self.sub16(0, self.d(), 0, false))
+            AddD(s) -> self.set_d(self.add16(self.d(), self.d_src(s), 0, false))
+            AdcD(o) -> self.set_d(self.add16(self.d(), self.read16(self.stk(o)), self.carry(), true))
+            SubD(s) ->
+                val w = s match
+                    Stk(o) -> self.read16(self.stk(o))
+                    IdxX(o) -> self.read16(self.x +% widen(o))
+
+                self.set_d(self.sub16(self.d(), w, 0, false))
+            SbcD(s) ->
+                val w = s match
+                    Imm(nn) -> nn
+                    Stk(o) -> self.read16(self.stk(o))
+
+                self.set_d(self.sub16(self.d(), w, self.carry(), true))
+            CmpD(s) -> self.sub16(self.d(), self.d_src(s), 0, false)
             Jr(o) -> self.pc +%= widen(o)
             Branch(c, o) -> if self.taken(c) then self.pc +%= widen(o)
             Hlt -> self.halted = true

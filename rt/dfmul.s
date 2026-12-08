@@ -111,7 +111,7 @@ mul:      LD   A, [Y+S]
           ST   [Y+P+4], D
           LD   A, [Y+P+7]
           ST   [Y+P+6], A
-          CLR  A
+          LD   A, #0
           ST   [Y+P+7], A
           ADD  X, #-8
           JMP  .skip
