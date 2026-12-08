@@ -178,10 +178,10 @@ ff_a_folded_constant_is_loaded_as_its_bits()
     val text = "float f(void) { return 16777217; }\ndouble d(void) { return -1; }\nint i(void) { return -2.5; }\n"
     val asm = ff_asm(text, false, default_target())
 
-    assert(asm.contains("f:\n        LD X, #0x4B80\n        LD D, #0x0000\n"))
-    assert(asm.contains("d:\n        LD D, #0xBFF0\n        PUSH D\n        LD D, #0x0000\n        PUSH D\n        PUSH D\n        PUSH D\n"))
+    assert(asm.contains("f:\n        LD X, #0x4B80\n        CLR D\n"))
+    assert(asm.contains("d:\n        LD D, #0xBFF0\n        PUSH D\n        CLR D\n        PUSH D\n        PUSH D\n        PUSH D\n"))
     assert(asm.contains("i:\n        LD D, #0xFFFE\n"))
-    assert(ff_asm(text, false, double32_target()).contains("d:\n        LD X, #0xBF80\n        LD D, #0x0000\n"))
+    assert(ff_asm(text, false, double32_target()).contains("d:\n        LD X, #0xBF80\n        CLR D\n"))
 end ff_a_folded_constant_is_loaded_as_its_bits
 
 // What is not a constant still converts by its helper, in every context the constants above take.

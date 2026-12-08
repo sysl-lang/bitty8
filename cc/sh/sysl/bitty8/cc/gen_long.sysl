@@ -51,16 +51,8 @@ impl Gen
         self.ld_imm16(Word.X, w >> 16)
         self.ld_imm16(Word.D, w & 0xFFFF)
 
-    // X set to the sign of D: all ones when D is negative, else zero.
-    sign_into_x(*self)
-        val done = self.new_label()
-
-        self.ld_imm16(Word.X, 0)
-        self.alu_imm(Or, Reg.A, 0)
-        self.br("NN", done)
-        self.ins(DecPtr(Ptr.X))
-        self.label(done)
-    end sign_into_x
+    // X set to the sign of D: all ones when D is negative, else zero (`EXT X`).
+    sign_into_x(*self) = self.ins(ExtX)
 
     // D, a value of a type narrower than `long`, widened to X:D: sign-extended when `signed`.
     widen(*self, signed: bool)
@@ -95,7 +87,7 @@ impl Gen
 
     // Whether the frame offset `off` is in reach of an offset from SP or, in a function that addresses
     // its frame from Y, from Y.
-    frame_reach(self, off: i64) -> bool = (if self.fp then off else self.depth + off) <= 127
+    frame_reach(self, off: i64) -> bool = if self.fp then off <= 127 else self.depth + off <= 255
 
     // X:D, kept, stored as the `long` at `p`.
     store_place_long(*self, p: Place)
@@ -196,39 +188,53 @@ impl Gen
             self.call_sym(long_helper(op, signed))
             return self.drop_keep_x(if op == "<<" || op == ">>" then 6 else 8)
 
-        for i in 0..<4
-            self.ld8(Reg.B, MemRef.Stk(i))
-            self.op8(if i == 0 then first else rest, Reg.B, MemRef.Stk(i + 4))
-            self.st8(MemRef.Stk(i), Reg.B)
+        // Each word of the left popped into D and combined with the right's, which lies two bytes
+        // up: the low word's result stored over the right's low word, the high word's moved to X.
+        // A pop and a store leave the carry alone.
+        for w in 0..<2
+            self.pop_d()
 
-        self.pop_long()
-        self.drop_keep_x(4)
+            if first == "ADD" then
+                if w == 0 then self.add_d(2) else self.adc_d(2)
+            elif first == "SUB" then
+                if w == 0 then self.sub_d(2) else self.sbc_d(2)
+            else
+                self.op8(first, Reg.B, MemRef.Stk(2))
+                self.op8(rest, Reg.A, MemRef.Stk(3))
+
+            if w == 0 then self.st16(MemRef.Stk(2), WordMem.D)
+
+        self.ins(MovPtrD(Ptr.X))
+        self.pop_d()
+        self.drop_keep_x(2)
     end long_apply
 
-    // X:D plus the constant `k`.
+    // X:D plus the constant `k`: `ADD D` on the low word, the carry then the high word added to X.
     add_long_const(*self, k: i64)
         val w = k & 0xFFFF_FFFF
+        val lo = w & 0xFFFF
 
-        self.push_long()
+        if lo != 0 then
+            val done = self.new_label()
 
-        for i in 0..<4
-            self.ld8(Reg.B, MemRef.Stk(i))
-            self.alu_imm(if i == 0 then Add else Adc, Reg.B, (w >> (8 * i)) & 0xFF)
-            self.st8(MemRef.Stk(i), Reg.B)
+            self.add_d_imm(lo)
+            self.br("NC", done)
+            self.ins(IncPtr(Ptr.X))
+            self.label(done)
 
-        self.pop_long()
+        if w >> 16 != 0 then self.add_imm16(AddReg.X, w >> 16)
     end add_long_const
 
-    // X:D negated: zero minus it, a byte at a time.
+    // X:D negated: `NEG D` on the low word, its borrow taken from zero minus the high word.
     negate_long(*self)
-        self.push_long()
-
-        for i in 0..<4
-            self.ld_imm8(Reg.B, 0)
-            self.op8(if i == 0 then "SUB" else "SBC", Reg.B, MemRef.Stk(i))
-            self.st8(MemRef.Stk(i), Reg.B)
-
-        self.pop_long()
+        self.push_x()
+        self.ins(NegD)
+        self.ins(MovPtrD(Ptr.X))
+        self.ld_imm16(Word.D, 0)
+        self.sbc_d(0)
+        self.st16(MemRef.Stk(0), WordMem.D)
+        self.ins(MovDPtr(Ptr.X))
+        self.pop_x()
     end negate_long
 
     // X:D complemented.
@@ -332,30 +338,27 @@ impl Gen
     // -- comparisons ------------------------------------------------------------------------------
 
     // Code that sets the flags for `l op r` in a 32-bit type, both pushed, the left first, and the
-    // condition then true. Equality ORs the XOR of each pair of bytes, and an ordering subtracts one
-    // from the other a byte at a time, `>` and `<=` the right from the left with the sense turned
-    // round, so no ordering needs Z, which the loads between the bytes would spoil.
+    // condition then true. Equality pops the right's words into D and compares each with the left's,
+    // `CMP D` then `SBC D`, a pop changing no flag, so Z is sticky over all 32 bits. An ordering
+    // subtracts one from the other a word at a time, `>` and `<=` the right from the left with the
+    // sense turned round, so no ordering needs Z, which the load between the words would spoil.
     long_compare(*self, op: string, signed: bool) -> Test
         if op == "==" || op == "!=" then
-            self.ld8(Reg.B, MemRef.Stk(4))
-            self.alu8(Xor, Reg.B, MemRef.Stk(0))
-
-            for i in 1..<4
-                self.ld8(Reg.A, MemRef.Stk(4 + i))
-                self.alu8(Xor, Reg.A, MemRef.Stk(i))
-                self.ins(Alu(Or, Reg.B, Src.Other))
-
-            self.drop(8)
+            self.pop_d()
+            self.cmp_d(2)
+            self.pop_d()
+            self.sbc_d(2)
+            self.drop(4)
             return Test.Cc(if op == "==" then "Z" else "NZ")
 
         // `l < r` and `l >= r` subtract r from l; `l > r` is `r < l` and `l <= r` is `r >= l`.
         val (from, take) = if op == "<" || op == ">=" then (4, 0) else (0, 4)
         val lt = op == "<" || op == ">"
 
-        for i in 0..<4
-            self.ld8(Reg.B, MemRef.Stk(from + i))
-            self.op8(if i == 0 then "SUB" else "SBC", Reg.B, MemRef.Stk(take + i))
-
+        self.ld16(WordMem.D, MemRef.Stk(from))
+        self.cmp_d(take)
+        self.ld16(WordMem.D, MemRef.Stk(from + 2))
+        self.sbc_d(take + 2)
         self.drop(8)
         Test.Cc(if lt then (if signed then "LT" else "C") else (if signed then "GE" else "NC"))
     end long_compare

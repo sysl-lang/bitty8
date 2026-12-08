@@ -1,6 +1,6 @@
 module sh.sysl.bitty8.cc
 
-import isa.sh.sysl.bitty8.isa.{AluOp, Inst, Ptr, Reg, Src, UnaryOp, WordMem}
+import isa.sh.sysl.bitty8.isa.{AluOp, Inst, Ptr, Reg, ShiftOp, Src, UnaryOp, WordMem}
 
 // Bit-fields: a read, a store keeping the bits around it, and the assignments, `++` and `--` built on
 // the two. A bit-field lies at the bits `cc.md` § Layout gives it, from bit 0 to 7 of its first byte,
@@ -121,15 +121,11 @@ impl Gen
     // `n` to `n + 7` of D. The shift takes the shorter way, right `n` into B or left `8 - n` into A.
     pair_shift(*self, n: i64) -> Reg
         if n <= 4 then
-            for _ in 0..<n
-                self.ins(Unary(Shr, Reg.A))
-                self.ins(Unary(Ror, Reg.B))
+            for _ in 0..<n do self.shift_d(ShiftOp.Shr)
 
             return Reg.B
 
-        for _ in 0..<8 - n
-            self.ins(Unary(Shl, Reg.B))
-            self.ins(Unary(Rol, Reg.A))
+        for _ in 0..<8 - n do self.shift_d(ShiftOp.Shl)
 
         Reg.A
     end pair_shift

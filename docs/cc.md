@@ -761,26 +761,40 @@ relaxed and it is written out with `isa.format`.
   and a store of a constant into one byte 14 more (`gen_bit_field_access_sizes`).
 - **The frame.** A function reserves one frame for every local of every block (sibling blocks share
   space) and every temporary object, with `ADD SP, #-n`; there is no frame pointer. A temporary is
-  pushed, and the generator counts the bytes pushed, so a local or parameter is `[SP+o]`; past 127
-  bytes it is reached through X (`MOV X, SP` / `ADD X, #o`). Parameters are above the return
+  pushed, and the generator counts the bytes pushed, so a local or parameter is `[SP+o]`, an offset
+  from SP read unsigned to 255 (`bitty8.md` §4); past 255 bytes it is reached through X (`MOV X, SP`
+  / `ADD X, #o`). The address of a local is `LEA X, [SP+o]`. A one-byte integer in the frame whose
+  `++` or `--` is a statement of its own is stepped in place, `INC`/`DEC [SP+o]`. An operand or an
+  argument loaded from memory only to be pushed is pushed from there, `PUSH M`, and `0` is `CLR D`.
+  Parameters are above the return
   address, the hidden struct-result pointer first. Because a parameter's offset depends on the size
   of the frame, each function is generated twice and the first walk only measures it.
 - **Registers.** X is scratch and never live across a subexpression's code: an address that must
   survive one is pushed. Y, callee-saved, is used only to copy a struct, saved around the copy.
-- **Operators.** A constant right operand is folded into the instruction: `ADD B, #lo` / `ADC A, #hi`,
+- **Operators.** `+`, `-` and unary `-` are the 16-bit operations on D (`ADD D`, `SUB D`, `NEG D`,
+  `bitty8.md` §5); `&`, `|`, `^` and `~` stay byte pairs, the machine having no logic on D. A
+  constant right operand is folded into the instruction: `ADD D, #k`,
   byte-wise `AND`/`OR`/`XOR` that skip a byte the constant leaves alone, shifts by a constant as
-  `SHL`/`ROL` (or `SHR`, `SAR` / `ROR`) per bit after a byte move for 8 or more, multiplication by a
+  `SHL D` (or `SHR D`, `SAR D`) per bit after a byte move for 8 or more, multiplication by a
   power of two as a shift, unsigned division and remainder by a power of two as a shift and an
   `AND`. Everything else — `*`, `/`, `%`, a shift by a variable — calls the helper of `runtime.md`
   with the left operand in D and the right in X. Pointer arithmetic scales by the pointee's size,
   and a pointer difference divides by it (an arithmetic shift for a power of two).
-- **Comparisons** are `CMP B, lo` / `SBC A, hi` against a pushed operand, or `ADD B, #lo(-k)` /
-  `ADC A, #hi(-k)` against a constant k as `abi.md` § Comparisons says: unsigned `>` and `<=`
-  compare with k + 1, and the bounds that make the answer fixed (`u < 0`, `s >= -32768`) need no
-  compare at all. A signed compare against 0 still sets the flags from D — `OR A, #0` for `<` and
-  `>=`, `ADD B, #0` / `ADC A, #0` for `>` and `<=` — since the code that left the value (a call, a
-  postfix `--`) may have left them from something else. A condition branches; `&&`, `||` and `!` are branches too, and a truth value is
-  made 1 or 0 only where it is used as a value.
+- **Comparisons** are `CMP D, [SP+o]` against a pushed operand, or `CMP D, #k` against a constant k
+  as `abi.md` § Comparisons says: unsigned `>` and `<=` compare with k + 1, and the bounds that make
+  the answer fixed (`u < 0`, `s >= -32768`) need no compare at all. A compare against 0 still sets
+  the flags from D — `OR B, A` for equality and an unsigned `>` or `<=`, `OR A, #0` for a signed `<`
+  and `>=`, `CMP D, #0` for a signed `>` and `<=` — since the code that left the value (a call, a
+  postfix `--`) may have left them from something else. A `switch` compares D with each case by `CMP
+  D, #k`, a word at a time for a wider type. A condition branches; `&&`, `||` and `!` are branches
+  too, and a truth value is made 1 or 0 only where it is used as a value.
+- **32 and 64 bits.** A `long` sum or difference pops each word of the left operand into D and adds
+  the right's with `ADD D` then `ADC D` (`SUB D`, `SBC D`), the pops and stores between leaving the
+  carry; a `long long`'s is the same chain over four words. A `long` constant is added by `ADD D, #lo`,
+  `INC X` on the carry and `ADD X, #hi`; negation is `NEG D` then zero minus the high word with the
+  borrow. Equality pops the right's words and compares, `CMP D` then `SBC D`, Z sticky over all of
+  them; an ordering subtracts a word at a time and reads no Z. Widening a signed value to 32 bits is
+  `EXT X`.
 - **Branches** are kept apart from the other instructions, whose lengths are known as they are
   written. A branch whose target is beyond a relative branch's −128…127 becomes `JMP` (behind the
   inverse condition when it is conditional), repeated until every one reaches.
@@ -982,20 +996,29 @@ The rules, each with its soundness argument beside it in the source, and what th
 | `jump_to_ret` | `JR L` where L is a `RET` | 12 | 12 |
 | `high_test` | `LD B, #0 / op A, s / OR B, A` → `LD B, #0 / op A, s` | 7 | 7 |
 | `unreachable` | lines after `JR` or `RET` no branch reaches | 3 | 0 |
+| `push_mem` | `LD D, m / PUSH D` → `PUSH m` | 2396 | 2396 |
+| `add_commuted` | `PUSH D / LD D, s / ADD D, [SP+0] / POP r` → `ADD D, s` (s a constant, a symbol's too) | 123 | 492 |
 
 The library's C is 10856 bytes of `.text` with the pass, 12611 without (`libc.md` § Size budget), and runs
 in fewer instructions: the allocator's fixed-seed stress test takes 10,271,227 steps against
 12,308,945, `printf` across its buffer at every offset 145,251 against 191,504. The counts are the
 first revision of the instruction set's, when `clear` wrote `CLR B / CLR A` and traded a step for a
-byte; on the second, `CLR D` is one instruction for one and saves two bytes each time.
+byte. The two rules for the second revision's instructions are counted over the whole of
+`libc.b8a` as b8cc now writes it (140 788 bytes with the pass, 150 385 without); there `clear` fires
+nowhere, the generator writing `CLR D` itself.
 
 The effect table the pass reasons with is `bitty8.md` §6 with H, the half carry, among the flags: an
 8-bit `ADD` or `ADC` writes it, `DAA` and `PUSH F` read it, a call leaves it unknown, and a rule that
 removes an `ADD`/`ADC` pair (`offset_fold`, `zero_test`, `add_via_x`, `post_step`) needs it dead too.
-b8cc writes none of the second revision's new instructions — the operations on D, `PUSH M`, `LEA`,
-`INC`/`DEC [SP+o]`, `EXT X`, `SBC r, #n` — but `CLR D`, and keeps its frame offsets within 127,
-though the machine reads an offset from SP to 255. An unsigned `<=` or `>`, which has no condition
-of its own, is compared the other way round.
+The rules know the second revision's instructions: `ADD D, #k` is an added constant as the pair is
+(`add_via_x` only where `INC`/`DEC X` is shorter than its three bytes; never `ADD D, #s` of a symbol);
+`CMP D, #0` is a test `zero_test` removes, and `ADD D`, `SUB D` and `NEG D` leave Z and N for all of
+D, `ADC D` and `SBC D` a sticky Z; `pushed_copy` takes `PUSH m` as a push whose source is m, moves
+every `[SP+o]` operand — `INC`/`DEC [SP+o]` (a write) and the operations on D among them — and where
+an operation on D has no form for the source (`ADD D, [nn]`) writes its two byte operations, if H is
+dead; a constant becomes `ADD D, #nn`, `CMP D, #nn`, `SBC D, #nn` or `SBC r, #n`. `PUSH M` and `LEA
+X` are not stack-neutral. An unsigned `<=` or `>`, which has no condition of its own, is compared the
+other way round.
 
 ## Debug information
 

@@ -58,8 +58,9 @@ runtime (`runtime.md`) and the C library (`libc.md`) all follow it. ISA: `bitty8
 
 - The stack grows down; SP points at the last byte pushed (`bitty8.md` §3).
 - There is no frame pointer by default. The compiler tracks SP's offset and addresses locals and
-  arguments as `[SP+o]`. Offsets reach 127 bytes; beyond that, form an address with
-  `MOV X, SP` / `ADD X, #off` and use `[X+o]`.
+  arguments as `[SP+o]`. An offset from SP is unsigned and reaches 255 bytes (`bitty8.md` §4), a
+  word's first byte at most 255; beyond that, form an address with `MOV X, SP` / `ADD X, #off` and
+  use `[X+o]`. The address of a local within reach is `LEA X, [SP+o]`.
 - A function reserves its locals with `ADD SP, #-n` and releases them with `ADD SP, #n`.
 - **A function that makes a variable-length array (C99 §6.7.5.2) uses Y as a frame pointer**, and
   only such a function: every other one is laid out as above. Y is callee-saved, so it is pushed
@@ -155,13 +156,11 @@ Example — `long f(int a, char b)` called as `f(1, 2)`:
 
 ## Comparisons
 
-16-bit compares need no helper. With sticky Z (`bitty8.md` §6), `CMP B, lo` then `SBC A, hi`
-leaves all four flags right for the 16-bit result, so every conditional branch works. `SBC`
-writes A, so the compiler compares a disposable copy.
-
-Against a constant b8cc does not write `SBC r, #n` (the machine has it, `bitty8.md` §5). Equality
-uses `CMP B, #lo` / `JNZ` / `CMP A, #hi`. Ordering adds the negated constant (`ADD B, #lo(-k)` /
-`ADC A, #hi(-k)`): Z is still right, and C is inverted (C = 1 means D ≥ k unsigned, for k ≠ 0).
+16-bit compares need no helper: `CMP D, [SP+o]` against a pushed operand, or `CMP D, #k` against a
+constant, sets all four flags from the 16-bit difference and keeps D, so every conditional branch
+works; C is the borrow (C = 1 means D < k unsigned). A 32- or 64-bit equality is `CMP D` then
+`SBC D` a word at a time, Z sticky over the whole value (`bitty8.md` §6); an ordering is the same
+chain with loads between, which spoil Z but no flag the ordering reads.
 
 There is no condition for unsigned `>` or `<=` (C and Z together): the compiler compares the other
 way round, `b < a` or `b >= a`, which C answers alone.

@@ -1,7 +1,7 @@
 module sh.sysl.bitty8.cc
 
 import sysl.buf.{Buf, buf}
-import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, Src, StackReg, UnaryOp, Word, WordMem}
+import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Ptr, Reg, ShiftOp, Src, StackReg, UnaryOp, Word, WordMem}
 
 // Expressions: each leaves its value in D, extended as `gen.sysl` says, a `long` in X:D
 // (`gen_long.sysl`), a `long long` pushed (`gen_llong.sysl`), or its address when it has a struct,
@@ -29,6 +29,8 @@ enum Step
     // D made a word when `e`, just generated, is a `long long`.
     Worded(e: Expr)
     PushD
+    // D pushed before the next operand is computed (`push_fresh`).
+    PushFresh
     PushLong
     PushFloat(t: CType)
     Scaled(size: i64)
@@ -122,9 +124,38 @@ is_comparison(op: string) -> bool = op == "<" || op == ">" || op == "<=" || op =
 impl Gen
     // `e` evaluated for its effects; a `long long` or a `double` it pushed is dropped.
     discard(*self, e: Expr)
+        if self.step_in_frame(e) then return
+
         self.gen(e)
 
         if self.on_stack(self.type_of(e)) then self.drop(8)
+
+    // `++x`, `--x`, `x++` or `x--` whose value is not used, of a one-byte integer (not `_Bool`, whose
+    // step is no addition) in the frame within reach of SP: `INC [SP+o]` or `DEC [SP+o]`, the byte
+    // stepped in place. Answers whether it was.
+    private step_in_frame(*self, e: Expr) -> bool
+        val (op, x) = e.kind match
+            Unary(op, x) -> (op, x)
+            Postfix(op, x) -> (op, x)
+            _ -> return false
+
+        if op != "++" && op != "--" then return false
+
+        if self.bit_member(x).is_some() then return false
+
+        val t = self.rtype(x)
+
+        if !is_integer(t) || t.kind is TInt(Bool) || self.size(t) != 1 || self.fp then return false
+
+        val o = self.place_of(x) match
+            Some(Place.Frame(off)) -> self.depth + off
+            _ -> return false
+
+        if o > 255 then return false
+
+        self.ins(if op == "++" then IncStk(u8(o)) else DecStk(u8(o)))
+        true
+    end step_in_frame
 
     // The function being generated marked as reaching a `volatile` object when `e`'s type says so.
     note_volatile(*self, e: Expr)
@@ -271,10 +302,9 @@ impl Gen
                 self.gen(n)
                 self.to_word(n)
                 self.scale_type(t)
-                self.push_d()
+                self.push_fresh()
                 self.gen(p)
-                self.alu8(Add, Reg.B, MemRef.Stk(0))
-                self.alu8(Adc, Reg.A, MemRef.Stk(1))
+                self.add_d(0)
                 self.pop_x()
     end element_addr
 
@@ -295,8 +325,7 @@ impl Gen
 
         if w == 0 then return
 
-        self.alu_imm(Add, Reg.B, w & 0xFF)
-        self.alu_imm(Adc, Reg.A, w >> 8)
+        self.add_d_imm(w)
     end add_const
 
     // -- steps ------------------------------------------------------------------------------------
@@ -330,6 +359,7 @@ impl Gen
         Dropped(e) -> if self.on_stack(self.type_of(e)) then self.drop(8)
         Worded(e) -> self.to_word(e)
         PushD -> self.push_d()
+        PushFresh -> self.push_fresh()
         PushLong -> self.push_long()
         PushFloat(t) -> self.push_float(t)
         Scaled(size) -> self.scale(size)
@@ -475,11 +505,7 @@ impl Gen
                 self.ins(Unary(Not, Reg.B))
     end unaried
 
-    negate(*self)
-        self.ins(Unary(Not, Reg.A))
-        self.ins(Unary(Not, Reg.B))
-        self.alu_imm(Add, Reg.B, 1)
-        self.alu_imm(Adc, Reg.A, 0)
+    negate(*self) = self.ins(NegD)
 
     // `e`, a truth value, as 1 or 0 in D, with X cleared when its `int` is 32 bits.
     materialize(*self, e: Expr) = self.run(Step.Materialized(e))
@@ -572,8 +598,7 @@ impl Gen
 
         if !prefix then self.push_d()
 
-        self.alu8(Add, Reg.B, MemRef.Stk(k))
-        self.alu8(Adc, Reg.A, MemRef.Stk(k + 1))
+        self.add_d(k)
         self.ld16(WordMem.X, MemRef.Stk(k + 2))
         self.store_mem(MemRef.IdxX(0), t)
 
@@ -616,7 +641,7 @@ impl Gen
                 Some(k) -> return push_steps(out, [Step.Value(r), Step.ApplyConst(op, k, signed)])
                 None -> ()
 
-        push_steps(out, [Step.Value(r), Step.Worded(r), Step.PushD, Step.Value(l), Step.Apply(op, signed)])
+        push_steps(out, [Step.Value(r), Step.Worded(r), Step.PushFresh, Step.Value(l), Step.Apply(op, signed)])
     end binary
 
     // D made a word when `e`, just generated, is a `long long` (a shift count, or an index or offset
@@ -627,7 +652,7 @@ impl Gen
     // `p + n` or `p - n` for a pointer `p` to objects of type `to`.
     private pointer_offset(*self, op: string, p: Expr, n: Expr, to: CType, out: *Buf[Step])
         if is_vla(to) then
-            return push_steps(out, [Step.Value(n), Step.Worded(n), Step.ScaledType(to), Step.PushD, Step.Value(p), Step.Apply(op, false)])
+            return push_steps(out, [Step.Value(n), Step.Worded(n), Step.ScaledType(to), Step.PushFresh, Step.Value(p), Step.Apply(op, false)])
 
         val size = self.size(to)
 
@@ -635,7 +660,7 @@ impl Gen
             Some(k) -> return push_steps(out, [Step.Value(p), Step.AddConst(if op == "+" then k *% size else 0 -% (k *% size))])
             None -> ()
 
-        push_steps(out, [Step.Value(n),Step.Worded(n), Step.Scaled(size), Step.PushD, Step.Value(p), Step.Apply(op, false)])
+        push_steps(out, [Step.Value(n), Step.Worded(n), Step.Scaled(size), Step.PushFresh, Step.Value(p), Step.Apply(op, false)])
 
     // `p - q`, counted in objects of type `to`.
     pointer_difference(*self, l: Expr, r: Expr, to: CType)
@@ -665,9 +690,12 @@ impl Gen
     // D `op` the 16-bit value on the top of the stack, which is popped; `signed` says how `/`, `%`
     // and `>>` read the operands.
     apply_stack(*self, op: string, signed: bool)
+        if op == "+" || op == "-" then
+            if op == "+" then self.add_d(0) else self.sub_d(0)
+
+            return self.pop_x()
+
         val (first, rest) = op match
-            "+" -> ("ADD", "ADC")
-            "-" -> ("SUB", "SBC")
             "&" -> ("AND", "AND")
             "|" -> ("OR", "OR")
             "^" -> ("XOR", "XOR")
@@ -757,10 +785,7 @@ impl Gen
 
                 return
 
-            while left > 0
-                self.ins(Unary(Shl, Reg.B))
-                self.ins(Unary(Rol, Reg.A))
-                left -= 1
+            for _ in 0..<left do self.shift_d(ShiftOp.Shl)
 
             return
 
@@ -781,10 +806,7 @@ impl Gen
 
             return
 
-        while left > 0
-            if signed then self.ins(SarA) else self.ins(Unary(Shr, Reg.A))
-            self.ins(Unary(Ror, Reg.B))
-            left -= 1
+        for _ in 0..<left do self.shift_d(if signed then ShiftOp.Sar else ShiftOp.Shr)
     end shift_const
 
     // -- comparisons and conditions ---------------------------------------------------------------
@@ -827,17 +849,16 @@ impl Gen
         // An unsigned `<=` or `>` has no condition of its own (C alone or with Z would be needed), so
         // it compares the other way round, `r >= l` or `r < l`, which C answers alone.
         if !signed && (op == "<=" || op == ">") then
-            return push_steps(out, [Step.Value(l), Step.PushD, Step.Value(r), Step.Compared(Compare.Words(swapped(op), signed), target, when)])
+            return push_steps(out, [Step.Value(l), Step.PushFresh, Step.Value(r), Step.Compared(Compare.Words(swapped(op), signed), target, when)])
 
-        push_steps(out, [Step.Value(r), Step.PushD, Step.Value(l), Step.Compared(Compare.Words(op, signed), target, when)])
+        push_steps(out, [Step.Value(r), Step.PushFresh, Step.Value(l), Step.Compared(Compare.Words(op, signed), target, when)])
     end compare
 
     // The comparison `how` of the operands just generated: the code that sets the flags, and the
     // condition that is then true.
     private compared(*self, how: Compare) -> Test = how match
         Words(op, signed) ->
-            self.alu8(Cmp, Reg.B, MemRef.Stk(0))
-            self.sbc8(Reg.A, MemRef.Stk(1))
+            self.cmp_d(0)
             self.pop_x()
             Test.Cc(condition(op, signed))
         WordConst(op, w, signed) -> self.compare_const(op, w, signed)
@@ -852,66 +873,46 @@ impl Gen
         Always -> if when then self.br("", target)
         Never -> if !when then self.br("", target)
 
-    // D against the constant `w` (its 16 bits): `D + -w` leaves Z and, unless `w` is the most
-    // negative value, N and V as `D - w` would; C is set when D ≥ `w` unsigned, for `w` ≠ 0.
+    // D against the constant `w` (its 16 bits): `CMP D, #w` sets every flag as `D - w` does, D kept —
+    // C the borrow, set when D < `w` unsigned. The flags must be D's own even against 0: the code that
+    // left D (a call, a postfix `--`, a pop) may have set them from something else. Against 0,
+    // equality reads Z alone, which `OR B, A` sets from both bytes, and a signed `<` or `>=` reads N
+    // alone, which `OR A, #0` sets from A with V clear. An unsigned `>` or `<=` is `D ≥ w + 1` or
+    // `D < w + 1`, C answering alone.
     compare_const(*self, op: string, w: i64, signed: bool) -> Test
-        if op == "==" || op == "!=" then
-            if w == 0 then
-                self.ins(Alu(Or, Reg.B, Src.Other))
-            else
-                self.add_const(-w)
+        if op == "==" || op == "!=" || (!signed && w == 0 && (op == ">" || op == "<=")) then
+            if w == 0 then self.ins(Alu(Or, Reg.B, Src.Other)) else self.cmp_d_imm(w)
 
-            return Test.Cc(if op == "==" then "Z" else "NZ")
+            return Test.Cc(if op == "==" || op == "<=" then "Z" else "NZ")
 
         if signed then
-            if w == 0x8000 then
-                return op match
-                    "<" -> Test.Never
-                    ">=" -> Test.Always
-                    ">" ->
-                        self.add_const(-w)
-                        Test.Cc("NZ")
-                    _ ->
-                        self.add_const(-w)
-                        Test.Cc("Z")
+            if w == 0x8000 && (op == "<" || op == ">=") then return if op == "<" then Test.Never else Test.Always
 
-            // Against 0 there is nothing to add, but the flags must still be D's own: the code
-            // that left D (a call, a postfix `--`, a pop) may have set them from something else.
-            // `<` and `>=` read N alone, which `OR A, #0` sets from A with V clear; `>` and `<=`
-            // need Z of both bytes too.
-            if w == 0 then
-                if op == "<" || op == ">=" then
-                    self.alu_imm(Or, Reg.A, 0)
-                else
-                    self.alu_imm(Add, Reg.B, 0)
-                    self.alu_imm(Adc, Reg.A, 0)
+            if w == 0 && (op == "<" || op == ">=") then self.alu_imm(Or, Reg.A, 0) else self.cmp_d_imm(w)
 
-                return Test.Cc(condition(op, true))
-
-            self.add_const(-w)
             return Test.Cc(condition(op, true))
 
         op match
             "<" ->
                 if w == 0 then return Test.Never
 
-                self.add_const(-w)
-                Test.Cc("NC")
+                self.cmp_d_imm(w)
+                Test.Cc("C")
             ">=" ->
                 if w == 0 then return Test.Always
 
-                self.add_const(-w)
-                Test.Cc("C")
+                self.cmp_d_imm(w)
+                Test.Cc("NC")
             ">" ->
                 if w == 0xFFFF then return Test.Never
 
-                self.add_const(-(w + 1))
-                Test.Cc("C")
+                self.cmp_d_imm(w + 1)
+                Test.Cc("NC")
             _ ->
                 if w == 0xFFFF then return Test.Always
 
-                self.add_const(-(w + 1))
-                Test.Cc("NC")
+                self.cmp_d_imm(w + 1)
+                Test.Cc("C")
     end compare_const
 
     // A jump to `target` when `e` is true (`when`) or false (not `when`).
@@ -1028,7 +1029,7 @@ impl Gen
 
                 if pointer then self.scale_type(pointee(tt))
 
-                self.push_d()
+                self.push_fresh()
                 self.load_place(p, tt)
                 self.apply_stack(bop, signed)
                 self.convert(ct, tt)
@@ -1042,7 +1043,7 @@ impl Gen
 
         if pointer then self.scale_type(pointee(tt))
 
-        self.push_d()
+        self.push_fresh()
         self.ld16(WordMem.X, MemRef.Stk(2))
         self.load_mem(MemRef.IdxX(0), tt)
         self.apply_stack(bop, signed)
@@ -1108,8 +1109,7 @@ impl Gen
                 self.reserve(even)
                 self.ins(Push(StackReg.Y))
                 self.ins(MovPtrD(Ptr.Y))
-                self.ins(MovXSp)
-                self.add_imm16(AddReg.X, 2)
+                self.sp_plus_x(2)
                 self.copy_y_to_x(n)
                 self.ins(Pop(StackReg.Y))
                 pushed += even
@@ -1122,7 +1122,7 @@ impl Gen
                 pushed += 8
             else
                 self.gen_as(a, pt)
-                self.push_d()
+                self.push_fresh()
                 pushed += 2
 
         if result >= 0 then
@@ -1131,8 +1131,7 @@ impl Gen
             pushed += 2
 
         if self.on_stack(ret) then
-            self.ins(MovXSp)
-            self.add_imm16(AddReg.X, pushed)
+            self.sp_plus_x(pushed)
             self.ins(MovDPtr(Ptr.X))
             self.push_d()
             pushed += 2

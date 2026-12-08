@@ -295,7 +295,7 @@ dbg_cc_main_marks_its_way_out_past_the_implicit_zero()
     val text = compiled(one_file("int f(void) {\n    return 1;\n}\nint main(void) {\n    return f();\n}\n"), "main.c", false, true)
 
     assert(text.contains("        LD D, #0x0001\n        JR   .L1\n        .loc 0, 3\n.L1:\n        RET\n"))
-    assert(text.contains("        JR   .L2\n        .loc 0, 6\n        LD D, #0x0000\n        .loc 0, 6\n.L2:\n        RET\n"))
+    assert(text.contains("        JR   .L2\n        .loc 0, 6\n        CLR D\n        .loc 0, 6\n.L2:\n        RET\n"))
     assert_eq(text.count_of(".loc 0, 3"), 1)
     assert_eq(text.count_of(".loc 0, 6"), 2)
 

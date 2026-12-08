@@ -43,13 +43,14 @@ impl Gen
             self.push_d()
     end push_llong_const
 
-    // The eight bytes at `p` pushed.
+    // The eight bytes at `p` pushed, D left holding the low word; the words above it go by `PUSH M`.
     load_place_llong(*self, p: Place)
         for i in 0..<4
             val m = self.place_mem(moved(p, 2 * (3 - i)))
 
             self.ld16(WordMem.D, m)
-            self.push_d()
+
+            if i < 3 then self.push_fresh() else self.push_d()
     end load_place_llong
 
     // The value on the top, kept, stored as the eight bytes at `p`.
@@ -62,13 +63,14 @@ impl Gen
             self.st16(m, WordMem.D)
     end store_place_llong
 
-    // The eight bytes at the address in D pushed.
+    // The eight bytes at the address in D pushed, D left holding the low word.
     load_indirect_llong(*self)
         self.ins(MovPtrD(Ptr.X))
 
         for i in 0..<4
             self.ld16(WordMem.D, MemRef.IdxX(2 * (3 - i)))
-            self.push_d()
+
+            if i < 3 then self.push_fresh() else self.push_d()
     end load_indirect_llong
 
     // The value on the top, kept, stored as the eight bytes at the address in X.
@@ -97,9 +99,10 @@ impl Gen
 
     // A second copy of the value on the top pushed.
     dup_llong(*self)
-        for _ in 0..<4
+        for i in 0..<4
             self.ld16(WordMem.D, MemRef.Stk(6))
-            self.push_d()
+
+            if i < 3 then self.push_fresh() else self.push_d()
 
     // -- conversions ------------------------------------------------------------------------------
 
@@ -183,10 +186,21 @@ impl Gen
             self.call_sym(llong_helper(op, signed))
             return self.drop(if op == "<<" || op == ">>" then 2 else 8)
 
-        for i in 0..<8
-            self.ld8(Reg.B, MemRef.Stk(8 + i))
-            self.op8(if i == 0 then first else rest, Reg.B, MemRef.Stk(i))
-            self.st8(MemRef.Stk(8 + i), Reg.B)
+        // A word at a time, the carry passed on through the loads and stores between, which leave it.
+        for w in 0..<4
+            val o = 2 * w
+
+            self.ld16(WordMem.D, MemRef.Stk(8 + o))
+
+            if first == "ADD" then
+                if w == 0 then self.add_d(o) else self.adc_d(o)
+            elif first == "SUB" then
+                if w == 0 then self.sub_d(o) else self.sbc_d(o)
+            else
+                self.op8(first, Reg.B, MemRef.Stk(o))
+                self.op8(rest, Reg.A, MemRef.Stk(o + 1))
+
+            self.st16(MemRef.Stk(8 + o), WordMem.D)
 
         self.drop(8)
     end llong_apply
@@ -199,12 +213,14 @@ impl Gen
             self.st8(MemRef.Stk(i), Reg.B)
     end add_llong_const
 
-    // The value on the top negated: zero minus it, a byte at a time.
+    // The value on the top negated: zero minus it, a word at a time (`CLR D` leaves the borrow).
     negate_llong(*self)
-        for i in 0..<8
-            self.ld_imm8(Reg.B, 0)
-            self.op8(if i == 0 then "SUB" else "SBC", Reg.B, MemRef.Stk(i))
-            self.st8(MemRef.Stk(i), Reg.B)
+        for w in 0..<4
+            self.ld_imm16(Word.D, 0)
+
+            if w == 0 then self.sub_d(0) else self.sbc_d(2 * w)
+
+            self.st16(MemRef.Stk(2 * w), WordMem.D)
     end negate_llong
 
     // The value on the top complemented.
@@ -323,29 +339,29 @@ impl Gen
     end llong_compare_zero
 
     // Code that sets the flags for `l op r` in a 64-bit type, both pushed, the left first, and the
-    // condition then true. Equality ORs the XOR of each pair of bytes, and an ordering subtracts one
-    // from the other a byte at a time, `>` and `<=` the left from the right with the sense turned
-    // round, so no ordering needs Z, which the loads between the bytes would spoil.
+    // condition then true. Equality pops the right's words into D and compares each with the left's
+    // word that comes up to `[SP+6]`, `CMP D` then `SBC D`, a pop changing no flag, so Z is sticky over
+    // all 64 bits. An ordering subtracts one from the other a word at a time, `>` and `<=` the left
+    // from the right with the sense turned round, so no ordering needs Z, which the loads between the
+    // words would spoil.
     llong_compare(*self, op: string, signed: bool) -> Test
         if op == "==" || op == "!=" then
-            self.ld8(Reg.B, MemRef.Stk(8))
-            self.alu8(Xor, Reg.B, MemRef.Stk(0))
+            for w in 0..<4
+                self.pop_d()
 
-            for i in 1..<8
-                self.ld8(Reg.A, MemRef.Stk(8 + i))
-                self.alu8(Xor, Reg.A, MemRef.Stk(i))
-                self.ins(Alu(Or, Reg.B, Src.Other))
+                if w == 0 then self.cmp_d(6) else self.sbc_d(6)
 
-            self.drop(16)
+            self.drop(8)
             return Test.Cc(if op == "==" then "Z" else "NZ")
 
         // `l < r` and `l >= r` subtract r from l; `l > r` is `r < l` and `l <= r` is `r >= l`.
         val (from, take) = if op == "<" || op == ">=" then (8, 0) else (0, 8)
         val lt = op == "<" || op == ">"
 
-        for i in 0..<8
-            self.ld8(Reg.B, MemRef.Stk(from + i))
-            self.op8(if i == 0 then "SUB" else "SBC", Reg.B, MemRef.Stk(take + i))
+        for w in 0..<4
+            self.ld16(WordMem.D, MemRef.Stk(from + 2 * w))
+
+            if w == 0 then self.cmp_d(take) else self.sbc_d(take + 2 * w)
 
         self.drop(16)
         Test.Cc(if lt then (if signed then "LT" else "C") else (if signed then "GE" else "NC"))

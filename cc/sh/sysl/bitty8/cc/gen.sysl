@@ -290,6 +290,22 @@ impl Gen
         self.ins(Push(StackReg.D))
         self.depth += 2
 
+    // D pushed where the code that follows does not read D or the flags before writing them (the
+    // next operand computed afresh, a call): a word the last line loaded into D is pushed straight
+    // from its memory, `PUSH M` in place of `LD D, M / PUSH D` (`[SP+o]` is read before the push in
+    // both).
+    push_fresh(*self)
+        if self.lines.len() > 0 then
+            self.lines[self.lines.len() - 1] match
+                Ins(LdMem16(WordMem.D, m), sym) ->
+                    self.lines[self.lines.len() - 1] = Line.Ins(PushMem(m), sym)
+                    self.depth += 2
+                    return
+                _ -> ()
+
+        self.push_d()
+    end push_fresh
+
     push_x(*self)
         self.ins(Push(StackReg.X))
         self.depth += 2
@@ -323,15 +339,23 @@ impl Gen
     load_const(*self, v: i64)
         self.ld_imm16(Word.D, v)
 
-    // The bytes `[SP+o]` names, `o` counted from the current SP; past the reach of an offset, X is
-    // made to point there.
+    // The bytes `[SP+o]` names, `o` counted from the current SP; past the reach of an offset (255,
+    // unsigned), X is made to point there.
     stack_mem(*self, o: i64) -> MemRef
-        if o <= 127 then return MemRef.Stk(o)
+        if o <= 255 then return MemRef.Stk(o)
 
         self.ins(MovXSp)
         self.add_imm16(AddReg.X, o)
         MemRef.IdxX(0)
     end stack_mem
+
+    // X made `SP + o`: `LEA X, [SP+o]` within an offset's reach, else from `MOV X, SP`.
+    sp_plus_x(*self, o: i64)
+        if o >= 0 && o <= 255 then return self.ins(LeaX(u8(o)))
+
+        self.ins(MovXSp)
+        self.add_imm16(AddReg.X, o)
+    end sp_plus_x
 
     // The memory of the frame offset `off`: `[SP+depth+off]`, or `[Y+off]` in a function that addresses
     // its frame from Y (`fp`); past the reach of an offset, X is made to point there.
@@ -350,8 +374,7 @@ impl Gen
             self.ld_imm16(Word.X, off)
             self.ins(AddXPtr(Ptr.Y))
         else
-            self.ins(MovXSp)
-            self.add_imm16(AddReg.X, self.depth + off)
+            self.sp_plus_x(self.depth + off)
     end frame_x
 
     // The memory of `p`. A frame place out of reach of an offset goes through X.
@@ -1319,9 +1342,7 @@ impl Gen
 
                 if n > 2 then self.load_place(Place.Frame(held + 2 * w), t_word())
 
-                self.alu_imm(Cmp, Reg.B, x & 0xFF)
-                self.br("NZ", next)
-                self.alu_imm(Cmp, Reg.A, (x >> 8) & 0xFF)
+                self.cmp_d_imm(x)
 
                 if w + 1 < words then self.br("NZ", next)
 

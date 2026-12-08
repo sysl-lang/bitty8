@@ -46,7 +46,8 @@ val EVERYTHING: u16 = 0x3FF
 
 // The rules, in the order they are tried at each line; `Peephole` counts each by its index here.
 val RULES = ["jump_next", "branch_over_jump", "unreachable", "jump_to_ret", "dead", "offset_fold", "load_to_pointer",
-    "pushed_copy", "post_step", "add_via_x", "store_load", "char_test", "high_test", "zero_test", "clear", "stack_adjust"]
+    "pushed_copy", "post_step", "add_via_x", "store_load", "char_test", "high_test", "zero_test", "clear", "stack_adjust",
+    "push_mem", "add_commuted"]
 
 // What an instruction does (`docs/bitty8.md` §5, §6).
 struct Effect
@@ -303,8 +304,24 @@ access(i: Inst) -> Option[Access] = i match
     Sub(_, s) -> reg_mem_access(s)
     LdMem16(_, m) -> Some(Access.Wide(m))
     StMem16(m, _) -> Some(Access.Wide(m))
+    IncStk(o) -> Some(Access.Narrow(Mem8.Stk(o)))
+    DecStk(o) -> Some(Access.Narrow(Mem8.Stk(o)))
+    AddD(s) -> d_src_access(s)
+    CmpD(s) -> d_src_access(s)
+    AdcD(o) -> Some(Access.Wide(Mem16.Stk(o)))
+    SubD(m) -> m match
+        Stk(o) -> Some(Access.Wide(Mem16.Stk(o)))
+        IdxX(o) -> Some(Access.Wide(Mem16.IdxX(o)))
+    SbcD(s) -> s match
+        Stk(o) -> Some(Access.Wide(Mem16.Stk(o)))
+        Imm(_) -> None
     _ -> None
 end access
+
+private d_src_access(s: DSrc) -> Option[Access] = s match
+    Stk(o) -> Some(Access.Wide(Mem16.Stk(o)))
+    IdxX(o) -> Some(Access.Wide(Mem16.IdxX(o)))
+    Imm(_) -> None
 
 private src_access(s: Src) -> Option[Access] = s match
     Mem(m) -> Some(Access.Narrow(m))
@@ -314,21 +331,46 @@ private reg_mem_access(s: RegMem) -> Option[Access] = s match
     Mem(m) -> Some(Access.Narrow(m))
     _ -> None
 
-// `i` with its memory operand replaced by `a`, which has the same width.
-with_access(i: Inst, a: Access) -> Inst = a match
+// `i` with its memory operand replaced by `a`, which has the same width; None where `i` has no form
+// reaching `a` (`ADD D` takes `[SP+o]` and `[X+o]` alone, `INC` of memory `[SP+o]` alone).
+with_access(i: Inst, a: Access) -> Option[Inst] = a match
     Narrow(m) -> i match
-        Ld(r, _) -> Ld(r, Src.Mem(m))
-        St(_, r) -> St(m, r)
-        Alu(op, r, _) -> Alu(op, r, Src.Mem(m))
-        Sub(r, _) -> Sub(r, RegMem.Mem(m))
-        _ -> i
+        Ld(r, _) -> Some(Ld(r, Src.Mem(m)))
+        St(_, r) -> Some(St(m, r))
+        Alu(op, r, _) -> Some(Alu(op, r, Src.Mem(m)))
+        Sub(r, _) -> Some(Sub(r, RegMem.Mem(m)))
+        IncStk(_) -> m match
+            Stk(o) -> Some(IncStk(o))
+            _ -> None
+        DecStk(_) -> m match
+            Stk(o) -> Some(DecStk(o))
+            _ -> None
+        _ -> None
     Wide(m) -> i match
-        LdMem16(p, _) -> LdMem16(p, m)
-        StMem16(_, p) -> StMem16(m, p)
-        _ -> i
+        LdMem16(p, _) -> Some(LdMem16(p, m))
+        StMem16(_, p) -> Some(StMem16(m, p))
+        AddD(_) -> m match
+            Stk(o) -> Some(AddD(DSrc.Stk(o)))
+            IdxX(o) -> Some(AddD(DSrc.IdxX(o)))
+            _ -> None
+        CmpD(_) -> m match
+            Stk(o) -> Some(CmpD(DSrc.Stk(o)))
+            IdxX(o) -> Some(CmpD(DSrc.IdxX(o)))
+            _ -> None
+        SubD(_) -> m match
+            Stk(o) -> Some(SubD(DMem.Stk(o)))
+            IdxX(o) -> Some(SubD(DMem.IdxX(o)))
+            _ -> None
+        AdcD(_) -> m match
+            Stk(o) -> Some(AdcD(o))
+            _ -> None
+        SbcD(_) -> m match
+            Stk(o) -> Some(SbcD(DStkImm.Stk(o)))
+            _ -> None
+        _ -> None
 end with_access
 
-private is_store(i: Inst) -> bool = i is Inst.St(_, _) || i is Inst.StMem16(_, _)
+private is_store(i: Inst) -> bool = i is Inst.St(_, _) || i is Inst.StMem16(_, _) || i is Inst.IncStk(_) || i is Inst.DecStk(_)
 
 // The stack offset `[SP+o]` of `i`'s memory operand, and whether the access is 16-bit.
 private stack_access(i: Inst) -> Option[(i64, bool)] = access(i) match
@@ -337,26 +379,59 @@ private stack_access(i: Inst) -> Option[(i64, bool)] = access(i) match
     _ -> None
 
 // `i` with its `[SP+o]` operand moved to `[SP+o2]`.
+// Every instruction with an `[SP+o]` operand reaches `[SP+o2]` by the same form.
 private with_stack(i: Inst, o2: i64) -> Inst = access(i) match
-    Some(Narrow(_)) -> with_access(i, Access.Narrow(Mem8.Stk(u8(o2))))
-    Some(Wide(_)) -> with_access(i, Access.Wide(Mem16.Stk(u8(o2))))
+    Some(Narrow(_)) -> with_access(i, Access.Narrow(Mem8.Stk(u8(o2)))).unwrap_or(i)
+    Some(Wide(_)) -> with_access(i, Access.Wide(Mem16.Stk(u8(o2)))).unwrap_or(i)
     None -> i
 
-// The byte `b` (0 or 1) of the word at `m`, as an 8-bit operand; None where the offset would not fit.
+// The byte `b` (0 or 1) of the word at `m`, as an 8-bit operand; None where the offset would not fit
+// (signed from X and Y, unsigned from SP).
 private byte_of(m: Mem16, b: i64) -> Option[Mem8] = m match
     Abs(nn) -> Some(Mem8.Abs(nn +% u16(b)))
     IdxX(o) -> if i64(o) + b > 127 then None else Some(Mem8.IdxX(i8(i64(o) + b)))
     IdxY(o) -> if i64(o) + b > 127 then None else Some(Mem8.IdxY(i8(i64(o) + b)))
-    // b8cc keeps its frame offsets within 127 (docs/cc.md), though the machine reads them to 255.
-    Stk(o) -> if i64(o) + b > 127 then None else Some(Mem8.Stk(u8(i64(o) + b)))
+    Stk(o) -> if i64(o) + b > 255 then None else Some(Mem8.Stk(u8(i64(o) + b)))
 end byte_of
 
 // `i`, an 8-bit read of memory, reading the constant `n` instead; None for `SUB`, which takes no
-// immediate, and for `SBC`, whose immediate form b8cc does not write.
+// immediate.
 private with_imm(i: Inst, n: u8) -> Option[Inst] = i match
     Ld(r, _) -> Some(Ld(r, Imm(n)))
-    Alu(op, r, _) -> if op == AluOp.Sbc then None else Some(Alu(op, r, Imm(n)))
+    Alu(op, r, _) -> Some(Alu(op, r, Imm(n)))
     _ -> None
+
+// `i`, a 16-bit operation on D reading the word at memory, reading the constant `nn` instead: `ADD D`,
+// `CMP D` and `SBC D` take one; None for the rest.
+private with_imm16(i: Inst, nn: u16) -> Option[Inst] = i match
+    AddD(_) -> Some(AddD(DSrc.Imm(nn)))
+    CmpD(_) -> Some(CmpD(DSrc.Imm(nn)))
+    SbcD(_) -> Some(SbcD(DStkImm.Imm(nn)))
+    _ -> None
+
+// `i`, a 16-bit operation on D reading the word at `m` where it has no form for `m`, as the two 8-bit
+// operations of the same arithmetic, low byte first (`ADD D, s` is `ADD B, s` / `ADC A, s+1`, §5).
+// They write H, which the operation on D leaves. None for anything else — `CMP D`, whose high byte
+// would be an `SBC A` that writes A — or a byte out of reach.
+private as_bytes(i: Inst, m: Mem16) -> Option[Buf[Inst]]
+    val lo = byte_of(m, 0) match
+        Some(x) -> x
+        None -> return None
+    val hi = byte_of(m, 1) match
+        Some(x) -> x
+        None -> return None
+    val (first, rest): (Inst, Inst) = i match
+        AddD(_) -> (Alu(AluOp.Add, Reg.B, Src.Mem(lo)), Alu(AluOp.Adc, Reg.A, Src.Mem(hi)))
+        AdcD(_) -> (Alu(AluOp.Adc, Reg.B, Src.Mem(lo)), Alu(AluOp.Adc, Reg.A, Src.Mem(hi)))
+        SubD(_) -> (Sub(Reg.B, RegMem.Mem(lo)), Alu(AluOp.Sbc, Reg.A, Src.Mem(hi)))
+        SbcD(_) -> (Alu(AluOp.Sbc, Reg.B, Src.Mem(lo)), Alu(AluOp.Sbc, Reg.A, Src.Mem(hi)))
+        _ -> return None
+    var b: Buf[Inst] = buf()
+
+    b.push(first)
+    b.push(rest)
+    Some(b)
+end as_bytes
 
 // The instructions that add `k` to X: `INC X` or `DEC X`, once or twice, for ±1 and ±2, else
 // `ADD X, #k`. Only Z of the flags is written, by `INC` and `DEC`.
@@ -549,7 +624,9 @@ impl Pass
         12 -> self.high_test(i)
         13 -> self.zero_test(i)
         14 -> self.clear(i)
-        _ -> self.stack_adjust(i)
+        15 -> self.stack_adjust(i)
+        16 -> self.push_mem(i)
+        _ -> self.add_commuted(i)
     end apply
 
     // Whether line `j` is the high half of a 16-bit sum or difference of D: `ADC A, s` after
@@ -567,40 +644,44 @@ impl Pass
             _ -> false
     end sum_of_d
 
-    // `ADD B, #lo / ADC A, #hi` at line `i`: the constant hi:lo, if line `i` and the next are that.
-    added(self, i: usize) -> Option[i64]
+    // A constant added to D at line `i` — `ADD D, #k`, or `ADD B, #lo / ADC A, #hi` for k = hi:lo —
+    // and the lines it takes. Not an `ADD D, #s` of a symbol, whose value the linker gives.
+    added(self, i: usize) -> Option[(i64, usize)]
+        if self.sym(i) != "" then return None
+
         val lo = self.at(i) match
+            Some(AddD(DSrc.Imm(nn))) -> return Some((signed16(nn), 1))
             Some(Alu(Add, Reg.B, Imm(n))) -> n
             _ -> return None
         val hi = self.at(i + 1) match
             Some(Alu(Adc, Reg.A, Imm(n))) -> n
             _ -> return None
 
-        Some(signed16((u16(hi) << 8) | u16(lo)))
+        Some((signed16((u16(hi) << 8) | u16(lo)), 2))
     end added
 
-    // `PUSH D / ADD B, #lo / ADC A, #hi / ST m, D / POP D` — `x++` whose old value is used — is
-    // `MOV X, D / X stepped by hi:lo / ST m, X`: the same word stored (16-bit addition either way),
-    // `[SP+o]` after the push being `[SP+o-2]` without it, and D the old value after both. X and the
-    // flags end different (X written, the flags the stepping's), so both must be dead after the pop,
-    // and m must not be reached through X.
+    // `PUSH D / ADD D, #k / ST m, D / POP D` (the add may be `ADD B, #lo / ADC A, #hi`) — `x++`
+    // whose old value is used — is `MOV X, D / X stepped by k / ST m, X`: the same word stored
+    // (16-bit addition either way), `[SP+o]` after the push being `[SP+o-2]` without it, and D the old
+    // value after both. X and the flags end different (X written, the flags the stepping's), so both
+    // must be dead after the pop, and m must not be reached through X.
     post_step(*self, i: usize) -> bool
         self.at(i) match
             Some(Push(StackReg.D)) -> ()
             _ -> return false
 
-        val k = self.added(i + 1) match
-            Some(k) -> k
+        val (k, n) = self.added(i + 1) match
+            Some(x) -> x
             None -> return false
-        val (m, sym) = self.at(i + 3) match
-            Some(StMem16(m, WordMem.D)) -> (m, self.sym(i + 3))
+        val (m, sym) = self.at(i + n + 1) match
+            Some(StMem16(m, WordMem.D)) -> (m, self.sym(i + n + 1))
             _ -> return false
 
-        self.at(i + 4) match
+        self.at(i + n + 2) match
             Some(Pop(StackReg.D)) -> ()
             _ -> return false
 
-        if !self.dead(i + 4, R_X | FLAGS | F_H) then return false
+        if !self.dead(i + n + 2, R_X | FLAGS | F_H) then return false
 
         val to = m match
             Stk(o) -> if o < 2 then return false else Mem16.Stk(o - 2)
@@ -614,38 +695,51 @@ impl Pass
         for s in x_steps(k) do out.push(Line.Ins(s, ""))
 
         out.push(Line.Ins(StMem16(to, WordMem.X), sym))
-        self.replace(i, 5, out)
+        self.replace(i, n + 3, out)
         true
     end post_step
 
-    // `LD D, m / ADD B, #lo / ADC A, #hi / ST m2, D` (or `/ PUSH D`) is `LD X, m / X stepped by
-    // hi:lo / ST m2, X` (or `/ PUSH X`): the same word stored or pushed. D, X and the flags end
-    // different, so all must be dead after the store, and m2 must not be reached through X.
+    // `LD D, m / ADD D, #k / ST m2, D` (or `/ PUSH D`; the add may be `ADD B, #lo / ADC A, #hi`) is
+    // `LD X, m / X stepped by k / ST m2, X` (or `/ PUSH X`): the same word stored or pushed. D, X and
+    // the flags end different, so all must be dead after the store, and m2 must not be reached
+    // through X. Made only where the stepping is shorter than the add: `ADD D, #k` is three bytes,
+    // as `ADD X, #k` is.
     add_via_x(*self, i: usize) -> bool
         val (m, sym) = self.at(i) match
             Some(LdMem16(WordMem.D, m)) -> (m, self.sym(i))
             _ -> return false
-        val k = self.added(i + 1) match
-            Some(k) -> k
+        val (k, n) = self.added(i + 1) match
+            Some(x) -> x
             None -> return false
-        val last = self.at(i + 3) match
+        val steps = x_steps(k)
+        var stepped: i64 = 0
+
+        for s in steps do stepped += ins_len(s)
+
+        var adding: i64 = 0
+
+        for j in 0..<n do adding += ins_len(self.at(i + 1 + j).unwrap())
+
+        if stepped >= adding then return false
+
+        val last = self.at(i + n + 1) match
             Some(StMem16(m2, WordMem.D)) ->
                 if m2 is Mem16.IdxX(_) then return false
 
-                Line.Ins(StMem16(m2, WordMem.X), self.sym(i + 3))
+                Line.Ins(StMem16(m2, WordMem.X), self.sym(i + n + 1))
             Some(Push(StackReg.D)) -> Line.Ins(Push(StackReg.X), "")
             _ -> return false
 
-        if !self.dead(i + 3, R_D | R_X | FLAGS | F_H) then return false
+        if !self.dead(i + n + 1, R_D | R_X | FLAGS | F_H) then return false
 
         var out: Buf[Line] = buf()
 
         out.push(Line.Ins(LdMem16(WordMem.X, m), sym))
 
-        for s in x_steps(k) do out.push(Line.Ins(s, ""))
+        for s in steps do out.push(Line.Ins(s, ""))
 
         out.push(last)
-        self.replace(i, 4, out)
+        self.replace(i, n + 2, out)
         true
     end add_via_x
 
@@ -774,26 +868,23 @@ impl Pass
         true
     end dead_ins
 
-    // `ADD B, #lo / ADC A, #hi / MOV X, D / LD r, [X+o]` (or `[X]`) is `MOV X, D / LD r, [X+k+o]`
-    // with k = hi:lo, when k+o fits an offset: the load reads the same address. Afterwards X differs
-    // (D+k against D), C and H differ (the ADC's against what they were), and the byte of D the load
-    // does not write differs — each must be dead after the load. N, Z and V are the load's in both.
+    // `ADD D, #k / MOV X, D / LD r, [X+o]` (or `[X]`; or `ADD B, #lo / ADC A, #hi` for the add, k =
+    // hi:lo) is `MOV X, D / LD r, [X+k+o]` when k+o fits an offset: the load reads the same address.
+    // Afterwards X differs (D+k against D), C and H differ (the add's against what they were), and
+    // the byte of D the load does not write differs — each must be dead after the load. N, Z and V
+    // are the load's in both.
     offset_fold(*self, i: usize) -> bool
-        val lo = self.at(i) match
-            Some(Alu(Add, Reg.B, Imm(n))) -> n
-            _ -> return false
-        val hi = self.at(i + 1) match
-            Some(Alu(Adc, Reg.A, Imm(n))) -> n
-            _ -> return false
+        val (k, n) = self.added(i) match
+            Some(x) -> x
+            None -> return false
 
-        self.at(i + 2) match
+        self.at(i + n) match
             Some(MovPtrD(Ptr.X)) -> ()
             _ -> return false
 
-        val ld = self.at(i + 3) match
+        val ld = self.at(i + n + 1) match
             Some(x) -> x
             None -> return false
-        val k = signed16((u16(hi) << 8) | u16(lo))
         val (o, wide) = ld match
             Ld(_, Mem(Mem8.IndX)) -> (i64(0), false)
             Ld(_, Mem(Mem8.IdxX(o))) -> (i64(o), false)
@@ -806,14 +897,14 @@ impl Pass
         val keeps = R_X | F_C | F_H | R_D
         val loaded = effect(ld).writes
 
-        if !self.dead(i + 3, keeps & ~loaded) then return false
+        if !self.dead(i + n + 1, keeps & ~loaded) then return false
 
         val moved = if wide then with_access(ld, Access.Wide(Mem16.IdxX(i8(d)))) else with_access(ld, Access.Narrow(Mem8.IdxX(i8(d))))
 
-        self.set(i + 3, moved, "")
+        self.set(i + n + 1, moved.unwrap(), "")
 
-        self.drop_line(i + 1)
-        self.drop_line(i)
+        for _ in 0..<n do self.drop_line(i)
+
         true
     end offset_fold
 
@@ -840,17 +931,23 @@ impl Pass
         true
     end load_to_pointer
 
-    // `PUSH D / … / POP r` with r dead after the pop, no label, branch, call or other stack movement
-    // between: the pushed word is a temporary. Without the push and the pop, every `[SP+o]` between
-    // names the same byte at `[SP+o-2]`. Where the code between reads the pushed word itself and it
-    // came from `LD D, m` just before the push, it reads m instead — m is a word nothing between
-    // writes (only `[SP+…]` stores that provably miss it), and is read in a function with no
-    // `volatile` object; an immediate `LD D, #n` becomes `#lo` / `#hi` where the instruction takes one.
-    // A write to the pushed word between keeps it. The push and pop write no flags; the pop's register
-    // is dead.
+    // `PUSH D / … / POP r` (or `PUSH m / … / POP r`) with r dead after the pop, no label, branch, call
+    // or other stack movement between: the pushed word is a temporary. Without the push and the pop,
+    // every `[SP+o]` between names the same byte at `[SP+o-2]`. Where the code between reads the
+    // pushed word itself and it came from m — `PUSH m`, or `LD D, m` just before `PUSH D` — it reads m
+    // instead: m is a word nothing between writes (only `[SP+…]` stores that provably miss it), and
+    // is read in a function with no `volatile` object; an immediate `LD D, #n` (or `CLR D`) becomes
+    // `#n`, or `#lo` / `#hi`, where the instruction takes one. A 16-bit operation on D with no form
+    // reading m becomes its two 8-bit operations where H, which they write, is dead. A write to the
+    // pushed word between keeps it. The push and pop write no flags; the pop's register is dead.
     pushed_copy(*self, i: usize) -> bool
-        self.at(i) match
-            Some(Push(StackReg.D)) -> ()
+        val pushed_from: Option[Mem16] = self.at(i) match
+            Some(Push(StackReg.D)) -> None
+            Some(PushMem(m)) ->
+                // `PUSH m` reads m; leaving it out removes a read.
+                if !self.memory then return false
+
+                Some(m)
             _ -> return false
 
         var j = i + 1
@@ -889,12 +986,13 @@ impl Pass
 
         if !self.dead(j, stack_bits(r)) then return false
 
-        var body: Buf[Line] = buf()
+        // Beside each line between, what takes its place: one line, or two.
+        var body: Buf[Buf[Line]] = buf()
 
         if uses then
-            if !self.memory || i == 0 then return false
+            if !self.memory then return false
 
-            self.copy_source(i, j) match
+            self.copy_source(i, j, pushed_from) match
                 Some(b) -> body = b
                 None -> return false
         else
@@ -904,32 +1002,53 @@ impl Pass
                     Some((o, _)) -> with_stack(ins, o - 2)
                     None -> ins
 
-                body.push(Line.Ins(moved, self.sym(k)))
-
-        for k in 0..<body.len() do self.lines[i + 1 + k] = body[k]
+                body.push(one_line(Line.Ins(moved, self.sym(k))))
 
         self.drop_line(j)
+
+        var k = body.len()
+
+        while k > 0
+            k -= 1
+
+            val with = body[k]
+
+            self.lines[i + 1 + k] = with[0]
+
+            for e in 1..<with.len() do self.insert_line(i + 1 + k + e, with[e])
+
         self.drop_line(i)
         true
     end pushed_copy
 
     // The lines strictly between the push at `i` and the pop at `j` with the pushed word read from
-    // where `LD D, …` at `i - 1` took it, or None where that cannot be done soundly.
-    copy_source(self, i: usize, j: usize) -> Option[Buf[Line]]
-        val sym = self.sym(i - 1)
+    // where it came from — `pushed`, the memory `PUSH m` read, or else what `LD D, …` (or `CLR D`) at
+    // `i - 1` took — or None where that cannot be done soundly.
+    copy_source(self, i: usize, j: usize, pushed: Option[Mem16]) -> Option[Buf[Buf[Line]]]
         // The word's source: memory, or a constant with no symbol.
         var from: Option[Mem16] = None
         var imm: u16 = 0
+        var sym = ""
 
-        self.at(i - 1) match
-            Some(LdMem16(WordMem.D, m)) -> from = Some(m)
-            Some(LdImm16(Word.D, nn)) ->
-                if sym != "" then return None
+        pushed match
+            Some(m) ->
+                from = Some(m)
+                sym = self.sym(i)
+            None ->
+                if i == 0 then return None
 
-                imm = nn
-            _ -> return None
+                sym = self.sym(i - 1)
 
-        var body: Buf[Line] = buf()
+                self.at(i - 1) match
+                    Some(LdMem16(WordMem.D, m)) -> from = Some(m)
+                    Some(LdImm16(Word.D, nn)) ->
+                        if sym != "" then return None
+
+                        imm = nn
+                    Some(ClrD) -> imm = 0
+                    _ -> return None
+
+        var body: Buf[Buf[Line]] = buf()
 
         for k in i + 1..<j
             val ins = self.at(k).unwrap()
@@ -953,36 +1072,50 @@ impl Pass
                         if last >= src && first <= src + 1 then return None
                 None -> ()
 
-            val moved = stack_access(ins) match
+            val moved: Buf[Line] = stack_access(ins) match
                 Some((o, wide)) ->
                     if o >= 2 then
-                        Line.Ins(with_stack(ins, o - 2), self.sym(k))
+                        one_line(Line.Ins(with_stack(ins, o - 2), self.sym(k)))
                     else
                         from match
                             Some(m) ->
                                 if wide then
-                                    Line.Ins(with_access(ins, Access.Wide(m)), sym)
+                                    with_access(ins, Access.Wide(m)) match
+                                        Some(x) -> one_line(Line.Ins(x, sym))
+                                        None ->
+                                            if !self.dead(k, F_H) then return None
+
+                                            val pair = as_bytes(ins, m) match
+                                                Some(x) -> x
+                                                None -> return None
+                                            var two: Buf[Line] = buf()
+
+                                            for p in pair do two.push(Line.Ins(p, sym))
+
+                                            two
                                 else
                                     val b = byte_of(m, o) match
                                         Some(x) -> x
                                         None -> return None
 
-                                    Line.Ins(with_access(ins, Access.Narrow(b)), sym)
+                                    one_line(Line.Ins(with_access(ins, Access.Narrow(b)).unwrap(), sym))
                             None ->
                                 if wide then
-                                    val p = ins match
-                                        LdMem16(q, _) -> q
-                                        _ -> return None
+                                    val x = ins match
+                                        LdMem16(q, _) -> LdImm16(word_of(q), imm)
+                                        _ -> with_imm16(ins, imm) match
+                                            Some(x) -> x
+                                            None -> return None
 
-                                    Line.Ins(LdImm16(word_of(p), imm), "")
+                                    one_line(Line.Ins(x, ""))
                                 else
                                     val byte = if o == 0 then u8.wrap(imm) else u8.wrap(imm >> 8)
                                     val x = with_imm(ins, byte) match
                                         Some(x) -> x
                                         None -> return None
 
-                                    Line.Ins(x, "")
-                None -> Line.Ins(ins, self.sym(k))
+                                    one_line(Line.Ins(x, ""))
+                None -> one_line(Line.Ins(ins, self.sym(k)))
 
             body.push(moved)
 
@@ -1112,11 +1245,14 @@ impl Pass
     //   OR'd byte) are dead after it;
     // - `OR A, #0` sets the same N and V; removed when Z (from A alone) is dead after it;
     // - `ADD B, #0 / ADC A, #0` sets the same N, Z (sticky over both bytes) and V; removed when C and
-    //   H (which it clears) are dead after it.
+    //   H (which it clears) are dead after it;
+    // - `CMP D, #0` sets the same N, Z and V; removed when C (which it clears) is dead after it.
+    // `CLR D` and a shift of D set N, Z and V as a load does.
     zero_test(*self, i: usize) -> bool
         val (n, kept): (usize, u16) = self.at(i) match
             Some(Alu(Or, Reg.B, Other)) -> (1, R_B | F_N)
             Some(Alu(Or, Reg.A, Imm(0))) -> (1, F_Z)
+            Some(CmpD(DSrc.Imm(0))) -> if self.sym(i) != "" then return false else (1, F_C)
             Some(Alu(Add, Reg.B, Imm(0))) ->
                 self.at(i + 1) match
                     Some(Alu(Adc, Reg.A, Imm(0))) -> (2, F_C | F_H)
@@ -1139,13 +1275,23 @@ impl Pass
                 LdMem16(WordMem.D, _) -> true
                 LdImm16(Word.D, _) -> true
                 MovDPtr(_) -> true
+                ClrD -> true
+                ShiftD(_) -> true
                 _ -> false
 
             if loads_d then break
 
-            // A 16-bit sum or difference, `ADD B / ADC A` or `SUB B / SBC A`, also leaves Z for all of
-            // D (sticky) and N from bit 15, but V from the arithmetic: V must be dead too.
-            if j > 0 && self.sum_of_d(j) then
+            // A 16-bit sum or difference — `ADD D`, `SUB D`, `NEG D`, or `ADD B / ADC A` or `SUB B /
+            // SBC A` — also leaves Z for all of D (sticky over the pair) and N from bit 15, but V from
+            // the arithmetic: V must be dead too. (`ADC D` and `SBC D` leave Z sticky with what came
+            // before, not D's own.)
+            val sum = ins match
+                AddD(_) -> true
+                SubD(_) -> true
+                NegD -> true
+                _ -> j > 0 && self.sum_of_d(j)
+
+            if sum then
                 also = F_V
                 break
 
@@ -1160,6 +1306,64 @@ impl Pass
 
         true
     end zero_test
+
+    // `LD D, m / PUSH D` (the push at line `i`) is `PUSH m`: the same word pushed, high byte first,
+    // `[SP+o]` read before the push either way (§5). D and the N, Z and V the load set end different,
+    // so they must be dead after the push. m is read once either way.
+    push_mem(*self, i: usize) -> bool
+        if i == 0 then return false
+
+        self.at(i) match
+            Some(Push(StackReg.D)) -> ()
+            _ -> return false
+
+        val m = self.at(i - 1) match
+            Some(LdMem16(WordMem.D, m)) -> m
+            _ -> return false
+
+        if !self.dead(i, R_D | F_NZV) then return false
+
+        self.set(i, PushMem(m), self.sym(i - 1))
+        self.drop_line(i - 1)
+        true
+    end push_mem
+
+    // `PUSH D / LD D, s / ADD D, [SP+0] / POP r` (the push at line `i`) is `ADD D, s`, the sum taken
+    // the other way round: D + s is s + D, and a 16-bit addition sets N, Z, V and C the same whichever
+    // operand comes first. s is a constant (its symbol riding with it) or a word in memory `ADD D`
+    // reaches — `[SP+o]` past the pushed word, which is `[SP+o-2]` without it, or `[X+o]`. The pop's
+    // register must be dead after it.
+    add_commuted(*self, i: usize) -> bool
+        self.at(i) match
+            Some(Push(StackReg.D)) -> ()
+            _ -> return false
+
+        self.at(i + 2) match
+            Some(AddD(DSrc.Stk(0))) -> ()
+            _ -> return false
+
+        val r = self.at(i + 3) match
+            Some(Pop(q)) -> q
+            _ -> return false
+
+        if r != StackReg.D && r != StackReg.X then return false
+
+        if !self.dead(i + 3, stack_bits(r)) then return false
+
+        val sym = self.sym(i + 1)
+        val add: Inst = self.at(i + 1) match
+            Some(LdImm16(Word.D, nn)) -> AddD(DSrc.Imm(nn))
+            Some(ClrD) -> AddD(DSrc.Imm(0))
+            Some(LdMem16(WordMem.D, Mem16.Stk(o))) -> if o < 2 then return false else AddD(DSrc.Stk(o - 2))
+            Some(LdMem16(WordMem.D, Mem16.IdxX(o))) -> AddD(DSrc.IdxX(o))
+            _ -> return false
+
+        self.set(i + 1, add, sym)
+        self.drop_line(i + 3)
+        self.drop_line(i + 2)
+        self.drop_line(i)
+        true
+    end add_commuted
 
     // `LD D, #0` is `CLR D`, one byte for three: the same register and the same flags — N clear, Z
     // set, V clear, C and H kept (§6).
@@ -1203,10 +1407,20 @@ impl Pass
     end stack_adjust
 end Pass
 
-// Whether `i` leaves SP and control where they are and reaches the stack only through `[SP+o]`.
+// A buffer of the one line `l`.
+private one_line(l: Line) -> Buf[Line]
+    var b: Buf[Line] = buf()
+
+    b.push(l)
+    b
+
+// Whether `i` leaves SP and control where they are and reaches the stack only through `[SP+o]`
+// (`LEA X, [SP+o]` takes an address in the stack, which X may then reach anything by).
 private stack_neutral(i: Inst) -> bool = i match
     Push(_) -> false
+    PushMem(_) -> false
     Pop(_) -> false
+    LeaX(_) -> false
     MovXSp -> false
     MovSpX -> false
     AddImm16(AddReg.SP, _) -> false

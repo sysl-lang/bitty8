@@ -142,4 +142,4 @@ gen_long_functions_relax_their_branches()
     // 4 × 3 × (0 + 1 + … + 59).
     val r = runs(body.finish(), "21240 ")
 
-    assert(r.text_bytes > 1000)
+    assert(r.text_bytes > 500)

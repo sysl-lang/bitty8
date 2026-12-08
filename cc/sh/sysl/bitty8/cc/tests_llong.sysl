@@ -313,11 +313,11 @@ ll_the_abi_in_the_assembly()
     val caller = ll_asm("long long f(long long a, int b);\nlong long g(void) { return f(3, 4); }\n")
 
     assert_has(caller, "        ADD SP, #0xFFF8\n")
-    assert_has(caller, "        MOV X, SP\n        ADD X, #0x000A\n        MOV D, X\n        PUSH D\n        CALL (f)\n")
+    assert_has(caller, "        LEA X, [SP+10]\n        MOV D, X\n        PUSH D\n        CALL (f)\n")
 
     val callee = ll_asm("long long h(long long a) { return a; }\n")
 
-    assert_has(callee, "h:\n        LD D, [SP+10]\n        PUSH D\n        LD D, [SP+10]\n        PUSH D\n        LD D, [SP+10]\n        PUSH D\n" +
+    assert_has(callee, "h:\n        PUSH [SP+10]\n        PUSH [SP+10]\n        PUSH [SP+10]\n" +
         "        LD D, [SP+10]\n        PUSH D\n        LD X, [SP+10]\n        LD D, [SP+0]\n        ST [X+0], D\n")
     assert_has(callee, "        ST [X+6], D\n        ADD SP, #0x0008\n        LD D, [SP+2]\n")
 

@@ -214,13 +214,13 @@ srcdebug_next_and_finish_keep_the_depth_in_recursion()
 
     assert_eq(d.err, "")
     has(d.out, "(b8) continue\n" + stopped("breakpoint 1", "fact", b.main, 9, nine))
-    has(d.out, s"(b8) bt\n#0  0x0056 <fact.L3+0>  fact (${b.main}:9)\n#1  0x")
+    has(d.out, s"(b8) bt\n#0  0x0053 <fact.L3+0>  fact (${b.main}:9)\n#1  0x")
     has(d.out, s"  main (${b.main}:15)\n#2  0x003F <_start.main+3>\n(b8) continue\n")
-    has(d.out, s"(b8) bt\n#0  0x0056 <fact.L3+0>  fact (${b.main}:9)\n#1  0x005D <fact.L3+7>  fact (${b.main}:9)\n#2  0x")
+    has(d.out, s"(b8) bt\n#0  0x0053 <fact.L3+0>  fact (${b.main}:9)\n#1  0x005A <fact.L3+7>  fact (${b.main}:9)\n#2  0x")
     has(d.out, "(b8) next\n" + stopped("next", "fact", b.main, 10, "}"))
-    has(d.out, s"(b8) bt\n#0  0x0065 <fact.L2+0>  fact (${b.main}:10)\n#1  0x005D <fact.L3+7>  fact (${b.main}:9)\n#2  0x")
+    has(d.out, s"(b8) bt\n#0  0x0062 <fact.L2+0>  fact (${b.main}:10)\n#1  0x005A <fact.L3+7>  fact (${b.main}:9)\n#2  0x")
     has(d.out, "(b8) finish\n" + stopped("finish: returned, D = 0x0006", "fact", b.main, 9, nine))
-    has(d.out, s"(b8) bt\n#0  0x005D <fact.L3+7>  fact (${b.main}:9)\n#1  0x")
+    has(d.out, s"(b8) bt\n#0  0x005A <fact.L3+7>  fact (${b.main}:9)\n#1  0x")
     remove_dir_all(b.dir).unwrap()
 end srcdebug_next_and_finish_keep_the_depth_in_recursion
 
@@ -260,15 +260,15 @@ srcdebug_info_line_info_source_and_disas()
     assert_eq(d.err, "")
     has(d.out, s"(b8) info source\nline information from ${b.dir}/prog.dbg: 2 files, 3 functions, 14 lines\n" +
         s"current source file: ${b.main}\nread from ${b.main}, 19 lines\n")
-    has(d.out, s"(b8) info line 7\n${b.main}:7 starts at 0x004A <fact+0> and ends at 0x0052 <fact+8>\n")
+    has(d.out, s"(b8) info line 7\n${b.main}:7 starts at 0x0048 <fact+0> and ends at 0x004F <fact+7>\n")
     has(d.out, s"(b8) info line 16\n${b.main}:16 has no code; using ${b.main}:17\n${b.main}:17 starts at 0x")
     has(d.out, s"(b8) info line 99\nerror: no code at or after ${b.main}:99\n")
-    has(d.out, s"(b8) info line fact\n0x004A <fact+0> is in fact (${b.main}:7), whose statement starts at 0x004A <fact+0> and ends at 0x0052 <fact+8>\n")
-    has(d.out, "(b8) info line strlen\n0x010B <strlen+0> has no line information\n")
+    has(d.out, s"(b8) info line fact\n0x0048 <fact+0> is in fact (${b.main}:7), whose statement starts at 0x0048 <fact+0> and ends at 0x004F <fact+7>\n")
+    has(d.out, "(b8) info line strlen\n0x0100 <strlen+0> has no line information\n")
     has(d.out, "(b8) info line\n0x0000 <_start+0> has no line information\n")
-    has(d.out, s"(b8) disas fact 6\n; ${b.main}:7\n   0x004A <fact+0>  LD D, [SP+2]\n   0x004C <fact+2>  ADD B, #0xFF\n" +
-        s"   0x004E <fact+4>  ADC A, #0xFF\n   0x0050 <fact+6>  JGT +4  ; 0x0056 <fact.L3+0>\n; ${b.main}:8\n" +
-        "   0x0052 <fact+8>  LD D, #0x0001\n   0x0055 <fact+11>  RET\n")
+    has(d.out, s"(b8) disas fact 6\n; ${b.main}:7\n   0x0048 <fact+0>  LD D, [SP+2]\n   0x004A <fact+2>  CMP D, #0x0001\n" +
+        s"   0x004D <fact+5>  JGT +4  ; 0x0053 <fact.L3+0>\n; ${b.main}:8\n" +
+        s"   0x004F <fact+7>  LD D, #0x0001\n   0x0052 <fact+10>  RET\n; ${b.main}:9\n   0x0053 <fact.L3+0>  LD X, [SP+2]\n")
     has(d.out, "(b8) info line nowhere.c:3\nerror: no file 'nowhere.c' in the line information\n")
     remove_dir_all(b.dir).unwrap()
 end srcdebug_info_line_info_source_and_disas
@@ -355,23 +355,23 @@ srcdebug_longjmp_closes_the_frames_it_abandons()
     assert_eq(f.err, "")
     assert_eq(f.status, 10)
     has(f.out, "(b8) continue\n" + stopped("breakpoint 1", "dive", b.main, 9, "        longjmp(jb, 7);"))
-    has(f.out, s"(b8) bt\n#0  0x0050 <dive+13>  dive (${b.main}:9)\n#1  0x0064 <dive.L2+7>  dive (${b.main}:10)\n" +
-        s"#2  0x0064 <dive.L2+7>  dive (${b.main}:10)\n#3  0x0064 <dive.L2+7>  dive (${b.main}:10)\n" +
-        s"#4  0x0079 <main+19>  main (${b.main}:16)\n#5  0x003F <_start.main+3>\n")
+    has(f.out, s"(b8) bt\n#0  0x004F <dive+12>  dive (${b.main}:9)\n#1  0x0063 <dive.L2+7>  dive (${b.main}:10)\n" +
+        s"#2  0x0063 <dive.L2+7>  dive (${b.main}:10)\n#3  0x0063 <dive.L2+7>  dive (${b.main}:10)\n" +
+        s"#4  0x0078 <main+19>  main (${b.main}:16)\n#5  0x003F <_start.main+3>\n")
     has(f.out, "(b8) finish\n" + stopped("finish: returned, D = 0x0007", "main", b.main, 14, fourteen))
-    has(f.out, s"(b8) bt\n#0  0x006E <main+8>  main (${b.main}:14)\n#1  0x003F <_start.main+3>\n")
+    has(f.out, s"(b8) bt\n#0  0x006D <main+8>  main (${b.main}:14)\n#1  0x003F <_start.main+3>\n")
     has(f.out, "(b8) next\n" + stopped("next", "main", b.main, 15, "    if (r == 0)"))
     has(f.out, "(b8) next\n" + stopped("next", "main", b.main, 17, "    return r + depth;"))
 
     val n = debug(b.bin, "break 16\ncontinue\nnext\nbt\n")
 
     has(n.out, "(b8) next\n" + stopped("next", "main", b.main, 15, "    if (r == 0)"))
-    has(n.out, s"(b8) bt\n#0  0x0071 <main+11>  main (${b.main}:15)\n#1  0x003F <_start.main+3>\n")
+    has(n.out, s"(b8) bt\n#0  0x0070 <main+11>  main (${b.main}:15)\n#1  0x003F <_start.main+3>\n")
 
     val s = debug(b.bin, "break 9\ncontinue\nstep\nbt\n")
 
     has(s.out, "(b8) step\n" + stopped("step", "main", b.main, 14, fourteen))
-    has(s.out, s"(b8) bt\n#0  0x006E <main+8>  main (${b.main}:14)\n#1  0x003F <_start.main+3>\n")
+    has(s.out, s"(b8) bt\n#0  0x006D <main+8>  main (${b.main}:14)\n#1  0x003F <_start.main+3>\n")
     remove_dir_all(b.dir).unwrap()
 end srcdebug_longjmp_closes_the_frames_it_abandons
 
@@ -422,13 +422,13 @@ srcdebug_edges()
     assert_eq(d.err, "")
     assert_eq(d.status, 66)
     has(d.out, "entry\n=> 0x0000 <_start+0>  LD SP, #0xFF00\n(b8) next\n" + stopped("next", "main", b.main, 12, "int main(void) {"))
-    has(d.out, s"(b8) break fact\nbreakpoint 1 at 0x004A <fact+0>: fact (${b.main}:7)\n")
-    has(d.out, "(b8) break 7\nerror: breakpoint 1 is already at 0x004A <fact+0>\n")
+    has(d.out, s"(b8) break fact\nbreakpoint 1 at 0x0048 <fact+0>: fact (${b.main}:7)\n")
+    has(d.out, "(b8) break 7\nerror: breakpoint 1 is already at 0x0048 <fact+0>\n")
     has(d.out, "(b8) watch total 2\nwatchpoint 2 on 0x")
     has(d.out, ", now 01 00\n" + s"main (${b.main}:14)\n14\t    for (i = 1; i <= 3; i++) total += i;\n=> ")
-    has(d.out, "(b8) delete\ndeleted every breakpoint and watchpoint (1)\n(b8) break strlen\nbreakpoint 3 at 0x010B <strlen+0>\n")
-    has(d.out, "(b8) continue\nbreakpoint 3\n=> 0x010B <strlen+0>  ")
-    has(d.out, s"(b8) bt\n#0  0x010B <strlen+0>\n#1  0x")
+    has(d.out, "(b8) delete\ndeleted every breakpoint and watchpoint (1)\n(b8) break strlen\nbreakpoint 3 at 0x0100 <strlen+0>\n")
+    has(d.out, "(b8) continue\nbreakpoint 3\n=> 0x0100 <strlen+0>  ")
+    has(d.out, s"(b8) bt\n#0  0x0100 <strlen+0>\n#1  0x")
     has(d.out, s"  main (${b.main}:15)\n#2  0x003F <_start.main+3>\n(b8) step\n")
     has(d.out, "(b8) step\n" + stopped("step", "main", b.main, 15, "    total = total + fact(4)"))
     has(d.out, "(b8) next\n" + stopped("next", "main", b.main, 17, "    total = twice(total);"))

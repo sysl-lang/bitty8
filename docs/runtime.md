@@ -334,9 +334,7 @@ it must not read.
 - The 32-bit helpers live in memory: 16-bit `LD`/`ST` of D through `[SP+o]` leave C alone, so a
   four-byte shift or add is a chain of `LD D` / `ROL B` / `ROL A` / `ST` with the carry crossing
   each load and store.
-- b8cc does not write `SBC r, #n`, which the machine has (`bitty8.md` §5): a 16-bit ordered compare
-  against a constant goes through `ADD B, #lo(-k)` / `ADC A, #hi(-k)` with inverted C (`abi.md`).
-  No helper needs it.
+- b8cc compares D with a constant by `CMP D, #k` (`abi.md` § Comparisons). No helper needs it.
 - The soft-float core keeps its operands in a frame addressed through `[Y+o]` with `.equ` offsets,
   so every multi-byte step is an unrolled `LD`/op/`ST` chain; `INC`/`DEC` and loads leaving C alone
   is what lets a carry cross them. Two things cost it code: a load sets Z, so no equality test of a

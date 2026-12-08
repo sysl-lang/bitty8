@@ -437,7 +437,7 @@ fl_the_abi_in_the_assembly()
 
     // `neg`: the argument (at [SP+4..11], over the return address and the hidden pointer) pushed, its
     // top byte flipped, stored through the hidden pointer, which is returned in D.
-    fl_has(text, "neg:\n        LD D, [SP+10]\n        PUSH D\n        LD D, [SP+10]\n        PUSH D\n        LD D, [SP+10]\n        PUSH D\n" +
+    fl_has(text, "neg:\n        PUSH [SP+10]\n        PUSH [SP+10]\n        PUSH [SP+10]\n" +
         "        LD D, [SP+10]\n        PUSH D\n        LD A, [SP+7]\n        XOR A, #0x80\n        ST [SP+7], A\n        LD X, [SP+10]\n" +
         "        LD D, [SP+0]\n        ST [X+0], D\n        LD D, [SP+2]\n        ST [X+2], D\n        LD D, [SP+4]\n        ST [X+4], D\n" +
         "        LD D, [SP+6]\n        ST [X+6], D\n        ADD SP, #0x0008\n        LD D, [SP+2]\n")

@@ -1312,8 +1312,8 @@ with the next) and 61 of 1/Γ's third form (`__mica_small_rgam`, 184 to 245); tg
 instructions where it took 99 607. Budgets (bytes as in the table): exp 5120, log 4608, pow 10 240,
 sin 6912, tan 7168 (5632 and 5888 before the large-argument reduction, which they now hold), atan2
 6144, erfc 8448, tgamma 14 336 (13 312 before its pairs, which it now holds), every function below
-the exact tier's, and the tier's `.text` below 40 960 bytes (40 381 now) and two thirds of the exact
-tier's.
+the exact tier's, and the tier's `.text` below 40 960 bytes (34 604 now) and three quarters of the
+exact tier's (46 895).
 
 ### Range errors
 
@@ -1368,7 +1368,7 @@ pushed arguments, the call and the test make most, plus whatever evaluating `e` 
 expression's text is the preprocessor's `#e`, with white space between tokens made one space and
 macros in it unexpanded.
 
-`__mica_assert(expr, file, line, func)`, its own member of 168 bytes, writes on `stderr`
+`__mica_assert(expr, file, line, func)`, its own member of 160 bytes, writes on `stderr`
 
 ```
 t.c:5: main: assertion failed: x == 1
@@ -1754,7 +1754,11 @@ links — under its 2176, `printf` with floating conversions — those, `__mica_
 members every program can reach through `putchar`, `getchar`, `exit` and `abort` — under its 1136, and the
 allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, and the transcendental budgets
 below their table; `lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
-pass):
+pass). The member tables below were measured before b8cc wrote the second revision's instructions
+(the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`; `cc.md` § Code generation), and
+each member is smaller now: the library's C but its floating members is 30 678 bytes with the pass
+and 35 111 without, the whole library 140 788 and 150 385, and a program writing one `int` with
+`printf` links 1817 bytes of mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 
 | `string.h` | bytes | `ctype.h` | bytes | `stdlib.h`, `inttypes.h` | bytes |
 | --- | --- | --- | --- | --- | --- |

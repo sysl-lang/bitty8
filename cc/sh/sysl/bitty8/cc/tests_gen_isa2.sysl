@@ -1,0 +1,218 @@
+module sh.sysl.bitty8.cc
+@tests
+
+// The code generator over the instructions the second revision of the instruction set added
+// (`docs/bitty8.md` §5): the 16-bit operations on D in place of byte pairs, `EXT X` widening to a
+// `long`, `PUSH M`, `LEA X, [SP+o]`, `INC`/`DEC [SP+o]`, `CLR D`, and offsets from SP read unsigned to
+// 255. Each is found in the -O0 and the -O1 text, and a run holds what it computes to values worked
+// by hand from C99.
+
+// `body` after the prelude compiled at -O0 and at -O1: each text holds every instruction of `want`
+// (as `isa.format` writes it, or its start) and no line holding any of `gone`.
+private wrote(body: string, want: []const string, gone: []const string)
+    for optimize in [false, true]
+        val g = b8_compile_named(test_file(prelude + body), "t.c", optimize)
+        val o = if optimize then 1 else 0
+
+        for w in want
+            if !g.text.contains("        " + w) then panic(s"-O${o} wrote no '${w}' in:\n${g.text}")
+
+        for line in g.text.split("\n")
+            for bad in gone
+                if line.contains(bad) then panic(s"-O${o} wrote '${line.trim()}'")
+end wrote
+
+// -- sums and differences ------------------------------------------------------------------------
+
+@test
+isa2_sums_and_differences_are_operations_on_d()
+    wrote(raw"""
+        int h;
+        int f(int a, int b) { return a + b - h + (a - b) + 1000; }
+        """, ["ADD D, [SP+", "SUB D, [SP+", "ADD D, #0x03E8"], ["ADC A, [SP+", "SBC A, [SP+", "ADC A, #"])
+
+// Carries and borrows across the bytes: 0x00FF + 1, 0xFFFF + 1, 0x8000 − 1, 1 − 0xFFFF, 0x00FF −
+// 0xFFFF; a static word added; an element at a variable index, its address `t + 2i`.
+@test
+isa2_sums_and_differences_carry_and_borrow_across_the_bytes()
+    val _ = runs(raw"""
+        uint16_t s1 = 0x00FF;
+        int main(void) {
+            volatile uint16_t a = 0x00FF, b = 0x0001, c = 0xFFFF, d = 0x8000;
+            uint16_t t[4] = {10, 20, 30, 40};
+            volatile int i = 3;
+            pu(a + b); pu(c + b); pu(d - b); pu(b - c); pu(a - c); pu(s1 + a); pu(t[i]); pu(t[i - 1] + t[i - 2]);
+            pu(a + 0x7F01); pu(c + 0x0101);
+            return 0;
+        }
+        """, "256 0 32767 2 256 510 40 50 32768 256 ")
+
+// -- comparisons ----------------------------------------------------------------------------------
+
+@test
+isa2_comparisons_are_cmp_d()
+    wrote(raw"""
+        int f(int a, int b, unsigned u) { return (a < b) + (a > 100) + (u >= 0x8000) + (a <= -2); }
+        int s(int k) { switch (k) { case 0x1234: return 1; case -2: return 2; } return 0; }
+        """, ["CMP D, [SP+", "CMP D, #0x0064", "CMP D, #0x8000", "CMP D, #0x1234", "CMP D, #0xFFFE"],
+        ["CMP B,", "CMP A,", "SBC A, [SP+"])
+
+// Signed and unsigned, against a variable and against a constant, at each edge: the most negative and
+// most positive `int16_t`, −1, 0; 0, 1, 0xFF, 0x7FFF, 0x8000, 0xFFFF unsigned. A `switch` compares D
+// with each case whole, a `long` one a word at a time: a case equal in one byte or one word only is
+// not taken.
+@test
+isa2_comparisons_at_every_edge()
+    val _ = runs(raw"""
+        static int sw(int16_t k) { switch (k) { case 0x1234: return 1; case -2: return 2; case 0x7FFF: return 3; } return 0; }
+        static int swl(long k) { switch (k) { case 0x10000L: return 1; case 0x20001L: return 2; } return 0; }
+        int main(void) {
+            volatile int16_t s = -32768, t = 32767, m = -1, z = 0;
+            volatile uint16_t a = 0x00FF, b = 0x0001, c = 0xFFFF, d = 0x8000;
+            pu(s < t); pu(t < s); pu(m < z); pu(s <= s); pu(t > m); pu(m >= z); pu(s > t); nl();
+            pu(m < 0); pu(z > 0); pu(z <= 0); pu(t > 32766); pu(s < -32767); pu(s <= -32768); pu(s > -32768);
+            pu(m >= -1); pu(m > -1); nl();
+            pu(c > 0); pu(b <= 0); pu(c < 0xFFFF); pu(d >= 0x8000); pu(d > 0x7FFF); pu(a <= 0xFF); pu(a < 0xFF);
+            pu(a > 0xFF); pu(c == 0xFFFF); pu(d != 0x8000); pu(c > 0xFFFE); pu(b < 1); pu(c > b); pu(d < a); nl();
+            pu(sw(0x1234)); pu(sw(-2)); pu(sw(0x1200)); pu(sw(0x0034)); pu(sw(0x7FFF)); pu(sw(-1));
+            pu(swl(0x10000L)); pu(swl(0)); pu(swl(1)); pu(swl(0x20001L)); pu(swl(0x10001L));
+            return 0;
+        }
+        """, "1 0 1 1 1 0 0 \n1 0 1 1 1 1 0 1 0 \n1 0 0 1 1 1 0 0 1 0 1 0 1 0 \n1 2 0 0 3 0 1 0 0 2 0 ")
+
+// -- negation and shifts --------------------------------------------------------------------------
+
+@test
+isa2_negation_and_shifts_are_operations_on_d()
+    wrote("int f(int a, unsigned u) { return -a + (a << 3) + (a >> 2) + (u >> 5); }\n", ["NEG D", "SHL D", "SAR D", "SHR D"],
+        ["ROL A", "ROR B", "NOT A", "SHL B", "SHR A"])
+
+// −1, −0x8000 and −0 unsigned; −(−1); 0x00C3 << 3 and 0xF0F0 << 1 carry out of the low byte;
+// 0xF0F0 >> 3 and −1234 >> 3, >> 1 carry into it; −1234's bits (0xFB2E) << 2 are −4936's.
+@test
+isa2_negation_and_shifts_cross_the_bytes()
+    val _ = runs(raw"""
+        int main(void) {
+            volatile uint16_t u = 1, u2 = 0x8000, uz = 0, v = 0x00C3, w = 0xF0F0;
+            volatile int16_t m = -1, s = -1234;
+            pu(-u); pu(-u2); pu(-uz); pd(-m);
+            pu(v << 3); pu(w << 1); pu(w >> 3); pd(s >> 3); pd(s >> 1); pd((int16_t)((uint16_t)s << 2));
+            return 0;
+        }
+        """, "65535 32768 0 1 1560 57824 7710 -155 -617 -4936 ")
+
+// -- 32 and 64 bits -------------------------------------------------------------------------------
+
+@test
+isa2_long_arithmetic_is_a_chain_on_d()
+    wrote(raw"""
+        long a, b; long long p, q;
+        long f(int i) { p = p + q; q = -q; if (p < q) a++; if (a == b) b--; return a + b - (long)i + -a; }
+        """, ["ADD D, [SP+", "ADC D, [SP+", "SUB D, [SP+", "SBC D, [SP+", "NEG D", "EXT X", "CMP D, [SP+"],
+        ["ADC B,", "SBC B,", "XOR B, [SP+", "JNN"])
+
+// Each word's carry or borrow passed to the next: 0xFFFF + 1, 0x10000 − 1, 0 − 1; negations whose low
+// word is zero (no borrow) and is not; a constant added by its low word's carry and its high word;
+// `++` and `--` across the words; `int16_t` and `signed char` widened by their sign; each comparison
+// with operands that differ in one word only.
+@test
+isa2_long_carries_signs_and_comparisons()
+    val _ = runs(raw"""
+        static void pl(uint32_t v) { pu(v >> 16); pu((uint16_t)v); }
+        int main(void) {
+            volatile uint32_t l1 = 0x0000FFFF, one = 1, l2 = 0x00010000, zero = 0, big = 0x80000000, w = 0xFFFFFFFF;
+            volatile int16_t n2 = -2, p = 0x7FFF, h = -32768;
+            volatile signed char sc = -3;
+            volatile int32_t sa = -1, sb = 0, smax = 0x7FFFFFFF, smin = -2147483647 - 1;
+            pl(l1 + one); pl(l2 - one); pl(zero - one); pl(-l2); pl(-one); pl(-zero); pl(-big); nl();
+            pl(l1 + 1); pl(l2 - 1); pl(l1 + 0x12345678); pl(l1 + 0x10000); nl();
+            w++; pl(w); w--; pl(w); pl(++w); nl();
+            pl((int32_t)n2); pl((int32_t)p); pl((int32_t)h); pl((int32_t)sc); nl();
+            pu(sa < sb); pu(smax > smin); pu(smin < sa); pu(sa >= sb); pu(sb <= sa);
+            pu(zero - one > one); pu(l2 > l1); pu(l1 > l2); pu(l1 <= l1); pu(l2 == l1 + 1); pu(l2 == zero); pu(one == zero);
+            pu(l2 != l2); nl();
+            pl(l1 & l2); pl(l1 | l2); pl(l1 ^ (l2 | one));
+            return 0;
+        }
+        """, "1 0 0 65535 65535 65535 65535 0 65535 65535 0 0 32768 0 \n1 0 0 65535 4661 22135 1 65535 \n" +
+        "0 0 65535 65535 0 0 \n65535 65534 0 32767 65535 32768 65535 65533 \n1 1 1 0 0 1 1 0 1 1 0 0 0 \n0 0 1 65535 1 65534 ")
+
+// 64 bits a word at a time: carries through every word, a borrow from the top, negations, the
+// logic operators' byte pairs, and comparisons of values that differ in one word only.
+@test
+isa2_long_long_carries_and_comparisons()
+    val _ = runs(raw"""
+        static void pq(uint64_t v) { pu(v >> 48); pu((uint16_t)(v >> 32)); pu((uint16_t)(v >> 16)); pu((uint16_t)v); }
+        int main(void) {
+            volatile uint64_t q1 = 0x0000FFFFFFFFFFFFULL, one = 1, qz = 0, qh = 0x0001000000000000ULL, q16 = 0x10000;
+            volatile int64_t sm = -1, s0 = 0;
+            pq(q1 + one); pq(qz - one); pq(qh - one); nl();
+            pq(-qh); pq(-q16); pq(-qz); nl();
+            pq(q1 & qh); pq(q1 | qh); pq(q1 ^ q16); nl();
+            pu(qh == q1 + 1); pu(qh == qz); pu(q16 == qz); pu(one == qz); pu(qh > q1); pu(q1 > qh); pu(q1 <= q1);
+            pu(sm < s0); pu(s0 < sm); pu(sm >= s0); pu(sm > s0);
+            return 0;
+        }
+        """, "1 0 0 0 65535 65535 65535 65535 0 65535 65535 65535 \n65535 0 0 0 65535 65535 65535 0 0 0 0 0 \n" +
+        "0 0 0 0 1 65535 65535 65535 0 65535 65534 65535 \n1 0 0 0 1 0 1 1 0 0 0 ")
+
+// -- the frame ------------------------------------------------------------------------------------
+
+// A frame of 211 bytes: every local, every parameter and the address of the array are reached by an
+// offset from SP, 128 to 255 included; a one-byte counter is stepped in place, `INC`/`DEC [SP+o]`;
+// arguments are pushed from where they lie, `PUSH [SP+o]` reading SP before the push.
+private val FAR_FRAME = raw"""
+    static int sum(volatile char *p, int n) { int s = 0; while (n--) s += p[n]; return s; }
+    int far(int a, long b) {
+        volatile char pad[200];
+        unsigned char c = 254, k;
+        signed char e = -127;
+        int x = a, y = 3;
+        long l = b;
+        for (k = 0; k < 200; k++) pad[k] = k & 7;
+        c++; pu(c); c++; pu(c); c--; pu(c);
+        e--; pd(e); e--; pd(e);
+        pd(x + y); pd(x - y); pu(l + x > 0);
+        pu(sum(pad, 200));
+        pu((uint16_t)(l >> 16)); pu((uint16_t)l);
+        return x * y + pad[199];
+    }
+    """
+
+@test
+isa2_a_frame_past_127_bytes_is_reached_from_sp()
+    wrote(FAR_FRAME, ["INC [SP+201]", "INC [SP+200]", "DEC [SP+200]", "DEC [SP+202]", "LEA X, [SP+2]", "PUSH [SP+205]",
+        "ST [SP+209], X", "LD D, [SP+213]"], ["MOV X, SP"])
+
+// 254 stepped up twice wraps to 0 and back down to 255; −127 stepped down twice is −128, then 127
+// (C99 §6.3.1.3: the conversion is the implementation's, which keeps the low byte); −2 + 3, −2 − 3,
+// 0x12345 − 2 > 0; the sum of `k & 7` over 200 bytes, 25 × 28; the `long`'s words; −2 × 3 + 7.
+@test
+isa2_a_frame_past_127_bytes_runs()
+    val _ = runs(FAR_FRAME + "int main(void) { pd(far(-2, 0x12345L)); return 0; }\n", "255 0 255 -128 127 1 -5 1 700 1 9029 1 ")
+
+// -- pushed words and cleared ones ----------------------------------------------------------------
+
+@test
+isa2_arguments_are_pushed_from_memory()
+    wrote(raw"""
+        int g; int callee(int, int);
+        int f(int a, int *p) { return callee(g, a) + callee(0, *p); }
+        """, ["PUSH [g]", "PUSH [SP+", "PUSH [X+0]", "CLR D"], ["LD D, #0x0000"])
+
+// A static word, a local read twice (the second push reading two bytes further from the moved SP),
+// and words read through a pointer, each pushed as an argument.
+@test
+isa2_arguments_pushed_from_memory_arrive()
+    val _ = runs(raw"""
+        int g = 1234;
+        static int two(int a, int b) { return a * 10 + b; }
+        int main(void) {
+            volatile int x = 5;
+            int arr[2] = {3, 4};
+            int *volatile p = arr;
+            pd(two(g, x)); pd(two(x, g)); pd(two(x, x)); pd(two(p[1], *p));
+            g = -7; pd(two(g, g));
+            return 0;
+        }
+        """, "12345 1284 55 43 -77 ")

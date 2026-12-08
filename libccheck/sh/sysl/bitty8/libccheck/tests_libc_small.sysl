@@ -369,5 +369,7 @@ sm_sizes_and_costs_against_the_exact_tier()
 
     print(s"small size: the double transcendental functions' .text, exact ${tiers[0]} bytes, small ${tiers[1]}")
     assert(tiers[1] < 40960)
-    assert(tiers[1] * 3 < tiers[0] * 2)
+    // Three quarters, not two thirds, since b8cc wrote the operations on D: the exact tier's 64-bit
+    // integer arithmetic shrank by more than the small tier's polynomials (34604 of 46895).
+    assert(tiers[1] * 4 < tiers[0] * 3)
 end sm_sizes_and_costs_against_the_exact_tier

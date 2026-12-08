@@ -100,7 +100,7 @@ peep_effects_follow_the_flag_table_for_h()
     assert_eq(line_effect(Call(0), "strlen").writes & F_H, F_H)
 end peep_effects_follow_the_flag_table_for_h
 
-// §6 for the instructions b8cc does not write but the table still describes.
+// §6 for the operations on D and on the frame.
 @test
 peep_effects_of_the_operations_on_d_and_the_frame()
     assert_eq(effect(ClrD).writes, R_D | F_NZV)
@@ -325,24 +325,32 @@ peep_pushed_copy_with_no_use_drops_the_push_and_pop()
     assert_eq(peep([op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))), op(Pop(StackReg.X)), op(Ret)], R_D, false),
         "LD D, [SP+2]; RET")
 
-// The machine has `SBC r, #n`, but b8cc does not write it: a constant read by SBC stays on the stack.
+// A constant read by SBC becomes its immediate, `SBC r, #n` (§5).
 @test
-peep_pushed_copy_keeps_a_constant_for_sbc()
-    untouched([op(LdImm16(Word.D, 0x1234)), op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))),
+peep_pushed_copy_of_a_constant_for_sbc_becomes_its_immediate()
+    assert_eq(peep([op(LdImm16(Word.D, 0x1234)), op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))),
         op(Alu(Cmp, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Alu(Sbc, Reg.A, Src.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), jump("C", ".L1"),
-        op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)])
+        op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)]), "LD D, [SP+2]; CMP B, #0x34; SBC A, #0x12; JC .L1; INC B; .L1:; RET")
 
+// The word is kept on the stack; the load and its push are one `PUSH m` (`push_mem`).
 @test
 peep_pushed_copy_keeps_a_source_written_between()
     // `[SP+4]` after the push is `[SP+2]`, the word that was pushed.
-    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), op(LdImm16(Word.D, 5)), op(StMem16(Mem16.Stk(4), WordMem.D)),
+    val (s, p) = peeped([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), op(LdImm16(Word.D, 5)), op(StMem16(Mem16.Stk(4), WordMem.D)),
         op(Alu(Add, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Alu(Adc, Reg.A, Src.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), op(Ret)])
+
+    assert_eq(s, "PUSH [SP+2]; LD D, #0x0005; ST [SP+4], D; ADD B, [SP+0]; ADC A, [SP+1]; POP X; RET")
+    assert_eq(p.count("pushed_copy"), 0)
+    assert_eq(p.count("push_mem"), 1)
 
 @test
 peep_pushed_copy_keeps_a_source_reached_through_a_register_written_between()
-    untouched([op(LdMem16(WordMem.D, Mem16.IdxX(0))), op(Push(StackReg.D)), op(LdMem16(WordMem.X, Mem16.Stk(4))),
+    val (s, p) = peeped([op(LdMem16(WordMem.D, Mem16.IdxX(0))), op(Push(StackReg.D)), op(LdMem16(WordMem.X, Mem16.Stk(4))),
         op(LdMem16(WordMem.D, Mem16.IdxX(0))), op(Alu(Add, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Alu(Adc, Reg.A, Src.Mem(Mem8.Stk(1)))),
         op(Pop(StackReg.X)), op(Ret)])
+
+    assert_eq(s, "PUSH [X+0]; LD X, [SP+4]; LD D, [X+0]; ADD B, [SP+0]; ADC A, [SP+1]; POP X; RET")
+    assert_eq(p.count("pushed_copy"), 0)
 
 @test
 peep_pushed_copy_keeps_a_live_pop()
@@ -364,10 +372,14 @@ peep_pushed_copy_keeps_a_push_whose_word_is_written()
 peep_pushed_copy_keeps_a_push_when_sp_is_read()
     untouched([op(Push(StackReg.D)), op(MovXSp), op(LdMem16(WordMem.D, Mem16.IdxX(4))), op(Pop(StackReg.X)), op(Ret)])
 
+// In a `volatile` function the source is read once, where the push is: `PUSH m` reads it once too.
 @test
 peep_pushed_copy_keeps_the_source_in_a_volatile_function()
-    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(6))),
+    val (s, p) = peeped([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(6))),
         op(Alu(Add, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Alu(Adc, Reg.A, Src.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), op(Ret)], R_D, false)
+
+    assert_eq(s, "PUSH [SP+2]; LD D, [SP+6]; ADD B, [SP+0]; ADC A, [SP+1]; POP X; RET")
+    assert_eq(p.count("pushed_copy"), 0)
 
 // -- post_step --------------------------------------------------------------------------------------
 
@@ -587,3 +599,94 @@ peep_stack_adjust_reserves_with_pushes_and_frees_with_pops()
 peep_stack_adjust_keeps_x_for_a_long_result()
     untouched([op(AddImm16(AddReg.SP, 2)), op(Ret)], R_D | R_X)
     untouched([op(AddImm16(AddReg.SP, 6)), op(Ret)])
+
+// -- the operations on D, PUSH M, LEA and INC/DEC [SP+o] in the rules --------------------------------
+
+@test
+peep_push_mem_pushes_the_word_from_memory()
+    val (s, p) = peeped([Line.Ins(LdMem16(WordMem.D, Mem16.Abs(4)), "tab"), op(Push(StackReg.D)), Line.Ins(Call(0), "f"), op(Pop(StackReg.X)),
+        op(Ret)])
+
+    assert_eq(s, "PUSH [tab+4]; CALL (f); POP X; RET")
+    assert_eq(p.count("push_mem"), 1)
+
+@test
+peep_push_mem_keeps_d_or_the_flags_when_read()
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), op(Ret)])
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), jump("Z", ".L1"), op(LdImm16(Word.D, 1)), op(Ret), lab(".L1"),
+        op(LdImm16(Word.D, 2)), op(Ret)])
+
+// `PUSH m` is a push whose source is known: a read of the pushed word reads m.
+@test
+peep_pushed_copy_of_push_mem_reads_the_source()
+    val (s, p) = peeped([op(PushMem(Mem16.Stk(2))), op(LdMem16(WordMem.D, Mem16.Stk(6))), op(AddD(DSrc.Stk(0))), op(Pop(StackReg.X)), op(Ret)])
+
+    assert_eq(s, "LD D, [SP+4]; ADD D, [SP+2]; RET")
+    assert_eq(p.count("pushed_copy"), 1)
+
+// `ADD D` has no `[nn]` form: it becomes `ADD B` / `ADC A` of the word's bytes, which write H, so only
+// where H is dead (a `PUSH F` reads it).
+@test
+peep_pushed_copy_splits_an_operation_on_d_with_no_form_for_the_source()
+    assert_eq(peep([Line.Ins(PushMem(Mem16.Abs(4)), "tab"), op(LdMem16(WordMem.D, Mem16.Stk(4))), op(AddD(DSrc.Stk(0))), op(Pop(StackReg.X)),
+        op(Ret)]), "LD D, [SP+2]; ADD B, [tab+4]; ADC A, [tab+5]; RET")
+    untouched([Line.Ins(PushMem(Mem16.Abs(4)), "tab"), op(LdMem16(WordMem.D, Mem16.Stk(4))), op(AddD(DSrc.Stk(0))), op(Pop(StackReg.X)),
+        op(Push(StackReg.F)), op(Pop(StackReg.F)), op(Ret)])
+
+// A constant becomes `CMP D, #nn`; `SUB D` has no immediate form, so its word stays pushed.
+@test
+peep_pushed_copy_of_a_constant_for_an_operation_on_d()
+    assert_eq(peep([op(LdImm16(Word.D, 0x1234)), op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))), op(CmpD(DSrc.Stk(0))),
+        op(Pop(StackReg.X)), jump("C", ".L1"), op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)]), "LD D, [SP+2]; CMP D, #0x1234; JC .L1; INC B; .L1:; RET")
+    untouched([op(LdImm16(Word.D, 0x1234)), op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))), op(SubD(DMem.Stk(0))),
+        op(Pop(StackReg.X)), op(Ret)])
+
+// `INC [SP+o]` of the pushed word writes it; past it, `INC` and `ADC D` move with the other offsets.
+@test
+peep_pushed_copy_and_the_frame_operations()
+    untouched([op(Push(StackReg.D)), op(IncStk(0)), op(Pop(StackReg.D)), op(Ret)])
+    assert_eq(peep([op(Push(StackReg.D)), op(IncStk(5)), op(LdMem16(WordMem.D, Mem16.Stk(4))), op(AdcD(6)), op(Pop(StackReg.X)), op(Ret)]),
+        "INC [SP+3]; LD D, [SP+2]; ADC D, [SP+4]; RET")
+    // `LEA X` takes an address in the stack, which X may reach the pushed word by.
+    untouched([op(Push(StackReg.D)), op(LeaX(4)), op(LdMem16(WordMem.D, Mem16.IdxX(0))), op(Pop(StackReg.X)), op(Ret)])
+
+@test
+peep_add_commuted_adds_the_other_operand()
+    val (s, p) = peeped([op(Push(StackReg.D)), Line.Ins(LdImm16(Word.D, 0), "primes"), op(AddD(DSrc.Stk(0))), op(Pop(StackReg.X)), op(Ret)])
+
+    assert_eq(s, "ADD D, #primes; RET")
+    assert_eq(p.count("add_commuted"), 1)
+    assert_eq(peep([op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(6))), op(AddD(DSrc.Stk(0))), op(Pop(StackReg.X)), op(Ret)]),
+        "ADD D, [SP+4]; RET")
+
+@test
+peep_add_commuted_keeps_a_live_pop_and_the_pushed_word_itself()
+    untouched([op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(6))), op(AddD(DSrc.Stk(0))), op(Pop(StackReg.X)), op(Ret)], R_D | R_X)
+    untouched([op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(0))), op(AddD(DSrc.Stk(0))), op(Pop(StackReg.X)), op(Ret)])
+
+// `ADD D, #k` folds into the offset of a load through X — but not an `ADD D, #s` of a symbol.
+@test
+peep_offset_fold_of_add_d()
+    assert_eq(peep([op(AddD(DSrc.Imm(4))), op(MovPtrD(Ptr.X)), op(Ld(Reg.B, Src.Mem(Mem8.IdxX(2)))), op(Ld(Reg.A, Imm(0))), op(Ret)]),
+        "MOV X, D; LD B, [X+6]; LD A, #0x00; RET")
+    untouched([Line.Ins(AddD(DSrc.Imm(0)), "tab"), op(MovPtrD(Ptr.X)), op(Ld(Reg.B, Src.Mem(Mem8.IdxX(2)))), op(Ld(Reg.A, Imm(0))), op(Ret)])
+
+// `CMP D, #0` after a load sets what the load set but C; after `ADD D` its V too, so V must be dead;
+// after `ADC D` Z is sticky, not D's own.
+@test
+peep_zero_test_of_cmp_d()
+    assert_eq(peep([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(CmpD(DSrc.Imm(0))), jump("LT", ".L1"), op(Ret), lab(".L1"), op(Ret)]),
+        "LD D, [SP+2]; JLT .L1; RET; .L1:; RET")
+    assert_eq(peep([op(AddD(DSrc.Stk(2))), op(CmpD(DSrc.Imm(0))), jump("Z", ".L1"), op(Ret), lab(".L1"), op(Ret)]),
+        "ADD D, [SP+2]; JZ .L1; RET; .L1:; RET")
+    untouched([op(AddD(DSrc.Stk(2))), op(CmpD(DSrc.Imm(0))), jump("LT", ".L1"), op(Ret), lab(".L1"), op(Ret)])
+    untouched([op(AdcD(2)), op(CmpD(DSrc.Imm(0))), jump("Z", ".L1"), op(Ret), lab(".L1"), op(Ret)])
+
+// `ADD D, #k` is three bytes, as `ADD X, #k` is: X takes the step only where `INC`/`DEC X` is shorter.
+@test
+peep_add_via_x_and_post_step_of_add_d()
+    untouched([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(AddD(DSrc.Imm(100))), op(StMem16(Mem16.Stk(2), WordMem.D)), op(Ret)], 0)
+    assert_eq(peep([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(AddD(DSrc.Imm(1))), op(StMem16(Mem16.Stk(2), WordMem.D)), op(Ret)], 0),
+        "LD X, [SP+2]; INC X; ST [SP+2], X; RET")
+    assert_eq(peep([op(LdMem16(WordMem.D, Mem16.Stk(2))), op(Push(StackReg.D)), op(AddD(DSrc.Imm(1))), op(StMem16(Mem16.Stk(4), WordMem.D)),
+        op(Pop(StackReg.D)), op(Ret)]), "LD D, [SP+2]; MOV X, D; INC X; ST [SP+2], X; RET")

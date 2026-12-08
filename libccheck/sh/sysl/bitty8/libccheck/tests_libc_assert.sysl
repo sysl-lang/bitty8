@@ -208,14 +208,16 @@ assert_cost_per_assertion()
     val one = b8_compile(prelude + "#include <assert.h>\nvoid g(int);\nvoid f(int x) { assert(x); g(x); }\n").text_bytes
     val two = b8_compile(prelude + "#include <assert.h>\nvoid g(int);\nvoid f(int x) { assert(x); assert(x != 3); g(x); }\n").text_bytes
 
-    // `assert(x != 3)` costs four bytes more than `assert(x)`: its comparison.
+    // `assert(x != 3)` costs three bytes more than `assert(x)`: its comparison, `CMP D, #3` (four
+    // before b8cc wrote `CMP D`).
     assert_eq(one - none, 26)
-    assert_eq(two - one, 30)
+    assert_eq(two - one, 29)
 
     val member = CSource("__mica_assert.c", mica_text("src/assert/__mica_assert.c"))
     val on = libc_compiled(member)
     val off = libc_compiled(member, false)
 
-    assert_eq(text_size(on.text, on.text_bytes), 168)
-    // 177 from 175 at -O0: two zero bytes written `LD r, #0` where the first revision had `CLR r`.
-    assert_eq(text_size(off.text, off.text_bytes), 177)
+    assert_eq(text_size(on.text, on.text_bytes), 160)
+    // 160 and 166 from 168 and 177 when b8cc came to write `PUSH M`, `LEA X` and `CMP D`; 177 from 175
+    // at -O0 before that: two zero bytes written `LD r, #0` where the first revision had `CLR r`.
+    assert_eq(text_size(off.text, off.text_bytes), 166)

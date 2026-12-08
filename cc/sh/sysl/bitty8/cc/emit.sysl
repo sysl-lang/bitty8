@@ -3,7 +3,7 @@ module sh.sysl.bitty8.cc
 import sysl.buf.{Buf, buf}
 import sysl.container.{Map, map}
 import sysl.text.str_builder
-import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, Inst, Mem16, Mem8, Reg, RegMem, Src, Word, WordMem, encode, format}
+import isa.sh.sysl.bitty8.isa.{AddReg, AluOp, DMem, DSrc, DStkImm, Inst, Mem16, Mem8, Reg, RegMem, ShiftOp, Src, Word, WordMem, encode, format}
 
 // What the generator writes for a function: `isa` instruction values, labels and branches, kept apart
 // until the function is finished so the peephole pass (`peephole.sysl`) can rewrite them and the
@@ -67,6 +67,10 @@ abs_word(i: Inst) -> Option[u16] = i match
     StMem16(m, _) -> mem16_word(m)
     LdImm16(_, nn) -> Some(nn)
     AddImm16(_, nn) -> Some(nn)
+    PushMem(m) -> mem16_word(m)
+    AddD(DSrc.Imm(nn)) -> Some(nn)
+    CmpD(DSrc.Imm(nn)) -> Some(nn)
+    SbcD(DStkImm.Imm(nn)) -> Some(nn)
     Jmp(nn) -> Some(nn)
     Call(nn) -> Some(nn)
     _ -> None
@@ -220,13 +224,43 @@ impl Gen
     st16(*self, m: MemRef, p: WordMem)
         self.ins_sym(StMem16(mem16(m), p), mem_sym(m))
 
-    // `LD p, #n`, `n` taken as its 16 bits.
+    // `LD p, #n`, `n` taken as its 16 bits; `LD D, #0` is `CLR D`, the same flags in one byte.
     ld_imm16(*self, p: Word, n: i64)
+        if p == Word.D && u16.wrap(n) == 0 then return self.ins(ClrD)
+
         self.ins(LdImm16(p, u16.wrap(n)))
+    end ld_imm16
 
     // `ADD p, #n`, `n` taken as its 16 bits.
     add_imm16(*self, p: AddReg, n: i64)
         self.ins(AddImm16(p, u16.wrap(n)))
+
+    // The 16-bit operations on D (`docs/bitty8.md` §5): `ADD D, [SP+o]`, `ADD D, #n` (`n` taken as
+    // its 16 bits), `ADC D, [SP+o]`, `SUB D, [SP+o]`, `SBC D, [SP+o]`, `CMP D, [SP+o]`, `CMP D, #n`,
+    // and the shifts.
+    add_d(*self, o: i64)
+        self.ins(AddD(DSrc.Stk(u8(o))))
+
+    add_d_imm(*self, n: i64)
+        self.ins(AddD(DSrc.Imm(u16.wrap(n))))
+
+    adc_d(*self, o: i64)
+        self.ins(AdcD(u8(o)))
+
+    sub_d(*self, o: i64)
+        self.ins(SubD(DMem.Stk(u8(o))))
+
+    sbc_d(*self, o: i64)
+        self.ins(SbcD(DStkImm.Stk(u8(o))))
+
+    cmp_d(*self, o: i64)
+        self.ins(CmpD(DSrc.Stk(u8(o))))
+
+    cmp_d_imm(*self, n: i64)
+        self.ins(CmpD(DSrc.Imm(u16.wrap(n))))
+
+    shift_d(*self, op: ShiftOp)
+        self.ins(ShiftD(op))
 
     // `CALL f`.
     call_sym(*self, f: string)
