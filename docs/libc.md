@@ -205,24 +205,35 @@ removed, are absent too.
 The library's tests are in two places. **mica's own suite is in mica's repository**, under
 `libc/tests/` (`libc/tests/README.md`): a C program `tests/<area>/<name>.c` and beside it the exact
 stdout it must print (`<name>.out`, or `<name>.int16.out` and `<name>.int32.out` where the widths of
-`int` differ), its exit status (`.exit`), its stdin (`.in`), its output with a binary32 `double`
-(`.double32.out`) or a signed plain `char` (`.signed-char.out`) where it is run that way too, and the
-calendar time it runs at (`.time`); the headers at the top of `tests/` (`test.h`, the `*_prelude.h`
-files) are the programs' helpers. Nothing in it names Bitty8, so another toolchain can run the same
-suite with a runner of its own. Bitty8's runner is `libccheck/…/mica_tests.sysl`: the files are read
-into the test binary while it is compiled (`embed_dir`, which `libc_sources.sysl` keeps out of the
-toolchain's own copy of mica), each program is compiled by `cc` and run over the whole of `libc.b8a`
-in every variant below, each library built once for all of them, and every program whose output or
-status differs is named with what it printed beside what it was to print. The number of programs and
-of runs is pinned (`tests_mica.sysl`), so a test that vanishes from `libc/tests/` fails the suite, as
-does a file the format does not know, a program with no `.out` and an expectation with no program.
+`int` differ), its exit status (`.exit`, 134 for an abort), its stdin (`.in`), its stderr (`.err`,
+or `.merged.out` for the two streams interleaved), the streams that are terminals (`.ttys`), the files
+its root starts with and ends with (`<name>.files/`, `<name>.after/`), a refusal to compile
+(`.nocompile`, or a width's own), its output with a binary32 `double` (`.double32.out`) or a signed
+plain `char` (`.signed-char.out`) where it is run that way too, and the calendar time it runs at
+(`.time`); the headers at the top of `tests/` (`test.h`, the `*_prelude.h` files) are the programs'
+helpers. Nothing in `tests/` names Bitty8, so another toolchain can run the same suite with a runner
+of its own; what is the Bitty8 port's — its stubs, its heap's layout over `_sbrk`, its console, its
+sandbox, its headers' values — is in `libc/arch/bitty8/tests/`, in the same format. Expected values
+the tests used to compute in sysl — `ctype.h`'s classes, the `rand_r` and `drand48` sequences, the
+printf, strtod, `math.h` and transcendental vectors — are computed by mica's oracles, the sysl
+programs of `libc/tests/gen/`, and committed as `.out` files (`libc/tests/README.md` § The oracles).
 
-What stays in Bitty8, as sysl in `libccheck/`, is what is the toolchain's or the port's rather than
-the library's output: programs whose expected value the test computes (`ctype.h`'s classes, `rand`'s
-sequence, the vectors), sizes, budgets, steps and the members a program links, the heap's Bitty8
-layout over `_sbrk`, `b8cc`'s wide literals, the programs run beneath a scratch root with fixtures and
-the files they leave (`expect_files`), the console library, `assert`'s line numbers, the portable
-core (`Library.Portable`) and the port's own tests.
+Bitty8's runner is `libccheck/…/mica_tests.sysl`: the files are read into the test binary while it
+is compiled (`embed_dir`, which `libc_sources.sysl` keeps out of the toolchain's own copy of mica),
+`tests/` and `arch/bitty8/tests/` alone of `arch/`; each program is compiled by `cc` under its own
+name and run over the whole of `libc.b8a` in every variant below, each library built once for all of
+them, beneath a fresh root holding its `.files/` where it has one, and every program whose stdout,
+stderr, status or files differ is named with what it did beside what it was to do, compared as
+bytes. The number of programs, of runs and of each kind is pinned (`tests_mica.sysl`), so a test that
+vanishes from `libc/tests/` fails the suite, as does a file the format does not know, a program with
+no `.out` and an expectation with no program.
+
+What stays in Bitty8, as sysl in `libccheck/`, is what is the toolchain's rather than the library's
+output: sizes, budgets, steps, archive bytes and the members a program links; the run's whole 16-bit
+status word; `b8cc`'s wide literals; where the link puts `__heap_start`; `mica`'s `errno.h` held to
+`docs/abi.md`; a library built another way than the whole of `libc.b8a` — the portable core
+(`Library.Portable`), the small math tier (`-mmath=small`, `tests_libc_small.sysl`) and a binary32
+`double`'s library text; and the hosted tests.
 
 The tests in `libccheck/` are their own workspace member (module
 `sh.sysl.bitty8.libccheck`), apart from the compiler's in `cc/`. They build `libc.b8a` from every
@@ -241,18 +252,20 @@ is one of three things:
 - **this document's** answer, where Bitty8's differs from a host's or C99 leaves it to the library
   (`%p`, `(null)`, a NaN's sign, errno, `abort` not flushing, the heap's layout);
 - **captured once** from host clang: a throwaway program built by host clang over the host's C
-  library and run, its output pasted into the test. Large ones live in vectors files beside the tests
-  (`tests_libc_math_vectors.sysl`, `tests_libc_printf_float_vectors.sysl`,
-  `tests_libc_strtod_vectors.sysl`), each output as an array of its lines; a test whose value is
-  captured is backed by one that checks the same functions against digits computed independently
-  (`pff_correctly_rounded_against_exact_digits`, `std_correctly_rounded_against_exact_decimals`). A
-  new captured value is made the same way: write the program, build it with host clang, run it, paste
-  what it printed.
+  library and run, its output pasted into the oracle's tables (`libc/tests/gen/math.sysl`,
+  `printf_float.sysl`, `strtod.sysl`), each output as an array of its lines; the tables the portable
+  core's tests use stay beside them here (`tests_libc_printf_float_vectors.sysl`,
+  `tests_libc_strtod_vectors.sysl`). A test whose value is captured is backed by one that checks the
+  same functions against digits computed independently (`pff_correctly_rounded_against_exact_digits`,
+  `std_correctly_rounded_against_exact_decimals`). A new captured value is made the same way: write
+  the program, build it with host clang, run it, paste what it printed.
 
 The transcendental functions are held to fixed vectors of their own (§ Transcendental functions), the
 float ones also to vectors of their own methods (§ The float forms): each expected result the
-correctly rounded float, from a reference computed once far beyond a float's halfway points. That
-a program of float functions links no double arithmetic is checked on the linked program itself.
+correctly rounded float, from a reference computed once far beyond a float's halfway points. The
+programs check themselves and print a report, which mica's `transcend/` holds whole (written by
+`libc/tests/gen/transcend.sysl`). That a program of float functions links no double arithmetic is
+checked on the linked program itself.
 
 The portable core is tested alone as well (§ Porting): `Library.Portable` is the library with the
 core's own C in place of every member the Bitty8 port supplies its own way, and
@@ -910,7 +923,7 @@ what the classic libraries (fdlibm and its descendants) give for most functions,
 Measured over each function's edges, hard cases and a few thousand random samples against a
 correctly rounded reference, the largest error found was 0.72 ulp (`erfc` near 0.58; `tan` 0.68,
 `expm1` 0.61, every other under 0.6), and `lgamma` near its zeros 2^-57 absolutely; the suite holds
-fixed vectors of these to the contract (`tests_libc_transcend.sysl`).
+fixed vectors of these to the contract (mica's `tests/transcend/`, written by `tests/gen/transcend.sysl`).
 
 **How.** Every function reduces its argument exactly or far beyond a double's precision,
 approximates on a small interval with a polynomial or rational function whose coefficients were
@@ -1018,7 +1031,7 @@ reference far more precise than a float's halfway points, the largest errors wer
 
 and no result that is a float came out as any other; `lgammaf` near its zeros, 2^-28.3 absolutely.
 The suite holds fixed vectors of each function's switch points, hard cases, worst arguments and a
-sample to the contract (`tests_libc_transcend_f_vectors.sysl`).
+sample to the contract (mica's `tests/transcend/trnf_*`, from `tests/gen/transcend.sysl`'s `tvf_` tables).
 
 **How.** A value carried beyond a float's 24 bits is a pair hi + lo of floats. A product is made exact
 by splitting each factor into its top 12 bits and the rest, every partial product then exact

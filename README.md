@@ -32,7 +32,7 @@ A sysl workspace of several projects:
 | `objdump/` | the object dumper library; `bin/b8objdump.sysl` is its command, `b8objdump file.b8o\|lib.b8a`; beside it `bin/b8nm.sysl`, `b8nm [-n] [-u] [-g] [-A] file…`, lists symbols as Unix `nm`, and `bin/b8size.sysl`, `b8size [-t] file…`, prints text, data and bss sizes as Berkeley `size` (`docs/object-format.md` § Tools) |
 | `e2e/` | the whole toolchain in-process, from assembly source to a checked run, over `tests/asm/` |
 | `cc/` | the C compiler — lexer, preprocessor, parser to a syntax tree with spans and diagnostics, a printer back to C, the type checker and the code generator to Bitty8 assembly (`docs/cc.md`); `bin/b8cc.sysl` is its command, a driver like `cc` — `b8cc [-c\|-S\|-E] [-o out] file…` compiles `.c`, assembles `.s` and links them with `.b8o` and `.b8a` files against a sysroot that `b8cc --make-sysroot DIR` builds from the sources it carries |
-| `libccheck/` | the C library's tests run on Bitty8: the runner of mica's own suite (`libc/tests/`, a C program and its expected output each), and the tests that are the toolchain's or the port's — programs over `libc.b8a` run in the emulator through `cc`'s harness (`expect_run`), at both widths of `int` with the peephole pass on and off, each held to the output, status and files its test writes down — plainly right values, `docs/libc.md`'s, or host clang's captured once by a throwaway program and pasted in (`docs/libc.md` § Testing) |
+| `libccheck/` | the C library's tests run on Bitty8: the runner of mica's own suite (`libc/tests/` and the port's `libc/arch/bitty8/tests/`, a C program and its expected stdout, stderr, status and files each, the sweeps' and vectors' expectations computed by mica's oracles in `libc/tests/gen/`), at both widths of `int` with the peephole pass on and off; and the tests that are the toolchain's — sizes, steps, the members a program links, the portable core, the small math tier, the binary32 `double` — programs over `libc.b8a` run in the emulator through `cc`'s harness (`expect_run`) (`docs/libc.md` § Testing) |
 | `rt/` | the runtime in assembly: `crt0` and the compiler's helpers, built into `libb8rt.b8a` (`docs/runtime.md`) |
 | `rtcheck/` | builds `libb8rt.b8a` from `rt/` and `libb8host.b8a` from `sys/hosted/` in-process and runs every helper, `crt0` and `_sbrk` in the emulator, each result held to one captured once from host arithmetic — a sample written out case by case, the larger edge sets as digests (`docs/runtime.md` § Testing) |
 | `sys/hosted/` | the emulator's system stubs in assembly — `_read`, `_write`, `_open`, `_close`, `_lseek`, `_isatty`, `_unlink`, `_rename`, `_exit`, `_abort`, `_sbrk` and `__b8_errno` — built into `libb8host.b8a` (`docs/abi.md` § Stubs) |
@@ -204,8 +204,9 @@ address types, `libgen.h`, `search.h`, `fnmatch.h`, `unistd.h`'s `getopt`, `getl
 `strptime` and their fellows, and C23's `timegm`. It is **mica**, a portable core in plain C99 over the system
 stubs with a small porting interface (`docs/libc.md` § Porting); the Bitty8 port adds `setjmp`,
 `longjmp`, the weak float hook and the decimal conversions' inner loops in assembly, and the core's
-own C for those loops is tested alone too. It is compiled by `cc` and checked by `libccheck` against
-fixed expected results, the portable ones captured once from the host's C library.
+own C for those loops is tested alone too. It is compiled by `cc` and checked by `libccheck`, which
+runs mica's own suite — C programs and their expected results, the computed ones written by mica's
+oracles, many captured once from the host's C library — and the toolchain's own tests.
 
 ## License
 
