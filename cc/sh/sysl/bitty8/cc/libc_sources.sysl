@@ -92,7 +92,7 @@ private header_name(path: string) -> string = path[path.index_of("include/").unw
 // The library's public headers for a sysroot configured by `c`, by their names under `include/`: the
 // core's (`libc/include/`) and the port's (`libc/arch/bitty8/include/`: `errno.h`, `setjmp.h` and
 // `sys/b8stubs.h`, whose values are Bitty8's). `limits.h`, `stdint.h`, `inttypes.h`, `stddef.h`,
-// `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
+// `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h`, `strings.h`, `search.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
 // (`header_values`), and `b8config.h` is `c` itself (`config_header`); the rest are as they are in the
 // tree. The library is compiled over the same headers it is installed with (`libc_compiled`).
 libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
@@ -128,6 +128,10 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/sys/socket.h"))
     h.push(header("include/netinet/in.h"))
     h.push(header("include/arpa/inet.h"))
+    h.push(header("include/libgen.h"))
+    h.push(template("include/search.h"))
+    h.push(header("include/fnmatch.h"))
+    h.push(header("include/unistd.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -444,9 +448,11 @@ end libc_multibyte_sources
 
 // POSIX.1-2024's functions that need no system (`docs/libc.md` § POSIX strings, § The environment,
 // § Pseudo-random numbers, § Memory allocation, § POSIX input and output, § Memory streams, § Byte order,
-// § Internet addresses): `string.h`'s and `strings.h`'s, `stdlib.h`'s — the environment, `rand_r` and the
-// 48-bit generator, `posix_memalign`, `reallocarray` and `qsort_r` — `stdio.h`'s getline, asprintf and
-// memory streams, `endian.h`'s byte swaps, and `arpa/inet.h`'s and `netinet/in.h`'s.
+// § Internet addresses, § Path names, § Search tables, § Pattern matching, § Command options, § Time):
+// `string.h`'s and `strings.h`'s, `stdlib.h`'s — the environment, `rand_r` and the 48-bit generator,
+// `posix_memalign`, `reallocarray` and `qsort_r` — `stdio.h`'s getline, asprintf and memory streams,
+// `endian.h`'s byte swaps, `arpa/inet.h`'s and `netinet/in.h`'s, `libgen.h`'s, `search.h`'s, `fnmatch`,
+// `unistd.h`'s getopt and its variables, and `time.h`'s `gmtime_r`, `localtime_r`, `timegm` and `strptime`.
 libc_posix_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
@@ -468,6 +474,18 @@ libc_posix_sources() -> Buf[CSource]
     for name in ["htonl", "htons", "ntohl", "ntohs", "inet_pton", "inet_ntop"] do b.push(core(s"src/arpa/${name}.c"))
 
     for name in ["in6addr_any", "in6addr_loopback", "__mica_in6_is"] do b.push(core(s"src/netinet/${name}.c"))
+
+    for name in ["basename", "dirname"] do b.push(core(s"src/libgen/${name}.c"))
+
+    for name in ["hcreate", "hsearch", "hdestroy", "lfind", "lsearch", "tsearch", "tfind", "tdelete", "twalk", "insque",
+            "remque"]
+        b.push(core(s"src/search/${name}.c"))
+
+    b.push(core("src/fnmatch/fnmatch.c"))
+
+    for name in ["getopt", "optarg", "optind", "opterr", "optopt"] do b.push(core(s"src/unistd/${name}.c"))
+
+    for name in ["gmtime_r", "localtime_r", "timegm", "strptime"] do b.push(core(s"src/time/${name}.c"))
 
     b
 end libc_posix_sources
@@ -888,9 +906,11 @@ alias_member(name: string, target: string) -> AsmFile =
 
 // The internal headers a library source includes by their bare names, by their paths under `libc/`:
 // the core's `internal/__stdio.h`, `stdlib/__heap.h`, `internal/__fp.h`, `math/__math.h`,
-// `signal/__signal.h` and `time/__time.h`, and the port's `__port.h`.
+// `signal/__signal.h`, `time/__time.h`, `stdlib/__rand48.h` and `search/__search.h`, and the port's
+// `__port.h`.
 val LIBC_INTERNAL_HEADERS = ["src/internal/__stdio.h", "src/stdlib/__heap.h", "src/internal/__fp.h", "src/math/__math.h",
-    "src/signal/__signal.h", "src/time/__time.h", "src/stdlib/__rand48.h", "arch/bitty8/src/__port.h"]
+    "src/signal/__signal.h", "src/time/__time.h", "src/stdlib/__rand48.h", "src/search/__search.h",
+    "arch/bitty8/src/__port.h"]
 
 // What the compiler makes of the library source `s`, with the library's headers as `<…>` and the
 // internal headers beside it (`LIBC_INTERNAL_HEADERS`), as a build of the tree finds them on its

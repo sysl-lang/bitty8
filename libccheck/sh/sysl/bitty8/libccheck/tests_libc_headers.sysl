@@ -227,9 +227,11 @@ lib_putchar_of_a_negative_c_answers_its_low_byte()
 // `mbrtowc` within 384, the wide input and output — the wide stream functions, the two wide families, the
 // wide builds of `__format`, `__mica_scan` and `__mica_scan_float`, the wide conversions and their hooks —
 // within 7808, `wcsftime` within `strftime`'s 3392, POSIX.1-2024's functions that need no system —
-// `libc_posix_sources`, their 51 members — within 8704, of which the memory streams — `__mica_mem_open`,
+// `libc_posix_sources`, their 74 members — within 13824, of which the memory streams — `__mica_mem_open`,
 // `fmemopen` and `open_memstream` — within 2048, `inet_pton` and `inet_ntop` within 1792, the 48-bit
-// generator — `__mica_rand48` and the ten functions over it — within 960 and `getdelim` within 320, and
+// generator — `__mica_rand48` and the ten functions over it — within 960, `getdelim` within 320,
+// `libgen.h` — `basename` and `dirname` — within 320, `search.h`'s eleven within 1152, `fnmatch`
+// within 1152, `getopt` within 512 and `strptime` within 3072, and
 // of the transcendental functions' C, exp — `exp`,
 // `__mica_expk`, `__mica_poly`, `__mica_scaled` and `__mica_scale2` — within its 2752, sin — `sin`,
 // `__mica_rem_pio2`, the two kernels, `__mica_mul_dd`, `__mica_poly` and `__mica_tiny` — within its 7680, pow —
@@ -292,6 +294,13 @@ lib_function_sizes_and_the_budgets()
     var inet_total: i64 = 0
     var rand48_total: i64 = 0
     var getdelim_total: i64 = 0
+    var libgen_total: i64 = 0
+    var search_total: i64 = 0
+    var fnmatch_total: i64 = 0
+    var getopt_total: i64 = 0
+    var strptime_total: i64 = 0
+    val search_set = ["hcreate.c", "hsearch.c", "hdestroy.c", "lfind.c", "lsearch.c", "tsearch.c", "tfind.c", "tdelete.c", "twalk.c",
+        "insque.c", "remque.c"]
     var wide_names: Buf[string] = buf()
     var posix_names: Buf[string] = buf()
 
@@ -336,6 +345,16 @@ lib_function_sizes_and_the_budgets()
         if name.ends_with("rand48.c") || name == "seed48.c" || name == "lcong48.c" then rand48_total += n
 
         if name == "getdelim.c" then getdelim_total += n
+
+        if name == "basename.c" || name == "dirname.c" then libgen_total += n
+
+        if search_set.contains(name) then search_total += n
+
+        if name == "fnmatch.c" then fnmatch_total += n
+
+        if name == "getopt.c" then getopt_total += n
+
+        if name == "strptime.c" then strptime_total += n
 
         if i < console.len() then core_total += n
 
@@ -405,6 +424,7 @@ lib_function_sizes_and_the_budgets()
     print(s"libc size: the multibyte and wide characters ${wide_total} bytes, mbrtowc ${mbrtowc_total} bytes")
     print(s"libc size: the wide input and output ${wio_total} bytes, wcsftime ${wcsftime_total} bytes")
     print(s"libc size: POSIX's ${posix_total} bytes, the memory streams ${memstream_total} bytes, inet_pton and inet_ntop ${inet_total} bytes, the 48-bit generator ${rand48_total} bytes, getdelim ${getdelim_total} bytes")
+    print(s"libc size: libgen.h ${libgen_total} bytes, search.h ${search_total} bytes, fnmatch ${fnmatch_total} bytes, getopt ${getopt_total} bytes, strptime ${strptime_total} bytes")
     print(s"libc size: math.h ${math_total} bytes, printf with floating conversions ${float_printf} bytes, strtod ${float_strtod} bytes")
     print(s"libc size: the transcendental functions ${trans_total} bytes, exp ${exp_total} bytes, sin ${sin_total} bytes, pow ${pow_total} bytes")
     print(s"libc size: the float members ${floats_total} bytes, expf ${expf_total} bytes, sinf ${sinf_total} bytes, powf ${powf_total} bytes")
@@ -430,11 +450,16 @@ lib_function_sizes_and_the_budgets()
     assert(mbrtowc_total < 384)
     assert(wio_total < 7808)
     assert(wcsftime_total < 3392)
-    assert(posix_total < 8704)
+    assert(posix_total < 13824)
     assert(memstream_total < 2048)
     assert(inet_total < 1792)
     assert(rand48_total < 960)
     assert(getdelim_total < 320)
+    assert(libgen_total < 320)
+    assert(search_total < 1152)
+    assert(fnmatch_total < 1152)
+    assert(getopt_total < 512)
+    assert(strptime_total < 3072)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
@@ -475,6 +500,9 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do print(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     print(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
+    // 167289 and 51686 from 160644 and 45041 when mica took the rest of POSIX.1-2024's functions that
+    // need no system (`libgen.h`, `search.h`, `fnmatch`, `getopt`, `gmtime_r`, `localtime_r`, `timegm`,
+    // `strptime`).
     // 160644 and 45041 from 151627 and 36024 when mica took POSIX.1-2024's functions that need no
     // system (`libc_posix_sources`, `__mica_lseek` and the stream core's pointers to the stubs).
     // 151627 and 36024 from 151588 and 35983 when b8cc came to multiply by a constant inline
@@ -487,8 +515,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 160644)
-    assert_eq(off_int, 45041)
+    assert_eq(off, 167289)
+    assert_eq(off_int, 51686)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
@@ -509,7 +537,7 @@ private val locale_sources = ["setlocale.c", "localeconv.c", "__mica_localeconv.
 private val time_sources = ["clock.c", "difftime.c", "mktime.c", "time.c", "asctime.c", "ctime.c", "gmtime.c", "localtime.c",
     "strftime.c", "__mica_tm.c", "__mica_time_names.c"]
 
-// Each function is its own member, named after it: the 457 C sources, then the 77 assembly members —
+// Each function is its own member, named after it: the 480 C sources, then the 77 assembly members —
 // setjmp and longjmp, the float, scan and wide hooks, the six inner loops of the decimal conversions, and the 64
 // functions that are another under a second name. (`__mica_atan_k` also defines `__mica_atan_big`, which
 // shares its table.)
@@ -547,7 +575,9 @@ lib_archive_has_one_member_per_function()
         "lrand48.s nrand48.s mrand48.s jrand48.s srand48.s seed48.s lcong48.s posix_memalign.s reallocarray.s qsort_r.s " +
         "getdelim.s getline.s asprintf.s vasprintf.s __mica_mem_open.s fmemopen.s open_memstream.s __mica_bswap16.s " +
         "__mica_bswap32.s __mica_bswap64.s htonl.s htons.s ntohl.s ntohs.s inet_pton.s inet_ntop.s in6addr_any.s " +
-        "in6addr_loopback.s __mica_in6_is.s " +
+        "in6addr_loopback.s __mica_in6_is.s basename.s dirname.s hcreate.s hsearch.s hdestroy.s lfind.s lsearch.s tsearch.s " +
+        "tfind.s tdelete.s twalk.s insque.s remque.s fnmatch.s getopt.s optarg.s optind.s opterr.s optopt.s gmtime_r.s " +
+        "localtime_r.s timegm.s strptime.s " +
         "__mica_format_float.s __mica_scan_float.s __mica_wscan_float.s __mica_fpwork.s __mica_unpack.s __mica_pack.s " +
         "__mica_strtod.s strtod.s strtof.s atof.s wcstod.s wcstof.s __mica_integral.s __mica_remainder.s __mica_fma.s " +
         "__mica_fpclassify.s __mica_fpclassifyf.s __mica_signbit.s __mica_signbitf.s __mica_islessgreater.s " +
@@ -576,7 +606,7 @@ lib_archive_has_one_member_per_function()
         "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +
         "log10l.s log1pl.s powl.s cbrtl.s hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s " +
         "coshl.s tanhl.s asinhl.s acoshl.s atanhl.s erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 534)
+    assert_eq(m.len(), 557)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]
