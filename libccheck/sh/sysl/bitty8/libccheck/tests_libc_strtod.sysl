@@ -4,13 +4,10 @@ module sh.sysl.bitty8.libccheck
 import sysl.buf.{Buf, buf}
 import cc.sh.sysl.bitty8.cc.*
 
-// `strtod`, `strtof`, `strtold` and `atof` (`docs/libc.md` § strtod). Each result is printed as its
-// bits, with whether errno became ERANGE and how far the end pointer moved, and held, with the
-// peephole pass on and off and with `-mint32` (`libc_expect`), to what host clang's C library printed
-// for it, captured once into `tests_libc_strtod_vectors.sysl`: that strtod is correctly rounded
-// (`std_correctly_rounded_against_exact_decimals` holds this one to exact decimals computed here), so
-// there is one right answer. Where C99 and the host differ (a NaN's n-char-sequence, a NaN's sign) the
-// program is held to the text.
+// `strtod` (`docs/libc.md` § strtod) over the portable core, a build only Bitty8 makes. What strtod
+// reads is mica's own suite (`libc/tests/strtod/`, written by its oracle `libc/tests/gen/strtod.sysl`);
+// here, some of the same programs over the core's own C in place of the port's assembly. `exact_decimal`
+// also checks what scanf reads (`tests_libc_scanf.sysl`).
 
 private val std_prelude = raw"""
     #include <errno.h>
@@ -82,15 +79,10 @@ end padded
 
 // -- exact decimals -------------------------------------------------------------------------------
 
-// This strtod rounds the exact halfway point between 1 and its successor to even, and a digit 800
-// places on decides it either way; the halfway point between 0 and the least subnormal likewise; and
-// the classic hard input 2.2250738585072011e-308 gives the greatest subnormal. Host clang's strtod
-// read the same when the vectors were captured, which is what makes its captured answers right ones.
-@test
-std_correctly_rounded_against_exact_decimals()
-    exact_decimals(Library.Core)
-
-// The program of `std_correctly_rounded_against_exact_decimals`, over `library`.
+// mica's `std_correctly_rounded_against_exact_decimals` over `library`: the exact halfway point between
+// 1 and its successor rounds to even, and a digit 800 places on decides it either way; the halfway
+// point between 0 and the least subnormal likewise; and 2.2250738585072011e-308 gives the greatest
+// subnormal.
 private exact_decimals(library: Library, steps: u64 = STEPS)
     val tie = exact_decimal(u8192(0x20_0000_0000_0001), -53)
 
@@ -112,47 +104,7 @@ std_the_portable_core_reads_the_same()
     std_expect("sd", long_halfway_inputs()[0..<6], 3, std_long_halfway_strings_out[0..<6], Library.Portable, PORTABLE_STEPS)
     std_expect("sd", paxsons_hard_cases, 15, std_paxsons_hard_cases_out, Library.Portable, PORTABLE_STEPS)
 
-// -- the design ----------------------------------------------------------------------------------
-
-// The subject sequence of C99 §7.20.1.3: leading white space, a sign, then a decimal with an optional
-// point and exponent, a hexadecimal one with an optional binary exponent, `inf` or `infinity`, or
-// `nan` with an optional n-char-sequence, each in either case; the end pointer just past the longest
-// such prefix, and at the start of the whole string when there is none.
-@test
-std_the_forms_and_the_end_pointer()
-    std_expect("sd", ["0", "-0", "+1", " \\t\\n\\v\\f\\r3.25x", "1.", ".5", "-.5e-1", "00.00e0", "1e", "1e+", "1e-x", "1e+2x", ".e1", ".",
-        "+", "-", "", "x", "+-3", "- 3", "1.5e3", "1.5E+3", "15e-1", "0.000001e6", "123456789012345678901234567890", "1e5000000000",
-        "1e-5000000000", "0e5000000000", "inf", "-INF", "infinity", "Infinity", "iNfInItY", "infin", "infx", "in", "nan", "NAN", "-nan",
-        "nan(", "nan()", "nan(abc_123)", "nan(x", "nAn(Z)z", "na"], 50, std_the_forms_and_the_end_pointer_out)
-
-@test
-std_hexadecimal_forms()
-    std_expect("sd", ["0x1p-2", "0X.8P1", "0x1", "0x1.", "0x.8", "0xA.8p-3", "-0x1.fffffffffffffp1023", "0x1.fffffffffffff7ffp1023",
-        "0x1.fffffffffffff8p1023", "0x1p1024", "0x1p-1074", "0x1p-1075", "0x1.0000000000001p-1075", "0x0.0000000000001p-1022",
-        "0x1.fffffffffffff8p-1023", "0x1.fffffffffffff7p-1023", "0x1.00000000000008p0", "0x1.00000000000018p0",
-        "0x1.000000000000081p0", "0x1.0000000000000800000000000000000000001p0", "0x0p99999999999", "0x", "0x.p1", "0xp1", "0x1p",
-        "0x1p+", "0x1p-x", "0x00000000000000000000000001p0", "0x.00000000000000000000001p92", "0x1234567890abcdefABCDEFp-80"], 50, std_hexadecimal_forms_out)
-
-// Overflow is ±HUGE_VAL and ERANGE; a result that is subnormal or zero and not exact sets ERANGE too
-// (C99 leaves that to the implementation; this library and the host agree), an exact subnormal and an
-// exact zero do not, and a value just below DBL_MIN that rounds up to it does not either.
-@test
-std_range_errors()
-    std_expect("sd", ["1.7976931348623157e308", "1.7976931348623158e308", "1.7976931348623159e308", "-1e309", "1e400",
-        "2.2250738585072014e-308", "2.2250738585072013e-308", "2.2250738585072012e-308", "2.22507385850720113605e-308", "1e-320",
-        "4.9406564584124654e-324", "2.4703282292062327e-324", "2.4703282292062328e-324", "1e-400", "-1e-400", "0e-400",
-        "0x1p-1074", "3e-324", "7e-324"], 20, std_range_errors_out)
-
-// Rounding is once, to nearest with ties to even, whatever the number of digits: each halfway point
-// below — between 1 and its successor, at the edge of the subnormals, between the two greatest doubles,
-// and between DBL_MAX and the overflow threshold — exactly, then with a nonzero digit 800 places on,
-// then with its last digit lowered and 800 nines after it. These strings have 760 to 1600 digits; past
-// 768 significant ones a digit only says whether anything follows.
-@test
-std_long_halfway_strings()
-    std_expect("sd", long_halfway_inputs().view(), 3, std_long_halfway_strings_out)
-
-// The inputs of `std_long_halfway_strings`, three for each halfway point.
+// The inputs of mica's `std_long_halfway_strings`, three for each halfway point.
 private long_halfway_inputs() -> Buf[string]
     val ties = [exact_decimal(u8192(0x20_0000_0000_0001), -53), exact_decimal(u8192(0x20_0000_0000_0003), -53),
         exact_decimal(1, -1075), exact_decimal(3, -1075), exact_decimal(u8192(0x3F_FFFF_FFFF_FFFF), -1075),
@@ -176,10 +128,6 @@ end long_halfway_inputs
 // Vern Paxson's hard inputs for double (A Program for Testing IEEE Decimal–Binary Conversion, 1991):
 // each lies very close to a halfway point, so it takes many digits to round, and the others close to the
 // edges of the exponent range.
-@test
-std_paxsons_hard_cases()
-    std_expect("sd", paxsons_hard_cases, 15, std_paxsons_hard_cases_out)
-
 private val paxsons_hard_cases = ["9e-265", "85e-37", "623e+100", "3571e+263", "81661e+153", "920657e-23", "4603285e-24",
     "87575437e-309", "245540327e+122", "6138508396e+185", "83356057653e+193", "619534293513e+124", "2335141086879e+218",
     "36167929443327e-159", "609610927149051e-255", "3743626360493413e-165", "94080055902682397e-242", "899810892172646163e+283",
@@ -187,53 +135,3 @@ private val paxsons_hard_cases = ["9e-265", "85e-37", "623e+100", "3571e+263", "
     "5e-20", "67e+14", "985e+15", "7693e-42", "55895e-16", "996622e-44", "7038531e-32", "60419369e-46", "702990899e-20",
     "6930161142e-48", "25933168707e+13", "596428896559e+20", "3.4e-310", "2.2250738585072012e-308", "0.1", "0.3",
     "9007199254740993", "9007199254740995", "1e23", "8.98846567431158e307", "4.940656458412465441765687928682213723651e-324"]
-
-// Round trips: a double printed with %.17g, %.20e or %a reads back as itself, for random doubles of
-// any exponent and of exponents near 1. Both libraries print and read, so the strings are compared too.
-@test
-std_round_trips_of_random_doubles()
-    val want = std_round_trips_of_random_doubles_out
-    var at: usize = 0
-
-    for (seed, wide, count, format) in [(11, true, 6, "%.17g"), (12, false, 30, "%.17g"), (13, false, 20, "%.20e"), (14, true, 40, "%a")]
-        val text = std_prelude + s"""
-            static uint64_t state = ${seed}u;
-            int main(void) {
-                int i = 0;
-                while (i < ${count}) {
-                    union { double d; uint64_t u; } x, y;
-                    char b[64];
-                    state = state * 6364136223846793005ull + 1442695040888963407ull;
-                    x.u = state;
-                    if (!${if wide then 1 else 0}) x.u = (x.u & 0x800FFFFFFFFFFFFFull) | ((uint64_t)(1023 - 64 + (int)((state >> 40) % 129)) << 52);
-                    if ((x.u >> 52 & 0x7FF) == 0x7FF) continue;
-                    sprintf(b, "${format}", x.d);
-                    y.d = strtod(b, 0);
-                    ps(b); putchar(' '); pd(y.u == x.u); nl();
-                    i++;
-                }
-                return 0;
-            }
-            """
-        val lines = want[at..<at + usize(count)]
-
-        // Every string read back as the double it was printed from.
-        for l in lines do assert(l.ends_with(" 1 "))
-
-        val _ = libc_expect(text, lines_text(lines))
-
-        at += usize(count)
-
-    assert_eq(at, want.len)
-
-// strtof rounds the decimal once into binary32: through a double it would round twice, and
-// 1.00000005960464477539062500000000001 — just above a float halfway point, but rounding to a double
-// that lies exactly on it — would come out 1.0 rather than 1.0000001.
-@test
-std_strtof_rounds_once()
-    val tie = exact_decimal(u8192(0x100_0001), -24)
-
-    std_expect("sf", ["1.00000005960464477539062500000000001", tie, padded(tie, "0", 800) + "1", padded(tie[0..<tie.len - 1] + "4", "9", 800),
-        "3.4028234663852886e38", "3.40282356e38", "3.40282357e38", "1e39", "1.17549435e-38", "1.17549421e-38", "1.1754942e-38",
-        "1.4e-45", "7e-46", "7.1e-46", "1e-46", "0x1.fffffep127", "0x1.ffffffp127", "0x1p-149", "0x1p-150", "0x1.000001p-150",
-        "0x1.fffffcp-127", "0.1", "16777217", "16777219", "-0", "inf", "nan", "1e", "0x"], 30, std_strtof_rounds_once_out)
