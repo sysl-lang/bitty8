@@ -5,17 +5,18 @@ module sh.sysl.bitty8.libccheck
 // over suites written here.
 
 import sysl.buf.{Buf, buf}
+import sysl.text.from_utf8_unchecked
 import cc.sh.sysl.bitty8.cc.test_files
 
 // How many programs mica's suite holds and how many runs they make: a program that disappears from
 // `libc/tests/`, or an expectation that does, moves one of them.
-val MICA_PROGRAMS: usize = 298
-val MICA_PORT_PROGRAMS: usize = 2
-val MICA_RUNS: u64 = 1284
+val MICA_PROGRAMS: usize = 325
+val MICA_PORT_PROGRAMS: usize = 13
+val MICA_RUNS: u64 = 1436
 
-// How many of the programs are of each kind: with a `.files/` or an `.after/`, with an `.err`, and
-// with a `.nocompile`.
-val MICA_KINDS = "files 31, err 1, nocompile 0"
+// How many of the programs are of each kind: with a `.files/` or an `.after/`, with an `.err`, with a
+// `.nocompile` (plain or a width's), with a `.ttys`, and with a `.merged.out`.
+val MICA_KINDS = "files 47, err 4, nocompile 5, ttys 7, merged 12"
 
 @test
 mica_every_program_prints_what_its_files_say()
@@ -24,15 +25,19 @@ mica_every_program_prints_what_its_files_say()
     var files = 0
     var err = 0
     var nocompile = 0
+    var ttys = 0
+    var merged = 0
 
     for t in tests
         if t.name.starts_with("arch/") then port += 1
         if !t.inputs.is_empty() || !t.after.is_empty() then files += 1
         if t.err != "" then err += 1
         if t.nocompile then nocompile += 1
+        if t.ttys != 0 then ttys += 1
+        if t.merged then merged += 1
 
     assert_eq(s"${tests.len() - port} ${port}", s"${MICA_PROGRAMS} ${MICA_PORT_PROGRAMS}")
-    assert_eq(s"files ${files}, err ${err}, nocompile ${nocompile}", MICA_KINDS)
+    assert_eq(s"files ${files}, err ${err}, nocompile ${nocompile}, ttys ${ttys}, merged ${merged}", MICA_KINDS)
 
     val (failures, runs) = run_mica(tests, headers)
 
@@ -182,7 +187,77 @@ mica_a_nocompile_program_must_not_compile()
 
     assert_eq(runs, 4)
     assert_eq(failures.split("\n").len, 4)
-    assert(failures.starts_with("a/x.c, int 16 bits, double 64 bits, plain char unsigned, peephole pass true: compiled, but a/x.nocompile says it must not"))
+    assert(failures.starts_with("a/x.c, int 16 bits, double 64 bits, plain char unsigned, peephole pass true: compiled, but a .nocompile says it must not"))
+
+// A width's own `.nocompile` holds that width alone to a refusal, the other to its own `.out`: a
+// program refused at one width and printing at the other passes, one compiling where it must not
+// fails in that width's two variants only, and a width's `.out` beside its own `.nocompile`, or one
+// width's `.nocompile` with nothing for the other, is refused.
+@test
+mica_a_widths_own_nocompile_holds_that_width_alone()
+    val split = "#include \"t.h\"\nextern char w[sizeof(int) == 4 ? 1 : -1];\nint main(void) { putchar('W'); return 0; }\n"
+
+    assert_eq(ran([("a/x.c", split), ("a/x.int16.nocompile", ""), ("a/x.int32.out", "W"), T_H]), ("", 4))
+
+    val both = "#include \"t.h\"\nint main(void) { putchar('W'); return 0; }\n"
+    val (failures, runs) = ran([("a/x.c", both), ("a/x.int16.nocompile", ""), ("a/x.int32.out", "W"), T_H])
+
+    assert_eq(runs, 4)
+    assert_eq(failures,
+        "a/x.c, int 16 bits, double 64 bits, plain char unsigned, peephole pass true: compiled, but a .nocompile says it must not\n" +
+        "a/x.c, int 16 bits, double 64 bits, plain char unsigned, peephole pass false: compiled, but a .nocompile says it must not")
+    assert_eq(refusal([("a/x.c", ""), ("a/x.int16.nocompile", ""), ("a/x.int16.out", ""), ("a/x.int32.out", "")]),
+        "a/x.c: a width's .out beside its own .nocompile")
+    assert_eq(refusal([("a/x.c", ""), ("a/x.int32.nocompile", "")]), "a/x.c: one width's .out without the other's")
+    assert_eq(refusal([("a/x.c", ""), ("a/x.int16.nocompile", ""), ("a/x.out", "")]), "a/x.c: a/x.out beside a width's own .out")
+    assert_eq(refusal([("a/x.c", ""), ("a/x.int16.nocompile", ""), ("a/x.nocompile", "")]),
+        "a/x.c: an expected output beside a/x.nocompile")
+
+    val refusing = discover(suite([("a/x.c", ""), ("a/x.int16.nocompile", ""), ("a/x.int32.nocompile", "")]).view()).unwrap()
+
+    assert_eq(s"${refusing[0].refuse16} ${refusing[0].refuse32} ${refusing[0].nocompile}", "true true true")
+
+// A `.ttys` names the standard streams told they are terminals, one a line: stdout's bytes come out at
+// each newline on one and at the end on another, which a `.merged.out` (stdout's and stderr's bytes in
+// the order they were written) sees. A name that is no standard stream, or a `.merged.out` beside an
+// `.out` or an `.err`, is refused.
+@test
+mica_ttys_and_merged_out_reproduce_the_terminal_and_the_order()
+    val program = "#include \"t.h\"\nint main(void) { fputs(\"E\", stderr); printf(\"a\\nb\"); fputs(\"F\", stderr); return 0; }\n"
+
+    assert_eq(ran([("a/x.c", program), ("a/x.merged.out", "EFa\nb"), T_H]), ("", 4))
+    assert_eq(ran([("a/x.c", program), ("a/x.merged.out", "Ea\nFb"), ("a/x.ttys", "stdout\n"), T_H]), ("", 4))
+    assert_eq(ran([("a/x.c", program), ("a/x.err", "EF"), ("a/x.out", "a\nb"), ("a/x.ttys", "stdin\nstderr\n"), T_H]), ("", 4))
+
+    val (failures, _) = ran([("a/x.c", program), ("a/x.merged.out", "EFa\nb"), ("a/x.ttys", "stdout\n"), T_H])
+
+    assert(failures.contains("  got:  MicaOutcome(Ea\nFb, , 0, )\n  want: MicaOutcome(EFa\nb, , 0, )"))
+
+    val ttys = discover(suite([("a/x.c", ""), ("a/x.out", ""), ("a/x.ttys", "stdin\nstdout\nstderr\n")]).view()).unwrap()
+
+    assert_eq(s"${ttys[0].ttys} ${ttys[0].merged}", "7 false")
+    assert_eq(refusal([("a/x.c", ""), ("a/x.out", ""), ("a/x.ttys", "stdio\n")]), "a/x.ttys names 'stdio', not stdin, stdout or stderr")
+    assert_eq(refusal([("a/x.c", ""), ("a/x.merged.out", ""), ("a/x.out", "")]), "a/x.c: a/x.merged.out beside its .out or .err")
+    assert_eq(refusal([("a/x.c", ""), ("a/x.err", ""), ("a/x.merged.out", "")]), "a/x.c: a/x.merged.out beside its .out or .err")
+
+// Every expectation is compared byte for byte: stderr and a file afterwards each holding one invalid
+// UTF-8 sequence fail against another, which a comparison of text read lossily would take as equal,
+// and a failure shows each byte past ASCII as `\xNN`.
+@test
+mica_expectations_are_compared_as_bytes()
+    val program = "#include \"t.h\"\nint main(void) { FILE *f = fopen(\"o\", \"w\"); fputc(0xFF, f); fclose(f); fputc(0xFE, stderr); return 0; }\n"
+    val ff = from_utf8_unchecked([0xFFu8][0..<1])
+    val fe = from_utf8_unchecked([0xFEu8][0..<1])
+
+    assert_eq(ran([("a/x.c", program), ("a/x.after/o", ff), ("a/x.err", fe), ("a/x.out", ""), T_H]), ("", 4))
+
+    val (err, _) = ran([("a/x.c", program), ("a/x.after/o", ff), ("a/x.err", ff), ("a/x.out", ""), T_H])
+
+    assert(err.contains("  got:  MicaOutcome(, \\xFE, 0, o: \\xFF\n)\n  want: MicaOutcome(, \\xFF, 0, o: \\xFF\n)"))
+
+    val (after, _) = ran([("a/x.c", program), ("a/x.after/o", fe), ("a/x.err", fe), ("a/x.out", ""), T_H])
+
+    assert(after.contains("  got:  MicaOutcome(, \\xFE, 0, o: \\xFF\n)\n  want: MicaOutcome(, \\xFE, 0, o: \\xFE\n)"))
 
 // A port's tests are its own directory under `arch/`; another port's, and the port's sources, are
 // not read.
