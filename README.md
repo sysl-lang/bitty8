@@ -37,11 +37,29 @@ A sysl workspace of several projects:
 | `rtcheck/` | builds `libb8rt.b8a` from `rt/` and `libb8host.b8a` from `sys/hosted/` in-process and runs every helper, `crt0` and `_sbrk` in the emulator, each result held to one captured once from host arithmetic — a sample written out case by case, the larger edge sets as digests (`docs/runtime.md` § Testing) |
 | `sys/hosted/` | the emulator's system stubs in assembly — `_read`, `_write`, `_open`, `_close`, `_lseek`, `_isatty`, `_unlink`, `_rename`, `_exit`, `_abort`, `_sbrk` and `__b8_errno` — built into `libb8host.b8a` (`docs/abi.md` § Stubs) |
 | `sys/none/` | the stubs of a machine with no system (`b8cc --make-sysroot --host none`): ENOSYS, a halting `_exit` and `_abort`, and `_sbrk` over a fixed heap (`docs/abi.md` § The none host) |
-| `libc/` | **mica**, the C library, `libc.b8a` (`docs/libc.md`, `libc/README.md`): a portable core — `include/`'s header templates (`stddef.h`, `stdint.h`, `inttypes.h`, `stdbool.h`, `iso646.h`, `limits.h`, `float.h`, `stdarg.h`, `string.h`, `ctype.h`, `stdio.h`, `stdlib.h`, `math.h`, `assert.h`) and `src/` with their functions in plain C99, one file each under a directory for each header and `internal/` for what several share, reaching the system only through the port's `__port.h` — and `arch/bitty8/`, the Bitty8 port: `errno.h`, `setjmp.h` and `sys/b8stubs.h`, `setjmp`/`longjmp`, the weak float hook and the decimal conversions' inner loops in assembly (§ Porting); a hosted program links `crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a` |
+| `libc/` | **mica**, the C library, `libc.b8a` (`docs/libc.md`, `libc/README.md`) — a git submodule, its own repository [`edadma/mica`](https://github.com/edadma/mica) (ISC), pinned at the commit Bitty8 builds; § Getting the source: a portable core — `include/`'s header templates (`stddef.h`, `stdint.h`, `inttypes.h`, `stdbool.h`, `iso646.h`, `limits.h`, `float.h`, `stdarg.h`, `string.h`, `ctype.h`, `stdio.h`, `stdlib.h`, `math.h`, `assert.h`) and `src/` with their functions in plain C99, one file each under a directory for each header and `internal/` for what several share, reaching the system only through the port's `__port.h` — and `arch/bitty8/`, the Bitty8 port: `errno.h`, `setjmp.h` and `sys/b8stubs.h`, `setjmp`/`longjmp`, the weak float hook and the decimal conversions' inner loops in assembly (§ Porting); a hosted program links `crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a` |
 | `docs/` | the ISA, the C ABI, the object format, the runtime helpers, the C library, the C compiler and the emulator's debugger |
 | `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; `tests/c/`, the C corpus, parsed, checked and printed (its prints, which clang accepted, in `tests/c/printed/`) and run behind drivers held to host clang's output, captured once; no test runs host clang (`docs/cc.md` § Testing) |
 
 The parsers are written on [`parsing`](https://github.com/sysl-lang/parsing).
+
+## Getting the source
+
+`libc/` is a git submodule, [mica](https://github.com/edadma/mica), and `b8cc` reads its files while it
+is compiled, so nothing builds without it. Clone with it:
+
+```
+git clone --recursive https://github.com/sysl-lang/bitty8.git
+```
+
+or, in a clone or worktree made without it, fetch it at the pinned commit:
+
+```
+git submodule update --init
+```
+
+A newer mica comes in by moving the pin: `git -C libc fetch`, `git -C libc checkout <commit>`, then
+commit `libc` in Bitty8 with the suite green.
 
 ## Running a program
 

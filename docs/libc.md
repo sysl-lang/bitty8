@@ -2,7 +2,10 @@
 
 **mica** is a small freestanding-plus C library: enough for the test corpus, small programs and
 games. It is a portable core of plain C99 with a port for each target (§ Porting); Bitty8's port
-follows `abi.md`, and this document describes the library as Bitty8 builds it. Three archives ship:
+follows `abi.md`, and this document describes the library as Bitty8 builds it. mica's sources are a
+repository of their own, [`edadma/mica`](https://github.com/edadma/mica) (ISC license), which Bitty8
+carries as the git submodule `libc/`, pinned at the commit it builds and tests (`README.md` § Getting
+the source); this document stays with Bitty8. Three archives ship:
 
 | Archive | Contents | Written in |
 | --- | --- | --- |
