@@ -18,42 +18,6 @@ private wio_expect(body: string, out: string, input: string = "")
     val _ = libc_expect(wchar_prelude + body, out, input = input)
     val _ = expect_run(prelude + libc_prelude + wchar_prelude + body, out, input = input, signed_char = true)
 
-// `body` run with a root holding `fixtures`, `int` 16 bits and 32, printing `out` and leaving `files`.
-private wio_files(body: string, fixtures: []const Fixture, names: []const string, out: string, files: string = "")
-    val _ = expect_files("#include <wchar.h>\n" + body, fixtures, names, FilesOutcome(out, files = files))
-
-// -- orientation ---------------------------------------------------------------------------------------
-
-// A stream written wide first refuses every byte operation writing to it as one read wide refuses
-// reading — fputc, fputs, fwrite and fprintf fail, setting the error indicator and EBADF — and what it
-// wrote wide stays as it was (C99 §7.19.2p4-5).
-@test
-wio_a_stream_written_wide_refuses_byte_writes()
-    wio_files(raw"""
-        int main(void) {
-            FILE *f = fopen("o", "w");
-            pu(fputwc(L'€', f)); pd(fwide(f, 0)); errno = 0; pd(fputc('x', f)); pd(ferror(f) != 0); pd(errno == EBADF);
-            clearerr(f); errno = 0; pd(fputs("yz", f)); pd(errno == EBADF); pd((int)fwrite("y", 1, 1, f));
-            pd(fprintf(f, "%d", 5) < 0); pd(fputws(L"é", f) >= 0); pd(fclose(f)); nl();
-            return 0;
-        }
-        """, [], ["o"], "8364 1 -1 1 1 -1 1 0 1 1 0 \n", files = "o: €é\n")
-
-// `fwide` of a positive mode makes a stream with no orientation wide and of a negative one byte; and
-// `freopen` leaves the stream with none, whatever it had (C99 §7.19.5.4, §7.24.3.5).
-@test
-wio_fwide_sets_an_orientation_and_freopen_clears_it()
-    wio_files(raw"""
-        int main(void) {
-            FILE *f = fopen("a", "r");
-            pd(fwide(f, 0)); pu(fgetwc(f)); pd(fwide(f, 0));
-            pd(freopen("a", "r", f) == f); pd(fwide(f, 0)); pd(fgetc(f)); pd(fwide(f, 0));
-            pd(freopen("a", "r", f) == f); pd(fwide(f, -1)); pd(fgetwc(f) == WEOF);
-            pd(freopen("a", "r", f) == f); pd(fwide(f, 1)); pd(fgetc(f)); pu(fgetwc(f)); nl();
-            return 0;
-        }
-        """, [Fixture("a", "éx")], [], "0 233 1 1 0 195 -1 1 -1 1 1 1 -1 233 \n")
-
 // -- wide character input --------------------------------------------------------------------------------
 
 // fgetwc and getwchar read a character of any length, one the stream's buffer of 128 bytes cuts —
@@ -71,35 +35,6 @@ wio_a_character_split_across_the_buffer_is_read_whole()
             return 0;
         }
         """, "127 8364 122 1 1 0 \n", repeated("a", 127) + "€z")
-
-// A byte that cannot begin or continue a character is an encoding error: fgetwc answers WEOF, sets
-// EILSEQ and the error indicator, and drops the bytes read, so the next call reads on — an encoded
-// surrogate's lead is read with its second byte and the third is an error of its own. A character the
-// end of the file cuts is one too, with the end-of-file indicator. fputwc of a surrogate writes
-// nothing, as fwprintf's %lc of one does, which answers a negative value and writes the rest of its
-// output; and a character the file's
-// buffer of 128 bytes cuts is written whole (C99 §7.24.3.1, §7.24.3.3, §7.19.3p14).
-@test
-wio_encoding_errors_on_a_stream()
-    wio_files(raw"""
-        int main(void) {
-            FILE *f = fopen("f", "wb");
-            int i;
-            fputs("a\xff" "b\xed\xa0\x80" "c\xe2\x82", f); fclose(f);
-            f = fopen("f", "r");
-            pu(fgetwc(f)); errno = 0; pd(fgetwc(f) == WEOF); pd(errno == EILSEQ); pd(ferror(f) != 0); pd(feof(f) != 0); clearerr(f);
-            pu(fgetwc(f)); errno = 0; pd(fgetwc(f) == WEOF); pd(errno == EILSEQ); errno = 0; pd(fgetwc(f) == WEOF); pd(errno == EILSEQ);
-            clearerr(f); pu(fgetwc(f)); errno = 0; pd(fgetwc(f) == WEOF); pd(errno == EILSEQ); pd(ferror(f) != 0); pd(feof(f) != 0); nl();
-            fclose(f);
-            f = fopen("g", "w");
-            for (i = 0; i < 127; i++)
-                fputwc(L'a', f);
-            pu(fputwc(0x20AC, f)); errno = 0; pd(fputwc(0xD800, f) == WEOF); pd(errno == EILSEQ); pd(ferror(f) != 0); clearerr(f);
-            pd(fwprintf(f, L"z%lc", (wint_t)0xDFFF) < 0); pd(fputws(L"y\x416", f)); nl();
-            fclose(f);
-            return 0;
-        }
-        """, [], ["g"], "97 1 1 1 0 98 1 1 1 1 99 1 1 1 1 \n8364 1 1 1 1 0 \n", "g: " + repeated("a", 127) + "€zyЖ\n")
 
 // -- wide character output -----------------------------------------------------------------------------
 

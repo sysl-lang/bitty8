@@ -66,14 +66,16 @@ files_every_file_under_libc_is_read_by_some_library()
     assert_eq(repeated(read), "")
     assert_eq(read.len(), carried.len())
 
-// Neither the top of `libc/` (its README) nor mica's suite under `libc/tests/` is carried: every file is
-// under `arch/`, `include/` or `src/`, and a path elsewhere is no file of the toolchain's.
+// Neither the top of `libc/` (its README) nor mica's suite under `libc/tests/` and the port's under
+// `libc/arch/bitty8/tests/` is carried: every file is under the port's `include/` or `src/`, or the
+// core's, and a path elsewhere is no file of the toolchain's.
 @test
 files_only_the_library_of_libc_is_embedded()
     var other: Buf[string] = buf()
 
     for p in mica_paths()
-        if !p.starts_with("arch/") && !p.starts_with("include/") && !p.starts_with("src/") then other.push(p)
+        if !p.starts_with("arch/bitty8/include/") && !p.starts_with("arch/bitty8/src/") && !p.starts_with("include/") &&
+                !p.starts_with("src/") then other.push(p)
 
     assert_eq(other.join(" "), "")
     assert(mica_paths().len() > 500)

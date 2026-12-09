@@ -17,17 +17,19 @@ import rtcheck.sh.sysl.bitty8.rtcheck.embedded_text
 // from that list. The lists below name each file by its path under `libc/`, in the order the library
 // is built in, which is not the order of the paths.
 
-// Every file of the library's three directories under `libc/`, read while compiling, each by its path
-// under its directory: the port's (`bitty8/src/setjmp.s`), the header templates' (`stdio.h`) and the
-// core's (`stdio/putchar.c`). `libc/README.md`, at the top, and mica's own suite under `libc/tests/`
-// are not part of the library and are not carried. The suite holds every file to being read by some
-// configuration of the library (`tests_libc_files.sysl`).
-private val MICA_ARCH = embed_dir("../../../../../libc/arch")
+// Every file of the library's directories under `libc/`, read while compiling, each by its path under
+// its directory: the port's headers and sources (`setjmp.s`), the header templates' (`stdio.h`) and
+// the core's (`stdio/putchar.c`). `libc/README.md`, at the top, and mica's own suite under
+// `libc/tests/` and `libc/arch/bitty8/tests/` are not part of the library and are not carried. The
+// suite holds every file to being read by some configuration of the library (`tests_libc_files.sysl`).
+private val MICA_PORT_INCLUDE = embed_dir("../../../../../libc/arch/bitty8/include")
+private val MICA_PORT_SRC = embed_dir("../../../../../libc/arch/bitty8/src")
 private val MICA_INCLUDE = embed_dir("../../../../../libc/include")
 private val MICA_SRC = embed_dir("../../../../../libc/src")
 
 // The library's directories under `libc/`, each with its files.
-private mica_dirs() -> [3](string, []const Embedded) = [("arch", MICA_ARCH), ("include", MICA_INCLUDE), ("src", MICA_SRC)]
+private mica_dirs() -> [4](string, []const Embedded) =
+    [("arch/bitty8/include", MICA_PORT_INCLUDE), ("arch/bitty8/src", MICA_PORT_SRC), ("include", MICA_INCLUDE), ("src", MICA_SRC)]
 
 // The path under `libc/` of every file the toolchain carries, in the order of the paths
 // (`src/stdio/putchar.c`, `include/stdio.h`, `arch/bitty8/src/setjmp.s`).
