@@ -217,7 +217,9 @@ assert_cost_per_assertion()
     val on = libc_compiled(member)
     val off = libc_compiled(member, false)
 
-    assert_eq(text_size(on.text, on.text_bytes), 160)
+    assert_eq(text_size(on.text, on.text_bytes), 230)
+    // 230 and 238 from 160 and 166 when b8cc came to divide by a constant inline (`docs/cc.md`
+    // § Division by a constant): the line number's digits, `/ 10` and `% 10`, no longer call the helper.
     // 160 and 166 from 168 and 177 when b8cc came to write `PUSH M`, `LEA X` and `CMP D`; 177 from 175
     // at -O0 before that: two zero bytes written `LD r, #0` where the first revision had `CLR r`.
-    assert_eq(text_size(off.text, off.text_bytes), 166)
+    assert_eq(text_size(off.text, off.text_bytes), 238)

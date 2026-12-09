@@ -776,10 +776,12 @@ relaxed and it is written out with `isa.format`.
   constant right operand is folded into the instruction: `ADD D, #k`,
   byte-wise `AND`/`OR`/`XOR` that skip a byte the constant leaves alone, shifts by a constant as
   `SHL D` (or `SHR D`, `SAR D`) per bit after a byte move for 8 or more, multiplication by a
-  power of two as a shift, unsigned division and remainder by a power of two as a shift and an
-  `AND`. Everything else — `*`, `/`, `%`, a shift by a variable — calls the helper of `runtime.md`
-  with the left operand in D and the right in X. Pointer arithmetic scales by the pointee's size,
-  and a pointer difference divides by it (an arithmetic shift for a power of two).
+  power of two as a shift, and division and remainder by any constant but 0 inline (§ Division by
+  a constant). Everything else — `*`, `/` and `%` by a variable or by 0, a signed `/` or `%` by
+  −32768, a shift by a variable — calls the helper of `runtime.md` with the left operand in D and
+  the right in X. Pointer arithmetic scales by the pointee's size, and a pointer difference divides
+  by it (an arithmetic shift for a power of two, the exact quotient needing no rounding, and the
+  inline division otherwise).
 - **Comparisons** are `CMP D, [SP+o]` against a pushed operand, or `CMP D, #k` against a constant k
   as `abi.md` § Comparisons says: unsigned `>` and `<=` compare with k + 1, and the bounds that make
   the answer fixed (`u < 0`, `s >= -32768`) need no compare at all. A compare against 0 still sets
@@ -828,6 +830,64 @@ relaxed and it is written out with `isa.format`.
   function `.L<n>` and a C label `.U_<name>`. A C name the assembler would read as a register — `a`,
   `b`, `d`, `x`, `y`, `sp`, `f` in either case — is written in parentheses, `[(x)]`, `CALL (f)`.
 - **`main`** reaching its `}` returns 0 (C99 §5.1.2.2.3).
+
+### Division by a constant
+
+A 16-bit `/` or `%` by a constant is written inline (`gen_div.sysl`), at `-O0` as at `-O1`: `-O`
+selects only the peephole pass, which then drops a push or a sign test the code around already made.
+The machine has no multiply, and the helpers take a step per bit of the dividend, so the rule was
+measured rather than borrowed: every inline form below runs fewer instructions than the helper's call
+at every dividend from the divisor up, and loses only below it, where the helper answers in a step or
+two (`100 % 1000`: 45 instructions inline, 21 through `__umod16`).
+
+- **A power of two, 2^k.** Unsigned: `/` is the shift right, `%` the `AND` with 2^k − 1 (a byte the
+  mask leaves alone is skipped). Signed: `/` biases a negative dividend by 2^k − 1 (`OR A, #0`,
+  `JNN`, `ADD D, #2^k−1`) and shifts arithmetically, so the quotient rounds toward zero; `%` masks a
+  non-negative dividend, and a negative one's magnitude negated back (`NEG D`, mask, `NEG D`), so the
+  remainder takes the dividend's sign. A divisor of −2^k negates the quotient; ±1 answers the
+  dividend, its negation or 0.
+- **An unsigned divisor above 32768.** The quotient is 0 or 1: `/` is `CMP D, #c`, `CLR D`, `ROL D`,
+  `XOR B, #1`; `%` subtracts c when `CMP D, #c` leaves C clear.
+- **Any other divisor** multiplies by a reciprocal (Granlund and Montgomery, 1994): floor(x / c) =
+  floor(x · m / 2^n) for a magic number m of at most 17 bits. The generator tries n from 16 up with
+  m = ⌈2^n / c⌉, keeps each pair for which the identity holds over the whole range of dividends —
+  checked at every x = kc − 1 and at the top, the only dividends a product that can only answer high
+  gets wrong — and takes the one that writes the fewest instructions, then the fewest bytes. The high
+  half of x · m is accumulated a bit of m at a time from its lowest one, x pushed: `ADD D, [SP+0]`
+  then `ROR D` for a one, the carry out of the 17-bit sum rotated back in, and `SHR D` for a zero. The
+  bits that leave D are only ever the product's discarded low half, so nothing beyond D is kept. What
+  n leaves over is a shift right (a byte move for 8 or more). `%` then computes x − q · c, q · c a
+  `SHL D` per bit of c and an `ADD D, [SP+0]` per one bit, q pushed. A signed dividend is divided by
+  its magnitude, 0 to 32768 (so −32768 needs nothing of its own), the magic number chosen for that
+  range; the quotient is negated when the dividend was negative (`LD X, [SP+o]` sets N from the saved
+  dividend without touching D), or when it was not and the divisor is negative, and the remainder
+  when the dividend was negative. A signed divisor of −32768 has no 16-bit magnitude and keeps the
+  helper, and division by 0 keeps the helper's answer to it.
+
+Instructions executed inline and through the helper (`gen_div_costs_against_the_helper`, with the
+pass), at a dividend of 100 and at 60000 (unsigned) or −30000 (signed):
+
+| operation | inline | helper | operation | inline | helper |
+| --- | --- | --- | --- | --- | --- |
+| unsigned `/ 10` | 29, 29 | 76, 145 | signed `/ 10` | 33, 35 | 94, 165 |
+| unsigned `% 10` | 37, 37 | 79, 148 | signed `% 10` | 41, 43 | 97, 168 |
+| unsigned `/ 7` | 27, 27 | 78, 147 | signed `/ 24` | 32, 34 | 92, 161 |
+| unsigned `% 1000` | 45, 45 | 21, 125 | signed `% 24` | 41, 43 | 95, 164 |
+| unsigned `/ 40000` | 4, 4 | 18, 116 | signed `% 1000` | 49, 51 | 39, 148 |
+| unsigned `% 40000` | 2, 3 | 21, 119 | signed `/ -7` | 30, 30 | 98, 165 |
+| | | | signed `/ 2` | 2, 3 | 96, 165 |
+| | | | signed `% 32` | 3, 6 | 97, 166 |
+| | | | signed `/ 64` | 7, 8 | 92, 161 |
+
+Over every divisor from 3 to 65535 that is not a power of two, the high half writes 12 to 40
+instructions in 14 to 56 bytes (11 to 37 in 13 to 52 for a signed dividend, before the sign's 8 or
+so), and a remainder adds its multiplication's 2 to 30. The price is bytes: an unsigned quotient by 10 takes
+37 where the call took 6, a remainder by 10 47. Built with it, `libc.b8a`'s `.text` grows by 1149 bytes (146537 to 147686) in the
+members whose C divides by a constant — the calendar (`__mica_tm`, `mktime`, `strftime`, `wcsftime`),
+`cbrt`, `cbrtf`, `__mica_format_float`, the temporary names and `__mica_assert`'s line number; a
+program writing an `int` with `printf` links what it did, `__format` dividing by a variable base. A
+`long` or `long long` `/` or `%` by a constant still calls its helper: across the benchmark programs
+those calls are under half a percent of the instructions executed.
 
 The tests compile every program with this compiler, run it in the emulator and hold the run to the
 output and exit status the test writes down — host clang's for the same program, captured once, or
@@ -1004,7 +1064,7 @@ in fewer instructions: the allocator's fixed-seed stress test takes 10,271,227 s
 12,308,945, `printf` across its buffer at every offset 145,251 against 191,504. The counts are the
 first revision of the instruction set's, when `clear` wrote `CLR B / CLR A` and traded a step for a
 byte. The two rules for the second revision's instructions are counted over the whole of
-`libc.b8a` as b8cc now writes it (140 788 bytes with the pass, 150 385 without); there `clear` fires
+`libc.b8a` as b8cc now writes it (141 937 bytes with the pass, 151 588 without); there `clear` fires
 nowhere, the generator writing `CLR D` itself.
 
 The effect table the pass reasons with is `bitty8.md` §6 with H, the half carry, among the flags: an

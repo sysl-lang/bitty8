@@ -680,11 +680,10 @@ impl Gen
 
         if size == 1 then return
 
+        // The difference is a multiple of the size, so an arithmetic shift needs no rounding.
         log2(size) match
             Some(k) -> self.shift_const(">>", k, true)
-            None ->
-                self.ld_imm16(Word.X, size)
-                self.call_sym("__div16")
+            None -> if size < 0x8000 then self.divide_const("/", size, true) else self.call_helper("/", size, true)
     end pointer_difference
 
     // D `op` the 16-bit value on the top of the stack, which is popped; `signed` says how `/`, `%`
@@ -734,23 +733,7 @@ impl Gen
                 log2(w) match
                     Some(s) -> self.shift_const("<<", s, false)
                     None -> self.call_helper(op, w, signed)
-            "/" ->
-                if !signed then
-                    log2(w) match
-                        Some(s) -> return self.shift_const(">>", s, false)
-                        None -> ()
-
-                self.call_helper(op, w, signed)
-            _ ->
-                if !signed then
-                    log2(w) match
-                        Some(_) ->
-                            self.byte_op(And, Reg.B, (w - 1) & 0xFF)
-                            self.byte_op(And, Reg.A, (w - 1) >> 8)
-                            return
-                        None -> ()
-
-                self.call_helper(op, w, signed)
+            _ -> self.divide_const(op, w, signed)
     end apply_const
 
     // `r op #v` on one byte (`op` is `And`, `Or` or `Xor`), left out where it changes nothing.

@@ -1,0 +1,183 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.text.str_builder
+
+// Division and remainder by a constant (`gen_div.sysl`, `docs/cc.md` § Division by a constant): a
+// power of two as shifts and masks, signed or not; any other divisor through its magic number, the
+// high half of the product accumulated by `ADD D` and `ROR D`; an unsigned divisor above 32768 as a
+// compare. The values are worked from C99's definition (the quotient rounds toward zero, the
+// remainder takes the dividend's sign); the sweeps hold the inline answer to the helper's in the same
+// run, every dividend from 0 to 65535.
+
+// Each unsigned divisor over 0, 1, c − 1, c, c + 1, 32767, 32768, the last multiple of c and the one
+// below it, 65534 and 65535: quotient and remainder. 65535 = 3 · 21845 = 7 · 9362 + 1.
+@test
+gen_div_unsigned_by_constants_at_the_edges()
+    val _ = runs(raw"""
+        #define U(C) { static const uint16_t v[] = {0, 1, C - 1, C, C + 1, 32767, 32768, 65535u / C * C - 1, \
+            65535u / C * C, 65534, 65535}; int i; \
+            for (i = 0; i < 11; i++) { volatile uint16_t x = v[i]; pu(x / C); pu(x % C); } nl(); }
+        int main(void) {
+            U(3u) U(7u) U(10u) U(60u) U(100u) U(1000u) U(12345u) U(40000u) U(65535u) U(64u)
+            return 0;
+        }
+        """, "0 0 0 1 0 2 1 0 1 1 10922 1 10922 2 21844 2 21845 0 21844 2 21845 0 \n" +
+        "0 0 0 1 0 6 1 0 1 1 4681 0 4681 1 9361 6 9362 0 9362 0 9362 1 \n" +
+        "0 0 0 1 0 9 1 0 1 1 3276 7 3276 8 6552 9 6553 0 6553 4 6553 5 \n" +
+        "0 0 0 1 0 59 1 0 1 1 546 7 546 8 1091 59 1092 0 1092 14 1092 15 \n" +
+        "0 0 0 1 0 99 1 0 1 1 327 67 327 68 654 99 655 0 655 34 655 35 \n" +
+        "0 0 0 1 0 999 1 0 1 1 32 767 32 768 64 999 65 0 65 534 65 535 \n" +
+        "0 0 0 1 0 12344 1 0 1 1 2 8077 2 8078 4 12344 5 0 5 3809 5 3810 \n" +
+        "0 0 0 1 0 39999 1 0 1 1 0 32767 0 32768 0 39999 1 0 1 25534 1 25535 \n" +
+        "0 0 0 1 0 65534 1 0 0 0 0 32767 0 32768 0 65534 1 0 0 65534 1 0 \n" +
+        "0 0 0 1 0 63 1 0 1 1 511 63 512 0 1022 63 1023 0 1023 62 1023 63 \n")
+
+// Each signed divisor over 0, ±1, c − 1, c, c + 1, −c, −c − 1, the last multiple of c below 32768 and
+// its neighbour, both negated, 32767, −32767 and −32768: quotient and remainder. −32768 / −1 is
+// −32768, remainder 0, as the helper answers it (C leaves it undefined).
+@test
+gen_div_signed_by_constants_at_the_edges()
+    val _ = runs(raw"""
+        #define S(C) { static const int16_t v[] = {0, 1, -1, C - 1, C, C + 1, -(C), -(C) - 1, \
+            32767 / (C) * (C) - 1, 32767 / (C) * (C), -(32767 / (C) * (C)), -(32767 / (C) * (C)) + 1, \
+            32767, -32767, -32767 - 1}; int i; \
+            for (i = 0; i < 15; i++) { volatile int16_t x = v[i]; pd(x / (C)); pd(x % (C)); } nl(); }
+        int main(void) {
+            S(3) S(7) S(10) S(24) S(97) S(1000) S(-7) S(-10) S(2) S(32) S(-32) S(1) S(-1) S(16384)
+            return 0;
+        }
+        """, "0 0 0 1 0 -1 0 2 1 0 1 1 -1 0 -1 -1 10921 2 10922 0 -10922 0 -10921 -2 10922 1 -10922 -1 -10922 -2 \n" +
+        "0 0 0 1 0 -1 0 6 1 0 1 1 -1 0 -1 -1 4680 6 4681 0 -4681 0 -4680 -6 4681 0 -4681 0 -4681 -1 \n" +
+        "0 0 0 1 0 -1 0 9 1 0 1 1 -1 0 -1 -1 3275 9 3276 0 -3276 0 -3275 -9 3276 7 -3276 -7 -3276 -8 \n" +
+        "0 0 0 1 0 -1 0 23 1 0 1 1 -1 0 -1 -1 1364 23 1365 0 -1365 0 -1364 -23 1365 7 -1365 -7 -1365 -8 \n" +
+        "0 0 0 1 0 -1 0 96 1 0 1 1 -1 0 -1 -1 336 96 337 0 -337 0 -336 -96 337 78 -337 -78 -337 -79 \n" +
+        "0 0 0 1 0 -1 0 999 1 0 1 1 -1 0 -1 -1 31 999 32 0 -32 0 -31 -999 32 767 -32 -767 -32 -768 \n" +
+        "0 0 0 1 0 -1 1 -1 1 0 0 -6 -1 0 0 6 -4680 6 -4681 0 4681 0 4680 -6 -4681 0 4681 0 4681 -1 \n" +
+        "0 0 0 1 0 -1 1 -1 1 0 0 -9 -1 0 0 9 -3275 9 -3276 0 3276 0 3275 -9 -3276 7 3276 -7 3276 -8 \n" +
+        "0 0 0 1 0 -1 0 1 1 0 1 1 -1 0 -1 -1 16382 1 16383 0 -16383 0 -16382 -1 16383 1 -16383 -1 -16384 0 \n" +
+        "0 0 0 1 0 -1 0 31 1 0 1 1 -1 0 -1 -1 1022 31 1023 0 -1023 0 -1022 -31 1023 31 -1023 -31 -1024 0 \n" +
+        "0 0 0 1 0 -1 1 -1 1 0 0 -31 -1 0 0 31 -1022 31 -1023 0 1023 0 1022 -31 -1023 31 1023 -31 1024 0 \n" +
+        "0 0 1 0 -1 0 0 0 1 0 2 0 -1 0 -2 0 32766 0 32767 0 -32767 0 -32766 0 32767 0 -32767 0 -32768 0 \n" +
+        "0 0 -1 0 1 0 2 0 1 0 0 0 -1 0 0 0 -32766 0 -32767 0 32767 0 32766 0 -32767 0 32767 0 -32768 0 \n" +
+        "0 0 0 1 0 -1 0 16383 1 0 1 1 -1 0 -1 -1 0 16383 1 0 -1 0 0 -16383 1 16383 -1 -16383 -2 0 \n")
+
+// A compound assignment, a bit-field and a pointer difference over a 5-byte element divide by their
+// constants too. 1000 = 7 · 142 + 6; the bit-field of 7 bits holds −50, and −50 / 3 is −16; the
+// elements are 5 bytes, so &a[9] − &a[2] is 7 and &a[0] − &a[9] is −9.
+@test
+gen_div_compound_bit_field_and_pointer_difference()
+    val _ = runs(raw"""
+        struct five { char c[5]; } a[10];
+        struct { int v : 7; } b;
+        int main(void) {
+            volatile int16_t x = 1000, y = -1000;
+            struct five *volatile p = &a[2], *volatile q = &a[9], *volatile r = &a[0];
+            x /= 7; pd(x); y %= 7; pd(y);
+            b.v = -50; b.v /= 3; pd(b.v); b.v = -50; b.v %= 3; pd(b.v);
+            pd(q - p); pd(r - q);
+            return 0;
+        }
+        """, "142 -6 -16 -2 7 -9 ")
+
+// Division by 0 and a signed one by −32768 keep the helper: all ones (−1 signed) and the dividend.
+@test
+gen_div_by_zero_and_by_the_most_negative_keep_the_helper()
+    val _ = runs(raw"""
+        int main(void) {
+            volatile uint16_t u = 1234; volatile int16_t s = -1234, m = -32767 - 1;
+            pu(u / 0u); pu(u % 0u); pd(s / 0); pd(s % 0);
+            pd(s / (-32767 - 1)); pd(s % (-32767 - 1)); pd(m / (-32767 - 1)); pd(m % (-32767 - 1));
+            return 0;
+        }
+        """, "65535 1234 -1 -1234 0 -1234 1 0 ")
+
+// Every dividend from 0 to 65535, by each divisor, unsigned and signed: the inline quotient and
+// remainder against the helper's, the divisor read from a volatile so that it is not a constant.
+// Prints the count of differences, then the sums of the quotients and remainders modulo 2^16 as a
+// check that the loop ran. Runs with a 16-bit `int`, the pass on and off.
+@test
+gen_div_sweeps_every_dividend_against_the_helper()
+    val text = prelude + raw"""
+        static volatile uint16_t vu; static volatile int16_t vs;
+        static uint16_t bad, sum;
+        #define U(C) { uint16_t x = 0; vu = C; do { uint16_t q = x / C, r = x % C; \
+            if (q != x / vu || r != x % vu) bad++; sum += q + r; } while (++x); }
+        #define S(C) { uint16_t x = 0; vs = C; do { int16_t s = (int16_t)x, q = s / C, r = s % C; \
+            if (q != s / vs || r != s % vs) bad++; sum += q + r; } while (++x); }
+        int main(void) {
+            U(3u) U(7u) U(10u) U(60u) U(100u) U(1000u) U(32u)
+            S(3) S(7) S(10) S(60) S(100) S(1000) S(32) S(-7) S(-32)
+            pu(bad); pu(sum);
+            return 0;
+        }
+        """
+
+    for optimize in [false, true]
+        val r = b8_run_with(test_file(text), libc_console(), optimize = optimize, steps = 2_000_000_000)
+
+        assert_eq(r.outcome.output, "0 1891 ")
+end gen_div_sweeps_every_dividend_against_the_helper
+
+// The text at -O0 and -O1: no helper call for a reduced divisor, the helper for 0 and −32768.
+@test
+gen_div_text_calls_no_helper_for_a_reduced_divisor()
+    for optimize in [false, true]
+        val g = b8_compile_named(test_file(raw"""
+            unsigned u10(unsigned x) { return x / 10; } unsigned um7(unsigned x) { return x % 7u; }
+            int s10(int x) { return x / 10; } int sm1000(int x) { return x % -1000; }
+            int s2(int x) { return x / 2; } int sm32(int x) { return x % 32; }
+            unsigned ubig(unsigned x) { return x / 40000u + x % 40000u; }
+            """), "t.c", optimize)
+
+        assert(!g.text.contains("CALL"))
+        assert(g.text.contains("ROR D"))
+
+        val h = b8_compile_named(test_file(raw"""
+            unsigned u0(unsigned x) { return x / 0u; } int s0(int x) { return x % 0; }
+            int sm(int x) { return x / (-32767 - 1); }
+            """), "t.c", optimize)
+
+        assert(h.text.contains("CALL __udiv16"))
+        assert(h.text.contains("CALL __mod16"))
+        assert(h.text.contains("CALL __div16"))
+end gen_div_text_calls_no_helper_for_a_reduced_divisor
+
+// The instructions `r = x op c` runs beyond `r = x`, with the pass on, for each `op c` of `ops` and
+// each dividend of `xs`, of the type `t`; `d` names the divisor as a volatile (the helper's call)
+// beside the constant. One line per operation: the costs at each dividend, the helper's after `|`.
+private div_costs(t: string, xs: []const string, ops: []const string) -> string
+    var b = str_builder()
+
+    for op in ops
+        b.push(s"${op}:")
+
+        for side in ["c", "v"]
+            if side == "v" then b.push(" |")
+
+            for x in xs
+                val head = s"#include <stdint.h>\nvolatile ${t} x = ${x}, d = ${op[2..]}, r;\nint main(void) { r = "
+                val e = if side == "c" then s"x ${op}" else s"x ${op[0..<1]} d"
+                val run = b8_run_with(test_file(s"${head}${e}; return 0; }\n"), libc_console()).steps
+                val bare = b8_run_with(test_file(s"${head}x; return 0; }\n"), libc_console()).steps
+
+                b.push(s" ${run - bare}")
+
+        b.push("\n")
+
+    b.finish()
+end div_costs
+
+// What a division by a constant costs inline, against the helper's call for the same operands (the
+// divisor then a volatile), at a small dividend and a large one, a positive and a negative one. The
+// inline cost does not depend on the dividend but for a branch or two; the helper's grows with it, and
+// only a dividend below the divisor (100 % 1000) is cheaper through the helper.
+@test
+gen_div_costs_against_the_helper()
+    assert_eq(div_costs("uint16_t", ["100", "60000"], ["/ 10", "% 10", "/ 7", "% 1000", "/ 40000u", "% 40000u"]),
+        "/ 10: 29 29 | 76 145\n% 10: 37 37 | 79 148\n/ 7: 27 27 | 78 147\n% 1000: 45 45 | 21 125\n" +
+        "/ 40000u: 4 4 | 18 116\n% 40000u: 2 3 | 21 119\n")
+    assert_eq(div_costs("int16_t", ["100", "-30000"], ["/ 10", "% 10", "/ 24", "% 24", "% 1000", "/ -7", "/ 2", "% 32", "/ 64"]),
+        "/ 10: 33 35 | 94 165\n% 10: 41 43 | 97 168\n/ 24: 32 34 | 92 161\n% 24: 41 43 | 95 164\n" +
+        "% 1000: 49 51 | 39 148\n/ -7: 30 30 | 98 165\n/ 2: 2 3 | 96 165\n% 32: 3 6 | 97 166\n/ 64: 7 8 | 92 161\n")
+end gen_div_costs_against_the_helper

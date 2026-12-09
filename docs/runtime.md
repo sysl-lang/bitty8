@@ -160,8 +160,9 @@ the section and crt0 sets nothing there: nothing in the toolchain or the emulato
 | `__fixsfsi`, `__fixunssfsi`, `__fixdfsi`, `__fixunsdfsi` | `float` or `double` → a signed or unsigned 32-bit integer (X:D) |
 | `__fixsfdi`, `__fixunssfdi`, `__fixdfdi`, `__fixunsdfdi` | `float` or `double` → a signed or unsigned 64-bit integer (in place) |
 
-For `int`, constant shifts, multiplication by small constants and division by powers of two are
-inlined by the compiler and never reach these helpers. For `long`, only a constant shift of 0 or 16
+For `int`, constant shifts, multiplication by a power of two, and division and remainder by any
+constant but 0 (and, signed, −32768) are inlined by the compiler and never reach these helpers
+(`cc.md` § Division by a constant, where the inline forms' costs stand beside these helpers'). For `long`, only a constant shift of 0 or 16
 to 31 is inlined (a move of words and a 16-bit shift); every other `*`, `/`, `%` and shift calls the
 32-bit helper, its arguments being the two operands the compiler has already pushed. For `long long`,
 every `*`, `/`, `%` and shift, by a constant or not, calls the 64-bit helper over the two operands

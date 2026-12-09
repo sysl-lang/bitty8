@@ -1,0 +1,259 @@
+module sh.sysl.bitty8.cc
+
+import isa.sh.sysl.bitty8.isa.{AluOp, Inst, Reg, ShiftOp, WordMem}
+
+// Division and remainder of a 16-bit value by a constant, without the helpers of `runtime.md` where
+// that executes fewer instructions (`cc.md` § Division by a constant).
+//
+// **A power of two** is a shift and a mask; signed, the dividend is biased by 2^k − 1 when negative
+// so that the quotient rounds toward zero, and a negative dividend's remainder is masked from its
+// magnitude and negated back. **Any other divisor** multiplies by its reciprocal: floor(x / c) is
+// floor(x × m / 2^n) for a magic number m of at most 17 bits, chosen with n so that the identity holds
+// for every dividend (Granlund and Montgomery). The machine has no multiply, so the high half of
+// x × m is accumulated a bit of m at a time from the lowest, `ADD D, [SP+0]` then `ROR D` for a one
+// (the carry of the 17-bit sum rotated back in) and `SHR D` for a zero, with x pushed — the bits that
+// fall out of D are only ever the product's discarded low half. A remainder is x − q × c, q × c by
+// `SHL D` and `ADD D, [SP+0]` over c's bits. A signed dividend is divided by its magnitude and the
+// sign put back; an unsigned divisor above 32768 makes the quotient 0 or 1, a compare.
+//
+// Division by 0, and a signed one by −32768, still call the helper: the first keeps the helper's
+// answer to it, the second has no magnitude in 16 bits.
+
+// floor(x / c) = floor(x × m / 2^n) for every dividend x the division meets.
+struct Magic
+    m: i64
+    n: i64
+
+// The number of bits `v` (> 0) takes.
+bit_length(v: i64) -> i64
+    var n = 0
+    var u = v
+
+    while u > 0
+        n += 1
+        u >>= 1
+
+    n
+end bit_length
+
+// The zero bits below `v`'s lowest one (`v` > 0).
+trailing_zeros(v: i64) -> i64
+    var n = 0
+
+    while (v >> n) & 1 == 0
+        n += 1
+
+    n
+end trailing_zeros
+
+ones(v: i64) -> i64
+    var n = 0
+
+    for b in 0..<bit_length(v) do n += (v >> b) & 1
+
+    n
+end ones
+
+// Whether floor(x × m / 2^n) is floor(x / c) for every x from 0 to `top`. With m × c ≥ 2^n the
+// product only ever answers too high, first at a dividend one below a multiple of c, so those and
+// `top` are the dividends to try.
+exact(m: i64, n: i64, c: i64, top: i64) -> bool
+    var x = c - 1
+
+    while x <= top
+        if (x * m) >> n != x / c then return false
+
+        x += c
+
+    (top * m) >> n == top / c
+end exact
+
+// What `multiply_high` writes for `g`, in instructions, then bytes (`SHR D` and `ROR D` take one,
+// `ADD D, [SP+0]` two, and a shift of 8 or more moves a byte in three).
+multiply_high_cost(g: Magic) -> (i64, i64)
+    val l = bit_length(g.m)
+    val adds = ones(g.m) - 1
+    val shifts = l - trailing_zeros(g.m)
+    val extra = g.n - l
+    val (ins, bytes) = if extra >= 8 then (extra - 6, extra - 5) else (extra, extra)
+
+    (shifts + adds + ins, shifts + 2 * adds + bytes)
+end multiply_high_cost
+
+// The cheapest magic number for dividing every x from 0 to `top` by `c` (3 or more, not a power of
+// two): the fewest instructions, then the fewest bytes. Every c up to 65535 has one of 17 bits or
+// fewer.
+magic(c: i64, top: i64) -> Option[Magic]
+    var best: Option[Magic] = None
+    var cost: (i64, i64) = (0, 0)
+
+    for n in 16..<34
+        val m = ((i64(1) << n) + c - 1) / c
+
+        if bit_length(m) > 17 then break
+
+        if exact(m, n, c, top) then
+            val g = Magic(m, n)
+            val k = multiply_high_cost(g)
+
+            if best.is_none() || k.0 < cost.0 || (k.0 == cost.0 && k.1 < cost.1) then
+                best = Some(g)
+                cost = k
+
+    best
+end magic
+
+impl Gen
+    // D `op` (`/` or `%`) the constant `w`, a word read as signed when `signed`.
+    divide_const(*self, op: string, w: i64, signed: bool)
+        val c = if signed && w >= 0x8000 then w - 0x10000 else w
+
+        if c == 0 || c == -32768 then return self.call_helper(op, w, signed)
+
+        val a = if c < 0 then -c else c
+
+        if !signed && a > 0x8000 then return self.divide_by_compare(op, a)
+
+        log2(a) match
+            Some(k) ->
+                if !signed then
+                    if op == "/" then return self.shift_const(">>", k, false)
+
+                    return self.mask(a - 1)
+
+                if op == "/" then
+                    self.signed_shift(k)
+
+                    if c < 0 then self.negate()
+                elif a == 1 then
+                    self.load_const(0)
+                else
+                    self.signed_mask(a - 1)
+            None ->
+                magic(a, if signed then 32768 else 65535) match
+                    Some(g) -> self.divide_magic(op, a, g, signed, c < 0)
+                    None -> self.call_helper(op, w, signed)
+    end divide_const
+
+    // D AND `m`, a byte at a time.
+    private mask(*self, m: i64)
+        self.byte_op(AluOp.And, Reg.B, m & 0xFF)
+        self.byte_op(AluOp.And, Reg.A, m >> 8)
+
+    // D divided by 2^k as a signed value, rounding toward zero: a negative D is biased by 2^k − 1.
+    private signed_shift(*self, k: i64)
+        if k == 0 then return
+
+        val pos = self.new_label()
+
+        self.alu_imm(AluOp.Or, Reg.A, 0)
+        self.br("NN", pos)
+        self.add_d_imm((i64(1) << k) - 1)
+        self.label(pos)
+        self.shift_const(">>", k, true)
+    end signed_shift
+
+    // D's remainder modulo `m` + 1, a power of two, as a signed value: a negative D's magnitude is
+    // masked and negated back, so the remainder takes the dividend's sign.
+    private signed_mask(*self, m: i64)
+        val pos = self.new_label()
+        val done = self.new_label()
+
+        self.alu_imm(AluOp.Or, Reg.A, 0)
+        self.br("NN", pos)
+        self.negate()
+        self.mask(m)
+        self.negate()
+        self.br("", done)
+        self.label(pos)
+        self.mask(m)
+        self.label(done)
+    end signed_mask
+
+    // D `op` the unsigned `c` above 32768, whose quotient is 0 or 1: `CMP D, #c` leaves C set when it
+    // is 0, which `ROL D` takes into a cleared D and `XOR` turns over; the remainder subtracts c when
+    // C is clear.
+    private divide_by_compare(*self, op: string, c: i64)
+        self.cmp_d_imm(c)
+
+        if op == "/" then
+            self.ins(ClrD)
+            self.shift_d(ShiftOp.Rol)
+            return self.alu_imm(AluOp.Xor, Reg.B, 1)
+
+        val small = self.new_label()
+
+        self.br("C", small)
+        self.add_d_imm(-c)
+        self.label(small)
+    end divide_by_compare
+
+    // D `op` `c` through its magic number `g`; a signed D is divided by its magnitude, the quotient
+    // negated when D was negative unless `negative` (the divisor's sign) turns it back, the remainder
+    // when D was negative.
+    private divide_magic(*self, op: string, c: i64, g: Magic, signed: bool, negative: bool)
+        if signed then
+            val pos = self.new_label()
+
+            self.push_d()
+            self.alu_imm(AluOp.Or, Reg.A, 0)
+            self.br("NN", pos)
+            self.negate()
+            self.label(pos)
+
+        self.push_d()
+        self.multiply_high(g)
+
+        if op == "/" then
+            self.drop(2)
+        else
+            self.push_d()
+            self.multiply_const(c)
+            self.negate()
+            self.add_d(2)
+            self.drop(4)
+
+        if !signed then return
+
+        val same = self.new_label()
+
+        self.ld16(WordMem.X, MemRef.Stk(0))
+        self.br(if op == "/" && negative then "N" else "NN", same)
+        self.negate()
+        self.label(same)
+        self.drop(2)
+    end divide_magic
+
+    // D ← floor(D × m / 2^n) for `g`, D also pushed at [SP+0]. Each bit of m from the lowest one up
+    // adds the multiplicand or not and halves the sum, the carry out of an `ADD D` rotated back in.
+    private multiply_high(*self, g: Magic)
+        val l = bit_length(g.m)
+        val first = trailing_zeros(g.m) + 1
+
+        self.shift_d(ShiftOp.Shr)
+
+        for b in first..<l
+            if (g.m >> b) & 1 == 1 then
+                self.add_d(0)
+                self.shift_d(ShiftOp.Ror)
+            else
+                self.shift_d(ShiftOp.Shr)
+
+        self.shift_const(">>", g.n - l, false)
+    end multiply_high
+
+    // D × `c` (low 16 bits), D also pushed at [SP+0]: from c's highest bit down, a `SHL D` per bit and
+    // an `ADD D, [SP+0]` per one, and its trailing zeros as one shift.
+    private multiply_const(*self, c: i64)
+        val t = trailing_zeros(c)
+        var b = bit_length(c) - 1
+
+        while b > t
+            b -= 1
+            self.shift_d(ShiftOp.Shl)
+
+            if (c >> b) & 1 == 1 then self.add_d(0)
+
+        self.shift_const("<<", t, false)
+    end multiply_const
+end Gen

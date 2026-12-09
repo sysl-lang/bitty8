@@ -1367,7 +1367,7 @@ pushed arguments, the call and the test make most, plus whatever evaluating `e` 
 expression's text is the preprocessor's `#e`, with white space between tokens made one space and
 macros in it unexpanded.
 
-`__mica_assert(expr, file, line, func)`, its own member of 160 bytes, writes on `stderr`
+`__mica_assert(expr, file, line, func)`, its own member of 230 bytes, writes on `stderr`
 
 ```
 t.c:5: main: assertion failed: x == 1
@@ -1813,16 +1813,16 @@ mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 | | | | | `fgetpos`, `fsetpos` | 61 (74), 19 (22) |
 | | | | | `gets` | 71 (97) |
 | | | | | `freopen` | 112 (134) |
-| | | | | `tmpnam`, `__mica_tmpname` | 96 (110), 93 (115) |
-| | | | | `tmpfile` | 238 (268) |
-| **total** | **810 (984)** | **total** | **4172 (4755)** | **total** | **2175 (2563)** |
+| | | | | `tmpnam`, `__mica_tmpname` | 96 (110), 163 (187) |
+| | | | | `tmpfile` | 324 (358) |
+| **total** | **810 (984)** | **total** | **4172 (4755)** | **total** | **2331 (2725)** |
 
 `tmpfile`'s table of each stream's name is `FOPEN_MAX` shorts of `.bss`, and the hook through which
 `fclose` and `exit` remove one two bytes beside `exit`.
 
 | `assert.h` | bytes | `setjmp.h` (assembly) | bytes | `signal.h` | bytes | `locale.h` | bytes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `__mica_assert` | 160 (166) | `setjmp` | 14 | `raise` | 86 (115) | `setlocale` | 40 (56) |
+| `__mica_assert` | 230 (238) | `setjmp` | 14 | `raise` | 86 (115) | `setlocale` | 40 (56) |
 | | | `longjmp` | 17 | `signal` | 66 (87) | `localeconv` | 9 (11) |
 | | | | | | | `__mica_localeconv` | 43 (56) |
 | | | | | **total** | **152 (202)** | **total** | **92 (123)** |
@@ -1832,12 +1832,12 @@ mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 
 | `time.h` | bytes | `time.h` | bytes |
 | --- | --- | --- | --- |
-| `time` | 120 (126) | `__mica_tm` | 1625 (1662) |
+| `time` | 120 (126) | `__mica_tm` | 1710 (1749) |
 | `clock` | 115 (119) | `gmtime`, `localtime` | 29 (34), 7 (9) |
 | `difftime` | 183 (192) | `asctime`, `ctime` | 646 (802), 23 (31) |
-| `mktime` | 1322 (1365) | `strftime` | 2285 (2493) |
+| `mktime` | 1445 (1494) | `strftime` | 2486 (2704) |
 | | | `__mica_time_names` | 0 (the names in `.rodata`) |
-| | | **total** | **6355 (6833)** |
+| | | **total** | **6764 (7260)** |
 
 Most of it is 64-bit arithmetic, inline or in the runtime's helpers: a program calling `time` links
 120 bytes of it, one calling `gmtime` about 1.7 KB. `gmtime`'s structure is 9 `int`s of `.bss`, and
@@ -1873,7 +1873,7 @@ each for `__mica_strto` and `__mica_strtoll` and 226 for `__mica_strtod`.
 | **total** | **819 (1009)** | **total** | **399 (461)** | **total** | **4967 (5549)** |
 
 The wide input and output come to 6185 bytes (7019) and are held under 7808 (the three hooks, each two
-bytes of `.rodata`, apart); `wcsftime`, `strftime.c` built wide, is 2265 (2468), held under
+bytes of `.rodata`, apart); `wcsftime`, `strftime.c` built wide, is 2466 (2679), held under
 `strftime`'s 3392. `__mica_wformat`, `__mica_wscan` and `__mica_wscan_float` are `__format`,
 `__mica_scan` and `__mica_scan_float` built a second time (§ Porting), within a few bytes of them.
 A program calling `wprintf("%d")` links 3233 bytes of mica's `.text` (7267 with `-mint32`) and one
@@ -1881,7 +1881,7 @@ calling `swscanf("%d")` 3546 (7708), against 2252 and 2626 for `printf` and `ssc
 
 | floating conversions | bytes | assembly | bytes |
 | --- | --- | --- | --- |
-| `__mica_format_float` | 3861 (4403) | `__mica_halve12` | 113 |
+| `__mica_format_float` | 3955 (4501) | `__mica_halve12` | 113 |
 | `__mica_unpack` | 383 (396) | `__mica_quadruple` | 71 |
 | `__mica_pack` | 1551 (1618) | `__mica_big_mul10` | 66 |
 | `__mica_strtod` | 4158 (4604) | `__mica_big_mul125` | 76 |
@@ -1892,7 +1892,7 @@ calling `swscanf("%d")` 3546 (7708), against 2252 and 2626 for `printf` and `ssc
 | | | `__mica_wide_hook`, `__mica_scan_wide_hook`, `__mica_wscan_hook` | 0 (2 bytes of `.rodata`) each |
 | | | each alias (`fabsl`, …) | 3 |
 | `wcstod`, `wcstof` | 80 (83), 42 (47) | | |
-| **total** | **11058 (12190)** | **total** | **408, and 192 of aliases** |
+| **total** | **11152 (12288)** | **total** | **408, and 192 of aliases** |
 
 The assembly loops were 127, 79, 74, 84 and 63 bytes from `__mica_halve12` to `__mica_big_sub` before
 they used the operations on D (`SHL D`, `ADD D`, `CMP D`, `SUB D`, `DEC [SP+o]`).
@@ -1904,17 +1904,17 @@ they used the operations on D (`SHL D`, `ADD D`, `CMP D`, `SUB D`, `DEC [SP+o]`)
 | `__mica_fma` | 4367 (4560) | `lround`, `lrint` | 153 (161) each | `lroundf`, `lrintf` | 116 (121) each |
 | `__mica_fpclassify`, `…f` | 199 (208), 167 (171) | `llround`, `llrint` | 173 (181) each | `llroundf`, `llrintf` | 140 (146) each |
 | `__mica_signbit`, `…f` | 45 (48), 24 (28) | `fmod`, `remainder`, `remquo` | 61 (69), 63 (71), 59 (63) | `fmodf`, `remainderf`, `remquof` | 29 (33), 31 (35), 25 (27) |
-| `__mica_islessgreater` | 58 (65) | `sqrt` | 1466 (1530) | `sqrtf` | 661 (693) |
+| `__mica_islessgreater` | 58 (65) | `sqrt` | 1466 (1532) | `sqrtf` | 661 (695) |
 | `__mica_isunordered` | 58 (65) | `frexp`, `modf` | 424 (436), 302 (317) | `frexpf`, `modff` | 224 (232), 146 (163) |
 | `__mica_integralf` | 652 (674) | `scalbln`, `scalbn` | 332 (346), 50 (53) | `scalblnf`, `scalbnf` | 190 (199), 18 (20) |
 | `__mica_remainderf` | 824 (881) | `ilogb`, `logb` | 215 (224), 297 (307) | `ilogbf`, `logbf` | 158 (162), 159 (163) |
 | `__mica_packf` | 622 (643) | `nan`, `nextafter` | 65 (70), 675 (702) | `nanf`, `nextafterf`, `nexttowardf` | 16 (23), 401 (405), 1015 (1043) |
 | `__mica_unpackf` | 205 (214) | `fdim`, `fmax`, `fmin` | 343 (361), 252 (273) each | `fdimf`, `fmaxf`, `fminf` | 251 (254), 130 (138) each |
 | | | `fma` | 96 (102) | `fmaf` | 1531 (1599) |
-| **total** | | | | | **21735 (22789)** |
+| **total** | | | | | **21735 (22793)** |
 
 The double transcendental functions, with the pass (`lib_the_peephole_pass_shrinks_the_library` prints
-each without it; together 49157 bytes, so the pass takes some 4.6%), `.text` only — their tables, in
+each without it; together 49296 bytes, so the pass takes some 4.6%), `.text` only — their tables, in
 `.rodata`, are `__mica_expk`'s 512 bytes, `__mica_logk`'s 980, `__mica_rem_pio2`'s 146, `__mica_atan_k`'s 400
 and the polynomials' coefficients, 8 bytes each:
 
@@ -1922,7 +1922,7 @@ and the polynomials' coefficients, 8 bytes each:
 | --- | --- | --- | --- | --- | --- |
 | `__mica_mul_dd`, `__mica_div_dd` | 475, 527 | `exp`, `exp2`, `expm1` | 462, 701, 683 | each `…l` (aliases) | 3 |
 | `__mica_poly`, `__mica_scale2` | 156, 186 | `log`, `log2`, `log10`, `log1p` | 300, 706, 817, 628 | | |
-| `__mica_scaled`, `__mica_tiny` | 358, 106 | `pow`, `cbrt`, `hypot` | 2372, 892, 1745 | | |
+| `__mica_scaled`, `__mica_tiny` | 358, 106 | `pow`, `cbrt`, `hypot` | 2372, 1025, 1745 | | |
 | `__mica_expk`, `__mica_logk`, `__mica_log_dd` | 848, 1811, 530 | `sin`, `cos`, `tan` | 562, 558, 705 | | |
 | `__mica_rem_pio2` | 2972 | `asin`, `acos`, `atan`, `atan2` | 936, 1281, 508, 2994 | | |
 | `__mica_sin_k`, `__mica_cos_k` | 323, 610 | `sinh`, `cosh`, `tanh` | 734, 1113, 1260 | | |
@@ -1931,11 +1931,11 @@ and the polynomials' coefficients, 8 bytes each:
 | `__mica_erf_small`, `__mica_erfc_core` | 373, 1172 | `lgamma`, `tgamma` | 1241, 1276 | | |
 | `__mica_rgam`, `__mica_gamma_small` | 1042, 1047 | | | | |
 | `__mica_lgamma_big`, `__mica_sinpi`, `__mica_lgamma_neg` | 1058, 618, 1086 | | | | |
-| **total** | | | | | **46895 (49157)** |
+| **total** | | | | | **47028 (49296)** |
 
 A program calling `exp` links 2010 bytes of their C (its budget 2752), `sin` 5204 (7680), `pow` 6736
 (11008), and every one of them, which no single program can — it would not fit the 64 KB machine —
-46895 (73728). Each also links `__mica_pack` and `__mica_unpack` for its scalings and `sqrt` or `floor`
+47028 (73728). Each also links `__mica_pack` and `__mica_unpack` for its scalings and `sqrt` or `floor`
 where it uses them.
 
 The float transcendental functions (§ The float forms), with the pass and without; their tables, in
@@ -1946,7 +1946,7 @@ The float transcendental functions (§ The float forms), with the pass and witho
 | --- | --- | --- | --- |
 | `__mica_scaledf`, `__mica_tinyf`, `__mica_kindf` | 368 (377), 76 (81), 281 (300) | `expf`, `exp2f`, `expm1f` | 306 (308), 425 (435), 758 (763) |
 | `__mica_mul_ff`, `__mica_div_ff`, `__mica_sqrt_ff` | 269 (287), 441 (443), 310 (312) | `logf`, `log2f`, `log10f`, `log1pf` | 208 (210), 322 (324) each, 391 (395) |
-| `__mica_expf_k`, `__mica_logf_k` | 393 (415), 1520 (1571) | `powf`, `cbrtf`, `hypotf` | 1458 (1476), 722 (752), 1198 (1224) |
+| `__mica_expf_k`, `__mica_logf_k` | 393 (415), 1520 (1571) | `powf`, `cbrtf`, `hypotf` | 1458 (1476), 808 (842), 1198 (1224) |
 | `__mica_rem_pio2f` | 1333 (1469) | `sinf`, `cosf`, `tanf` | 382 (389), 342 (352), 1195 (1212) |
 | `__mica_sinf_k`, `__mica_cosf_k` | 247 (249), 376 (386) | `asinf`, `acosf`, `atanf`, `atan2f` | 593 (599), 738 (746), 271 (275), 1053 (1079) |
 | `__mica_atanf_k`, `__mica_asinf_k` | 1116 (1134), 185 (187) | `sinhf`, `coshf`, `tanhf` | 404 (408), 191 (195), 863 (873) |
@@ -1954,16 +1954,16 @@ The float transcendental functions (§ The float forms), with the pass and witho
 | `__mica_erff_k`, `__mica_erfcf_k` | 198 (201), 1259 (1292) | `erff`, `erfcf` | 580 (588), 715 (725) |
 | `__mica_rgamf`, `__mica_gammaf_small` | 487 (508), 744 (766) | `lgammaf`, `tgammaf` | 1706 (1722), 849 (857) |
 | `__mica_lgammaf_big`, `__mica_lgammaf_neg` | 844 (853), 1086 (1099) | | |
-| **total** | | | **29598 (30268)** |
+| **total** | | | **29684 (30358)** |
 
 A program calling `expf` links 1689 bytes of the float functions' C (its budget 2304) — `expf`,
 `__mica_expf_k`, `__mica_scaledf` and `__mica_packf` — `sinf` 2683 (3328), `powf` 4911 (6272), and every
 float member of `math.h`, the exact ones of the table above with these, comes to 37869 (45952).
 Each also links `sqrtf`, `__mica_integralf` or `__mica_packf` where it uses them.
 
-The library's C comes to 140788 bytes, 150385 without the pass, and its assembly to 631 more, which
+The library's C comes to 141937 bytes, 151588 without the pass, and its assembly to 631 more, which
 the pass does not touch (`jmp_setjmp_and_longjmp_sizes` holds `setjmp.h`'s). The C but the floating
-members comes to 30678 bytes (35111), which the pass shrinks by more than a tenth; the floating
+members comes to 31514 bytes (35983), which the pass shrinks by more than a tenth; the floating
 members, nearly all 64-bit arithmetic in helper calls and memory, shrink by under a twentieth
 (`lib_the_peephole_pass_shrinks_the_library` holds these four). A program printing a double links
 `printf` with its floating conversions, 6245 bytes of the 8128, and `libb8rt`'s 64-bit helpers; one
