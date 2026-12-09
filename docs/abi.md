@@ -274,7 +274,9 @@ Any other service byte is not a system call: the emulator stops and reports it.
   Timing), the TRAP itself counted. Each block is where a `long long` result is written (§ Calls), so
   their stubs pass their hidden result pointer as X and nothing is copied (§ Stubs). Neither fails.
   `b8emu --time SECONDS` fixes the calendar time at reset, which then advances a second every
-  300,000 cycles, the nominal clock; without it **time** answers the host's clock.
+  300,000 cycles, the nominal clock; without it **time** answers the host's clock. A run paced to a
+  clock (`b8emu --clock HZ`, `--realtime`) answers both exactly as an unpaced one: pacing changes
+  when the cycles run, not how many have.
 
 | Flag (open) | Value |
 | --- | --- |

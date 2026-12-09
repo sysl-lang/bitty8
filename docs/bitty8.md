@@ -205,7 +205,8 @@ a constant k < 255, test a ≥ k + 1 / a < k + 1.
 **Timing.** Every instruction takes **one cycle**, whatever its length, operation or addressing mode,
 and the nominal clock is **300,000 cycles a second** — about the instructions a second a 1 MHz 6502
 averaged. A program's time is therefore the count of instructions it executes; the hosted `clock`
-service answers that count (`abi.md` § System calls). How long an interrupt entry takes, how long a
+service answers that count (`abi.md` § System calls). `b8emu` runs as fast as its host goes unless
+`--realtime` or `--clock HZ` paces it (README § Running a program). How long an interrupt entry takes, how long a
 machine waits in HLT, and bus timing are not defined (§10). The one cycle is the machine's
 definition, not a claim about hardware: a part built in NMOS would take several bus cycles for most
 instructions, as every microprocessor of the period did (§10, Hardware).

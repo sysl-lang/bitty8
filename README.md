@@ -28,7 +28,7 @@ A sysl workspace of several projects:
 | `asm/` | the assembler library; `bin/b8as.sysl` is its command, `b8as in.s [-o out.b8o]` |
 | `ld/` | the linker library; `bin/b8ld.sysl` is its command, `b8ld [-T map] [-o prog.bin] [--base] input…`, which writes the image with its map and symbol files, and a `prog.dbg` of line entries and function ranges when an input was compiled with `b8cc -g` ([`docs/object-format.md`](docs/object-format.md) § Debug information) |
 | `ar/` | the archiver library; `bin/b8ar.sysl` is its command, `b8ar c\|t\|x lib.b8a [file…]` |
-| `emu/` | the emulator library; `bin/b8emu.sysl` is its command, `b8emu prog.bin [--base 0xNNNN] [--root DIR] [--time SECONDS] [--trace] [--max-steps N]`, which runs an image hosted, serving its system calls (files only beneath `--root`; the calendar time fixed by `--time`, else the host's; `docs/abi.md` § System calls), and exits with its status, or 134 when it aborts; `b8emu --debug prog.bin` runs it under an instruction-level debugger with breakpoints, watchpoints and the linker's symbols ([`docs/debugger.md`](docs/debugger.md)) |
+| `emu/` | the emulator library; `bin/b8emu.sysl` is its command, `b8emu prog.bin [--base 0xNNNN] [--root DIR] [--time SECONDS] [--clock HZ | --realtime] [--trace] [--max-steps N]`, which runs an image hosted, serving its system calls (files only beneath `--root`; the calendar time fixed by `--time`, else the host's; `docs/abi.md` § System calls), as fast as the host goes or paced to `--clock` cycles a second (`--realtime`: the machine's 300,000; § Running a program), and exits with its status, or 134 when it aborts; `b8emu --debug prog.bin` runs it under an instruction-level debugger with breakpoints, watchpoints and the linker's symbols ([`docs/debugger.md`](docs/debugger.md)) |
 | `objdump/` | the object dumper library; `bin/b8objdump.sysl` is its command, `b8objdump file.b8o\|lib.b8a`; beside it `bin/b8nm.sysl`, `b8nm [-n] [-u] [-g] [-A] file…`, lists symbols as Unix `nm`, and `bin/b8size.sysl`, `b8size [-t] file…`, prints text, data and bss sizes as Berkeley `size` (`docs/object-format.md` § Tools) |
 | `e2e/` | the whole toolchain in-process, from assembly source to a checked run, over `tests/asm/` |
 | `cc/` | the C compiler — lexer, preprocessor, parser to a syntax tree with spans and diagnostics, a printer back to C, the type checker and the code generator to Bitty8 assembly (`docs/cc.md`); `bin/b8cc.sysl` is its command, a driver like `cc` — `b8cc [-c\|-S\|-E] [-o out] file…` compiles `.c`, assembles `.s` and links them with `.b8o` and `.b8a` files against a sysroot that `b8cc --make-sysroot DIR` builds from the sources it carries |
@@ -81,6 +81,25 @@ b8emu prog.bin
 image `prog.bin`, with `prog.map` and `prog.sym` beside it; `b8emu` runs it hosted, so the program
 prints `linked` and `b8emu` exits with the program's status, 6. `b8objdump lib.b8o` shows what the
 assembler made.
+
+`b8emu` runs a program as fast as the host goes, hundreds of times the machine's speed. To watch a game
+or anything else that moves, run it at the machine's own clock:
+
+```
+b8emu prog.bin --realtime
+b8emu prog.bin --clock 600000
+```
+
+`--realtime` paces it to the nominal 300,000 cycles a second (`docs/bitty8.md` § Timing, one cycle
+an instruction), and `--clock HZ` to any positive rate — twice the speed above, or `--clock 1` to
+watch one instruction a second. The emulator runs a millisecond's worth of cycles, then sleeps until
+they are due, every deadline measured from the start, so the rate does not drift. A run that falls
+behind (the host busy, the process stopped) catches up while it is less than 100 ms behind; further
+behind, the lost time is forgiven and the run goes on at its clock rather than racing to make it up.
+Only when instructions run changes: `clock()` still answers the cycles run, `--time`'s calendar still
+advances by them, and a HLT nothing can wake still ends the run. Under `--debug` every run command
+but `stepi` (and `step` without line information) is paced, from where it starts, so the time spent
+at the prompt is not owed.
 
 A C program goes the same way through `b8cc`, which compiles, assembles and links in one command once
 a sysroot — `crt0.b8o`, `libc.b8a`, `libb8host.b8a`, `libb8rt.b8a` and the headers — is built:

@@ -1,0 +1,65 @@
+module sh.sysl.bitty8.emu
+
+// Running a program at a clock rather than flat out (`b8emu --clock HZ`, `--realtime`).
+//
+// A machine cycle is one instruction (`docs/bitty8.md` § Timing), so at `hz` cycles a second cycle `c`
+// is due `c / hz` seconds after the run began. A paced run steps a slice of `slice_cycles(hz)` cycles
+// (a millisecond's worth, at least one), then asks the pacer how long to wait before the next: the
+// time from the host's monotonic clock to when the cycles run so far are due. Every deadline is
+// measured from one anchor, never from the last slice, so rounding and a sleep's overshoot do not
+// accumulate: a slice that overslept is followed by one that waits less.
+//
+// A run that falls behind its clock (the host too slow, the process stopped) runs its slices without
+// waiting until it is level again, as long as it is less than `MAX_LAG_US` behind. Further behind,
+// the lost time is forgiven: the pacer re-anchors at the present, and the run goes on at its clock
+// from there rather than bursting flat out to make up what it missed.
+//
+// The pacer reads no clock and sleeps no time itself: it is told the host's time and answers the
+// wait, so the run loop does the sleeping and the suite drives it with a clock of its own.
+
+// The host time a paced run steps between waits, in microseconds.
+val SLICE_US: u64 = 1000
+
+// How far a paced run may fall behind its clock and still catch up, in microseconds.
+val MAX_LAG_US: long = 100_000
+
+// The machine's nominal clock in cycles a second, what `--realtime` paces to.
+val NOMINAL_HZ: u64 = CYCLES_PER_SECOND
+
+// The cycles a paced run steps between waits at `hz`: a slice's worth, at least one.
+slice_cycles(hz: u64) -> u64 = if hz < 1_000_000 / SLICE_US then 1 else hz / (1_000_000 / SLICE_US)
+
+struct Pacer
+    // Cycles a second.
+    hz: u64
+    // The anchor: the host's monotonic time in microseconds, and the machine's cycles then. Cycle
+    // `cycles + k` is due `k / hz` seconds after `us`.
+    us: long
+    cycles: u64
+    // The microseconds of waiting it has answered, all told.
+    waited_us: long
+
+// A pacer at `hz` cycles a second (more than zero), anchored at host time `now_us` with the machine
+// at `cycles`.
+pacer(hz: u64, now_us: long, cycles: u64 = 0) -> Pacer = Pacer(hz, now_us, cycles, 0)
+
+impl Pacer
+    // When cycle `c` is due, in the host's microseconds, rounded down.
+    due(self, c: u64) -> long = self.us + long.wrap(u128(c - self.cycles) * 1_000_000 / u128(self.hz))
+
+    // The microseconds to wait, with the machine at cycle `c` and the host at `now_us`, before
+    // stepping on: until cycle `c` is due, or zero when it is already. More than `MAX_LAG_US` past
+    // due, it re-anchors at (`now_us`, `c`) and answers zero.
+    wait(*self, c: u64, now_us: long) -> long
+        val due = self.due(c)
+
+        if due > now_us
+            self.waited_us += due - now_us
+            return due - now_us
+
+        if now_us - due > MAX_LAG_US
+            self.us = now_us
+            self.cycles = c
+
+        0
+end Pacer
