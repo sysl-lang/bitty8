@@ -309,15 +309,7 @@ impl Gen
     end element_addr
 
     // D multiplied by `size`, the size of what a pointer points at.
-    scale(*self, size: i64)
-        if size == 1 then return
-
-        log2(size) match
-            Some(k) -> self.shift_const("<<", k, false)
-            None ->
-                self.ld_imm16(Word.X, size)
-                self.call_sym("__mul16")
-    end scale
+    scale(*self, size: i64) = self.multiply_by_const(size)
 
     // D plus the constant `k`.
     add_const(*self, k: i64)
@@ -727,12 +719,7 @@ impl Gen
                 self.byte_op(Xor, Reg.A, w >> 8)
             "<<" -> if w < 16 then self.shift_const("<<", w, false) else self.call_helper(op, w, signed)
             ">>" -> if w < 16 then self.shift_const(">>", w, signed) else self.call_helper(op, w, signed)
-            "*" ->
-                if w == 0 then return self.load_const(0)
-
-                log2(w) match
-                    Some(s) -> self.shift_const("<<", s, false)
-                    None -> self.call_helper(op, w, signed)
+            "*" -> self.multiply_by_const(w)
             _ -> self.divide_const(op, w, signed)
     end apply_const
 

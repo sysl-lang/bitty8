@@ -694,7 +694,11 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by b8cc dividing by a constant inline (`docs/cc.md`
+// numbers, made on purpose. Each was last moved by b8cc multiplying by a constant inline
+// (`docs/cc.md` § Multiplication by a constant), the remainder by a constant using it too: `rand`,
+// `atoi`, `__format`, `__mica_scan`, `__mica_strtod`, `__mica_tm`, `mktime`, `strftime`,
+// `__mica_wformat`, `__mica_wscan`, `wcsftime` and `wctype` changed, and none were added or removed.
+// Before that, by b8cc dividing by a constant inline (`docs/cc.md`
 // § Division by a constant): the members whose C divides by a constant other than 0 — the calendar,
 // `cbrt`, `cbrtf`, `sqrt`, `sqrtf`, `__mica_format_float`, the temporary names and `__mica_assert` —
 // changed, and none were added or removed. Before that, by the hand-written members using the second
@@ -733,8 +737,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__mica_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 8821557074258011040)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 9902821849722305102)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 9813291277707789024)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 4387296997186968935)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain

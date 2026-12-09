@@ -1,0 +1,205 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.text.str_builder
+
+// Multiplication by a constant (`gen_div.sysl`, `docs/cc.md` § Multiplication by a constant): the low
+// 16 bits of the product as shifts of D and adds or subtracts of the pushed multiplicand, over the
+// constant's binary digits or its non-adjacent form, negated from 2^16 − w where that is cheaper. The
+// values are the products' low 16 bits worked once from their definition; the sweep holds the inline
+// product to `__mul16`'s in the same run, every operand from 0 to 65535.
+
+// Each unsigned constant over 0, 1, 2, 3, 255, 256, 1000, 21845, 32767, 32768, 65534 and 65535: the
+// product modulo 2^16. 21845 × 3 = 65535; 65535 × w is 2^16 − w.
+@test
+gen_mul_unsigned_by_constants_at_the_edges()
+    val _ = runs(raw"""
+        #define U(C) { static const uint16_t v[] = {0, 1, 2, 3, 255, 256, 1000, 21845, 32767, 32768, \
+            65534, 65535}; int i; for (i = 0; i < 12; i++) { volatile uint16_t x = v[i]; pu(x * C); } nl(); }
+        int main(void) {
+            U(3u) U(5u) U(7u) U(10u) U(15u) U(24u) U(100u) U(255u) U(1000u) U(0x7FFFu)
+            U(0u) U(1u) U(0xFFFFu) U(0xFFFDu) U(0x101u) U(0x8001u) U(0xAAABu)
+            return 0;
+        }
+        """, "0 3 6 9 765 768 3000 65535 32765 32768 65530 65533 \n" +
+        "0 5 10 15 1275 1280 5000 43689 32763 32768 65526 65531 \n" +
+        "0 7 14 21 1785 1792 7000 21843 32761 32768 65522 65529 \n" +
+        "0 10 20 30 2550 2560 10000 21842 65526 0 65516 65526 \n" +
+        "0 15 30 45 3825 3840 15000 65531 32753 32768 65506 65521 \n" +
+        "0 24 48 72 6120 6144 24000 65528 65512 0 65488 65512 \n" +
+        "0 100 200 300 25500 25600 34464 21812 65436 0 65336 65436 \n" +
+        "0 255 510 765 65025 65280 58392 65451 32513 32768 65026 65281 \n" +
+        "0 1000 2000 3000 58392 59392 16960 21512 64536 0 63536 64536 \n" +
+        "0 32767 65534 32765 32513 65280 64536 10923 1 32768 2 32769 \n" +
+        "0 0 0 0 0 0 0 0 0 0 0 0 \n" +
+        "0 1 2 3 255 256 1000 21845 32767 32768 65534 65535 \n" +
+        "0 65535 65534 65533 65281 65280 64536 43691 32769 32768 2 1 \n" +
+        "0 65533 65530 65527 64771 64768 62536 1 32771 32768 6 3 \n" +
+        "0 257 514 771 65535 256 60392 43605 32511 32768 65022 65279 \n" +
+        "0 32769 2 32771 33023 256 1000 54613 65535 32768 65534 32767 \n" +
+        "0 43691 21846 1 85 43776 44024 29127 54613 32768 43690 21845 \n")
+
+// Each signed constant over 0, ±1, ±7, ±100, ±10923, 32767 and −32768: the product's low 16 bits read
+// as signed. 10923 × 3 = 32769, which wraps to −32767.
+@test
+gen_mul_signed_by_constants_at_the_edges()
+    val _ = runs(raw"""
+        #define S(C) { static const int16_t v[] = {0, 1, -1, 7, -7, 100, -100, 10923, -10923, 32767, \
+            -32767 - 1}; int i; for (i = 0; i < 11; i++) { volatile int16_t x = v[i]; pd(x * (C)); } nl(); }
+        int main(void) {
+            S(3) S(-3) S(5) S(7) S(10) S(-10) S(15) S(24) S(100) S(255) S(1000) S(0x7FFF) S(-1)
+            S(-32767 - 1)
+            return 0;
+        }
+        """, "0 3 -3 21 -21 300 -300 -32767 32767 32765 -32768 \n" +
+        "0 -3 3 -21 21 -300 300 32767 -32767 -32765 -32768 \n" +
+        "0 5 -5 35 -35 500 -500 -10921 10921 32763 -32768 \n" +
+        "0 7 -7 49 -49 700 -700 10925 -10925 32761 -32768 \n" +
+        "0 10 -10 70 -70 1000 -1000 -21842 21842 -10 0 \n" +
+        "0 -10 10 -70 70 -1000 1000 21842 -21842 10 0 \n" +
+        "0 15 -15 105 -105 1500 -1500 -32763 32763 32753 -32768 \n" +
+        "0 24 -24 168 -168 2400 -2400 8 -8 -24 0 \n" +
+        "0 100 -100 700 -700 10000 -10000 -21812 21812 -100 0 \n" +
+        "0 255 -255 1785 -1785 25500 -25500 -32683 32683 32513 -32768 \n" +
+        "0 1000 -1000 7000 -7000 -31072 31072 -21512 21512 -1000 0 \n" +
+        "0 32767 -32767 32761 -32761 -100 100 21845 -21845 1 -32768 \n" +
+        "0 -1 1 -7 7 -100 100 -10923 10923 -32767 -32768 \n" +
+        "0 -32768 -32768 -32768 -32768 0 0 -32768 -32768 -32768 0 \n")
+
+// A compound assignment, a bit-field, and the scaling of an index by an element of 5 bytes and a row
+// of 14 multiply by their constants too. The 7-bit field holds 150 as 22 (150 − 128); a[3] is 15
+// bytes in, a + 5 is 25, m[3][5] is 3 × 14 + 5 × 2 = 52, and p + 3 is 3 elements on.
+@test
+gen_mul_compound_bit_field_and_scaled_index()
+    val _ = runs(raw"""
+        struct five { char c[5]; } a[10];
+        int16_t m[4][7];
+        struct { int v : 7; } b;
+        int main(void) {
+            volatile int16_t x = 1000, y = -1000; volatile int i = 3, j = 5;
+            struct five *p = a;
+            x *= 10; pd(x); y *= 7; pd(y);
+            b.v = -5; b.v *= 3; pd(b.v); b.v = 30; b.v *= 5; pd(b.v);
+            pd((char *)&a[i] - (char *)a); pd((char *)(a + j) - (char *)a);
+            m[i][j] = 42; pd(((int16_t *)m)[3 * 7 + 5]); pd((char *)&m[i][j] - (char *)m);
+            p += i; pd(p - a);
+            return 0;
+        }
+        """, "10000 -7000 -15 22 15 25 42 52 3 ")
+
+// Every operand from 0 to 65535, by each constant, unsigned and signed: the inline product against
+// `__mul16`'s, the constant read from a volatile so that it is not a constant. Prints the count of
+// differences, then a sum of the products, each shifted right by the operand's low 3 bits, as a
+// check that the loops ran. Runs with a 16-bit `int`, the pass on and off.
+@test
+gen_mul_sweeps_every_operand_against_the_helper()
+    val text = prelude + raw"""
+        static volatile uint16_t vu; static volatile int16_t vs;
+        static uint16_t bad, sum;
+        #define U(C) { uint16_t x = 0; vu = C; do { uint16_t p = x * C; \
+            if (p != (uint16_t)(x * vu)) bad++; sum += p >> (x & 7); } while (++x); }
+        #define S(C) { uint16_t x = 0; vs = C; do { int16_t s = (int16_t)x, p = s * C; \
+            if (p != (int16_t)(s * vs)) bad++; sum += (uint16_t)p >> (x & 7); } while (++x); }
+        int main(void) {
+            U(3u) U(7u) U(10u) U(15u) U(100u) U(1000u) U(0x7FFFu) U(0xFFFDu) U(0x0F0Fu)
+            S(-10) S(24) S(-3) S(1000)
+            pu(bad); pu(sum);
+            return 0;
+        }
+        """
+
+    for optimize in [false, true]
+        val r = b8_run_with(test_file(text), libc_console(), optimize = optimize, steps = 2_000_000_000)
+
+        assert_eq(r.outcome.output, "0 16384 ")
+end gen_mul_sweeps_every_operand_against_the_helper
+
+// The text at -O0 and -O1: no `__mul16` for any constant — a sum of digits (3, 1000), a difference
+// (15), a negation (−3, −1), a scaled index — and the helper still for a variable and a
+// variable-length array's row.
+@test
+gen_mul_text_calls_no_helper_for_a_constant()
+    for optimize in [false, true]
+        val g = b8_compile_named(test_file(raw"""
+            unsigned u3(unsigned x) { return x * 3u; } unsigned u1000(unsigned x) { return 1000u * x; }
+            int s15(int x) { return x * 15; } int sm3(int x) { return x * -3; } int sm1(int x) { return x * -1; }
+            int c10(int x) { x *= 10; return x; }
+            struct five { char c[5]; }; char *at(struct five *p, int i) { return p[i].c; }
+            """), "t.c", optimize)
+
+        assert(!g.text.contains("CALL"))
+        assert(g.text.contains("SUB D, [SP+"))
+        assert(g.text.contains("NEG D"))
+
+        val h = b8_compile_named(test_file(raw"""
+            int v(int x, int y) { return x * y; }
+            int w(int n, int i) { int a[n][n]; a[i][i] = 1; return a[i][i]; }
+            """), "t.c", optimize)
+
+        assert(h.text.contains("CALL __mul16"))
+end gen_mul_text_calls_no_helper_for_a_constant
+
+// A static word times a constant of many digits (`rand`'s × 25173) keeps its push under the pass,
+// which would otherwise read the static's bytes at every one digit: no larger than without the pass,
+// and × 5's single add still reads the static's bytes.
+@test
+gen_mul_of_a_static_is_no_larger_with_the_pass()
+    val src = "unsigned n; unsigned f(void) { return n * 25173u; }\n"
+    val o0 = b8_compile_named(test_file(src), "t.c", false)
+    val o1 = b8_compile_named(test_file(src), "t.c", true)
+
+    assert(o1.text_bytes <= o0.text_bytes)
+    assert(o1.text.contains("ADD D, [SP+0]"))
+
+    val g = b8_compile_named(test_file("unsigned n; unsigned f(void) { return n * 5u; }\n"), "t.c", true)
+
+    assert(g.text.contains("ADC A, [n+1]"))
+end gen_mul_of_a_static_is_no_larger_with_the_pass
+
+// What a multiplication by a constant costs inline, against `__mul16`'s call for the same operands
+// (the constant then a volatile), at a small operand and a large one. The inline cost does not
+// depend on the operand; the helper's takes a step per bit of the narrower one.
+@test
+gen_mul_costs_against_the_helper()
+    assert_eq(const_op_costs("uint16_t", ["100", "60000"], ["* 3", "* 5", "* 7", "* 10", "* 15", "* 24", "* 100",
+        "* 255", "* 1000", "* 32767", "* 0xFFFFu", "* 0xFFFDu", "* 0x5555u"]),
+        "* 3: 4 4 | 58 58\n* 5: 5 5 | 58 58\n* 7: 6 6 | 59 59\n* 10: 6 6 | 58 58\n* 15: 7 7 | 60 60\n" +
+        "* 24: 7 7 | 58 58\n* 100: 10 10 | 59 59\n* 255: 5 5 | 64 64\n* 1000: 14 14 | 65 107\n" +
+        "* 32767: 12 12 | 65 116\n* 0xFFFFu: 1 1 | 65 117\n* 0xFFFDu: 5 5 | 65 116\n* 0x5555u: 23 23 | 65 109\n")
+end gen_mul_costs_against_the_helper
+
+// The plan for every constant from 1 to 65535: never the helper, the dearest 24 instructions in 31
+// bytes against the helper's least 58, and the forms each class takes — binary digits for 3, 10 and
+// 100, a subtract for 7, 15, 255 (a byte move, then `SUB D`) and 1000 (1024 + 8 − 32), 2^16 − w
+// negated for −1, −3 and −16, and one digit with no push for a power of two.
+@test
+gen_mul_plans_over_every_constant()
+    var most = (i64(0), i64(0))
+
+    for w in 1..<0x10000
+        val p = mul_inline(w).unwrap()
+        val all = p.plus | p.minus
+        val k = mul_plan_cost(p, false)
+
+        assert_eq(((p.plus - p.minus) * (if p.negate then -1 else 1)) & 0xFFFF, w)
+        assert_eq(p.plus & p.minus, 0)
+        assert(bit_length(all) <= 16)
+
+        if k.0 > most.0 then most = (k.0, most.1)
+        if k.1 > most.1 then most = (most.0, k.1)
+
+    assert_eq(most, (i64(24), i64(31)))
+
+    var costs = str_builder()
+    val ws: []const i64 = [3, 5, 7, 10, 15, 24, 100, 255, 1000, 0x7FFF, 0xFFFF, 0xFFFD, 0x8000, 0xFFF0]
+
+    for w in ws
+        val p = mul_plan(w, false)
+        val k = mul_plan_cost(p, false)
+
+        costs.push(s"$w:${p.plus}-${p.minus}${if p.negate then "n" else ""}=${k.0}/${k.1} ")
+
+    assert_eq(costs.finish(), "3:3-0=4/5 5:5-0=5/6 7:8-1=6/7 10:10-0=6/7 15:16-1=7/8 24:24-0=7/8 " +
+        "100:100-0=10/12 255:256-1=5/7 1000:1032-32=14/16 32767:32768-1=12/14 65535:1-0n=1/1 65533:3-0n=5/6 " +
+        "32768:32768-0=9/10 65520:16-0n=5/5 ")
+end gen_mul_plans_over_every_constant

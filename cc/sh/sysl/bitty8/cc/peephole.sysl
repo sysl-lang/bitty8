@@ -938,7 +938,8 @@ impl Pass
     // instead: m is a word nothing between writes (only `[SP+…]` stores that provably miss it), and
     // is read in a function with no `volatile` object; an immediate `LD D, #n` (or `CLR D`) becomes
     // `#n`, or `#lo` / `#hi`, where the instruction takes one. A 16-bit operation on D with no form
-    // reading m becomes its two 8-bit operations where H, which they write, is dead. A write to the
+    // reading m becomes its two 8-bit operations where H, which they write, is dead, and only while
+    // the whole still runs fewer instructions, or as many in no more bytes. A write to the
     // pushed word between keeps it. The push and pop write no flags; the pop's register is dead.
     pushed_copy(*self, i: usize) -> bool
         val pushed_from: Option[Mem16] = self.at(i) match
@@ -995,6 +996,23 @@ impl Pass
             self.copy_source(i, j, pushed_from) match
                 Some(b) -> body = b
                 None -> return false
+
+            // A read of the word that became two byte operations costs an instruction and four
+            // bytes more: the rewrite must still run fewer instructions, or as many in no more bytes.
+            var ins: usize = 0
+            var bytes: i64 = 0
+            var was: i64 = 0
+
+            for k in 0..<body.len()
+                ins += body[k].len()
+
+                for e in 0..<body[k].len() do bytes += line_bytes(body[k][e])
+
+            for k in i..<j + 1 do was += line_bytes(self.lines[k])
+
+            val count = j - i + 1
+
+            if ins > count || (ins == count && bytes > was) then return false
         else
             for k in i + 1..<j
                 val ins = self.at(k).unwrap()

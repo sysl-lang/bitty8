@@ -775,13 +775,14 @@ relaxed and it is written out with `isa.format`.
   `bitty8.md` §5); `&`, `|`, `^` and `~` stay byte pairs, the machine having no logic on D. A
   constant right operand is folded into the instruction: `ADD D, #k`,
   byte-wise `AND`/`OR`/`XOR` that skip a byte the constant leaves alone, shifts by a constant as
-  `SHL D` (or `SHR D`, `SAR D`) per bit after a byte move for 8 or more, multiplication by a
-  power of two as a shift, and division and remainder by any constant but 0 inline (§ Division by
-  a constant). Everything else — `*`, `/` and `%` by a variable or by 0, a signed `/` or `%` by
-  −32768, a shift by a variable — calls the helper of `runtime.md` with the left operand in D and
-  the right in X. Pointer arithmetic scales by the pointee's size, and a pointer difference divides
-  by it (an arithmetic shift for a power of two, the exact quotient needing no rounding, and the
-  inline division otherwise).
+  `SHL D` (or `SHR D`, `SAR D`) per bit after a byte move for 8 or more, multiplication by any
+  constant as shifts and adds (§ Multiplication by a constant), and division and remainder by any
+  constant but 0 inline (§ Division by a constant). Everything else — `*` by a variable, `/` and
+  `%` by a variable or by 0, a signed `/` or `%` by −32768, a shift by a variable — calls the
+  helper of `runtime.md` with the left operand in D and the right in X. Pointer arithmetic scales
+  by the pointee's size, the inline multiplication (a variable-length array's size alone calls
+  `__mul16`), and a pointer difference divides by it (an arithmetic shift for a power of two, the
+  exact quotient needing no rounding, and the inline division otherwise).
 - **Comparisons** are `CMP D, [SP+o]` against a pushed operand, or `CMP D, #k` against a constant k
   as `abi.md` § Comparisons says: unsigned `>` and `<=` compare with k + 1, and the bounds that make
   the answer fixed (`u < 0`, `s >= -32768`) need no compare at all. A compare against 0 still sets
@@ -838,7 +839,7 @@ selects only the peephole pass, which then drops a push or a sign test the code 
 The machine has no multiply, and the helpers take a step per bit of the dividend, so the rule was
 measured rather than borrowed: every inline form below runs fewer instructions than the helper's call
 at every dividend from the divisor up, and loses only below it, where the helper answers in a step or
-two (`100 % 1000`: 45 instructions inline, 21 through `__umod16`).
+two (`100 % 1000`: 43 instructions inline, 21 through `__umod16`).
 
 - **A power of two, 2^k.** Unsigned: `/` is the shift right, `%` the `AND` with 2^k − 1 (a byte the
   mask leaves alone is skipped). Signed: `/` biases a negative dividend by 2^k − 1 (`OR A, #0`,
@@ -856,8 +857,10 @@ two (`100 % 1000`: 45 instructions inline, 21 through `__umod16`).
   half of x · m is accumulated a bit of m at a time from its lowest one, x pushed: `ADD D, [SP+0]`
   then `ROR D` for a one, the carry out of the 17-bit sum rotated back in, and `SHR D` for a zero. The
   bits that leave D are only ever the product's discarded low half, so nothing beyond D is kept. What
-  n leaves over is a shift right (a byte move for 8 or more). `%` then computes x − q · c, q · c a
-  `SHL D` per bit of c and an `ADD D, [SP+0]` per one bit, q pushed. A signed dividend is divided by
+  n leaves over is a shift right (a byte move for 8 or more). `%` then computes x + q · (2^16 − c),
+  q pushed and multiplied by the constant 2^16 − c as § Multiplication by a constant writes it —
+  most often q · c and a `NEG D`, and x × 1000's three digits (1024 + 8 − 32) in place of its six
+  ones. A signed dividend is divided by
   its magnitude, 0 to 32768 (so −32768 needs nothing of its own), the magic number chosen for that
   range; the quotient is negated when the dividend was negative (`LD X, [SP+o]` sets N from the saved
   dividend without touching D), or when it was not and the divisor is negative, and the remainder
@@ -872,8 +875,8 @@ pass), at a dividend of 100 and at 60000 (unsigned) or −30000 (signed):
 | unsigned `/ 10` | 29, 29 | 76, 145 | signed `/ 10` | 33, 35 | 94, 165 |
 | unsigned `% 10` | 37, 37 | 79, 148 | signed `% 10` | 41, 43 | 97, 168 |
 | unsigned `/ 7` | 27, 27 | 78, 147 | signed `/ 24` | 32, 34 | 92, 161 |
-| unsigned `% 1000` | 45, 45 | 21, 125 | signed `% 24` | 41, 43 | 95, 164 |
-| unsigned `/ 40000` | 4, 4 | 18, 116 | signed `% 1000` | 49, 51 | 39, 148 |
+| unsigned `% 1000` | 43, 43 | 21, 125 | signed `% 24` | 41, 43 | 95, 164 |
+| unsigned `/ 40000` | 4, 4 | 18, 116 | signed `% 1000` | 47, 49 | 39, 148 |
 | unsigned `% 40000` | 2, 3 | 21, 119 | signed `/ -7` | 30, 30 | 98, 165 |
 | | | | signed `/ 2` | 2, 3 | 96, 165 |
 | | | | signed `% 32` | 3, 6 | 97, 166 |
@@ -881,13 +884,57 @@ pass), at a dividend of 100 and at 60000 (unsigned) or −30000 (signed):
 
 Over every divisor from 3 to 65535 that is not a power of two, the high half writes 12 to 40
 instructions in 14 to 56 bytes (11 to 37 in 13 to 52 for a signed dividend, before the sign's 8 or
-so), and a remainder adds its multiplication's 2 to 30. The price is bytes: an unsigned quotient by 10 takes
+so), and a remainder adds its multiplication's at most 22. The price is bytes: an unsigned quotient by 10 takes
 37 where the call took 6, a remainder by 10 47. Built with it, `libc.b8a`'s `.text` grows by 1149 bytes (146537 to 147686) in the
 members whose C divides by a constant — the calendar (`__mica_tm`, `mktime`, `strftime`, `wcsftime`),
 `cbrt`, `cbrtf`, `__mica_format_float`, the temporary names and `__mica_assert`'s line number; a
 program writing an `int` with `printf` links what it did, `__format` dividing by a variable base. A
 `long` or `long long` `/` or `%` by a constant still calls its helper: across the benchmark programs
 those calls are under half a percent of the instructions executed.
+
+### Multiplication by a constant
+
+A 16-bit `*` by a constant is written inline (`gen_div.sysl`), at `-O0` as at `-O1`, and so is
+every scaling by a constant size: an index or pointer step over an element of 5 or 14 bytes, a
+compound `*=`, a bit-field's. Signed and unsigned operands give the same low 16 bits, so one form
+serves both. The product of x and the word w is built in D from w's digits, highest first, x pushed:
+a shift left to the next nonzero digit (a `SHL D` per bit, or from 8 on a byte move and `SHL A`),
+then `ADD D, [SP+0]` for a digit 1 or `SUB D, [SP+0]` for a −1, and w's trailing zeros as one shift.
+The digits are tried four ways — w's binary ones, its non-adjacent form (no two nonzero digits side
+by side: 15 is 16 − 1, 1000 is 1024 + 8 − 32), and both of 2^16 − w with a `NEG D` after (−3 is
+x · 3 negated) — and the one that writes the fewest instructions, then the fewest bytes, is taken.
+A single digit is a shift and no push: a power of two, and with the negation −1 (`NEG D` alone) or
+−16. 0 loads 0, 1 writes nothing. The peephole pass reads x from where it lay rather than pushing it
+again where x was itself a word on the stack.
+
+**The rule against `__mul16`:** the call is kept only when the inline form would run more
+instructions in more bytes than the call's least, 58 instructions (`LD X, #w`, `CALL` and the
+helper's 56 for a byte-wide multiplier, `runtime.md` § 16-bit multiply) in 6 bytes. No 16-bit
+constant meets it: over every w from 1 to 65535 the dearest form runs 24 instructions in 31 bytes
+(`gen_mul_plans_over_every_constant`), so every constant multiplication is inline; `__mul16` is
+called only for a variable operand and a variable-length array's size.
+
+Instructions executed inline and through the helper (`gen_mul_costs_against_the_helper`, with the
+pass), unsigned, at 100 and 60000 (the inline cost is the same at both):
+
+| `x *` | inline | helper | form | `x *` | inline | helper | form |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 3 | 4 | 58, 58 | 2 + 1 | 255 | 5 | 64, 64 | 256 − 1 |
+| 5 | 5 | 58, 58 | 4 + 1 | 1000 | 14 | 65, 107 | 1024 + 8 − 32 |
+| 7 | 6 | 59, 59 | 8 − 1 | 32767 | 12 | 65, 116 | 32768 − 1 |
+| 10 | 6 | 58, 58 | 8 + 2 | 0xFFFF | 1 | 65, 117 | −1 |
+| 15 | 7 | 60, 60 | 16 − 1 | 0xFFFD | 5 | 65, 116 | −(2 + 1) |
+| 24 | 7 | 58, 58 | 16 + 8 | 0x5555 | 23 | 65, 109 | binary |
+| 100 | 10 | 59, 59 | 64 + 32 + 4 | | | | |
+
+Across the benchmark programs the calls of `__mul16` fall from 4558 to 266 (the rest by a
+variable) and the instructions executed in it from 254355 to 14812: `words.c` 479852 to 387440,
+`calc.c` 255469 to 227909, `game.c` 4612033 to 4519393. The price is bytes where a constant has many
+digits: `libc.b8a`'s `.text` grows by 29 bytes (147686 to 147715; 157337 to 157376 at `-O0`),
+`rand`'s × 25173 by 22 of them (17 to 39), `__mica_tm` and `mktime` by 13, while `atoi`, `__format`,
+`strftime`, `wcsftime` and the scanners shrink by a byte or two. A
+`long` or `long long` `*` by a constant still calls its helper: `__mul32` is 0.8% of the
+benchmark's instructions, all of it in `longs.c` and part of that by a variable.
 
 The tests compile every program with this compiler, run it in the emulator and hold the run to the
 output and exit status the test writes down — host clang's for the same program, captured once, or
@@ -1076,7 +1123,9 @@ The rules know the second revision's instructions: `ADD D, #k` is an added const
 D, `ADC D` and `SBC D` a sticky Z; `pushed_copy` takes `PUSH m` as a push whose source is m, moves
 every `[SP+o]` operand — `INC`/`DEC [SP+o]` (a write) and the operations on D among them — and where
 an operation on D has no form for the source (`ADD D, [nn]`) writes its two byte operations, if H is
-dead; a constant becomes `ADD D, #nn`, `CMP D, #nn`, `SBC D, #nn` or `SBC r, #n`. `PUSH M` and `LEA
+dead and the rewrite still runs fewer instructions, or as many in no more bytes (a multiplication by
+a constant of many digits keeps its push, each pair costing an instruction and four bytes more than
+the `ADD D, [SP+0]` it replaces); a constant becomes `ADD D, #nn`, `CMP D, #nn`, `SBC D, #nn` or `SBC r, #n`. `PUSH M` and `LEA
 X` are not stack-neutral. An unsigned `<=` or `>`, which has no condition of its own, is compared the
 other way round.
 

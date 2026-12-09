@@ -1758,7 +1758,7 @@ allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, and th
 below their table; `lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
 pass). The tables are measured from code written with the instruction set's second revision (the
 operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`; `cc.md` § Code generation), the
-hand-written members using them too. A program writing one `int` with `printf` links 1817 bytes of
+hand-written members using them too. A program writing one `int` with `printf` links 1816 bytes of
 mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 
 | `string.h` | bytes | `ctype.h` | bytes | `stdlib.h`, `inttypes.h` | bytes |
@@ -1766,7 +1766,7 @@ mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 | `memcpy` | 44 (59) | `isalpha` | 34 (37) | `abs` | 11 (16) |
 | `memmove` | 95 (124) | `isdigit` | 20 (23) | `labs` | 44 (46) |
 | `memset` | 32 (46) | `isalnum` | 48 (51) | `ldiv` | 77 (79) |
-| `memcmp` | 67 (88) | `isspace` | 27 (30) | `atoi` | 127 (149) |
+| `memcmp` | 67 (88) | `isspace` | 27 (30) | `atoi` | 126 (150) |
 | `strlen` | 23 (41) | `isupper` | 20 (23) | `atol` | 184 (201) |
 | `strcpy` | 32 (46) | `islower` | 20 (23) | `__mica_strto` | 562 (608) |
 | `strncpy` | 65 (98) | `isxdigit` | 48 (51) | `strtol` | 133 (143) |
@@ -1778,7 +1778,7 @@ mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 | `strstr` | 70 (98) | `isgraph` | 20 (23) | `strtoll` | 244 (257) |
 | `strerror` | 44 (63) | `isprint` | 20 (23) | `strtoull` | 172 (180) |
 | `memchr` | 43 (59) | | | `strtoimax`, `strtoumax` | 43 (45) each |
-| `strncat` | 61 (95) | | | `rand` | 17 (22) |
+| `strncat` | 61 (95) | | | `rand` | 39 (44) |
 | `strspn` | 65 (97) | | | `srand` | 6 (6) |
 | `strcspn` | 64 (90) | | | `qsort` | 255 (343) |
 | `strpbrk` | 52 (76) | | | `bsearch` | 80 (98) |
@@ -1795,7 +1795,7 @@ mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_files` | 0 (0) | `__format` | 1676 (1916) | `fopen` | 315 (361) |
+| `__mica_files` | 0 (0) | `__format` | 1675 (1917) | `fopen` | 315 (361) |
 | `__mica_flush` | 115 (145) | `printf` | 26 (32) | `fclose` | 74 (96) |
 | `__mica_put` | 233 (267) | `vprintf` | 15 (17) | `fflush` | 70 (86) |
 | `__mica_in` | 90 (115) | `fprintf` | 24 (30) | `setvbuf` | 128 (147) |
@@ -1804,7 +1804,7 @@ mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 | `fgetc` | 33 (37) | `vsprintf` | 46 (54) | `fputs` | 36 (42) |
 | `putchar` | 12 (14) | `snprintf` | 26 (32) | `puts` | 38 (41) |
 | `getchar` | 9 (11) | `vsnprintf` | 57 (64) | `fread` | 36 (41) |
-| `putc` | 10 (12) | `__mica_scan` | 2015 (2269) | `fwrite` | 36 (41) |
+| `putc` | 10 (12) | `__mica_scan` | 2014 (2270) | `fwrite` | 36 (41) |
 | `getc` | 7 (9) | `scanf` | 26 (32) | `ungetc` | 63 (82) |
 | | | `vscanf` | 15 (17) | `feof`, `ferror` | 9 (15) each |
 | | | `fscanf` | 24 (30) | `clearerr` | 18 (23) |
@@ -1835,10 +1835,10 @@ mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 
 | `time.h` | bytes | `time.h` | bytes |
 | --- | --- | --- | --- |
-| `time` | 120 (126) | `__mica_tm` | 1710 (1749) |
+| `time` | 120 (126) | `__mica_tm` | 1716 (1757) |
 | `clock` | 115 (119) | `gmtime`, `localtime` | 29 (34), 7 (9) |
 | `difftime` | 183 (192) | `asctime`, `ctime` | 646 (802), 23 (31) |
-| `mktime` | 1445 (1494) | `strftime` | 2486 (2704) |
+| `mktime` | 1452 (1503) | `strftime` | 2484 (2702) |
 | | | `__mica_time_names` | 0 (the names in `.rodata`) |
 | | | **total** | **6764 (7260)** |
 
@@ -1853,7 +1853,7 @@ Most of it is 64-bit arithmetic, inline or in the runtime's helpers: a program c
 | `mbstowcs`, `wcstombs` | 35 (39), 23 (29) | `wmemcpy`, `wmemmove` | 38 (59), 74 (109) | `wcstoll`, `wcstoull` | 246 (259), 174 (182) |
 | `btowc`, `wctob`, `mbsinit` | 18 (23), 14 (17), 16 (26) | `wcscat`, `wcsncat` | 46 (64), 67 (90) | `wcstoimax`, `wcstoumax` | 43 (45) each |
 | `mbrlen` | 25 (28) | `wcscmp`, `wcsncmp`, `wcscoll` | 56 (72), 65 (88), 10 (12) | `iswalnum` … `iswxdigit` | 22 (25) each |
-| `mbrtowc` | 306 (345) | `wcsxfrm`, `wmemcmp` | 31 (44), 72 (101) | `iswctype`, `wctype` | 45 (53), 59 (69) |
+| `mbrtowc` | 306 (345) | `wcsxfrm`, `wmemcmp` | 31 (44), 72 (101) | `iswctype`, `wctype` | 45 (53), 60 (70) |
 | `wcrtomb` | 151 (189) | `wcschr`, `wcsrchr` | 27 (39), 36 (49) | `towlower`, `towupper` | 17 (20) each |
 | `mbsrtowcs` | 130 (158) | `wcsspn`, `wcscspn`, `wcspbrk` | 68 (95) each, 24 (34) | `towctrans`, `wctrans` | 35 (39), 44 (48) |
 | `wcsrtombs` | 145 (191) | `wcsstr`, `wcstok` | 75 (106), 106 (134) | | |
@@ -1867,8 +1867,8 @@ each for `__mica_strto` and `__mica_strtoll` and 226 for `__mica_strtod`.
 
 | wide streams | bytes | wide families | bytes | built twice, conversions | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_wide` | 75 (92) | `fwprintf`, `wprintf`, `swprintf` | 24 (30), 26 (32), 26 (32) | `__mica_wformat` | 1610 (1813) |
-| `fgetwc`, `getwc`, `getwchar` | 217 (269), 7 (9), 9 (11) | `vfwprintf`, `vwprintf`, `vswprintf` | 59 (65), 15 (17), 70 (78) | `__mica_wscan` | 1888 (2122) |
+| `__mica_wide` | 75 (92) | `fwprintf`, `wprintf`, `swprintf` | 24 (30), 26 (32), 26 (32) | `__mica_wformat` | 1609 (1814) |
+| `fgetwc`, `getwc`, `getwchar` | 217 (269), 7 (9), 9 (11) | `vfwprintf`, `vwprintf`, `vswprintf` | 59 (65), 15 (17), 70 (78) | `__mica_wscan` | 1887 (2123) |
 | `fputwc`, `putwc`, `putwchar` | 114 (127), 10 (12), 12 (14) | `fwscanf`, `wscanf`, `swscanf` | 24 (30), 26 (32), 24 (30) | `__mica_wscan_float` | 824 (870) |
 | `ungetwc` | 110 (133) | `vfwscanf`, `vwscanf`, `vswscanf` | 59 (65), 15 (17), 31 (33) | `__mica_format_wide` | 457 (521) |
 | `fgetws`, `fputws` | 113 (142), 66 (78) | | | `__mica_scan_wide` | 188 (223) |
@@ -1887,7 +1887,7 @@ calling `swscanf("%d")` 3546 (7708), against 2252 and 2626 for `printf` and `ssc
 | `__mica_format_float` | 3955 (4501) | `__mica_halve12` | 113 |
 | `__mica_unpack` | 383 (396) | `__mica_quadruple` | 71 |
 | `__mica_pack` | 1551 (1618) | `__mica_big_mul10` | 66 |
-| `__mica_strtod` | 4158 (4604) | `__mica_big_mul125` | 76 |
+| `__mica_strtod` | 4160 (4602) | `__mica_big_mul125` | 76 |
 | `strtod`, `strtof`, `atof` | 78 (81), 40 (45), 41 (43) | `__mica_big_sub` | 61 |
 | `__mica_fpwork` | 0 (784 bytes of `.bss`) | `__mica_big_half` | 21 |
 | `__mica_scan_float` | 824 (870) | `__mica_float_hook` | 0 (2 bytes of `.rodata`) |
@@ -2002,7 +2002,7 @@ a program that links `abort` (an `assert` does) carries `raise` too: 98 bytes ag
 was when it called `_abort` alone, and the 32-byte table (§ Signals). Reading adds `fgetc`, `__mica_in` and `__mica_get`, 387
 more (483).
 
-**`printf`** comes to 1817 bytes of its 2176, plus the stream core's writing
+**`printf`** comes to 1816 bytes of its 2176, plus the stream core's writing
 half; about a hundred of them are `__format`'s reading of `L` and its call of a floating conversion through
 `__mica_float_hook`, which every program printing anything carries. `vfprintf` is 115 of them: besides setting up the sink it saves, clears and restores the
 stream's error indicator so that a failed write answers `EOF`, as C99 asks, and `__format` puts each
@@ -2019,7 +2019,8 @@ which hands a value of 32 bits to the 32-bit one.
 functions are 1158 and `strerror`, whose messages are `.rodata` and not counted, 46. `strtok` calls
 `strspn` and `strcspn`, and `strcoll` `strcmp`, so a program using them links those too.
 
-`atoi` calls `isspace` and `isdigit`, and `rand`, `atoi`, `qsort` and `bsearch` call the runtime's multiply,
+`atoi` calls `isspace` and `isdigit`, and `qsort` and `bsearch` call the runtime's multiply (`rand`'s
+× 25173 and `atoi`'s × 10 are inline, `cc.md` § Multiplication by a constant),
 so a program using them links those members too; `srand` links `rand`'s, which holds the state.
 The `long` functions are 32-bit code over the runtime's 32-bit helpers: `atol` calls `__mul32`,
 `ldiv` `__div32` and `__mod32`, and `__mica_strto` — 554 bytes, the bulk of `strtol` and `strtoul` —
