@@ -8,7 +8,7 @@ import sysl.fs.{make_temp_dir, remove_dir_all, size_of, write_text}
 // The prologue and vectors every small program here shares, around `body`.
 program(body: string) -> string =
     "        .global _start\n_start: LD SP, #__stack_top\n" + body +
-    "spurious: RETI\n        .section .vectors, rodata\n        .word spurious, _start, spurious\n"
+    "spurious: RETI\n        .section .vectors, rodata\n        .word spurious, spurious, _start, spurious\n"
 
 failure(r: Result[Run, Failure]) -> Failure = r match
     Ok(run) -> panic(s"the run finished with status ${run.status}")

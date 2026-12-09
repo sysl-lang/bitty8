@@ -1,9 +1,10 @@
 module sh.sysl.bitty8.cc
 
-import isa.sh.sysl.bitty8.isa.{AluOp, Inst, Reg, ShiftOp, WordMem}
+import isa.sh.sysl.bitty8.isa.{AluOp, Inst, Reg, ShiftOp, Word, WordMem}
 
-// Division and remainder of a 16-bit value by a constant, without the helpers of `runtime.md` where
-// that executes fewer instructions (`cc.md` § Division by a constant).
+// Division, remainder and multiplication of a 16-bit value by a constant, without the helpers of
+// `runtime.md` where that executes fewer instructions (`cc.md` § Division by a constant,
+// § Multiplication by a constant).
 //
 // **A power of two** is a shift and a mask; signed, the dividend is biased by 2^k − 1 when negative
 // so that the quotient rounds toward zero, and a negative dividend's remainder is masked from its
@@ -12,12 +13,20 @@ import isa.sh.sysl.bitty8.isa.{AluOp, Inst, Reg, ShiftOp, WordMem}
 // for every dividend (Granlund and Montgomery). The machine has no multiply, so the high half of
 // x × m is accumulated a bit of m at a time from the lowest, `ADD D, [SP+0]` then `ROR D` for a one
 // (the carry of the 17-bit sum rotated back in) and `SHR D` for a zero, with x pushed — the bits that
-// fall out of D are only ever the product's discarded low half. A remainder is x − q × c, q × c by
-// `SHL D` and `ADD D, [SP+0]` over c's bits. A signed dividend is divided by its magnitude and the
-// sign put back; an unsigned divisor above 32768 makes the quotient 0 or 1, a compare.
+// fall out of D are only ever the product's discarded low half. A remainder is x + q × (2^16 − c),
+// that product written as a multiplication by a constant below. A signed dividend is divided by its
+// magnitude and the sign put back; an unsigned divisor above 32768 makes the quotient 0 or 1, a
+// compare.
 //
 // Division by 0, and a signed one by −32768, still call the helper: the first keeps the helper's
 // answer to it, the second has no magnitude in 16 bits.
+//
+// **Multiplication by a constant** keeps the low 16 bits of x × w, the same for a signed and an
+// unsigned x. With x pushed, D steps down w's digits from the highest: a shift left to the next
+// nonzero digit, then `ADD D, [SP+0]` for a 1 or `SUB D, [SP+0]` for a −1, and the trailing zeros as
+// one shift. The digits are w's binary ones or its non-adjacent form (x × 15 = x × 16 − x), of w or
+// of 2^16 − w with a `NEG D` after, whichever writes the fewest instructions, then the fewest bytes.
+// A single digit needs no push: a shift, and a negation.
 
 // floor(x / c) = floor(x × m / 2^n) for every dividend x the division meets.
 struct Magic
@@ -74,11 +83,92 @@ multiply_high_cost(g: Magic) -> (i64, i64)
     val l = bit_length(g.m)
     val adds = ones(g.m) - 1
     val shifts = l - trailing_zeros(g.m)
-    val extra = g.n - l
-    val (ins, bytes) = if extra >= 8 then (extra - 6, extra - 5) else (extra, extra)
+    val (ins, bytes) = shift_cost(g.n - l)
 
     (shifts + adds + ins, shifts + 2 * adds + bytes)
 end multiply_high_cost
+
+// What a shift of D by `k` (0 to 15) writes, in instructions, then bytes: a `SHL D` or `SHR D` per
+// bit, or from 8 on a byte moved in three bytes and a one-byte shift of that byte per bit over 8.
+shift_cost(k: i64) -> (i64, i64) = if k >= 8 then (k - 6, k - 5) else (k, k)
+
+// x × (`plus` − `minus`), negated when `negate`: the 1 digits and the −1 digits of a multiplier, no
+// bit in both, the highest a 1 and below bit 16.
+struct MulPlan
+    plus: i64
+    minus: i64
+    negate: bool
+
+// What the call to `__mul16` runs at the least, in instructions — its 56 for a byte-wide multiplier
+// (`rtcheck` `rt_mul16_by_a_byte_takes_eight_steps`), and `LD X, #w` and the `CALL` — and its bytes.
+val mul16_call_cost: (i64, i64) = (58, 6)
+
+// What `multiply_plan` writes for `p`, in instructions, then bytes, beside a multiplicand already
+// pushed (`pushed`) or not: each nonzero digit below the highest a shift to it and an `ADD D` or
+// `SUB D` of two bytes, the trailing zeros a shift, and `PUSH D` and `POP X` around when there is
+// such a digit to add, `NEG D` after when `negate`.
+mul_plan_cost(p: MulPlan, pushed: bool) -> (i64, i64)
+    val all = p.plus | p.minus
+    val t = trailing_zeros(all)
+    var last = bit_length(all) - 1
+    var b = last
+    var ins = 0
+    var bytes = 0
+
+    while b > t
+        b -= 1
+
+        if (all >> b) & 1 == 1 then
+            val (si, sb) = shift_cost(last - b)
+
+            ins += si + 1
+            bytes += sb + 2
+            last = b
+
+    if ins > 0 && !pushed then
+        ins += 2
+        bytes += 2
+
+    val (ti, tb) = shift_cost(t)
+    val n = if p.negate then 1 else 0
+
+    (ins + ti + n, bytes + tb + n)
+end mul_plan_cost
+
+// The plan for a multiplication by the word `w`, or `None` for the call to `__mul16`, which is taken
+// only when the plan would run more instructions in more bytes — over every w it never is: the
+// dearest plan runs fewer than half the helper's least (`gen_mul_plans_over_every_constant`).
+mul_inline(w: i64) -> Option[MulPlan]
+    val p = mul_plan(w, false)
+    val k = mul_plan_cost(p, false)
+
+    if k.0 > mul16_call_cost.0 && k.1 > mul16_call_cost.1 then None else Some(p)
+
+// The cheapest way to multiply by the word `w` (not 0): the fewest instructions, then the fewest
+// bytes, over w's binary digits and its non-adjacent form, and those of 2^16 − w negated.
+mul_plan(w: i64, pushed: bool) -> MulPlan
+    var best = MulPlan(w, 0, false)
+    var cost = mul_plan_cost(best, pushed)
+
+    for negate in [false, true]
+        val c = if negate then (0x10000 - w) & 0xFFFF else w
+
+        // The non-adjacent form: c = plus − minus with no two nonzero digits side by side.
+        val half = c >> 1
+        val triple = c + half
+        val diff = half ^ triple
+
+        for p in [MulPlan(c, 0, negate), MulPlan(triple & diff, half & diff, negate)]
+            if bit_length(p.plus | p.minus) > 16 then continue
+
+            val k = mul_plan_cost(p, pushed)
+
+            if k.0 < cost.0 || (k.0 == cost.0 && k.1 < cost.1) then
+                best = p
+                cost = k
+
+    best
+end mul_plan
 
 // The cheapest magic number for dividing every x from 0 to `top` by `c` (3 or more, not a power of
 // two): the fewest instructions, then the fewest bytes. Every c up to 65535 has one of 17 bits or
@@ -208,8 +298,7 @@ impl Gen
             self.drop(2)
         else
             self.push_d()
-            self.multiply_const(c)
-            self.negate()
+            self.multiply_plan(mul_plan(0x10000 - c, true))
             self.add_d(2)
             self.drop(4)
 
@@ -242,18 +331,49 @@ impl Gen
         self.shift_const(">>", g.n - l, false)
     end multiply_high
 
-    // D × `c` (low 16 bits), D also pushed at [SP+0]: from c's highest bit down, a `SHL D` per bit and
-    // an `ADD D, [SP+0]` per one, and its trailing zeros as one shift.
-    private multiply_const(*self, c: i64)
-        val t = trailing_zeros(c)
-        var b = bit_length(c) - 1
+    // D × the constant `k` (its low 16 bits, signed or not alike): a plan's shifts and adds, x pushed
+    // while it adds, or the call to `__mul16`.
+    multiply_by_const(*self, k: i64)
+        val w = word(k)
+
+        if w == 0 then return self.load_const(0)
+
+        mul_inline(w) match
+            Some(p) ->
+                val all = p.plus | p.minus
+                val single = (all >> trailing_zeros(all)) == 1
+
+                if !single then self.push_d()
+
+                self.multiply_plan(p)
+
+                if !single then self.drop(2)
+            None ->
+                self.ld_imm16(Word.X, w)
+                self.call_sym("__mul16")
+    end multiply_by_const
+
+    // D × `p`'s multiplier (low 16 bits), D also pushed at [SP+0] where the plan has a digit to add:
+    // from the highest digit down, a shift left to each nonzero digit and an `ADD D, [SP+0]` or
+    // `SUB D, [SP+0]`, the trailing zeros as one shift, and `NEG D` when the plan negates.
+    private multiply_plan(*self, p: MulPlan)
+        val all = p.plus | p.minus
+        val t = trailing_zeros(all)
+        var last = bit_length(all) - 1
+        var b = last
 
         while b > t
             b -= 1
-            self.shift_d(ShiftOp.Shl)
 
-            if (c >> b) & 1 == 1 then self.add_d(0)
+            if (all >> b) & 1 == 1 then
+                self.shift_const("<<", last - b, false)
+
+                if (p.plus >> b) & 1 == 1 then self.add_d(0) else self.sub_d(0)
+
+                last = b
 
         self.shift_const("<<", t, false)
-    end multiply_const
+
+        if p.negate then self.negate()
+    end multiply_plan
 end Gen

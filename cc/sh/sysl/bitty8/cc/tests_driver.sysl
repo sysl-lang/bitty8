@@ -154,7 +154,7 @@ val start_s = raw"""
     spurious:
             RETI
             .section .vectors, rodata
-            .word spurious, _start, spurious
+            .word spurious, spurious, _start, spurious
     """
 
 // The same start without vectors, for an image loaded with `--base`.
@@ -183,7 +183,7 @@ val rom_map = raw"""
     place  .rodata  rom
     place  .data    ram
     place  .bss     ram
-    place  .vectors at 0xFFFA
+    place  .vectors at 0xFFF8
     symbol __stack_top = 0x5000
     """
 
@@ -290,7 +290,7 @@ driver_make_sysroot_writes_crt0_the_archives_and_the_headers()
     // member and the same object as `crt0.b8o`.
     val rt = read_archive(bytes_of(s"${root}/${LIBRT}").view()).unwrap()
 
-    assert_eq(rt.members.len(), 30)
+    assert_eq(rt.members.len(), 31)
     assert_eq(rt.members[0].name, CRT0)
     assert(same_bytes(rt.members[0].bytes, bytes_of(s"${root}/${CRT0}")))
     assert(same_bytes(bytes_of(s"${root}/${LIBRT}"), write_archive(library())))

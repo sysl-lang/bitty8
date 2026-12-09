@@ -4,8 +4,8 @@
 ; RESET lands on `_start`, which sets SP from the map's `__stack_top`, zeroes `.bss`, copies `.data`
 ; from where it is stored to where it runs when the two differ, and calls `main`, then `exit` with
 ; main's D (C99 §5.1.2.2.3): the C library's, which flushes the streams, or this archive's default.
-; The TRAP and IRQ vectors name `__trap` and `__irq`; the library's default for each is pulled only
-; when the program does not define it.
+; The NMI, TRAP and IRQ vectors name `__nmi`, `__trap` and `__irq`; the library's default for each
+; is pulled only when the program does not define it.
 
         .global _start
 
@@ -50,4 +50,4 @@ _start: LD   SP, #__stack_top
         CALL exit
 
         .section .vectors, rodata
-        .word __trap, _start, __irq
+        .word __nmi, __trap, _start, __irq

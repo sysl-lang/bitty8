@@ -318,6 +318,20 @@ peep_pushed_copy_of_a_static_word_reads_its_bytes()
         op(Alu(Cmp, Reg.B, Src.Mem(Mem8.Stk(0)))), op(Alu(Sbc, Reg.A, Src.Mem(Mem8.Stk(1)))), op(Pop(StackReg.X)), jump("C", ".L1"),
         op(Unary(Inc, Reg.B)), lab(".L1"), op(Ret)]), "LD D, [SP+2]; CMP B, [tab+4]; SBC A, [tab+5]; JC .L1; INC B; .L1:; RET")
 
+// An `ADD D, [SP+0]` of a static word becomes `ADD B` / `ADC A` of its bytes, an instruction and four
+// bytes more: with one, the push and pop it removes still leave one instruction fewer; with two, as
+// many instructions in 14 bytes for 8, so the push stays (x × 5 of a static, `rand`'s × 25173).
+@test
+peep_pushed_copy_splits_an_operation_on_d_only_while_it_runs_fewer_instructions()
+    assert_eq(peep([Line.Ins(LdMem16(WordMem.D, Mem16.Abs(4)), "tab"), op(Push(StackReg.D)), op(ShiftD(ShiftOp.Shl)),
+        op(AddD(DSrc.Stk(0))), op(Pop(StackReg.X)), op(Ret)]), "LD D, [tab+4]; SHL D; ADD B, [tab+4]; ADC A, [tab+5]; RET")
+
+    val (s, p) = peeped([Line.Ins(LdMem16(WordMem.D, Mem16.Abs(4)), "tab"), op(Push(StackReg.D)), op(ShiftD(ShiftOp.Shl)),
+        op(ShiftD(ShiftOp.Shl)), op(AddD(DSrc.Stk(0))), op(ShiftD(ShiftOp.Shl)), op(AddD(DSrc.Stk(0))), op(Pop(StackReg.X)), op(Ret)])
+
+    assert_eq(s, "LD D, [tab+4]; PUSH D; SHL D; SHL D; ADD D, [SP+0]; SHL D; ADD D, [SP+0]; POP X; RET")
+    assert_eq(p.count("pushed_copy"), 0)
+
 @test
 peep_pushed_copy_with_no_use_drops_the_push_and_pop()
     assert_eq(peep([op(Push(StackReg.D)), op(LdMem16(WordMem.D, Mem16.Stk(4))), op(Pop(StackReg.X)), op(Ret)]), "LD D, [SP+2]; RET")

@@ -22,7 +22,7 @@ val RT = embed_dir("../../../../../rt")
 // The members of `libb8rt.b8a` by their file names under `rt/`, in member order: the start-up and
 // the traps, the integer helpers by width, the float helpers, the double ones, and the conversions
 // between the two.
-val RT_MEMBERS = ["crt0.s", "exit.s", "trap.s", "irq.s",
+val RT_MEMBERS = ["crt0.s", "exit.s", "trap.s", "irq.s", "nmi.s",
     "mul16.s", "udiv16.s", "div16.s", "shift16.s", "mul32.s", "udiv32.s", "div32.s", "shift32.s",
     "mul64.s", "udiv64.s", "div64.s", "shift64.s",
     "sfcore.s", "sfadd.s", "sfmul.s", "sfdiv.s", "sfcmp.s", "sffloat.s", "sffix.s",

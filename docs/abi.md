@@ -478,5 +478,5 @@ default's (or `-mint32`'s, with which it composes) in every respect but these:
 
 IRQ entry saves only PC and F, and so does NMI's (`bitty8.md` §7). A handler written in C is marked
 `__interrupt`; the compiler then saves and restores every register it uses (A, B, X, Y) and returns
-with `RETI`, which serves either. Its vector is the program's to place: crt0's `.vectors` holds
-TRAP, RESET and IRQ at 0xFFFA, and NMI's word at 0xFFF8 lies outside it (`runtime.md` § Start-up).
+with `RETI`, which serves either. Its vector is the one crt0 installs, `__nmi` or `__irq`, which a program overrides by defining
+the name (`runtime.md` § Start-up).

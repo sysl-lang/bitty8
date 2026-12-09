@@ -120,12 +120,12 @@ A small text file. The default, for the emulator's flat 64 KB of RAM:
 
 ```
 region ram    0x0000 0xFF00
-region io     0xFF00 0x00FA
+region io     0xFF00 0x00F8
 place  .text   ram
 place  .rodata ram
 place  .data   ram
 place  .bss    ram
-place  .vectors at 0xFFFA
+place  .vectors at 0xFFF8
 symbol __stack_top = 0xFF00
 ```
 
@@ -135,7 +135,7 @@ A ROM-based board loads `.data` in ROM and runs it in RAM:
 place  .data   ram load rom
 ```
 
-`.vectors` holds three words: the TRAP, RESET and IRQ handlers (`bitty8.md` §3); an object writes
+`.vectors` holds four words from 0xFFF8: the NMI, TRAP, RESET and IRQ handlers (`bitty8.md` §3); an object writes
 them with `.section .vectors, rodata`.
 
 One directive per line, words separated by blanks, `;` to the end of a line a comment, numbers

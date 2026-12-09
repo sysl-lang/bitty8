@@ -412,7 +412,8 @@ stdio_printf_crosses_its_buffer_at_every_offset()
 
 // What a program writing one `int` links of mica's `.text`, at either width of `int`, against the
 // same program without the call, printed for `docs/libc.md` § Size budget and held to what it is.
-// Before b8cc wrote the second revision's instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`)
+// Before b8cc multiplied by a constant inline the first two were 1817 and 1746 (`__format` a byte
+// longer). Before b8cc wrote the second revision's instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`)
 // the four were 2020, 1946, 4856 and 4596; on the first revision of the instruction set 2009, 1937,
 // 4848 and 4589 (its `CLR r` a byte shorter than `LD r, #0`).
 @test
@@ -429,5 +430,5 @@ stdio_what_writing_an_int_costs()
             print(s"printf cost: int ${target.int_size * 8} bits, ${name}: ${c.bytes} bytes (${c.bss} bss, mica .text ${c.text}), ${c.steps} instructions")
             got.push(s"${c.text}")
 
-    assert_eq(got.join(" "), "1817 1746 3737 3530")
+    assert_eq(got.join(" "), "1816 1745 3737 3530")
 end stdio_what_writing_an_int_costs

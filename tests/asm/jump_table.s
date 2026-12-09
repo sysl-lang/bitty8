@@ -68,4 +68,4 @@ handlers:
         .word h0, h1, h2, h3
 
         .section .vectors, rodata
-        .word spurious, _start, spurious
+        .word spurious, spurious, _start, spurious

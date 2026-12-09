@@ -699,7 +699,11 @@ private fingerprint(b: Buf[u8]) -> u64
 // `__mica_lseek`, and of the old ones only `__mica_flush`, `__mica_get`, `fseek`, `ftell` and `fclose`
 // (they reach `_write`, `_read`, `_lseek` and `_close` through a pointer a memory stream replaces),
 // `getenv` (it reads what `setenv` sets) and `strerror` (EOVERFLOW and EAFNOSUPPORT) changed. Before
-// that, by b8cc dividing by a constant inline (`docs/cc.md`
+// that, by b8cc multiplying by a constant inline
+// (`docs/cc.md` § Multiplication by a constant), the remainder by a constant using it too: `rand`,
+// `atoi`, `__format`, `__mica_scan`, `__mica_strtod`, `__mica_tm`, `mktime`, `strftime`,
+// `__mica_wformat`, `__mica_wscan`, `wcsftime` and `wctype` changed, and none were added or removed.
+// Before that, by b8cc dividing by a constant inline (`docs/cc.md`
 // § Division by a constant): the members whose C divides by a constant other than 0 — the calendar,
 // `cbrt`, `cbrtf`, `sqrt`, `sqrtf`, `__mica_format_float`, the temporary names and `__mica_assert` —
 // changed, and none were added or removed. Before that, by the hand-written members using the second
@@ -738,8 +742,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__mica_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 726157710750543418)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 10145264736555127647)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 15173846463332145806)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 14450786995077670526)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain

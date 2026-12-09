@@ -475,8 +475,11 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do print(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     print(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
-    // 160561 and 44956 from 151588 and 35983 when mica took POSIX.1-2024's functions that need no
+    // 160644 and 45041 from 151627 and 36024 when mica took POSIX.1-2024's functions that need no
     // system (`libc_posix_sources`, `__mica_lseek` and the stream core's pointers to the stubs).
+    // 151627 and 36024 from 151588 and 35983 when b8cc came to multiply by a constant inline
+    // (`docs/cc.md` § Multiplication by a constant: `rand`'s × 25173, the calendar's, a byte here and
+    // there in `atoi`, `__format`, `strftime` and the scanners).
     // 151588 and 35983 from 150385 and 35111 when b8cc came to divide by a constant inline (`docs/cc.md`
     // § Division by a constant: the calendar, the temporary names, `__mica_assert`, `cbrt`, `cbrtf`,
     // `sqrt`, `sqrtf` and `__mica_format_float`). 150385 and 35111 from 185150 and 42823 when b8cc
@@ -484,8 +487,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 160561)
-    assert_eq(off_int, 44956)
+    assert_eq(off, 160644)
+    assert_eq(off_int, 45041)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
