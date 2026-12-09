@@ -932,7 +932,7 @@ runtime's float helpers are members of their own over a narrow core of their own
 `sfdiv`, `sfcmp`, `sffloat` and `sffix` over `sfcore`, `runtime.md` § Soft float), so such a program
 links no binary64 code of the runtime either: no double member and no double symbol in its link map
 (both tests check it; `trnf_float_programs_link_no_double_runtime` also holds a program of the four
-operations, comparisons and every integer conversion to 1887 bytes of soft float, where the members
+operations, comparisons and every integer conversion to 1881 bytes of soft float, where the members
 holding both formats came to 3157). The exact functions are § math.h's; this section is the
 transcendental ones. Their sources write the constants of float arithmetic as float constants
 (`0.5f`, `2.0f`); an integer constant would do as well, since the compiler converts an arithmetic
@@ -1034,7 +1034,7 @@ with one difference: e^+∞ is +∞ with no error (Annex F), from expf and expm1
 sets ERANGE but where it is exact — exp2f of an integer, powf of ±2^k to a power making k y an integer
 — and hypotf only when the remainder of its root is not 0.
 
-**Cost.** A float multiplication takes some 640 instructions, an addition 210, a division 700, on
+**Cost.** A float multiplication takes some 450 instructions, an addition 200, a division 690, on
 the runtime's narrow float helpers (`runtime.md` § Soft float); a double multiplication takes 4300.
 The table is one call at the argument shown, at a 16-bit `int` with the peephole pass, on the current
 runtime, in instructions, and the bytes of mica's `.text` the call adds to a program; in parentheses
@@ -1043,27 +1043,27 @@ the same call made through the double function and narrowed (`(float)sin(a)`), m
 
 | function | instructions | bytes | function | instructions | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `expf(0.75)` | 9360 (61 337) | 2094 (5109) | `asinf(0.75)` | 26 235 (145 713) | 3194 (7106) |
-| `exp2f(0.75)` | 7724 (60 034) | 2596 (5959) | `acosf(0.75)` | 24 561 (141 035) | 3257 (7441) |
-| `expm1f(0.75)` | 10 660 (66 350) | 2638 (2465) | `atanf(0.75)` | 21 633 (36 836) | 2245 (5540) |
-| `logf(2.5)` | 13 964 (87 880) | 1932 (4228) | `atan2f(2.5, 0.75)` | 23 597 (129 324) | 3049 (9696) |
-| `log2f(2.5)` | 20 283 (102 473) | 2321 (4701) | `sinhf(0.75)` | 21 978 (110 317) | 3425 (7121) |
-| `log10f(2.5)` | 20 436 (118 278) | 2321 (5070) | `coshf(0.75)` | 21 807 (109 850) | 3128 (7430) |
-| `log1pf(0.75)` | 15 061 (90 556) | 2199 (4731) | `tanhf(0.75)` | 22 461 (110 155) | 2147 (4889) |
-| `powf(2.5, 0.75)` | 28 082 (165 594) | 5715 (12 571) | `asinhf(0.75)` | 26 051 (97 338) | 4993 (11 696) |
-| `cbrtf(2.5)` | 10 464 (62 526) | 835 (1528) | `acoshf(2.5)` | 41 570 (200 601) | 4846 (11 470) |
-| `hypotf(2.5, 0.75)` | 24 475 (81 793) | 3760 (8602) | `atanhf(0.75)` | 23 261 (118 467) | 3198 (6519) |
-| `sinf(0.5)` | 6127 (37 649) | 3019 (7226) | `erff(0.75)` | 61 533 (234 987) | 4613 (9067) |
-| `sinf(2.5)` | 25 239 (80 230) | 3019 (7226) | `erfcf(2.5)` | 59 127 (239 549) | 4754 (9813) |
-| `sinf(10^30)` | 27 644 (131 199) | 3019 (7226) | `lgammaf(2.5)` | 64 836 (285 780) | 10 656 (20 242) |
-| `cosf(2.5)` | 27 614 (95 608) | 2893 (7094) | `lgammaf(10)` | 28 553 (162 474) | 10 656 (20 242) |
-| `tanf(0.75)` | 44 640 (118 554) | 4299 (8245) | `tgammaf(2.5)` | 46 445 (177 503) | 10 232 (21 359) |
-| | | | `tgammaf(10)` | 37 458 (224 854) | 10 232 (21 359) |
+| `expf(0.75)` | 7290 (60 388) | 1689 (3944) | `asinf(0.75)` | 20 703 (129 552) | 2716 (5422) |
+| `exp2f(0.75)` | 6322 (57 895) | 2089 (4658) | `acosf(0.75)` | 19 158 (124 953) | 2785 (5661) |
+| `expm1f(0.75)` | 8238 (64 866) | 2217 (1979) | `atanf(0.75)` | 17 225 (34 931) | 2173 (4117) |
+| `logf(2.5)` | 11 045 (85 995) | 1728 (2797) | `atan2f(2.5, 0.75)` | 18 667 (126 969) | 2955 (6789) |
+| `log2f(2.5)` | 15 780 (100 493) | 2111 (3148) | `sinhf(0.75)` | 17 292 (107 773) | 2989 (5447) |
+| `log10f(2.5)` | 15 979 (116 101) | 2111 (3259) | `coshf(0.75)` | 17 159 (107 425) | 2700 (5720) |
+| `log1pf(0.75)` | 12 118 (87 559) | 1987 (3231) | `tanhf(0.75)` | 17 810 (106 808) | 2042 (3558) |
+| `powf(2.5, 0.75)` | 22 103 (161 593) | 4911 (8670) | `asinhf(0.75)` | 22 138 (82 274) | 4313 (8481) |
+| `cbrtf(2.5)` | 7452 (60 912) | 722 (1234) | `acoshf(2.5)` | 33 310 (183 737) | 4173 (8298) |
+| `hypotf(2.5, 0.75)` | 19 805 (67 330) | 3118 (6164) | `atanhf(0.75)` | 19 038 (115 118) | 2966 (4694) |
+| `sinf(0.5)` | 4551 (36 719) | 2683 (5390) | `erff(0.75)` | 48 391 (232 163) | 4130 (6852) |
+| `sinf(2.5)` | 18 519 (78 807) | 2683 (5390) | `erfcf(2.5)` | 46 796 (236 797) | 4265 (7476) |
+| `sinf(10^30)` | 20 356 (117 856) | 2683 (5390) | `lgammaf(2.5)` | 52 403 (280 278) | 9643 (14 254) |
+| `cosf(2.5)` | 20 364 (93 517) | 2567 (5280) | `lgammaf(10)` | 23 198 (158 659) | 9643 (14 254) |
+| `tanf(0.75)` | 35 416 (115 881) | 3937 (6060) | `tgammaf(2.5)` | 37 948 (173 668) | 9179 (15 137) |
+| | | | `tgammaf(10)` | 30 071 (219 095) | 9179 (15 137) |
 
 At a 32-bit `int` the instructions are within a few percent of these and the bytes some 30% more.
-The exact functions, measured the same way: `floorf(2.5)` 315 instructions (1181) and 854 bytes
-(1628), `fmodf(2.5, 0.75)` 1706 (5599) and 2225 bytes (4696), `sqrtf(2.5)` 8739 (35 693) and 1725
-bytes (4611), `fmaf(2.5, 0.75, 2.5)` 8654 (19 588) and 2997 bytes (9232). None of the float forms calls
+The exact functions, measured the same way: `floorf(2.5)` 256 instructions (994) and 669 bytes
+(1252), `fmodf(2.5, 0.75)` 1415 (4357) and 1680 bytes (3503), `sqrtf(2.5)` 7049 (22 902) and 1283
+bytes (3400), `fmaf(2.5, 0.75, 2.5)` 6699 (14 709) and 2358 bytes (6397). None of the float forms calls
 a double helper — the conversions, the double compare, double multiplication or division — which every
 one of them linked before they were written in float arithmetic.
 
@@ -1109,15 +1109,15 @@ holds each within its budget):
 
 | call | bytes | `.bss` | instructions |
 | --- | --- | --- | --- |
-| `printf("%f\n", 3.14159)` | 9225 → 7745 | 1059 → 403 | 39 988 → 12 493 |
-| `strtod("3.14159")` | 8947 → 7261 | 1077 → 417 | 29 449 → 11 648 |
-| `sin(2.5)` | 10 844 → 5493 | 261 → 261 | 79 073 → 25 240 |
-| `exp(0.75)` | 9042 → 4180 | 261 → 261 | 60 642 → 9361 |
-| `pow(2.5, 0.75)` | 18 143 → 8933 | 261 → 261 | 163 010 → 28 083 |
+| `printf("%f\n", 3.14159)` | 8015 → 6898 | 1059 → 403 | 32 684 → 10 196 |
+| `strtod("3.14159")` | 7301 → 6006 | 1077 → 417 | 26 013 → 10 183 |
+| `sin(2.5)` | 9210 → 5194 | 261 → 261 | 78 415 → 18 520 |
+| `exp(0.75)` | 7931 → 3793 | 261 → 261 | 59 994 → 7291 |
+| `pow(2.5, 0.75)` | 14 584 → 8169 | 261 → 261 | 160 987 → 22 104 |
 
-printf's own floating members (`printf`, `vfprintf`, `__format`, the formatter and its loops) are 7390
-bytes and 5945; strtod's (with its packing and big-integer loops) 7699 and 6048. The whole library's
-`.text` is 175 789 bytes by default and 89 388 under `-mdouble=32`; with `-mint32`, 245 802 and 146 711.
+printf's own floating members (`printf`, `vfprintf`, `__format`, the formatter and its loops) are 6245
+bytes and 5145; strtod's (with its packing and big-integer loops) 6011 and 4733. The whole library's
+`.text` is 141 419 bytes by default and 77 115 under `-mdouble=32`; with `-mint32`, 190 200 and 117 472.
 Budgets: printf("%f") within 8192 bytes, strtod 7680, sin 5888, exp 4480, pow 9600, the library within
 90 112.
 
@@ -1271,45 +1271,44 @@ call, in the exact tier, the small tier, and under `-mdouble=32` (`sm_sizes_and_
 
 | call | exact | small | `-mdouble=32` | instructions, exact → small |
 | --- | --- | --- | --- | --- |
-| `exp(0.75)` | 8985 | 4767 | 4123 | 60 642 → 76 332 |
-| `exp2(0.75)` | 9829 | 4883 | 4625 | 58 333 → 75 961 |
-| `expm1(0.75)` | 6050 | 4427 | 4667 | 65 176 → 76 927 |
-| `log(2.5)` | 8861 | 4439 | 4519 | 86 571 → 64 344 |
-| `log2(2.5)` | 9334 | 4693 | 4908 | 101 162 → 72 177 |
-| `log10(2.5)` | 9703 | 4763 | 4908 | 116 969 → 81 722 |
-| `log1p(0.75)` | 9368 | 4975 | 5045 | 88 184 → 67 209 |
-| `pow(2.5, 0.75)` | 18 086 | 9603 | 8876 | 163 010 → 170 724 |
-| `cbrt(2.5)` | 4575 | 4575 | 2888 | 61 754 → 61 754 |
-| `hypot(2.5, 0.75)` | 11 829 | 5957 | 6048 | 80 514 → 67 607 |
-| `sin(2.5)` | 10 787 | 6664 | 5436 | 79 073 → 69 211 |
-| `sin(1e22)` | 10 787 | 6664 | 5436 | 128 245 → 102 649 |
-| `cos(2.5)` | 10 657 | 6534 | 5310 | 93 837 → 78 593 |
-| `tan(0.75)` | 12 193 | 6861 | 6967 | 116 244 → 77 603 |
-| `asin(0.75)` | 10 403 | 5413 | 5482 | 142 523 → 145 065 |
-| `acos(0.75)` | 10 725 | 5368 | 5545 | 137 875 → 143 650 |
-| `atan(0.75)` | 9047 | 4499 | 4501 | 35 122 → 75 515 |
-| `atan2(2.5, 0.75)` | 13 050 | 6068 | 5305 | 127 561 → 75 055 |
-| `sinh(0.75)` | 11 379 | 5735 | 5705 | 108 348 → 37 228 |
-| `cosh(0.75)` | 11 695 | 5282 | 5408 | 107 982 → 88 126 |
-| `tanh(0.75)` | 8883 | 5611 | 4427 | 107 593 → 86 391 |
-| `asinh(0.75)` | 16 627 | 7168 | 8162 | 95 265 → 81 913 |
-| `acosh(2.5)` | 16 405 | 7082 | 8015 | 197 418 → 133 193 |
-| `atanh(0.75)` | 11 114 | 5819 | 6295 | 116 007 → 81 821 |
-| `erf(0.75)` | 13 749 | 7283 | 6949 | 233 594 → 251 844 |
-| `erfc(2.5)` | 14 481 | 8059 | 7090 | 238 165 → 250 825 |
-| `lgamma(2.5)` | 25 173 | 14 341 | 13 805 | 282 649 → 212 607 |
-| `tgamma(2.5)` | 27 139 | 14 141 | 13 445 | 175 059 → 136 805 |
+| `exp(0.75)` | 7931 | 4653 | 3793 | 59 994 → 75 950 |
+| `exp2(0.75)` | 8645 | 4744 | 4193 | 57 499 → 75 564 |
+| `expm1(0.75)` | 5714 | 4354 | 4321 | 64 472 → 76 535 |
+| `log(2.5)` | 7641 | 4408 | 4434 | 85 601 → 64 080 |
+| `log2(2.5)` | 7992 | 4627 | 4817 | 100 097 → 71 873 |
+| `log10(2.5)` | 8103 | 4690 | 4817 | 115 707 → 81 416 |
+| `log1p(0.75)` | 8075 | 4866 | 4928 | 87 165 → 66 891 |
+| `pow(2.5, 0.75)` | 14 584 | 8851 | 8169 | 160 987 → 169 654 |
+| `cbrt(2.5)` | 4460 | 4460 | 2855 | 60 516 → 60 516 |
+| `hypot(2.5, 0.75)` | 9570 | 5636 | 5462 | 66 726 → 66 763 |
+| `sin(2.5)` | 9210 | 6316 | 5194 | 78 415 → 68 846 |
+| `sin(1e22)` | 9210 | 6316 | 5194 | 116 736 → 87 074 |
+| `cos(2.5)` | 9100 | 6206 | 5078 | 93 125 → 78 205 |
+| `tan(0.75)` | 10 270 | 6551 | 6701 | 115 489 → 77 193 |
+| `asin(0.75)` | 8932 | 5198 | 5060 | 129 158 → 144 133 |
+| `acos(0.75)` | 9171 | 5170 | 5129 | 124 559 → 142 727 |
+| `atan(0.75)` | 7856 | 4440 | 4506 | 34 539 → 75 162 |
+| `atan2(2.5, 0.75)` | 10 528 | 5830 | 5288 | 126 363 → 74 649 |
+| `sinh(0.75)` | 9872 | 5540 | 5346 | 107 381 → 37 002 |
+| `cosh(0.75)` | 10 137 | 5152 | 5057 | 107 029 → 87 745 |
+| `tanh(0.75)` | 7771 | 5440 | 4399 | 106 416 → 85 944 |
+| `asinh(0.75)` | 13 628 | 6734 | 7558 | 81 880 → 80 960 |
+| `acosh(2.5)` | 13 445 | 6674 | 7418 | 183 341 → 132 358 |
+| `atanh(0.75)` | 9538 | 5599 | 6160 | 114 726 → 81 445 |
+| `erf(0.75)` | 11 685 | 6830 | 6543 | 231 769 → 250 710 |
+| `erfc(2.5)` | 12 309 | 7507 | 6678 | 236 403 → 249 677 |
+| `lgamma(2.5)` | 19 614 | 12 899 | 12 889 | 279 886 → 211 550 |
+| `tgamma(2.5)` | 21 315 | 12 738 | 12 489 | 173 274 → 135 889 |
 
-Of those bytes some 2100 to 3700 are the runtime's binary64 helpers, the same in both tiers; mica's own
-`.text` goes from 7061 to 3600 for sin, 5026 to 1908 for exp and 12 197 to 5925 for pow. Of sin's, cos's
-and tan's, 1116 bytes of code (the large-argument reduction's 1030 and Cody and Waite's test of the
-bound), its 162 bytes of tables and the runtime's 35-byte byte multiplication are what every finite
-argument costs: 1313 bytes a program. The small tier is not faster: its polynomials are longer than
-the exact tier's table-driven ones, and on soft float a multiplication costs some 4300 instructions
-either way. tgamma's pairs cost 1544 bytes a program: 1210 of tgamma's own code (2197 to 3407 bytes),
-273 of the sine's pair (`__mica_small_sinpi`, 654 to 927, which lgamma links too: 14 007 to 14 341
-with the next) and 61 of 1/Γ's third form (`__mica_small_rgam`, 184 to 245); tgamma(2.5) takes 136 805
-instructions where it took 99 607. Budgets (bytes as in the table): exp 5120, log 4608, pow 10 240,
+Of those bytes some 3000 to 6000 are the runtime's binary64 helpers; mica's own `.text` goes from 5390
+to 3089 for sin, 3944 to 1648 for exp and 8670 to 5024 for pow. Of sin's, cos's
+and tan's, about 1100 bytes of code (the large-argument reduction and Cody and Waite's test of the
+bound), its 162 bytes of tables and the runtime's byte multiplication are what every finite
+argument costs: some 1300 bytes a program. The small tier is not faster: its polynomials are longer than
+the exact tier's table-driven ones, and on soft float a multiplication costs some 4000 instructions
+either way. tgamma's pairs cost some 1500 bytes a program: tgamma's own code, the sine's pair
+(`__mica_small_sinpi`, which lgamma links too) and 1/Γ's third form (`__mica_small_rgam`); tgamma(2.5)
+takes 135 889 instructions where it took about 99 600 without them. Budgets (bytes as in the table): exp 5120, log 4608, pow 10 240,
 sin 6912, tan 7168 (5632 and 5888 before the large-argument reduction, which they now hold), atan2
 6144, erfc 8448, tgamma 14 336 (13 312 before its pairs, which it now holds), every function below
 the exact tier's, and the tier's `.text` below 40 960 bytes (34 604 now) and three quarters of the
@@ -1754,187 +1753,189 @@ links — under its 2176, `printf` with floating conversions — those, `__mica_
 members every program can reach through `putchar`, `getchar`, `exit` and `abort` — under its 1136, and the
 allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, and the transcendental budgets
 below their table; `lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
-pass). The member tables below were measured before b8cc wrote the second revision's instructions
-(the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`; `cc.md` § Code generation), and
-each member is smaller now: the library's C but its floating members is 30 678 bytes with the pass
-and 35 111 without, the whole library 140 788 and 150 385, and a program writing one `int` with
-`printf` links 1817 bytes of mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
+pass). The tables are measured from code written with the instruction set's second revision (the
+operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`; `cc.md` § Code generation), the
+hand-written members using them too. A program writing one `int` with `printf` links 1817 bytes of
+mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 
 | `string.h` | bytes | `ctype.h` | bytes | `stdlib.h`, `inttypes.h` | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `memcpy` | 44 (61) | `isalpha` | 40 (43) | `abs` | 16 (21) |
-| `memmove` | 105 (137) | `isdigit` | 24 (27) | `labs` | 74 (77) |
-| `memset` | 32 (47) | `isalnum` | 56 (59) | `ldiv` | 79 (81) |
-| `memcmp` | 68 (93) | `isspace` | 32 (35) | `atoi` | 133 (163) |
-| `strlen` | 25 (43) | `isupper` | 24 (27) | `atol` | 232 (256) |
-| `strcpy` | 31 (47) | `islower` | 24 (27) | `__mica_strto` | 678 (728) |
-| `strncpy` | 65 (102) | `isxdigit` | 56 (59) | `strtol` | 166 (178) |
-| `strcat` | 43 (67) | `ispunct` | 72 (75) | `strtoul` | 107 (114) |
-| `strcmp` | 60 (81) | `toupper` | 26 (29) | `llabs`, `imaxabs` | 109 (111) each |
-| `strncmp` | 73 (101) | `tolower` | 26 (29) | `lldiv`, `imaxdiv` | 126 (128) each |
-| `strchr` | 44 (57) | `isblank` | 24 (27) | `atoll` | 400 (424) |
-| `strrchr` | 49 (61) | `iscntrl` | 28 (33) | `__mica_strtoll` | 958 (1008) |
-| `strstr` | 71 (100) | `isgraph` | 24 (27) | `strtoll` | 307 (319) |
-| `strerror` | 46 (66) | `isprint` | 24 (27) | `strtoull` | 213 (220) |
-| `memchr` | 44 (63) | | | `strtoimax`, `strtoumax` | 48 (50) each |
-| `strncat` | 62 (97) | | | `rand` | 19 (24) |
-| `strspn` | 70 (104) | | | `srand` | 6 (6) |
-| `strcspn` | 69 (98) | | | `qsort` | 322 (423) |
-| `strpbrk` | 53 (78) | | | `bsearch` | 97 (116) |
-| `strtok` | 96 (122) | | | `exit` | 90 (119) |
-| `strcoll` | 12 (14) | | | `abort` | 12 (12) |
-| `strxfrm` | 42 (64) | | | `malloc` | 459 (538) |
-| | | | | `free` | 21 (29) |
-| | | | | `calloc` | 80 (91) |
-| | | | | `realloc` | 131 (146) |
-| | | | | `div` | 47 (51) |
-| | | | | `atexit` | 83 (96) |
-| | | | | `_Exit`, `getenv`, `system` | 8 (8), 3 (8), 12 (16) |
-| **total** | **1204 (1703)** | **total** | **480 (524)** | **total** | **5319 (5850)** |
+| `memcpy` | 44 (59) | `isalpha` | 34 (37) | `abs` | 11 (16) |
+| `memmove` | 95 (124) | `isdigit` | 20 (23) | `labs` | 44 (46) |
+| `memset` | 32 (46) | `isalnum` | 48 (51) | `ldiv` | 77 (79) |
+| `memcmp` | 67 (88) | `isspace` | 27 (30) | `atoi` | 127 (149) |
+| `strlen` | 23 (41) | `isupper` | 20 (23) | `atol` | 184 (201) |
+| `strcpy` | 32 (46) | `islower` | 20 (23) | `__mica_strto` | 562 (608) |
+| `strncpy` | 65 (98) | `isxdigit` | 48 (51) | `strtol` | 133 (143) |
+| `strcat` | 44 (66) | `ispunct` | 62 (65) | `strtoul` | 84 (90) |
+| `strcmp` | 60 (80) | `toupper` | 23 (26) | `llabs`, `imaxabs` | 77 (82) each |
+| `strncmp` | 72 (97) | `tolower` | 23 (26) | `lldiv`, `imaxdiv` | 109 (115) each |
+| `strchr` | 43 (56) | `isblank` | 20 (23) | `atoll` | 306 (326) |
+| `strrchr` | 48 (60) | `iscntrl` | 24 (29) | `__mica_strtoll` | 767 (820) |
+| `strstr` | 70 (98) | `isgraph` | 20 (23) | `strtoll` | 244 (257) |
+| `strerror` | 44 (63) | `isprint` | 20 (23) | `strtoull` | 172 (180) |
+| `memchr` | 43 (59) | | | `strtoimax`, `strtoumax` | 43 (45) each |
+| `strncat` | 61 (95) | | | `rand` | 17 (22) |
+| `strspn` | 65 (97) | | | `srand` | 6 (6) |
+| `strcspn` | 64 (90) | | | `qsort` | 255 (343) |
+| `strpbrk` | 52 (76) | | | `bsearch` | 80 (98) |
+| `strtok` | 76 (106) | | | `exit` | 87 (110) |
+| `strcoll` | 10 (12) | | | `abort` | 12 (12) |
+| `strxfrm` | 40 (59) | | | `malloc` | 398 (471) |
+| | | | | `free` | 21 (28) |
+| | | | | `calloc` | 71 (80) |
+| | | | | `realloc` | 118 (129) |
+| | | | | `div` | 43 (47) |
+| | | | | `atexit` | 74 (91) |
+| | | | | `_Exit`, `getenv`, `system` | 7 (7), 2 (6), 10 (14) |
+| **total** | **1150 (1616)** | **total** | **409 (453)** | **total** | **4370 (4863)** |
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_files` | 0 (0) | `__format` | 1855 (2122) | `fopen` | 335 (392) |
-| `__mica_flush` | 118 (168) | `printf` | 28 (36) | `fclose` | 75 (104) |
-| `__mica_put` | 247 (293) | `vprintf` | 17 (19) | `fflush` | 76 (94) |
-| `__mica_in` | 94 (125) | `fprintf` | 27 (35) | `setvbuf` | 135 (157) |
-| `__mica_get` | 283 (367) | `vfprintf` | 126 (156) | `setbuf` | 29 (31) |
-| `fputc` | 39 (44) | `sprintf` | 27 (35) | `fgets` | 92 (125) |
-| `fgetc` | 35 (39) | `vsprintf` | 55 (66) | `fputs` | 42 (51) |
-| `putchar` | 13 (15) | `snprintf` | 30 (38) | `puts` | 41 (45) |
-| `getchar` | 9 (11) | `vsnprintf` | 66 (76) | `fread` | 41 (47) |
-| `putc` | 12 (14) | `__mica_scan` | 2305 (2602) | `fwrite` | 41 (47) |
-| `getc` | 8 (10) | `scanf` | 28 (36) | `ungetc` | 64 (86) |
-| | | `vscanf` | 17 (19) | `feof`, `ferror` | 8 (15) each |
-| | | `fscanf` | 27 (35) | `clearerr` | 18 (24) |
-| | | `vfscanf` | 33 (36) | `remove`, `rename` | 8 (10), 12 (14) |
-| | | `sscanf` | 27 (35) | `perror` | 72 (80) |
-| | | `vsscanf` | 37 (41) | `fseek` | 231 (266) |
-| | | | | `ftell` | 326 (372) |
-| | | | | `rewind` | 37 (45) |
-| | | | | `fgetpos`, `fsetpos` | 80 (94), 21 (25) |
-| | | | | `gets` | 76 (105) |
-| | | | | `freopen` | 124 (150) |
-| | | | | `tmpnam`, `__mica_tmpname` | 104 (122), 97 (120) |
-| | | | | `tmpfile` | 275 (306) |
-| **total** | **858 (1086)** | **total** | **4705 (5387)** | **total** | **2468 (2942)** |
+| `__mica_files` | 0 (0) | `__format` | 1676 (1916) | `fopen` | 315 (361) |
+| `__mica_flush` | 115 (145) | `printf` | 26 (32) | `fclose` | 74 (96) |
+| `__mica_put` | 233 (267) | `vprintf` | 15 (17) | `fflush` | 70 (86) |
+| `__mica_in` | 90 (115) | `fprintf` | 24 (30) | `setvbuf` | 128 (147) |
+| `__mica_get` | 264 (331) | `vfprintf` | 115 (139) | `setbuf` | 26 (27) |
+| `fputc` | 37 (43) | `sprintf` | 24 (30) | `fgets` | 84 (112) |
+| `fgetc` | 33 (37) | `vsprintf` | 46 (54) | `fputs` | 36 (42) |
+| `putchar` | 12 (14) | `snprintf` | 26 (32) | `puts` | 38 (41) |
+| `getchar` | 9 (11) | `vsnprintf` | 57 (64) | `fread` | 36 (41) |
+| `putc` | 10 (12) | `__mica_scan` | 2015 (2269) | `fwrite` | 36 (41) |
+| `getc` | 7 (9) | `scanf` | 26 (32) | `ungetc` | 63 (82) |
+| | | `vscanf` | 15 (17) | `feof`, `ferror` | 9 (15) each |
+| | | `fscanf` | 24 (30) | `clearerr` | 18 (23) |
+| | | `vfscanf` | 28 (30) | `remove`, `rename` | 7 (9), 10 (12) |
+| | | `sscanf` | 24 (30) | `perror` | 69 (78) |
+| | | `vsscanf` | 31 (33) | `fseek` | 179 (199) |
+| | | | | `ftell` | 244 (277) |
+| | | | | `rewind` | 34 (39) |
+| | | | | `fgetpos`, `fsetpos` | 61 (74), 19 (22) |
+| | | | | `gets` | 71 (97) |
+| | | | | `freopen` | 112 (134) |
+| | | | | `tmpnam`, `__mica_tmpname` | 96 (110), 93 (115) |
+| | | | | `tmpfile` | 238 (268) |
+| **total** | **810 (984)** | **total** | **4172 (4755)** | **total** | **2175 (2563)** |
 
 `tmpfile`'s table of each stream's name is `FOPEN_MAX` shorts of `.bss`, and the hook through which
 `fclose` and `exit` remove one two bytes beside `exit`.
 
 | `assert.h` | bytes | `setjmp.h` (assembly) | bytes | `signal.h` | bytes | `locale.h` | bytes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `__mica_assert` | 168 (177) | `setjmp` | 14 | `raise` | 122 (135) | `setlocale` | 43 (60) |
-| | | `longjmp` | 17 | `signal` | 88 (96) | `localeconv` | 9 (11) |
-| | | | | | | `__mica_localeconv` | 48 (63) |
-| | | | | **total** | **210 (231)** | **total** | **100 (134)** |
+| `__mica_assert` | 160 (166) | `setjmp` | 14 | `raise` | 86 (115) | `setlocale` | 40 (56) |
+| | | `longjmp` | 17 | `signal` | 66 (87) | `localeconv` | 9 (11) |
+| | | | | | | `__mica_localeconv` | 43 (56) |
+| | | | | **total** | **152 (202)** | **total** | **92 (123)** |
 
 `signal.h`'s table is 32 bytes of `.bss` beside `raise`; `atexit`'s 64 bytes and a count beside it, and
 `exit`'s hook two; `localeconv`'s structure 34 bytes of `.data`.
 
 | `time.h` | bytes | `time.h` | bytes |
 | --- | --- | --- | --- |
-| `time` | 131 (134) | `__mica_tm` | 2457 (2485) |
-| `clock` | 159 (161) | `gmtime`, `localtime` | 34 (39), 8 (10) |
-| `difftime` | 271 (274) | `asctime`, `ctime` | 861 (1023), 26 (35) |
-| `mktime` | 1915 (1958) | `strftime` | 3066 (3325) |
+| `time` | 120 (126) | `__mica_tm` | 1625 (1662) |
+| `clock` | 115 (119) | `gmtime`, `localtime` | 29 (34), 7 (9) |
+| `difftime` | 183 (192) | `asctime`, `ctime` | 646 (802), 23 (31) |
+| `mktime` | 1322 (1365) | `strftime` | 2285 (2493) |
 | | | `__mica_time_names` | 0 (the names in `.rodata`) |
-| | | **total** | **8928 (9444)** |
+| | | **total** | **6355 (6833)** |
 
 Most of it is 64-bit arithmetic, inline or in the runtime's helpers: a program calling `time` links
-131 bytes of it, one calling `gmtime` about 2.5 KB. `gmtime`'s structure is 9 `int`s of `.bss`, and
+120 bytes of it, one calling `gmtime` about 1.7 KB. `gmtime`'s structure is 9 `int`s of `.bss`, and
 `asctime`'s array 49 bytes beside a 16-bit `int` (73 beside a 32-bit one), room for any field.
 `time.h` is held under 9856 bytes and `strftime` under 3392.
 
 | conversions | bytes | wide strings | bytes | numbers, `wctype.h` | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `mblen`, `mbtowc`, `wctomb` | 16 (19), 58 (68), 23 (29) | `wcscpy`, `wcsncpy` | 32 (47), 105 (132) | `wcstol`, `wcstoul` | 167 (178), 108 (114) |
-| `mbstowcs`, `wcstombs` | 42 (48), 28 (35) | `wmemcpy`, `wmemmove` | 55 (71), 107 (131) | `wcstoll`, `wcstoull` | 308 (319), 214 (220) |
-| `btowc`, `wctob`, `mbsinit` | 19 (24), 15 (18), 18 (28) | `wcscat`, `wcsncat` | 46 (67), 69 (96) | `wcstoimax`, `wcstoumax` | 48 (50) each |
-| `mbrlen` | 28 (32) | `wcscmp`, `wcsncmp`, `wcscoll` | 63 (82), 72 (99), 12 (14) | `iswalnum` … `iswxdigit` | 26 (29) each |
-| `mbrtowc` | 330 (373) | `wcsxfrm`, `wmemcmp` | 36 (51), 110 (127) | `iswctype`, `wctype` | 55 (59), 64 (82) |
-| `wcrtomb` | 171 (198) | `wcschr`, `wcsrchr` | 30 (45), 39 (55) | `towlower`, `towupper` | 19 (22) each |
-| `mbsrtowcs` | 151 (178) | `wcsspn`, `wcscspn`, `wcspbrk` | 86 (108) each, 35 (41) | `towctrans`, `wctrans` | 37 (41), 43 (49) |
-| `wcsrtombs` | 182 (227) | `wcsstr`, `wcstok` | 108 (127), 133 (155) | | |
-| | | `wmemchr`, `wcslen`, `wmemset` | 33 (52), 29 (45), 42 (58) | | |
-| **total** | **1081 (1277)** | **total** | **1328 (1711)** | **total** | **1442 (1554)** |
+| `mblen`, `mbtowc`, `wctomb` | 13 (15), 50 (57), 19 (23) | `wcscpy`, `wcsncpy` | 32 (45), 71 (108) | `wcstol`, `wcstoul` | 135 (145), 86 (92) |
+| `mbstowcs`, `wcstombs` | 35 (39), 23 (29) | `wmemcpy`, `wmemmove` | 38 (59), 74 (109) | `wcstoll`, `wcstoull` | 246 (259), 174 (182) |
+| `btowc`, `wctob`, `mbsinit` | 18 (23), 14 (17), 16 (26) | `wcscat`, `wcsncat` | 46 (64), 67 (90) | `wcstoimax`, `wcstoumax` | 43 (45) each |
+| `mbrlen` | 25 (28) | `wcscmp`, `wcsncmp`, `wcscoll` | 56 (72), 65 (88), 10 (12) | `iswalnum` … `iswxdigit` | 22 (25) each |
+| `mbrtowc` | 306 (345) | `wcsxfrm`, `wmemcmp` | 31 (44), 72 (101) | `iswctype`, `wctype` | 45 (53), 59 (69) |
+| `wcrtomb` | 151 (189) | `wcschr`, `wcsrchr` | 27 (39), 36 (49) | `towlower`, `towupper` | 17 (20) each |
+| `mbsrtowcs` | 130 (158) | `wcsspn`, `wcscspn`, `wcspbrk` | 68 (95) each, 24 (34) | `towctrans`, `wctrans` | 35 (39), 44 (48) |
+| `wcsrtombs` | 145 (191) | `wcsstr`, `wcstok` | 75 (106), 106 (134) | | |
+| | | `wmemchr`, `wcslen`, `wmemset` | 30 (45), 26 (41), 32 (49) | | |
+| **total** | **945 (1140)** | **total** | **1054 (1479)** | **total** | **1208 (1317)** |
 
-The multibyte and wide characters come to 3851 bytes (4542), and `wcstod` and `wcstof` to 135 more
+The multibyte and wide characters come to 3207 bytes (3936), and `wcstod` and `wcstof` to 122 more
 (the floating conversions' table), held together under 4352 and `mbrtowc` under 384. Their numeric
 conversions share `strtol`'s and `strtod`'s cores, which reading a wide string made 124 bytes larger
 each for `__mica_strto` and `__mica_strtoll` and 226 for `__mica_strtod`.
 
 | wide streams | bytes | wide families | bytes | built twice, conversions | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_wide` | 78 (99) | `fwprintf`, `wprintf`, `swprintf` | 27 (35), 28 (36), 30 (38) | `__mica_wformat` | 1810 (2047) |
-| `fgetwc`, `getwc`, `getwchar` | 229 (290), 8 (10), 9 (11) | `vfwprintf`, `vwprintf`, `vswprintf` | 65 (74), 17 (19), 82 (94) | `__mica_wscan` | 2213 (2499) |
-| `fputwc`, `putwc`, `putwchar` | 126 (143), 12 (14), 13 (15) | `fwscanf`, `wscanf`, `swscanf` | 27 (35), 28 (36), 27 (35) | `__mica_wscan_float` | 985 (1045) |
-| `ungetwc` | 115 (144) | `vfwscanf`, `vwscanf`, `vswscanf` | 65 (74), 17 (19), 37 (41) | `__mica_format_wide` | 518 (598) |
-| `fgetws`, `fputws` | 124 (160), 71 (87) | | | `__mica_scan_wide` | 217 (252) |
-| `fwide` | 88 (129) | | | | |
-| **total** | **873 (1102)** | **total** | **450 (536)** | **total** | **5743 (6441)** |
+| `__mica_wide` | 75 (92) | `fwprintf`, `wprintf`, `swprintf` | 24 (30), 26 (32), 26 (32) | `__mica_wformat` | 1610 (1813) |
+| `fgetwc`, `getwc`, `getwchar` | 217 (269), 7 (9), 9 (11) | `vfwprintf`, `vwprintf`, `vswprintf` | 59 (65), 15 (17), 70 (78) | `__mica_wscan` | 1888 (2122) |
+| `fputwc`, `putwc`, `putwchar` | 114 (127), 10 (12), 12 (14) | `fwscanf`, `wscanf`, `swscanf` | 24 (30), 26 (32), 24 (30) | `__mica_wscan_float` | 824 (870) |
+| `ungetwc` | 110 (133) | `vfwscanf`, `vwscanf`, `vswscanf` | 59 (65), 15 (17), 31 (33) | `__mica_format_wide` | 457 (521) |
+| `fgetws`, `fputws` | 113 (142), 66 (78) | | | `__mica_scan_wide` | 188 (223) |
+| `fwide` | 86 (122) | | | | |
+| **total** | **819 (1009)** | **total** | **399 (461)** | **total** | **4967 (5549)** |
 
-The wide input and output come to 7066 bytes (8079) and are held under 7808 (the three hooks, each two
-bytes of `.rodata`, apart); `wcsftime`, `strftime.c` built wide, is 3068 (3319), held under
+The wide input and output come to 6185 bytes (7019) and are held under 7808 (the three hooks, each two
+bytes of `.rodata`, apart); `wcsftime`, `strftime.c` built wide, is 2265 (2468), held under
 `strftime`'s 3392. `__mica_wformat`, `__mica_wscan` and `__mica_wscan_float` are `__format`,
 `__mica_scan` and `__mica_scan_float` built a second time (§ Porting), within a few bytes of them.
-A program calling `wprintf("%d")` links 3581 bytes of mica's `.text` (9357 with `-mint32`) and one
-calling `swscanf("%d")` 3986 (10093), against 2464 and 2958 for `printf` and `sscanf`.
+A program calling `wprintf("%d")` links 3233 bytes of mica's `.text` (7267 with `-mint32`) and one
+calling `swscanf("%d")` 3546 (7708), against 2252 and 2626 for `printf` and `sscanf` (4764 and 5147).
 
 | floating conversions | bytes | assembly | bytes |
 | --- | --- | --- | --- |
-| `__mica_format_float` | 4692 (5278) | `__mica_halve12` | 123 |
-| `__mica_unpack` | 489 (495) | `__mica_quadruple` | 77 |
-| `__mica_pack` | 2096 (2149) | `__mica_big_mul10` | 70 |
-| `__mica_strtod` | 5286 (5819) | `__mica_big_mul125` | 78 |
-| `strtod`, `strtof`, `atof` | 88 (92), 45 (51), 45 (48) | `__mica_big_sub` | 60 |
+| `__mica_format_float` | 3861 (4403) | `__mica_halve12` | 113 |
+| `__mica_unpack` | 383 (396) | `__mica_quadruple` | 71 |
+| `__mica_pack` | 1551 (1618) | `__mica_big_mul10` | 66 |
+| `__mica_strtod` | 4158 (4604) | `__mica_big_mul125` | 76 |
+| `strtod`, `strtof`, `atof` | 78 (81), 40 (45), 41 (43) | `__mica_big_sub` | 61 |
 | `__mica_fpwork` | 0 (784 bytes of `.bss`) | `__mica_big_half` | 21 |
-| `__mica_scan_float` | 985 (1045) | `__mica_float_hook` | 0 (2 bytes of `.rodata`) |
+| `__mica_scan_float` | 824 (870) | `__mica_float_hook` | 0 (2 bytes of `.rodata`) |
 | | | `__mica_scan_hook` | 0 (2 bytes of `.rodata`) |
 | | | `__mica_wide_hook`, `__mica_scan_wide_hook`, `__mica_wscan_hook` | 0 (2 bytes of `.rodata`) each |
 | | | each alias (`fabsl`, …) | 3 |
-| `wcstod`, `wcstof` | 89 (92), 46 (51) | | |
-| **total** | **13861 (15120)** | **total** | **429, and 111 of aliases** |
+| `wcstod`, `wcstof` | 80 (83), 42 (47) | | |
+| **total** | **11058 (12190)** | **total** | **408, and 192 of aliases** |
+
+The assembly loops were 127, 79, 74, 84 and 63 bytes from `__mica_halve12` to `__mica_big_sub` before
+they used the operations on D (`SHL D`, `ADD D`, `CMP D`, `SUB D`, `DEC [SP+o]`).
 
 | `math.h`: cores | bytes | `math.h`: double | bytes | `math.h`: float | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_integral` | 1573 (1600) | `fabs`, `copysign` | 79 (84), 119 (127) | `fabsf`, `copysignf` | 24 (30), 42 (50) |
-| `__mica_remainder` | 2037 (2098) | `floor` … `rint` | 54–55 (57) each | `floorf` … `rintf` | 16–17 (19) each |
-| `__mica_fma` | 6532 (6631) | `lround`, `lrint` | 181 (185) each | `lroundf`, `lrintf` | 118 (125) each |
-| `__mica_fpclassify`, `…f` | 233 (239), 208 (215) | `llround`, `llrint` | 201 (205) each | `llroundf`, `llrintf` | 142 (150) each |
-| `__mica_signbit`, `…f` | 55 (57), 30 (34) | `fmod`, `remainder`, `remquo` | 74 (81), 75 (81), 70 (72) | `fmodf`, `remainderf`, `remquof` | 32 (37), 33 (37), 26 (28) |
-| `__mica_islessgreater` | 76 (79) | `sqrt` | 2012 (2046) | `sqrtf` | 847 (887) |
-| `__mica_isunordered` | 76 (79) | `frexp`, `modf` | 531 (536), 353 (356) | `frexpf`, `modff` | 287 (295), 150 (167) |
-| `__mica_integralf` | 837 (872) | `scalbln`, `scalbn` | 420 (429), 63 (65) | `scalblnf`, `scalbnf` | 252 (261), 25 (27) |
-| `__mica_remainderf` | 1062 (1126) | `ilogb`, `logb` | 249 (251), 341 (345) | `ilogbf`, `logbf` | 168 (171), 178 (183) |
-| `__mica_packf` | 878 (912) | `nan`, `nextafter` | 70 (75), 798 (806) | `nanf`, `nextafterf`, `nexttowardf` | 17 (25), 500 (512), 1334 (1355) |
-| `__mica_unpackf` | 253 (261) | `fdim`, `fmax`, `fmin` | 411 (416), 305 (310) each | `fdimf`, `fmaxf`, `fminf` | 282 (290), 130 (136) each |
-| | | `fma` | 115 (118) | `fmaf` | 1866 (1920) |
-| **total** | | | | | **28205 (28968)** |
+| `__mica_integral` | 1203 (1242) | `fabs`, `copysign` | 71 (81), 108 (123) | `fabsf`, `copysignf` | 24 (33), 43 (55) |
+| `__mica_remainder` | 1508 (1605) | `floor` … `rint` | 47–49 (50–52) each | `floorf` … `rintf` | 15–17 (17–19) each |
+| `__mica_fma` | 4367 (4560) | `lround`, `lrint` | 153 (161) each | `lroundf`, `lrintf` | 116 (121) each |
+| `__mica_fpclassify`, `…f` | 199 (208), 167 (171) | `llround`, `llrint` | 173 (181) each | `llroundf`, `llrintf` | 140 (146) each |
+| `__mica_signbit`, `…f` | 45 (48), 24 (28) | `fmod`, `remainder`, `remquo` | 61 (69), 63 (71), 59 (63) | `fmodf`, `remainderf`, `remquof` | 29 (33), 31 (35), 25 (27) |
+| `__mica_islessgreater` | 58 (65) | `sqrt` | 1466 (1530) | `sqrtf` | 661 (693) |
+| `__mica_isunordered` | 58 (65) | `frexp`, `modf` | 424 (436), 302 (317) | `frexpf`, `modff` | 224 (232), 146 (163) |
+| `__mica_integralf` | 652 (674) | `scalbln`, `scalbn` | 332 (346), 50 (53) | `scalblnf`, `scalbnf` | 190 (199), 18 (20) |
+| `__mica_remainderf` | 824 (881) | `ilogb`, `logb` | 215 (224), 297 (307) | `ilogbf`, `logbf` | 158 (162), 159 (163) |
+| `__mica_packf` | 622 (643) | `nan`, `nextafter` | 65 (70), 675 (702) | `nanf`, `nextafterf`, `nexttowardf` | 16 (23), 401 (405), 1015 (1043) |
+| `__mica_unpackf` | 205 (214) | `fdim`, `fmax`, `fmin` | 343 (361), 252 (273) each | `fdimf`, `fmaxf`, `fminf` | 251 (254), 130 (138) each |
+| | | `fma` | 96 (102) | `fmaf` | 1531 (1599) |
+| **total** | | | | | **21735 (22789)** |
 
 The double transcendental functions, with the pass (`lib_the_peephole_pass_shrinks_the_library` prints
-each without it; together 64084 bytes, so the pass takes some 1.5%), `.text` only — their tables, in
+each without it; together 49157 bytes, so the pass takes some 4.6%), `.text` only — their tables, in
 `.rodata`, are `__mica_expk`'s 512 bytes, `__mica_logk`'s 980, `__mica_rem_pio2`'s 146, `__mica_atan_k`'s 400
 and the polynomials' coefficients, 8 bytes each:
 
 | cores | bytes | double | bytes | long double | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_mul_dd`, `__mica_div_dd` | 560, 647 | `exp`, `exp2`, `expm1` | 526, 810, 796 | each `…l` (aliases) | 3 |
-| `__mica_poly`, `__mica_scale2` | 198, 220 | `log`, `log2`, `log10`, `log1p` | 344, 887, 1256, 732 | | |
-| `__mica_scaled`, `__mica_tiny` | 445, 119 | `pow`, `cbrt`, `hypot` | 3519, 1054, 2682 | | |
-| `__mica_expk`, `__mica_logk`, `__mica_log_dd` | 1052, 2988, 630 | `sin`, `cos`, `tan` | 654, 643, 1026 | | |
-| `__mica_rem_pio2` | 4209 | `asin`, `acos`, `atan`, `atan2` | 1095, 1536, 594, 4377 | | |
-| `__mica_sin_k`, `__mica_cos_k` | 380, 721 | `sinh`, `cosh`, `tanh` | 857, 1300, 1947 | | |
-| `__mica_atan_k`, `__mica_asin_k` | 3339, 95 | `asinh`, `acosh`, `atanh` | 897, 794, 1271 | | |
-| `__mica_sqrt_dd`, `__mica_ehalf`, `__mica_log_root` | 310, 949, 1261 | `erf`, `erfc` | 973, 1705 | | |
-| `__mica_erf_small`, `__mica_erfc_core` | 435, 1832 | `lgamma`, `tgamma` | 1542, 1562 | | |
-| `__mica_rgam`, `__mica_gamma_small` | 1747, 1245 | | | | |
-| `__mica_lgamma_big`, `__mica_sinpi`, `__mica_lgamma_neg` | 1820, 719, 1839 | | | | |
-| **total** | | | | | **63139 (64084)** |
+| `__mica_mul_dd`, `__mica_div_dd` | 475, 527 | `exp`, `exp2`, `expm1` | 462, 701, 683 | each `…l` (aliases) | 3 |
+| `__mica_poly`, `__mica_scale2` | 156, 186 | `log`, `log2`, `log10`, `log1p` | 300, 706, 817, 628 | | |
+| `__mica_scaled`, `__mica_tiny` | 358, 106 | `pow`, `cbrt`, `hypot` | 2372, 892, 1745 | | |
+| `__mica_expk`, `__mica_logk`, `__mica_log_dd` | 848, 1811, 530 | `sin`, `cos`, `tan` | 562, 558, 705 | | |
+| `__mica_rem_pio2` | 2972 | `asin`, `acos`, `atan`, `atan2` | 936, 1281, 508, 2994 | | |
+| `__mica_sin_k`, `__mica_cos_k` | 323, 610 | `sinh`, `cosh`, `tanh` | 734, 1113, 1260 | | |
+| `__mica_atan_k`, `__mica_asin_k` | 2345, 81 | `asinh`, `acosh`, `atanh` | 762, 685, 1089 | | |
+| `__mica_sqrt_dd`, `__mica_ehalf`, `__mica_log_root` | 268, 650, 973 | `erf`, `erfc` | 823, 1447 | | |
+| `__mica_erf_small`, `__mica_erfc_core` | 373, 1172 | `lgamma`, `tgamma` | 1241, 1276 | | |
+| `__mica_rgam`, `__mica_gamma_small` | 1042, 1047 | | | | |
+| `__mica_lgamma_big`, `__mica_sinpi`, `__mica_lgamma_neg` | 1058, 618, 1086 | | | | |
+| **total** | | | | | **46895 (49157)** |
 
-A program calling `exp` links 2441 bytes of their C (its budget 2752), `sin` 6841 (7680), `pow` 9612
+A program calling `exp` links 2010 bytes of their C (its budget 2752), `sin` 5204 (7680), `pow` 6736
 (11008), and every one of them, which no single program can — it would not fit the 64 KB machine —
-63139 (73728). Each also links `__mica_pack` and `__mica_unpack` for its scalings and `sqrt` or `floor`
+46895 (73728). Each also links `__mica_pack` and `__mica_unpack` for its scalings and `sqrt` or `floor`
 where it uses them.
 
 The float transcendental functions (§ The float forms), with the pass and without; their tables, in
@@ -1943,48 +1944,46 @@ The float transcendental functions (§ The float forms), with the pass and witho
 
 | cores | bytes | functions | bytes |
 | --- | --- | --- | --- |
-| `__mica_scaledf`, `__mica_tinyf`, `__mica_kindf` | 443 (458), 82 (86), 383 (401) | `expf`, `exp2f`, `expm1f` | 323 (335), 442 (460), 785 (808) |
-| `__mica_mul_ff`, `__mica_div_ff`, `__mica_sqrt_ff` | 271 (285), 448 (451), 321 (326) | `logf`, `log2f`, `log10f`, `log1pf` | 218 (226), 336 (344) each, 403 (415) |
-| `__mica_expf_k`, `__mica_logf_k` | 450 (459), 1714 (1782) | `powf`, `cbrtf`, `hypotf` | 1576 (1643), 835 (866), 1321 (1363) |
-| `__mica_rem_pio2f` | 1632 (1789) | `sinf`, `cosf`, `tanf` | 402 (414), 358 (373), 1234 (1257) |
-| `__mica_sinf_k`, `__mica_cosf_k` | 250 (253), 382 (394) | `asinf`, `acosf`, `atanf`, `atan2f` | 610 (625), 755 (772), 282 (289), 1086 (1122) |
-| `__mica_atanf_k`, `__mica_asinf_k` | 1162 (1178), 185 (187) | `sinhf`, `coshf`, `tanhf` | 414 (424), 199 (209), 896 (922) |
-| `__mica_ehalff`, `__mica_log_rootf` | 439 (461), 667 (675) | `asinhf`, `acoshf`, `atanhf` | 213 (221), 148 (159), 683 (701) |
-| `__mica_erff_k`, `__mica_erfcf_k` | 198 (201), 1318 (1344) | `erff`, `erfcf` | 607 (629), 748 (771) |
-| `__mica_rgamf`, `__mica_gammaf_small` | 525 (537), 773 (804) | `lgammaf`, `tgammaf` | 1775 (1812), 901 (927) |
-| `__mica_lgammaf_big`, `__mica_lgammaf_neg` | 858 (869), 1119 (1135) | | |
-| **total** | | | **31506 (32506)** |
+| `__mica_scaledf`, `__mica_tinyf`, `__mica_kindf` | 368 (377), 76 (81), 281 (300) | `expf`, `exp2f`, `expm1f` | 306 (308), 425 (435), 758 (763) |
+| `__mica_mul_ff`, `__mica_div_ff`, `__mica_sqrt_ff` | 269 (287), 441 (443), 310 (312) | `logf`, `log2f`, `log10f`, `log1pf` | 208 (210), 322 (324) each, 391 (395) |
+| `__mica_expf_k`, `__mica_logf_k` | 393 (415), 1520 (1571) | `powf`, `cbrtf`, `hypotf` | 1458 (1476), 722 (752), 1198 (1224) |
+| `__mica_rem_pio2f` | 1333 (1469) | `sinf`, `cosf`, `tanf` | 382 (389), 342 (352), 1195 (1212) |
+| `__mica_sinf_k`, `__mica_cosf_k` | 247 (249), 376 (386) | `asinf`, `acosf`, `atanf`, `atan2f` | 593 (599), 738 (746), 271 (275), 1053 (1079) |
+| `__mica_atanf_k`, `__mica_asinf_k` | 1116 (1134), 185 (187) | `sinhf`, `coshf`, `tanhf` | 404 (408), 191 (195), 863 (873) |
+| `__mica_ehalff`, `__mica_log_rootf` | 416 (425), 649 (655) | `asinhf`, `acoshf`, `atanhf` | 206 (211), 142 (147), 660 (669) |
+| `__mica_erff_k`, `__mica_erfcf_k` | 198 (201), 1259 (1292) | `erff`, `erfcf` | 580 (588), 715 (725) |
+| `__mica_rgamf`, `__mica_gammaf_small` | 487 (508), 744 (766) | `lgammaf`, `tgammaf` | 1706 (1722), 849 (857) |
+| `__mica_lgammaf_big`, `__mica_lgammaf_neg` | 844 (853), 1086 (1099) | | |
+| **total** | | | **29598 (30268)** |
 
-A program calling `expf` links 2094 bytes of the float functions' C (its budget 2304) — `expf`,
-`__mica_expf_k`, `__mica_scaledf` and `__mica_packf` — `sinf` 3019 (3328), `powf` 5715 (6272), and every
-float member of `math.h`, the exact ones of the table above with these, comes to 41701 (45952).
+A program calling `expf` links 1689 bytes of the float functions' C (its budget 2304) — `expf`,
+`__mica_expf_k`, `__mica_scaledf` and `__mica_packf` — `sinf` 2683 (3328), `powf` 4911 (6272), and every
+float member of `math.h`, the exact ones of the table above with these, comes to 37869 (45952).
 Each also links `sqrtf`, `__mica_integralf` or `__mica_packf` where it uses them.
 
-The library's C comes to 146120 bytes, 151774 without the pass (before the transcendental functions
-51475 and 55184), and its assembly to 650 more, which the
-pass does not touch (`jmp_setjmp_and_longjmp_sizes` holds `setjmp.h`'s). The C but the floating
-members comes to 10976 bytes (12744), which the pass shrinks by more than a tenth; the floating
-members, nearly all 64-bit arithmetic in helper calls and memory, shrink by under a twentieth. A
-program printing a double links `printf` with its floating conversions, 7336 bytes of the 8128, and
-`libb8rt`'s 64-bit helpers; one reading one links strtod, 7699 of its 8064. `stdio.h` comes to 4799
-bytes (5716).
-Positioning — `fseek`, `ftell`, `rewind`, `fgetpos` and `fsetpos` — is 695 of them (802), linked only
+The library's C comes to 140788 bytes, 150385 without the pass, and its assembly to 631 more, which
+the pass does not touch (`jmp_setjmp_and_longjmp_sizes` holds `setjmp.h`'s). The C but the floating
+members comes to 30678 bytes (35111), which the pass shrinks by more than a tenth; the floating
+members, nearly all 64-bit arithmetic in helper calls and memory, shrink by under a twentieth
+(`lib_the_peephole_pass_shrinks_the_library` holds these four). A program printing a double links
+`printf` with its floating conversions, 6245 bytes of the 8128, and `libb8rt`'s 64-bit helpers; one
+reading one links strtod, 6011 of its 8064. `stdio.h` comes to 13776 bytes.
+Positioning — `fseek`, `ftell`, `rewind`, `fgetpos` and `fsetpos` — is 537 of them (611), linked only
 by a program that positions; `ftell` is the largest, its corrections being 32-bit arithmetic on the
 position, and `fopen` carries the marking of an appending stream. Positioning is outside the stream
 core. `__mica_files` is data: the table, 8 slots of 17 bytes in `.data`, and the console buffers, 257
 bytes of `.bss`.
 
-**Built with `-mint32`** the library's C comes to 191240 bytes with the pass, against 146120, and the
-C but the floating members to 23036, against 10976 (the double transcendental functions change least,
-being double arithmetic in helper calls: `exp` 545 against 526, `__mica_rem_pio2`'s integer loops 7449
-against 4209; the float members, with more integer work, come to 52409 against 41701, `expf` 342
-against 323, `__mica_rem_pio2f` 3171 against 1632): every
-`int` local, argument and result is four bytes, held in X:D and computed in memory a byte at a time,
-and multiplication, division and variable shifts of an `int` call the 32-bit helpers. `__format` is
-4458 bytes (1855), `__mica_format_float` 10691 (4692), `__mica_strtod` 9775 (5286), `__mica_strto` 1417 (678),
-`__mica_strtoll` 1700 (958), `malloc` 1124 (459), `qsort` 823 (322), `fopen` 914 (335), the stream core's
-`__mica_put` 823 (247); the ctype functions grow most for their size
-(`isalpha` 151 against 40), each now comparing a 32-bit argument. No budget holds them
+**Built with `-mint32`** the library's C comes to 189551 bytes with the pass, against 140788 (the
+double transcendental functions change least, being double arithmetic in helper calls: `exp` 482
+against 462, `__mica_rem_pio2`'s integer loops 4879 against 2972; the float members, with more integer
+work, grow more: `expf` 326 against 306, `__mica_rem_pio2f` 2271 against 1333): every
+`int` local, argument and result is four bytes, held in X:D, and multiplication, division and
+variable shifts of an `int` call the 32-bit helpers. `__format` is
+3429 bytes (1676), `__mica_format_float` 7638 (3861), `__mica_strtod` 7381 (4158), `__mica_strto` 1107 (562),
+`__mica_strtoll` 1312 (767), `malloc` 817 (398), `qsort` 607 (255), `fopen` 701 (315), the stream core's
+`__mica_put` 630 (233); the ctype functions grow most for their size
+(`isalpha` 118 against 34), each now comparing a 32-bit argument. No budget holds them
 (`int32_library_sizes` prints every member both ways).
 
 The stubs these call are `libb8host.b8a`'s, not counted here (`rt_host_library_member_sizes`):
@@ -1993,21 +1992,21 @@ The stubs these call are `libb8host.b8a`'s, not counted here (`rt_host_library_m
 same tail), `_isatty` 20, `_exit` 6 and `_abort` 2.
 
 **The stream core** — `putchar`, `getchar`, `fputc`, `fgetc`, the five `__mica_` members, `exit`,
-`abort` and `raise` — comes to 1046 bytes of its 1136 (1304 without the pass). Every program carries part of it,
+`abort` and `raise` — comes to 978 bytes of its 1136. Every program carries part of it,
 since `exit` flushes the streams: a program that only writes links `putchar`, `fputc`, `__mica_put`,
-`__mica_flush` and `exit`, 491 bytes (615) — `exit`'s test of the `atexit` hook is nine of them — and
-a program that links `abort` (an `assert` does) carries `raise` too: 134 bytes against the 4 `abort`
-was when it called `_abort` alone, and the 32-byte table (§ Signals). Reading adds `fgetc`, `__mica_in` and `__mica_get`, 406
-more (527).
+`__mica_flush` and `exit`, 484 bytes (579) — `exit`'s test of the `atexit` hook is some of them — and
+a program that links `abort` (an `assert` does) carries `raise` too: 98 bytes against the 4 `abort`
+was when it called `_abort` alone, and the 32-byte table (§ Signals). Reading adds `fgetc`, `__mica_in` and `__mica_get`, 387
+more (483).
 
-**`printf`** comes to 1957 bytes of its 2176 (2256 without the pass), plus the stream core's writing
-half; 120 of them are `__format`'s reading of `L` and its call of a floating conversion through
-`__mica_float_hook`, which every program printing anything carries. `vfprintf` is 126 of them: besides setting up the sink it saves, clears and restores the
+**`printf`** comes to 1817 bytes of its 2176, plus the stream core's writing
+half; about a hundred of them are `__format`'s reading of `L` and its call of a floating conversion through
+`__mica_float_hook`, which every program printing anything carries. `vfprintf` is 115 of them: besides setting up the sink it saves, clears and restores the
 stream's error indicator so that a failed write answers `EOF`, as C99 asks, and `__format` puts each
 full chunk on the stream. The digits are a large part of `__format`: every value is widened to an
 `unsigned long long`, so every digit is a call to `__umod64` and one to `__udiv64` with both
 operands pushed, and the sign test, the negation and the `va_arg` of an `l` or `ll` argument are
-64-bit code of their own; the 64-bit walk and the `ll` and `j` modifiers are 289 bytes of it. To stay small, `__format` keeps the sink and the `va_list` of the call in progress in two
+64-bit code of their own; the 64-bit walk and the `ll` and `j` modifiers are a few hundred bytes of it. To stay small, `__format` keeps the sink and the `va_list` of the call in progress in two
 static words rather than passing them to each helper — so it is not reentrant, which nothing needs,
 since nothing it calls formats again — and reads every argument but an `l`, `ll` or `j` one as one
 word through a single helper. A program calling `printf` also links the runtime's 64-bit divide,

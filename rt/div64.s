@@ -12,14 +12,13 @@
 
         .global __div64, __mod64
 
-__div64:  LD   D, [SP+2]     ; b == 0?
-          OR   A, B
-          OR   A, [SP+4]
-          OR   A, [SP+5]
-          OR   A, [SP+6]
-          OR   A, [SP+7]
-          OR   A, [SP+8]
-          OR   A, [SP+9]
+__div64:  LD   D, [SP+2]     ; b == 0? (a 16-bit load sets Z for the word)
+          JNZ  .nonzero
+          LD   D, [SP+4]
+          JNZ  .nonzero
+          LD   D, [SP+6]
+          JNZ  .nonzero
+          LD   D, [SP+8]
           JNZ  .nonzero
           LD   D, [SP+10]    ; remainder = a, quotient = -1
           ST   [SP+2], D
@@ -41,31 +40,21 @@ __div64:  LD   D, [SP+2]     ; b == 0?
           LD   B, [SP+11]    ; b's top byte
           MOV  Y, D          ; N = a's sign
           JNN  .apos
-          MOV  X, SP
-          ADD  X, #12
+          LEA  X, [SP+12]
           CALL .neg          ; a = |a|
 .apos:    MOV  D, Y
           OR   B, #0         ; N = b's sign
           JNN  .bpos
-          MOV  X, SP
-          ADD  X, #4
+          LEA  X, [SP+4]
           CALL .neg          ; b = |b|
-.bpos:    LD   D, [SP+18]    ; |a|, then |b|, each from its high word: each push brings the next to +18
-          PUSH D
-          LD   D, [SP+18]
-          PUSH D
-          LD   D, [SP+18]
-          PUSH D
-          LD   D, [SP+18]
-          PUSH D
-          LD   D, [SP+18]
-          PUSH D
-          LD   D, [SP+18]
-          PUSH D
-          LD   D, [SP+18]
-          PUSH D
-          LD   D, [SP+18]
-          PUSH D             ; the copy at [SP+0..15]; Y at +16, ret at +18, b at +20..27, a at +28..35
+.bpos:    PUSH [SP+18]       ; |a|, then |b|, each from its high word: each push brings the next to +18
+          PUSH [SP+18]
+          PUSH [SP+18]
+          PUSH [SP+18]
+          PUSH [SP+18]
+          PUSH [SP+18]
+          PUSH [SP+18]
+          PUSH [SP+18]       ; the copy at [SP+0..15]; Y at +16, ret at +18, b at +20..27, a at +28..35
           CALL __udiv64      ; the copy's a slot the quotient, its b slot the remainder
           LD   D, [SP+8]
           ST   [SP+28], D
@@ -87,13 +76,11 @@ __div64:  LD   D, [SP+2]     ; b == 0?
           MOV  D, Y
           XOR  B, A          ; N = the signs differ
           JNN  .qpos
-          MOV  X, SP
-          ADD  X, #12
+          LEA  X, [SP+12]
           CALL .neg          ; the quotient negated
 .qpos:    MOV  D, Y          ; N = a's sign
           JNN  .rpos
-          MOV  X, SP
-          ADD  X, #4
+          LEA  X, [SP+4]
           CALL .neg          ; the remainder negated
 .rpos:    POP  Y
           RET
@@ -126,22 +113,14 @@ __div64:  LD   D, [SP+2]     ; b == 0?
           RET
 
 ; A copy of the arguments for __div64, whose remainder is read back from the copy's b slot.
-__mod64:  LD   D, [SP+16]    ; a, then b, each from its high word: each push brings the next to +16
-          PUSH D
-          LD   D, [SP+16]
-          PUSH D
-          LD   D, [SP+16]
-          PUSH D
-          LD   D, [SP+16]
-          PUSH D
-          LD   D, [SP+16]
-          PUSH D
-          LD   D, [SP+16]
-          PUSH D
-          LD   D, [SP+16]
-          PUSH D
-          LD   D, [SP+16]
-          PUSH D             ; the copy at [SP+0..15]; ret at +16, b at +18..25, a at +26..33
+__mod64:  PUSH [SP+16]       ; a, then b, each from its high word: each push brings the next to +16
+          PUSH [SP+16]
+          PUSH [SP+16]
+          PUSH [SP+16]
+          PUSH [SP+16]
+          PUSH [SP+16]
+          PUSH [SP+16]
+          PUSH [SP+16]       ; the copy at [SP+0..15]; ret at +16, b at +18..25, a at +26..33
           CALL __div64
           LD   D, [SP+0]
           ST   [SP+26], D

@@ -12,16 +12,12 @@
 
         .global __udiv32, __umod32
 
-__udiv32: LD   D, [SP+4]     ; a high word
-          OR   A, B
+__udiv32: LD   D, [SP+4]     ; a high word (a 16-bit load sets Z for the word)
           JNZ  .long
           LD   D, [SP+8]     ; b high word
-          OR   A, B
           JNZ  .long
-          LD   D, [SP+6]     ; b low word
-          OR   A, B
+          LD   X, [SP+6]     ; b low word
           JZ   .long
-          LD   X, [SP+6]
           LD   D, [SP+2]
           CALL __udiv16      ; D = quotient, X = remainder; both high words are already 0
           ST   [SP+2], D
@@ -30,48 +26,38 @@ __udiv32: LD   D, [SP+4]     ; a high word
           RET
 
 .long:    PUSH Y
-          LD   D, #0
+          CLR  D
           PUSH D
           PUSH D             ; R = 0 at [SP+0..3]; ret at +6, N at +8..11, M at +12..15
           LD   Y, #32
 .step:    LD   D, [SP+8]     ; (R:N) <<= 1
-          SHL  B
-          ROL  A
+          SHL  D
           ST   [SP+8], D
           LD   D, [SP+10]
-          ROL  B
-          ROL  A
+          ROL  D
           ST   [SP+10], D
           LD   D, [SP+0]
-          ROL  B
-          ROL  A
+          ROL  D
           ST   [SP+0], D
           LD   D, [SP+2]
-          ROL  B
-          ROL  A
+          ROL  D
           ST   [SP+2], D     ; C = bit 32 of R
           JC   .big
           LD   D, [SP+0]     ; trial R - M
-          SUB  B, [SP+12]
-          SBC  A, [SP+13]
+          SUB  D, [SP+12]
           MOV  X, D
           LD   D, [SP+2]
-          SBC  B, [SP+14]
-          SBC  A, [SP+15]
+          SBC  D, [SP+14]
           JC   .next         ; R < M
           JR   .fits
 .big:     LD   D, [SP+0]     ; R >= 2^32 > M: always fits; the borrow cancels bit 32
-          SUB  B, [SP+12]
-          SBC  A, [SP+13]
+          SUB  D, [SP+12]
           MOV  X, D
           LD   D, [SP+2]
-          SBC  B, [SP+14]
-          SBC  A, [SP+15]
+          SBC  D, [SP+14]
 .fits:    ST   [SP+2], D     ; R -= M
           ST   [SP+0], X
-          LD   A, [SP+8]     ; N |= 1
-          INC  A
-          ST   [SP+8], A
+          INC  [SP+8]        ; N |= 1
 .next:    DEC  Y
           JNZ  .step
           LD   D, [SP+0]     ; remainder into b's slot
@@ -85,14 +71,10 @@ __udiv32: LD   D, [SP+4]     ; a high word
           RET
 
 ; A copy of the arguments for __udiv32, whose remainder is read back from the copy's b slot.
-__umod32: LD   D, [SP+8]     ; b high word
-          PUSH D
-          LD   D, [SP+8]     ; b low word
-          PUSH D
-          LD   D, [SP+8]     ; a high word
-          PUSH D
-          LD   D, [SP+8]     ; a low word
-          PUSH D
+__umod32: PUSH [SP+8]        ; b high word
+          PUSH [SP+8]        ; b low word
+          PUSH [SP+8]        ; a high word
+          PUSH [SP+8]        ; a low word
           CALL __udiv32
           LD   D, [SP+4]
           LD   X, [SP+6]

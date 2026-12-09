@@ -57,27 +57,13 @@ __cmpsf2: LD   A, [SP+5]     ; b a NaN?
           MOV  D, X
           CMP  A, B
           JNZ  .signs
-          LD   B, [SP+2]     ; the same sign and the same magnitude
-          XOR  B, [SP+6]
-          LD   A, [SP+3]
-          XOR  A, [SP+7]
-          OR   B, A
-          LD   A, [SP+4]
-          XOR  A, [SP+8]
-          OR   B, A
-          LD   A, [SP+5]
-          XOR  A, [SP+9]
-          OR   B, A
-          JZ   .eq
-          LD   A, [SP+6]     ; C = |a| < |b|
-          CMP  A, [SP+2]
-          LD   A, [SP+7]
-          SBC  A, [SP+3]
-          LD   A, [SP+8]
-          SBC  A, [SP+4]
-          LD   A, [SP+9]
-          SBC  A, [SP+5]
-          JMP  cmp_order
+          LD   D, [SP+8]     ; the same sign: C = |a| < |b|, by the high words when they differ
+          CMP  D, [SP+4]
+          JNZ  cmp_order
+          LD   D, [SP+6]     ; else by the low words, equal when they are the same
+          CMP  D, [SP+2]
+          JNZ  cmp_order
+          JR   .eq
 
 .signs:   CMP  A, #0         ; different signs: the negative one is less
           JZ   .gt

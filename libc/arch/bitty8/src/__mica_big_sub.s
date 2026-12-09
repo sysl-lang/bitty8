@@ -22,8 +22,7 @@ __mica_big_sub:
         LD   X, [SP+8]
         LD   X, [X+0]
 .top:   MOV  D, Y
-        CMP  B, [SP+2]
-        SBC  A, [SP+3]
+        CMP  D, [SP+2]
         JZ   .carry
         LD   A, [SP+0]
         SHR  A                 ; C = the borrow

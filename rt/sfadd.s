@@ -52,7 +52,8 @@ adds:     PUSH Y
           POP  Y
           RET
 
-; The slot at Y+0 (a) becomes a + b, b being the slot at Y+BS; b is clobbered.
+; The slot at Y+0 (a) becomes a + b, b being the slot at Y+BS; b is clobbered. Called with
+; SP = Y - 2, so the 16-bit operations on D reach b's slot as [SP+2+o].
 add:      LD   A, [Y+C]
           CMP  A, #3
           JZ   .nan
@@ -87,23 +88,17 @@ add:      LD   A, [Y+C]
 .anz:     LD   A, [Y+BC]
           JZ   .ret          ; b zero
           LD   D, [Y+E]      ; |a| < |b|: swap them
-          CMP  B, [Y+BE]
-          SBC  A, [Y+BE+1]
+          CMP  D, [SP+2+BE]
           JLT  .swap
           JNZ  .align
-          LD   A, [Y+M+0]
-          CMP  A, [Y+BM+0]
-          LD   A, [Y+M+1]
-          SBC  A, [Y+BM+1]
-          LD   A, [Y+M+2]
-          SBC  A, [Y+BM+2]
-          LD   A, [Y+M+3]
-          SBC  A, [Y+BM+3]
+          LD   D, [Y+M+0]
+          CMP  D, [SP+2+BM+0]
+          LD   D, [Y+M+2]
+          SBC  D, [SP+2+BM+2]
           JNC  .align
 .swap:    CALL swap
 .align:   LD   D, [Y+E]      ; b's significand to a's exponent, jammed
-          SUB  B, [Y+BE]
-          SBC  A, [Y+BE+1]
+          SUB  D, [SP+2+BE]
           ADD  Y, #BS
           CALL __sf_shrj
           ADD  Y, #-BS
@@ -111,37 +106,30 @@ add:      LD   A, [Y+C]
           CMP  A, [Y+BS]
           JNZ  .sub
           LD   D, [Y+M+0]    ; the same sign: the magnitudes added
-          ADD  B, [Y+BM+0]
-          ADC  A, [Y+BM+1]
+          ADD  D, [SP+2+BM+0]
           ST   [Y+M+0], D
           LD   D, [Y+M+2]
-          ADC  B, [Y+BM+2]
-          ADC  A, [Y+BM+3]
+          ADC  D, [SP+2+BM+2]
           ST   [Y+M+2], D
           JNC  .done
-          ROR  A             ; a carry out: shifted back in from the top, the bit lost jammed
-          ROR  B
+          ROR  D             ; a carry out: shifted back in from the top, the bit lost jammed
           ST   [Y+M+2], D
           LD   D, [Y+M+0]
-          ROR  A
-          ROR  B
+          ROR  D
           JNC  .up
           OR   B, #1
 .up:      ST   [Y+M+0], D
           LD   D, [Y+E]
-          ADD  B, #1
-          ADC  A, #0
+          ADD  D, #1
           ST   [Y+E], D
 .done:    RET
 .sub:     LD   D, [Y+M+0]    ; opposite signs: the smaller magnitude taken from the larger
-          SUB  B, [Y+BM+0]
-          SBC  A, [Y+BM+1]
+          SUB  D, [SP+2+BM+0]
           ST   [Y+M+0], D
           LD   D, [Y+M+2]
-          SBC  B, [Y+BM+2]
-          SBC  A, [Y+BM+3]
+          SBC  D, [SP+2+BM+2]
           ST   [Y+M+2], D
-          OR   A, B
+          OR   A, B          ; zero? (the load between the two leaves Z its own, not sticky)
           OR   A, [Y+M+0]
           OR   A, [Y+M+1]
           JZ   .zero

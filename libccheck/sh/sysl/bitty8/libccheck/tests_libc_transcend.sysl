@@ -556,7 +556,7 @@ end soft_float_members
 
 // A program of floats — the four operations, comparisons, conversions both ways to every integer type
 // and a few of math.h's float functions — links the runtime's narrow float members alone: no double
-// member, no double symbol in its link map, its soft float within 2048 bytes (1887; it was 3157 when
+// member, no double symbol in its link map, its soft float within 2048 bytes (1881; it was 3157 when
 // every member held both formats, `docs/runtime.md` § Soft float). A program of doubles links the
 // double members alone (2534 bytes).
 @test

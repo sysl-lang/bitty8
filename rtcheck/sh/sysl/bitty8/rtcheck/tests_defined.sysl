@@ -17,6 +17,42 @@ rt_udiv16_by_zero_gives_all_ones_and_the_dividend()
         [0x0000_FFFF, 0x0001_FFFF, 0x1234_FFFF, 0xFFFF_FFFF])
     expect("__umod16", Kind.Reg16, [Case(0, 0), Case(0x8000, 0), Case(0xFFFF, 0)], [0, 0x8000, 0xFFFF])
 
+// Dividends with every count of leading zeros from 0 to 16, under a divisor of a byte (the remainder
+// kept in A) and a wide one (a quotient of a byte); then divisor 1, a divisor over the dividend, the
+// divisors either side of 256, and remainders that pass 8 bits (under 255) and 16 bits (under 0x8001)
+// before the subtraction. Each value from a one-off host division.
+@test
+rt_udiv16_over_every_count_of_leading_zeros()
+    expect("__udiv16", Kind.Reg16,
+        [Case(0xFFFF, 7), Case(0x7FFF, 7), Case(0x3FFF, 7), Case(0x1FFF, 7), Case(0x0FFF, 7), Case(0x07FF, 7),
+         Case(0x03FF, 7), Case(0x01FF, 7), Case(0x00FF, 7), Case(0x007F, 7), Case(0x003F, 7), Case(0x001F, 7),
+         Case(0x000F, 7), Case(0x0007, 7), Case(0x0003, 7), Case(0x0001, 7), Case(0x0000, 7)],
+        [0x0001_2492, 0x0000_1249, 0x0003_0924, 0x0001_0492, 0x0000_0249, 0x0003_0124,
+         0x0001_0092, 0x0000_0049, 0x0003_0024, 0x0001_0012, 0x0000_0009, 0x0003_0004,
+         0x0001_0002, 0x0000_0001, 0x0003_0000, 0x0001_0000, 0x0000_0000])
+    expect("__udiv16", Kind.Reg16,
+        [Case(0x8000, 0x101), Case(0x4000, 0x101), Case(0x2000, 0x101), Case(0x1000, 0x101), Case(0x0800, 0x101),
+         Case(0x0400, 0x101), Case(0x0200, 0x101), Case(0x0100, 0x101), Case(0x0080, 0x101), Case(0x0040, 0x101),
+         Case(0x0020, 0x101), Case(0x0010, 0x101), Case(0x0008, 0x101), Case(0x0004, 0x101), Case(0x0002, 0x101),
+         Case(0x0001, 0x101)],
+        [0x0081_007F, 0x00C1_003F, 0x00E1_001F, 0x00F1_000F, 0x00F9_0007,
+         0x00FD_0003, 0x00FF_0001, 0x0100_0000, 0x0080_0000, 0x0040_0000,
+         0x0020_0000, 0x0010_0000, 0x0008_0000, 0x0004_0000, 0x0002_0000,
+         0x0001_0000])
+
+@test
+rt_udiv16_at_the_divisor_edges()
+    expect("__udiv16", Kind.Reg16,
+        [Case(0xFFFF, 1), Case(0x1234, 1), Case(5, 7), Case(0x1234, 0x1235), Case(0xFFFE, 0xFFFF),
+         Case(0xFFFF, 0xFF), Case(0xFFFF, 0x100), Case(0xFFFF, 0x8000), Case(0x8000, 0x8000), Case(300, 300),
+         Case(7, 7), Case(0xFFFE, 0xFF), Case(0xFFFF, 0xFFFF), Case(0xFFFF, 0x8001), Case(0xFFFF, 0xFFFE),
+         Case(0xFF, 0xFF), Case(0x100, 0xFF)],
+        [0x0000_FFFF, 0x0000_1234, 0x0005_0000, 0x1234_0000, 0xFFFE_0000,
+         0x0000_0101, 0x00FF_00FF, 0x7FFF_0001, 0x0000_0001, 0x0000_0001,
+         0x0000_0001, 0x00FE_0100, 0x0000_0001, 0x7FFE_0001, 0x0001_0001,
+         0x0000_0001, 0x0001_0001])
+    expect("__umod16", Kind.Reg16, [Case(0xFFFE, 0xFF), Case(0xFFFF, 0x8001), Case(0x8000, 0x101)], [0xFE, 0x7FFE, 0x81])
+
 @test
 rt_div16_by_zero_gives_minus_one_and_the_dividend_whatever_its_sign()
     expect("__div16", Kind.Reg16, [Case(0, 0), Case(7, 0), Case(0xFFF9, 0), Case(0x8000, 0), Case(0x7FFF, 0)],

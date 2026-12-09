@@ -5,15 +5,15 @@
 ; remainder 0.
 ;
 ; __div32 leaves the quotient in a's argument slot and the remainder in b's, which __mod32 reads
-; back. The magnitudes are divided by __udiv32, then the signs fixed as in __div16.
+; back. The magnitudes are divided by __udiv32, then the signs fixed as in __div16. A 32-bit value
+; is negated as 0 - value: NEG D on the low word, then the high word taken from 0 with the borrow
+; (CLR D, which leaves C alone, then SBC D).
 
         .global __div32, __mod32
 
-__div32:  LD   D, [SP+6]     ; b == 0?
-          OR   A, B
+__div32:  LD   D, [SP+6]     ; b == 0? (a 16-bit load sets Z for the word)
           JNZ  .nonzero
           LD   D, [SP+8]
-          OR   A, B
           JNZ  .nonzero
           LD   D, [SP+2]     ; remainder = a
           ST   [SP+6], D
@@ -27,42 +27,26 @@ __div32:  LD   D, [SP+6]     ; b == 0?
 
 .nonzero: LD   A, [SP+9]     ; push |b|, high word first
           JN   .b_neg
-          LD   D, [SP+8]
-          PUSH D
-          LD   D, [SP+8]
-          PUSH D
+          PUSH [SP+8]
+          PUSH [SP+8]
           JR   .a
 .b_neg:   LD   D, [SP+6]
-          NOT  A
-          NOT  B
-          ADD  B, #1
-          ADC  A, #0
+          NEG  D
           MOV  X, D
-          LD   D, [SP+8]
-          NOT  A
-          NOT  B
-          ADC  B, #0
-          ADC  A, #0
+          CLR  D
+          SBC  D, [SP+8]
           PUSH D
           PUSH X
 .a:       LD   A, [SP+9]     ; push |a|: a is now at [SP+6..9]
           JN   .a_neg
-          LD   D, [SP+8]
-          PUSH D
-          LD   D, [SP+8]
-          PUSH D
+          PUSH [SP+8]
+          PUSH [SP+8]
           JR   .divide
 .a_neg:   LD   D, [SP+6]
-          NOT  A
-          NOT  B
-          ADD  B, #1
-          ADC  A, #0
+          NEG  D
           MOV  X, D
-          LD   D, [SP+8]
-          NOT  A
-          NOT  B
-          ADC  B, #0
-          ADC  A, #0
+          CLR  D
+          SBC  D, [SP+8]
           PUSH D
           PUSH X
 .divide:  CALL __udiv32      ; |q| at [SP+0..3], |r| at [SP+4..7]; ret +8, a +10..13, b +14..17
@@ -77,16 +61,10 @@ __div32:  LD   D, [SP+6]     ; b == 0?
           ST   [SP+17], D
           JR   .q
 .r_neg:   LD   D, [SP+5]
-          NOT  A
-          NOT  B
-          ADD  B, #1
-          ADC  A, #0
+          NEG  D
           ST   [SP+15], D
-          LD   D, [SP+7]
-          NOT  A
-          NOT  B
-          ADC  B, #0
-          ADC  A, #0
+          CLR  D
+          SBC  D, [SP+7]
           ST   [SP+17], D
 .q:       POP  F
           JN   .q_neg
@@ -96,16 +74,10 @@ __div32:  LD   D, [SP+6]     ; b == 0?
           ST   [SP+12], D
           JR   .done
 .q_neg:   LD   D, [SP+0]
-          NOT  A
-          NOT  B
-          ADD  B, #1
-          ADC  A, #0
+          NEG  D
           ST   [SP+10], D
-          LD   D, [SP+2]
-          NOT  A
-          NOT  B
-          ADC  B, #0
-          ADC  A, #0
+          CLR  D
+          SBC  D, [SP+2]
           ST   [SP+12], D
 .done:    LD   D, [SP+10]
           LD   X, [SP+12]
@@ -113,14 +85,10 @@ __div32:  LD   D, [SP+6]     ; b == 0?
           RET
 
 ; A copy of the arguments for __div32, whose remainder is read back from the copy's b slot.
-__mod32:  LD   D, [SP+8]
-          PUSH D
-          LD   D, [SP+8]
-          PUSH D
-          LD   D, [SP+8]
-          PUSH D
-          LD   D, [SP+8]
-          PUSH D
+__mod32:  PUSH [SP+8]
+          PUSH [SP+8]
+          PUSH [SP+8]
+          PUSH [SP+8]
           CALL __div32
           LD   D, [SP+4]
           LD   X, [SP+6]

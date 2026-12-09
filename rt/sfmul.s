@@ -6,10 +6,11 @@
 ; the result's significand with the 16 under them, if not zero, jammed into its bit 0; one
 ; normalizing step, then one rounding. A NaN operand or inf * 0 gives the canonical NaN.
 ;
-; The product is shift-and-add over b's three significant bytes, low bit first, into a 32-bit
-; accumulator Q (Y+24..27): each step adds a's significand to Q's top three bytes when b's bit is
-; set and shifts Q right through the carry; the bits shifted out of Q's bottom are the product's low
-; 16 (the first eight always zero) and are only remembered as nonzero (STK). 24 steps.
+; The 48-bit product P is built on the stack, under the frame, by shift-and-add over the bits of
+; b's three significant bytes taken a bit position k at a time, for all three bytes at once: A_k,
+; a's 24-bit significand shifted left k, is added to P at byte j when bit k of b's byte j is set,
+; then doubled for the next k. Each add is three 16-bit adds at a fixed offset from SP, so nothing
+; shifts but A_k: eight doublings in place of the 24 shifts of a 32-bit accumulator.
 
         .global __mulsf3
 
@@ -21,11 +22,14 @@ BS      .equ 12
 BC      .equ 13
 BE      .equ 14
 BM      .equ 16
-Q       .equ 24
-STK     .equ 28          ; nonzero once a 1 has left Q's bottom
-QB      .equ 29          ; the bits of b's current byte still to be used
-FRAME   .equ 30
-ARGS    .equ 34
+FRAME   .equ 24
+ARGS    .equ 28
+
+; Under the frame, from SP, while the product is made: P (8 bytes, the top two always zero), then
+; A_k (6 bytes, the top two always zero, so they carry into P).
+P       .equ 0
+AK      .equ 8
+WORK    .equ 14
 
 __mulsf3: PUSH Y
           ADD  SP, #-FRAME
@@ -48,7 +52,7 @@ __mulsf3: PUSH Y
           POP  Y
           RET
 
-; The slot at Y+0 becomes a * b, b being the slot at Y+BS.
+; The slot at Y+0 becomes a * b, b being the slot at Y+BS. Called with SP = Y - 2.
 mul:      LD   A, [Y+S]
           XOR  A, [Y+BS]
           ST   [Y+S], A
@@ -78,60 +82,77 @@ mul:      LD   A, [Y+S]
 .nan:     LD   A, #3
           ST   [Y+C], A
           RET
-.both:    LD   D, [Y+E]      ; E = Ea + Eb + 1: Q's top bit stands for 2^(Ea+Eb+1)
-          ADD  B, [Y+BE]
-          ADC  A, [Y+BE+1]
-          ADD  B, #1
-          ADC  A, #0
+.both:    LD   D, [Y+E]      ; E = Ea + Eb + 1: P's bit 47 stands for 2^(Ea+Eb+1)
+          ADD  D, [SP+2+BE]
+          ADD  D, #1
           ST   [Y+E], D
-          LD   D, #0
-          ST   [Y+Q+0], D
-          ST   [Y+Q+2], D
-          ST   [Y+STK], A
-          LD   A, [Y+BM+1]   ; b's bytes, low first
-          CALL .byte
-          LD   A, [Y+BM+2]
-          CALL .byte
-          LD   A, [Y+BM+3]
-          CALL .byte
-          LD   D, [Y+Q+0]    ; the significand: Q, the bits shifted out of it jammed
-          LD   X, [Y+Q+2]
-          ST   [Y+M+2], X
-          LD   X, [Y+STK]
+          ADD  SP, #-WORK
+          CLR  D
+          ST   [SP+P+0], D
+          ST   [SP+P+2], D
+          ST   [SP+P+4], D
+          ST   [SP+P+6], D
+          ST   [SP+AK+4], D
+          LD   B, [Y+M+3]    ; A_0 = a's three significant bytes
+          ST   [SP+AK+2], D
+          LD   D, [Y+M+1]
+          ST   [SP+AK+0], D
+          LD   X, #8         ; X counts the bit positions
+.k:       LD   A, [Y+BM+1]   ; bit k of b's low byte: P += A_k
+          SHR  A
+          ST   [Y+BM+1], A
+          JNC  .k1
+          LD   D, [SP+P+0]
+          ADD  D, [SP+AK+0]
+          ST   [SP+P+0], D
+          LD   D, [SP+P+2]
+          ADC  D, [SP+AK+2]
+          ST   [SP+P+2], D
+          LD   D, [SP+P+4]
+          ADC  D, [SP+AK+4]
+          ST   [SP+P+4], D
+.k1:      LD   A, [Y+BM+2]   ; of the middle byte: P += A_k << 8
+          SHR  A
+          ST   [Y+BM+2], A
+          JNC  .k2
+          LD   D, [SP+P+1]
+          ADD  D, [SP+AK+0]
+          ST   [SP+P+1], D
+          LD   D, [SP+P+3]
+          ADC  D, [SP+AK+2]
+          ST   [SP+P+3], D
+          LD   D, [SP+P+5]
+          ADC  D, [SP+AK+4]
+          ST   [SP+P+5], D
+.k2:      LD   A, [Y+BM+3]   ; of the top byte: P += A_k << 16
+          SHR  A
+          ST   [Y+BM+3], A
+          JNC  .k3
+          LD   D, [SP+P+2]
+          ADD  D, [SP+AK+0]
+          ST   [SP+P+2], D
+          LD   D, [SP+P+4]
+          ADC  D, [SP+AK+2]
+          ST   [SP+P+4], D
+          LD   D, [SP+P+6]
+          ADC  D, [SP+AK+4]
+          ST   [SP+P+6], D
+.k3:      LD   D, [SP+AK+0]  ; A_k+1 = 2 A_k
+          SHL  D
+          ST   [SP+AK+0], D
+          LD   D, [SP+AK+2]
+          ROL  D
+          ST   [SP+AK+2], D
+          DEC  X
+          JNZ  .k
+          LD   D, [SP+P+2]   ; the significand: P's top 32 bits, the 16 under them jammed
           ST   [Y+M+0], D
-          MOV  D, X
-          CMP  B, #0
+          LD   D, [SP+P+4]
+          ST   [Y+M+2], D
+          LD   D, [SP+P+0]
+          ADD  SP, #WORK
           JZ   .exact
           LD   A, [Y+M+0]
           OR   A, #1
           ST   [Y+M+0], A
 .exact:   JMP  __sf_norm
-
-; Eight steps over the multiplier byte in A.
-.byte:    ST   [Y+QB], A
-          LD   X, #8
-.step:    LD   A, [Y+QB]
-          SHR  A             ; C = the multiplier's next bit
-          ST   [Y+QB], A
-          JC   .add
-          LD   D, [Y+Q+2]    ; nothing added: a zero shifts in
-.shift:   ROR  A             ; Q >>= 1, the carry in at the top
-          ROR  B
-          ST   [Y+Q+2], D
-          LD   D, [Y+Q+0]
-          ROR  A
-          ROR  B
-          ST   [Y+Q+0], D
-          JNC  .kept
-          LD   A, #1
-          ST   [Y+STK], A
-.kept:    DEC  X
-          JNZ  .step
-          RET
-.add:     LD   A, [Y+Q+1]    ; Q's top three bytes += a's significand
-          ADD  A, [Y+M+1]
-          ST   [Y+Q+1], A
-          LD   D, [Y+Q+2]
-          ADC  B, [Y+M+2]
-          ADC  A, [Y+M+3]
-          JMP  .shift

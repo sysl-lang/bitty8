@@ -32,10 +32,8 @@ __sf_unpack:
           ST   [Y+S], A
           LD   A, #0
           ST   [Y+M+0], A
-          LD   A, [X+0]
-          ST   [Y+M+1], A
-          LD   A, [X+1]
-          ST   [Y+M+2], A
+          LD   D, [X+0]
+          ST   [Y+M+1], D
           LD   A, [X+2]
           ST   [Y+M+3], A
           SHL  A             ; C = the exponent's low bit
@@ -47,8 +45,7 @@ __sf_unpack:
           JZ   .special
           CMP  B, #0
           JZ   .small
-          ADD  B, #lo(-127)  ; E = e - 127
-          ADC  A, #hi(-127)
+          ADD  D, #-127      ; E = e - 127
           ST   [Y+E], D
           LD   A, [Y+M+3]
           OR   A, #0x80
@@ -91,22 +88,18 @@ __sf_norm:
           LD   A, #0
           ST   [Y+M+0], A
           LD   D, [Y+E]
-          ADD  B, #lo(-8)
-          ADC  A, #hi(-8)
+          ADD  D, #-8
           ST   [Y+E], D
           JMP  .bytes
 .bits:    JN   .done
           LD   X, #0         ; X counts the bits down
 .bit:     LD   D, [Y+M+0]    ; M <<= 1
-          SHL  B
-          ROL  A
+          SHL  D
           ST   [Y+M+0], D
           LD   D, [Y+M+2]
-          ROL  B
-          ROL  A
+          ROL  D             ; N = M's new bit 31
           ST   [Y+M+2], D
           DEC  X
-          LD   A, [Y+M+3]
           JNN  .bit
           LD   D, [Y+E]
           ADD  X, D
@@ -141,12 +134,10 @@ __sf_shrj:
 .bits:    CMP  B, #0         ; then a bit at a time
           JZ   .jam
 .bit:     LD   D, [Y+M+2]
-          SHR  A
-          ROR  B
+          SHR  D
           ST   [Y+M+2], D
           LD   D, [Y+M+0]
-          ROR  A
-          ROR  B
+          ROR  D
           ST   [Y+M+0], D
           JNC  .kept
           LD   A, #1
@@ -200,8 +191,7 @@ __sf_pack:
           ST   [Y+M+3], A
           RET
 .finite:  LD   D, [Y+E]      ; D = the biased exponent, E + 127
-          ADD  B, #127
-          ADC  A, #0
+          ADD  D, #127
           JN   .tiny
           CMP  A, #0
           JNZ  .inf_r
@@ -215,10 +205,8 @@ __sf_pack:
 .inf_r:   LD   A, #2
           ST   [Y+C], A
           JMP  __sf_pack
-.tiny:    NOT  A             ; shift right by 1 - e, the field 0
-          NOT  B
-          ADD  B, #2
-          ADC  A, #0
+.tiny:    NEG  D             ; shift right by 1 - e, the field 0
+          ADD  D, #1
           CALL __sf_shrj
           LD   A, #0
           ST   [Y+T], A
@@ -245,8 +233,7 @@ __sf_pack:
           ST   [Y+M+3], A
           LD   A, [Y+T]      ; + field << 23
           LD   B, #0
-          SHR  A
-          ROR  B
+          SHR  D
           ADD  B, [Y+M+2]
           ADC  A, [Y+M+3]
           OR   A, [Y+S]

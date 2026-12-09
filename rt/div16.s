@@ -11,38 +11,26 @@
 
 __div16:  PUSH D             ; a
           PUSH X             ; b: [SP+0..1] = b, [SP+2..3] = a
-          LD   D, [SP+0]     ; D = b; Z = b is zero, N = sign of b
+          MOV  D, X          ; D = b; Z = b is zero, N = sign of b
           JZ   .by_zero
           JNN  .b_pos
-          NOT  A
-          NOT  B
-          ADD  B, #1
-          ADC  A, #0
+          NEG  D
 .b_pos:   MOV  X, D          ; X = |b|
           LD   D, [SP+2]     ; D = a; N = sign of a
           JNN  .a_pos
-          NOT  A
-          NOT  B
-          ADD  B, #1
-          ADC  A, #0
+          NEG  D
 .a_pos:   CALL __udiv16      ; D = |a| / |b|, X = |a| % |b|
           PUSH D             ; stash quotient: b at [SP+2..3], a at [SP+4..5]
           LD   A, [SP+5]     ; sign of a
           JNN  .r_pos
           MOV  D, X          ; negate remainder
-          NOT  A
-          NOT  B
-          ADD  B, #1
-          ADC  A, #0
+          NEG  D
           MOV  X, D
 .r_pos:   LD   A, [SP+5]
           XOR  A, [SP+3]     ; N = sign(a) XOR sign(b)
           POP  D             ; quotient; flags unchanged
           JNN  .q_pos
-          NOT  A
-          NOT  B
-          ADD  B, #1
-          ADC  A, #0
+          NEG  D
 .q_pos:   ADD  SP, #4
           RET
 .by_zero: LD   X, [SP+2]     ; remainder = a

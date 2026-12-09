@@ -694,8 +694,11 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by b8cc writing the instructions the second revision
-// added (`docs/cc.md` § Code generation): the operations on D, `EXT X`, `PUSH M`, `LEA X`,
+// numbers, made on purpose. Each was last moved by the hand-written members using the second
+// revision's operations on D (`docs/runtime.md` § What the helpers say about the ISA): of the
+// default's members only the five assembly loops `__mica_halve12`, `__mica_quadruple`,
+// `__mica_big_mul10`, `__mica_big_mul125` and `__mica_big_sub` changed. Before that, by b8cc writing
+// the instructions the second revision added (`docs/cc.md` § Code generation): the operations on D, `EXT X`, `PUSH M`, `LEA X`,
 // `INC`/`DEC [SP+o]` and offsets from SP to 255, so nearly every member's code changed and none were
 // added or removed. Before that, by the second revision of the instruction set
 // (`docs/bitty8.md` §10): a byte is cleared with `LD r, #0` (no `CLR A`/`CLR B`), `LD D, #0` is
@@ -727,8 +730,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__mica_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 5204459270186841486)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 15257803816202091920)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 14028222376273149275)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 15505895844938696849)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain

@@ -21,20 +21,15 @@ __mica_big_mul10:
         ADD  X, D
         ST   [SP+4], X
 .top:   MOV  D, Y
-        CMP  B, [SP+4]
-        SBC  A, [SP+5]
+        CMP  D, [SP+4]
         JZ   .done
         LD   B, [Y+0]
         LD   A, #0
-        SHL  B
-        ROL  A
+        SHL  D
         ST   [SP+0], D
-        SHL  B
-        ROL  A
-        SHL  B
-        ROL  A
-        ADD  B, [SP+0]
-        ADC  A, [SP+1]
+        SHL  D
+        SHL  D
+        ADD  D, [SP+0]
         ADD  B, [SP+2]
         ADC  A, #0
         ST   [Y+0], B
@@ -46,8 +41,7 @@ __mica_big_mul10:
         ST   [Y+0], A
         LD   X, [SP+10]
         LD   D, [X+2]
-        ADD  B, #1
-        ADC  A, #0
+        ADD  D, #1
         ST   [X+2], D
 .end:   ADD  SP, #6
         POP  Y

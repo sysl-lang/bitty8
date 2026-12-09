@@ -68,26 +68,28 @@ private within(helper: string, words: Buf[u16], budget: u64)
 // The float helpers on the narrow core, each within its budget at an ordinary operand; when every
 // helper worked on the 64-bit significand they cost add 370, sub 407, mul 1922, div 6741, floatsisf
 // 445, floatdisf 382, fixsfsi 296 and fixsfdi 302 (`docs/runtime.md` § Soft float, the cost table).
+// Before the narrow core and __mulsf3 used the 16-bit operations on D the budgets were add 240, sub
+// 256, mul 704, cmp 64, floatsisf 192, floatdisf 240, fixsfsi 160 and fixsfdi 168.
 @test
 rt_float_helpers_within_their_instruction_budgets()
-    within("__addsf3", pushed([F_A, F_B], 2), 240)
-    within("__subsf3", pushed([F_A, F_B], 2), 256)
-    within("__mulsf3", pushed([F_A, F_B], 2), 704)
-    within("__divsf3", pushed([F_A, F_B], 2), 768)
-    within("__cmpsf2", pushed([F_A, F_B], 2), 64)
-    within("__floatsisf", pushed([I32], 2), 192)
-    within("__floatunsisf", pushed([I32], 2), 192)
-    within("__floatdisf", pushed([I64], 4), 240)
-    within("__floatundisf", pushed([I64], 4), 240)
-    within("__fixsfsi", pushed([F_X], 2), 160)
-    within("__fixunssfsi", pushed([F_X], 2), 160)
-    within("__fixsfdi", pushed([F_X], 4), 168)
-    within("__fixunssfdi", pushed([F_X], 4), 168)
+    within("__addsf3", pushed([F_A, F_B], 2), 216)
+    within("__subsf3", pushed([F_A, F_B], 2), 236)
+    within("__mulsf3", pushed([F_A, F_B], 2), 496)
+    within("__divsf3", pushed([F_A, F_B], 2), 760)
+    within("__cmpsf2", pushed([F_A, F_B], 2), 44)
+    within("__floatsisf", pushed([I32], 2), 168)
+    within("__floatunsisf", pushed([I32], 2), 164)
+    within("__floatdisf", pushed([I64], 4), 212)
+    within("__floatundisf", pushed([I64], 4), 208)
+    within("__fixsfsi", pushed([F_X], 2), 156)
+    within("__fixunssfsi", pushed([F_X], 2), 156)
+    within("__fixsfdi", pushed([F_X], 4), 164)
+    within("__fixunssfdi", pushed([F_X], 4), 164)
 end rt_float_helpers_within_their_instruction_budgets
 
 // The double helpers' code is what it was before the float helpers were split from them, so each
-// costs exactly the instructions it did; the conversions between the formats moved to the narrow
-// core's float side and cost two more.
+// costs exactly the instructions it did; the conversions between the formats run over the narrow
+// core too, whose 16-bit operations on D brought them to 208 and 191 (211 and 193 before).
 @test
 rt_double_helpers_cost_what_they_did()
     assert_eq(helper_cost("__adddf3", pushed([D_A, D_B], 4).view()), 662)
@@ -99,11 +101,11 @@ rt_double_helpers_cost_what_they_did()
     assert_eq(helper_cost("__floatdidf", pushed([I64], 4).view()), 492)
     assert_eq(helper_cost("__fixdfsi", pushed([D_X], 4).view()), 386)
     assert_eq(helper_cost("__fixdfdi", pushed([D_X], 4).view()), 392)
-    assert_eq(helper_cost("__extendsfdf2", pushed([F_A], 4).view()), 211)
-    assert_eq(helper_cost("__truncdfsf2", pushed([D_A], 4).view()), 193)
+    assert_eq(helper_cost("__extendsfdf2", pushed([F_A], 4).view()), 208)
+    assert_eq(helper_cost("__truncdfsf2", pushed([D_A], 4).view()), 191)
 end rt_double_helpers_cost_what_they_did
 
-// The float members together — everything a program of floats can pull — within 2048 bytes (1887);
+// The float members together — everything a program of floats can pull — within 2048 bytes (1881);
 // the members holding both formats were 3157 together.
 @test
 rt_float_members_within_their_byte_budget()

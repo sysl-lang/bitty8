@@ -2,7 +2,8 @@
 ; The count is unsigned: 16 or more gives 0, or for __sar16 every bit a copy of the sign.
 ; Clobbers A, B, X, F; preserves Y and SP.
 ;
-; A count of 8 or more moves a byte first; the rest goes one bit at a time, X counting down.
+; A count of 8 or more moves a byte first; the rest goes one bit at a time, a 16-bit shift of D per
+; bit, X counting down.
 
         .global __shl16, __shr16, __sar16
 
@@ -22,14 +23,14 @@ __shl16:  PUSH D             ; value
           JR   .count
 .bits:    POP  D
 .count:   INC  X
-.loop:    DEC  X
+          DEC  X             ; Z = no bits left
           JZ   .done
-          SHL  B
-          ROL  A
-          JR   .loop
+.loop:    SHL  D
+          DEC  X
+          JNZ  .loop
 .done:    RET
 .zero:    POP  D
-          LD   D, #0
+          CLR  D
           RET
 
 __shr16:  PUSH D
@@ -48,14 +49,14 @@ __shr16:  PUSH D
           JR   .count
 .bits:    POP  D
 .count:   INC  X
-.loop:    DEC  X
+          DEC  X
           JZ   .done
-          SHR  A
-          ROR  B
-          JR   .loop
+.loop:    SHR  D
+          DEC  X
+          JNZ  .loop
 .done:    RET
 .zero:    POP  D
-          LD   D, #0
+          CLR  D
           RET
 
 __sar16:  PUSH D
@@ -77,16 +78,16 @@ __sar16:  PUSH D
           JR   .count
 .bits:    POP  D
 .count:   INC  X
-.loop:    DEC  X
+          DEC  X
           JZ   .done
-          SAR  A
-          ROR  B
-          JR   .loop
+.loop:    SAR  D
+          DEC  X
+          JNZ  .loop
 .done:    RET
 .fill:    POP  D             ; 0 or 0xFFFF from the sign
           CMP  A, #0
           JN   .ones
-          LD   D, #0
+          CLR  D
           RET
 .ones:    LD   D, #0xFFFF
           RET

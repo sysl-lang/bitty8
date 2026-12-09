@@ -42,19 +42,16 @@ __mica_halve12:
 .lead:  CALL .step
         JNZ  .first
         LD   D, [SP+6]
-        ADD  B, #1
-        ADC  A, #0
+        ADD  D, #1
         ST   [SP+6], D
         MOV  D, X
-        CMP  B, [SP+4]
-        SBC  A, [SP+5]
+        CMP  D, [SP+4]
         JNZ  .lead
         JMP  .done
 .first: ST   [Y+0], A
         INC  Y
 .main:  MOV  D, X
-        CMP  B, [SP+4]
-        SBC  A, [SP+5]
+        CMP  D, [SP+4]
         JZ   .done
         CALL .step
         ST   [Y+0], A
@@ -62,12 +59,10 @@ __mica_halve12:
         JR   .main
 .done:  LD   X, [SP+12]
         MOV  D, Y
-        SUB  B, [X+0]
-        SBC  A, [X+1]
+        SUB  D, [X+0]
         ST   [X+2], D          ; n = the digits written
         LD   D, [X+4]
-        SUB  B, [SP+6]
-        SBC  A, [SP+7]
+        SUB  D, [SP+6]
         ST   [X+4], D          ; point -= the zeros dropped
         ADD  SP, #8
         POP  Y
@@ -76,15 +71,11 @@ __mica_halve12:
 ; One step, the frame two bytes further up: t = 10·r + [X], X moved on, r = t & 0xFFF, and t >> 12 in
 ; A with Z set when it is 0.
 .step:  LD   D, [SP+4]
-        SHL  B
-        ROL  A
+        SHL  D
         ST   [SP+2], D         ; 2r
-        SHL  B
-        ROL  A
-        SHL  B
-        ROL  A
-        ADD  B, [SP+2]
-        ADC  A, [SP+3]         ; 10r
+        SHL  D
+        SHL  D
+        ADD  D, [SP+2]         ; 10r
         ADD  B, [X]
         ADC  A, #0             ; t
         INC  X

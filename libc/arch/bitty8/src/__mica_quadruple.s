@@ -23,28 +23,22 @@ __mica_quadruple:
         LD   A, #0
         ST   [SP+1], A
 .limb:  LD   D, [Y+0]
-        SHL  B
-        ROL  A
-        SHL  B
-        ROL  A
+        SHL  D
+        SHL  D
         ADD  B, [SP+1]
         ADC  A, #0
         LD   X, #0
-.take:  ADD  B, #lo(-10000)
-        ADC  A, #hi(-10000)
+.take:  ADD  D, #-10000
         JNC  .back
         INC  X
         JR   .take
-.back:  ADD  B, #lo(10000)
-        ADC  A, #hi(10000)
+.back:  ADD  D, #10000
         ST   [Y+0], D
         INC  Y
         INC  Y
         MOV  D, X
         ST   [SP+1], B
-        LD   A, [SP+0]
-        DEC  A
-        ST   [SP+0], A
+        DEC  [SP+0]
         JNZ  .limb
         LD   B, [SP+1]
         JZ   .end
@@ -52,8 +46,7 @@ __mica_quadruple:
         ST   [Y+0], D
         LD   X, [SP+6]
         LD   D, [X+8]
-        ADD  B, #1
-        ADC  A, #0
+        ADD  D, #1
         ST   [X+8], D
 .end:   ADD  SP, #2
         POP  Y

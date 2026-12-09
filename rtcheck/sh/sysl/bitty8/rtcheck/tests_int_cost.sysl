@@ -1,0 +1,38 @@
+module sh.sysl.bitty8.rtcheck
+@tests
+
+// What the 16-bit helpers cost: the instructions one call runs, its first instruction to its `RET`
+// (`docs/runtime.md` § 16-bit unsigned divide). `__udiv16` takes a step per bit of the dividend, so
+// its cost is pinned at a small dividend and a large one: a step that comes back for a leading zero
+// shows here, where no result changes.
+
+import ld.sh.sysl.bitty8.ld.default_map
+
+// A program loading `d` into D and `x` into X and calling `target`; `nothing` is a bare `RET`.
+private reg_caller(target: string, d: u16, x: u16) -> string
+    s"        .global main\nmain:\n        LD   D, #${d}\n        LD   X, #${x}\n        CALL ${target}\n        LD   D, #0\n        RET\nnothing: RET\n"
+
+// The instructions `helper` runs for one call with D = `d` and X = `x`.
+reg_cost(helper: string, d: u16, x: u16) -> u64
+    val run = run_linked(linked(reg_caller(helper, d, x), default_map()), [], 1_000_000).steps
+    val bare = run_linked(linked(reg_caller("nothing", d, x), default_map()), [], 1_000_000).steps
+
+    run - bare + 1
+
+// Before the leading bits were skipped, every call took 16 steps of about 20 instructions: 340 for
+// 100 / 7, 335 for 60000 / 7, 338 for 65535 / 300, 343 for 1 / 7 and 0 / 7.
+@test
+rt_udiv16_costs_a_step_per_dividend_bit()
+    assert_eq(reg_cost("__udiv16", 100, 7), 75)        // 7 bits, the high byte skipped
+    assert_eq(reg_cost("__udiv16", 1, 7), 51)          // 1 bit
+    assert_eq(reg_cost("__udiv16", 0, 7), 14)          // nothing to divide
+    assert_eq(reg_cost("__udiv16", 60_000, 7), 144)    // 16 bits
+    assert_eq(reg_cost("__udiv16", 65_535, 300), 121)  // a wide divisor: the low byte's 8 steps
+    assert_eq(reg_cost("__udiv16", 300, 301), 15)      // under a wide divisor: at once
+
+// A multiplier whose high byte is zero takes its low byte's eight steps alone (95 before).
+@test
+rt_mul16_by_a_byte_takes_eight_steps()
+    assert_eq(reg_cost("__mul16", 100, 7), 56)
+    assert_eq(reg_cost("__mul16", 7, 1000), 62)       // the operands change places first
+    assert_eq(reg_cost("__mul16", 1234, 5678), 105)    // neither fits a byte (99 before)
