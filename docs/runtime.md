@@ -6,7 +6,7 @@ has no instruction for. Its sources are the assembly files under `rt/`, one arch
 | Member | Defines |
 | --- | --- |
 | `crt0.b8o` | `_start` and the `.vectors` section |
-| `trap.b8o`, `irq.b8o` | the default `__trap` and `__irq` handlers |
+| `nmi.b8o`, `trap.b8o`, `irq.b8o` | the default `__nmi`, `__trap` and `__irq` handlers |
 | `mul16.b8o` | `__mul16` |
 | `udiv16.b8o` | `__udiv16`, `__umod16` |
 | `div16.b8o` | `__div16`, `__mod16` (pulls `udiv16`) |
@@ -38,7 +38,7 @@ Build it with the toolchain:
 
 ```
 b8as rt/crt0.s        (and each other rt/*.s)
-b8ar c libb8rt.b8a rt/crt0.b8o rt/trap.b8o rt/irq.b8o rt/mul16.b8o …
+b8ar c libb8rt.b8a rt/crt0.b8o rt/nmi.b8o rt/trap.b8o rt/irq.b8o rt/mul16.b8o …
 ```
 
 The `rtcheck/` member of the workspace builds the archive the same way in-process and runs every
@@ -98,11 +98,12 @@ RESET lands on `_start`, which:
    (`libc.md` § Streams); without a C library the archive's own `exit` member is pulled, which
    makes the pushed status service 0's block (`abi.md` § System calls) and ends the program.
 
-Its `.vectors` section is `__trap`, `_start`, `__irq`, placed at 0xFFFA. The archive's `__trap` and
-`__irq` are each `DI` then `HLT` for ever; each is its own member, pulled only when the program does
-not define the name, so a program overrides either by defining it. Hosted, the emulator serves TRAP
-itself and the TRAP vector is never used. The NMI vector at 0xFFF8 (`bitty8.md` §3) is not part of
-the section and crt0 sets nothing there: nothing in the toolchain or the emulator's runs raises NMI.
+Its `.vectors` section is `__nmi`, `__trap`, `_start`, `__irq`, placed at 0xFFF8 (`bitty8.md` §3).
+The archive's `__nmi`, `__trap` and `__irq` are each `DI` then `HLT` for ever; each is its own
+member, pulled only when the program does not define the name, so a program overrides any of them by
+defining it. An interrupt nothing was written to serve is a fault, and NMI, which `DI` cannot hold
+back, stops the machine as IRQ does. Hosted, the emulator serves TRAP itself and the TRAP vector is
+never used. An object that writes its own `.vectors` writes all four words.
 
 ## Helper conventions
 

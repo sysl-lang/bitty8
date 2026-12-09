@@ -21,4 +21,4 @@ spurious:
 msg:    .asciz "linked"
 
         .section .vectors, rodata
-        .word spurious, _start, spurious
+        .word spurious, spurious, _start, spurious

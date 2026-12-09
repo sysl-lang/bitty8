@@ -44,4 +44,4 @@ n1:     .word 20, n2
 count:  .space 1
 
         .section .vectors, rodata
-        .word spurious, _start, spurious
+        .word spurious, spurious, _start, spurious

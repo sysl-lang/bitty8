@@ -224,18 +224,19 @@ lnk_a_section_with_no_placement_is_an_error()
         "section '.rodata' of a.b8o has no placement in the memory map")
 
 @test
-lnk_vectors_are_placed_at_0xfffa()
+lnk_vectors_are_placed_at_0xfff8()
     val a = """
                 .global reset
         reset:  NOP
+        nmi:    RETI
         trap:   RET
         irq:    RETI
                 .section .vectors, rodata
-                .word trap, reset, irq
+                .word nmi, trap, reset, irq
         """
     val l = linked([object_file("a.b8o", a)])
 
-    assert_eq(bytes_at(l, 0xFFFA, 6), "01 00 00 00 02 00")
+    assert_eq(bytes_at(l, 0xFFF8, 8), "01 00 02 00 00 00 03 00")
     assert_eq(l.high, 0x10000)
 
 @test
@@ -364,7 +365,7 @@ lnk_map_file_lists_regions_sections_inputs_and_pulls()
     assert_eq(map_text(l, default_map()), "image 0x0000 0x0008, 8 bytes\n" +
         "\n" +
         "region ram 0x0000 0xFF00, 10 bytes used\n" +
-        "region io 0xFF00 0x00FA, 0 bytes used\n" +
+        "region io 0xFF00 0x00F8, 0 bytes used\n" +
         "\n" +
         ".text 0x0000 0x0008 ram\n" +
         "  0x0000 0x0003 main.b8o\n" +
@@ -378,7 +379,7 @@ lnk_map_file_lists_regions_sections_inputs_and_pulls()
         ".bss 0x0008 0x0002 ram\n" +
         "  0x0008 0x0002 main.b8o\n" +
         "\n" +
-        ".vectors 0xFFFA 0x0000 at\n" +
+        ".vectors 0xFFF8 0x0000 at\n" +
         "\n" +
         "pulled libc.b8a(puts.b8o) for puts, used by main.b8o\n" +
         "pulled libc.b8a(putc.b8o) for putc, used by libc.b8a(puts.b8o)\n")

@@ -33,4 +33,4 @@ table:  .byte 0, 1, 4, 9, 16, 25, 36, 49, 64, 81, 100, 121, 144, 169, 196, 225
 saved:  .space 1
 
         .section .vectors, rodata
-        .word spurious, _start, spurious
+        .word spurious, spurious, _start, spurious
