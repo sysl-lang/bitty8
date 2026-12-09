@@ -24,32 +24,6 @@ private scan_expect(body: string, out: string, out32: Option[string] = None, inp
         library: Library = Library.Core, steps: u64 = STEPS)
     val _ = libc_expect(scan_prelude + body, out, out32 = out32, input = input, d32 = d32, library = library, steps = steps)
 
-// -- floating values ----------------------------------------------------------------------------------
-
-// A value of more digits than any double needs is still rounded once from all of them, read from a
-// string or a stream: the halfway point between 1 and its successor goes to even, a digit 800 places
-// on decides it upward; the halfway point between 0 and the least subnormal is 0, the least
-// subnormal a digit 50 places on. A suppressed value is read and dropped.
-@test
-scn_long_decimals_round_once()
-    val tie = exact_decimal(u8192(0x20_0000_0000_0001), -53)
-    val zero = exact_decimal(1, -1075)
-    val read = raw"""
-        int main(void) {
-            double d = 7;
-            int k = 0;
-            pd(sscanf(A, "%lf", &d)); dbits(d); pd(sscanf(B, "%lf", &d)); dbits(d); pd(sscanf(C, "%lf", &d)); dbits(d); nl();
-            pd(scanf("%lf", &d)); dbits(d); pd(scanf("%lf", &d)); dbits(d); pd(scanf("%*lf%d", &k)); pd(k); nl();
-            return 0;
-        }
-        """
-
-    scan_expect(read.replace_all("A", s"\"${tie}\"").replace_all("B", s"\"${padded(tie, "0", 800) + "1"}\"").replace_all("C", s"\"${zero}\""),
-        "1 3ff0000000000000 1 3ff0000000000001 1 0000000000000000 \n1 0000000000000001 1 3ff0000000000001 1 5 \n",
-        input = s"${padded(zero, "0", 50)}1 ${padded(tie, "0", 800)}1 ${zero} 5", steps = 5 * STEPS)
-
-// -- streams --------------------------------------------------------------------------------------------
-
 // -- what a program links -------------------------------------------------------------------------------
 
 // The members a program links, by name, over the library with the port's members, or with the core's

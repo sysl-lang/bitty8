@@ -2,12 +2,11 @@ module sh.sysl.bitty8.libccheck
 @tests
 
 // POSIX.1-2024's input and output that need no system (`docs/libc.md` § Memory streams, § POSIX input
-// and output): `getline` and `getdelim`, `asprintf` and `vasprintf`, and the memory streams `fmemopen`
-// and `open_memstream`. Every expected value is worked from POSIX.1-2024 by hand; the tests are mica's
-// own.
+// and output): what a program of `getline` and `getdelim`, `asprintf` and `vasprintf`, and the memory
+// streams `fmemopen` and `open_memstream` links. What they do is tested in mica's suite
+// (`libc/tests/posix_stdio/`).
 
 import sysl.buf.{Buf, buf}
-import sysl.text.str_builder
 import cc.sh.sysl.bitty8.cc.*
 import e2e.sh.sysl.bitty8.e2e.linked_program
 
@@ -65,52 +64,3 @@ private linked_names(text: string) -> Buf[string]
     for i in 0..<l.units.len() do names.push(l.units[i].name)
 
     names
-
-// -- getline and getdelim -------------------------------------------------------------------------------
-
-// `getline` reads a line and its newline, the last one without a newline when the file ends there,
-// answering the bytes stored with a NUL after them; at the end of the file before a byte it answers -1
-// with the end-of-file indicator set and the buffer as it was. Its buffer starts at 16 bytes from malloc
-// and grows by half again and 16 when a line and its NUL would not fit (POSIX.1-2024 getline).
-@test
-pio_getline_reads_lines()
-    val long = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWX"
-
-    val _ = posix_expect(raw"""
-        int main(void) {
-            char *line = NULL;
-            size_t n = 0;
-            ssize_t r;
-            while ((r = getline(&line, &n, stdin)) != -1) {
-                pd((int16_t)r); pu(n); pd(strlen(line) == (size_t)r); pd(line[r - 1] == '\n'); nl();
-            }
-            pd((int16_t)r); pd(feof(stdin) != 0); pd(ferror(stdin) != 0); ps(line); nl();
-            return 0;
-        }
-        """, "3 16 1 1 \n9 16 1 1 \n1 16 1 1 \n52 76 1 1 \n4 76 1 0 \n-1 1 0 last\n",
-        input = "ab\ncdefghij\n\n" + long + "Y\nlast")
-
-// A line of SSIZE_MAX bytes is stored; one byte more is EOVERFLOW, answered -1 with the error indicator
-// set. The caller's buffer is SSIZE_MAX bytes and the NUL, which getdelim never grows past
-// (POSIX.1-2024 getdelim).
-@test
-pio_getline_past_ssize_max()
-    var most = str_builder()
-
-    for _ in 0..<32767 do most.push("a")
-
-    val line = most.finish()
-    val body = raw"""
-        #include <limits.h>
-        int main(void) {
-            char *p = malloc(32768);
-            size_t n = 32768;
-            ssize_t r;
-            errno = 0; r = getline(&p, &n, stdin); pd((int16_t)r); pd(errno == EOVERFLOW); pd(ferror(stdin) != 0); pu(n);
-            pd(r > 0 && p[r - 1] == 'a' && p[r] == 0); pd(SSIZE_MAX); nl();
-            return 0;
-        }
-        """
-
-    val _ = posix_expect(body, "32767 0 0 32768 1 32767 \n", input = line, steps = 200_000_000)
-    val _ = posix_expect(body, "-1 1 1 32768 0 32767 \n", input = line + "a", steps = 200_000_000)
