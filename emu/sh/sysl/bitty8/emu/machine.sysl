@@ -12,7 +12,7 @@ module sh.sysl.bitty8.emu
 // every register and flag but D, the call's result, is left as it was (`services.sysl`).
 
 import isa.sh.sysl.bitty8.isa.{Inst, Reg, Word, WordMem, Ptr, AddReg, StackReg, Mem8, Src, RegMem, Mem16,
-    AluOp, UnaryOp, ShiftOp, Cond, DSrc, DMem, DStkImm, instruction, length}
+    AluOp, UnaryOp, ShiftOp, Cond, DSrc, DMem, DStkImm, instruction, OPCODE_LENGTHS}
 import sysl.buf.{Buf, buf, buf_filled}
 import sysl.io.Reader
 
@@ -226,7 +226,7 @@ impl Machine
         val op = self.read(at)
         val inst = instruction(op, self.read(at +% 1), self.read(at +% 2))
 
-        self.pc = at +% u16(length(op))
+        self.pc = at +% u16(OPCODE_LENGTHS[op])
         self.instructions += 1
         self.execute(inst, at)
     end step

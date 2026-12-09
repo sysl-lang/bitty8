@@ -16,6 +16,7 @@ module sh.sysl.bitty8.emu
 import isa.sh.sysl.bitty8.isa.{Inst, format, instruction, length}
 import sysl.buf.{Buf, buf}
 import sysl.text.{fields, from_utf8_lossy, join, parse_int_base, to_lower}
+import sysl.time.{micros, monotonic, sleep}
 
 // A breakpoint, or a watchpoint over `len` bytes from `at`; numbered from 1 in the order they were
 // made, with the number of times it stopped the program. A breakpoint on a line with several
@@ -143,9 +144,11 @@ private struct Target
 
 // The debugger over machine `m`, reset and loaded, with `symbols` and its answers going to `out`;
 // `max_steps` bounds the steps it runs, 0 for no bound. The machine's console should write to `out`
-// too, so the program's output and the debugger's interleave as they happen.
-debugger(m: Machine, symbols: Symbols, out: *Writer, max_steps: u64 = 0) -> Debugger =
-    Debugger(m, symbols, out, buf(), 1, buf(), false, None, "", max_steps, 0, no_line_info(), None, None)
+// too, so the program's output and the debugger's interleave as they happen. `clock` paces the runs
+// to that many cycles a second (`pacer.sysl`), 0 to run them flat out.
+debugger(m: Machine, symbols: Symbols, out: *Writer, max_steps: u64 = 0, clock: u64 = 0) -> Debugger =
+    Debugger(m, symbols, out, buf(), 1, buf(), false, None, "", max_steps, 0, no_line_info(), None, None, clock,
+        pacer(if clock > 0 then clock else 1, 0))
 
 struct Debugger
     m: Machine
@@ -172,6 +175,11 @@ struct Debugger
     cur_file: Option[u16]
     // Where a `list` with no location goes on from; none after a stop, when it lists around PC.
     list_next: Option[FileLine]
+    // The clock runs are paced to, cycles a second; 0 for none. Every run command but `stepi` and
+    // `step` without line information is paced, each anchored afresh where it starts, so the time
+    // spent at the prompt is not owed.
+    clock: u64
+    pace: Pacer
 end Debugger
 
 impl Debugger
@@ -469,8 +477,19 @@ impl Debugger
         var done = 0
         // A line step's line: where it began, none where that had no line information.
         var from = self.src.line_of(self.m.pc)
+        val paced = self.clock > 0 && !stepping
+        val slice = slice_cycles(self.clock)
+        var next = self.m.instructions + slice
+
+        if paced
+            self.pace.us = monotonic().us
+            self.pace.cycles = self.m.instructions
 
         loop
+            if paced && self.m.instructions >= next
+                sleep(micros(self.pace.wait(self.m.instructions, monotonic().us)))
+                next = self.m.instructions + slice
+
             self.tick() match
                 Some(reason) ->
                     self.stop(reason)

@@ -2,12 +2,14 @@
 
 ```
 b8emu --debug prog.bin [--sym FILE] [--dbg FILE] [--source-dir DIR] [--input FILE] [--commands FILE]
-      [--base 0xNNNN] [--root DIR] [--time SECONDS] [--max-steps N]
+      [--base 0xNNNN] [--root DIR] [--time SECONDS] [--clock HZ | --realtime] [--max-steps N]
 ```
 
 `--debug` runs the image under a debugger instead of straight through. The image is loaded and reset
 as without it (`--base`, `--root`, `--time` and `--max-steps` mean what they always mean); `--trace` does not go
-with `--debug`. The debugger is the `emu` library's `Debugger`, driven by command lines with its
+with `--debug`. Under `--clock HZ` or `--realtime` every run command — `continue`, `finish`, `next`,
+`nexti`, and `step` by line — runs at that clock, paced from where the command starts, so the time
+spent at the prompt is not owed; `stepi`, and `step` without line information, run unpaced. The debugger is the `emu` library's `Debugger`, driven by command lines with its
 answers written to a writer; `b8emu` only feeds it lines.
 
 It works **by source line** when the program has line information — a `.dbg` file, which a `b8cc -g`

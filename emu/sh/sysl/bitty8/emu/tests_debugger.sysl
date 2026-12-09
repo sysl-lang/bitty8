@@ -11,6 +11,7 @@ import sysl.buf.{Buf, buf}
 import sysl.fs.{make_temp_dir, remove_dir_all, write_bytes, write_text}
 import sysl.io.{BytesReader, BytesWriter, bytes_reader, bytes_writer}
 import sysl.text.{from_utf8_lossy, repeat}
+import sysl.time.monotonic
 
 // A program being written at `ORIGIN`, and the symbol file its labels make.
 private struct Prog
@@ -43,7 +44,7 @@ private blank_session() -> Session =
 
 // `p` under the debugger, SP at `STACK`, with `p`'s symbols unless `bare`, the program reading
 // `input`; the opening stop stays in `out`.
-private open(s: *Session, p: *Prog, input: []const u8 = [], bare: bool = false, max_steps: u64 = 0)
+private open(s: *Session, p: *Prog, input: []const u8 = [], bare: bool = false, max_steps: u64 = 0, clock: u64 = 0)
     s.out = bytes_writer()
     s.err = bytes_writer()
     s.input = bytes_reader(input)
@@ -54,7 +55,7 @@ private open(s: *Session, p: *Prog, input: []const u8 = [], bare: bool = false, 
     assert(m.load(p.code.view(), ORIGIN))
     m.reset()
     m.sp = STACK
-    s.d = debugger(m, if bare then no_symbols() else parse_symbols(p.syms).unwrap(), &s.out, max_steps)
+    s.d = debugger(m, if bare then no_symbols() else parse_symbols(p.syms).unwrap(), &s.out, max_steps, clock)
     s.d.start()
 end open
 
@@ -373,6 +374,33 @@ debugger_stops_at_the_step_limit()
     open(&s, &p, max_steps = 3)
     assert_eq(run(&s, ["continue"]), "step limit 3 reached\n=> 0x0201 <start+1>  JR -3  ; 0x0200 <start+0>\n")
     assert_eq(run(&s, ["step"]), "step limit 3 reached\n=> 0x0201 <start+1>  JR -3  ; 0x0200 <start+0>\n")
+
+// Under a clock, `stepi` runs unpaced and `continue` is paced from where it starts: at 100,000 cycles
+// a second, its 3,000 instructions are 30 ms, and the wall clock sees at least the 29 ms due by its
+// last slice. Only a lower bound is asserted; a loaded host may take longer.
+@test
+debugger_paces_a_run_but_not_an_instruction_step()
+    var s = blank_session()
+    var p = prog()
+
+    p.label("start")
+    p.put(Nop)
+    p.put(Jr(-3))
+    open(&s, &p, max_steps = 6000, clock = 100_000)
+    assert_eq(run(&s, ["stepi 3000"]), "step\n=> 0x0200 <start+0>  NOP\n")
+    assert_eq(s.d.pace.waited_us, 0)
+
+    val began = monotonic().us
+
+    assert_eq(run(&s, ["continue"]), "step limit 6000 reached\n=> 0x0200 <start+0>  NOP\n")
+    assert(s.d.pace.waited_us > 0, "continue waited for nothing")
+    assert(monotonic().us - began >= 25_000, s"continue took ${monotonic().us - began} us, under its 29 ms")
+
+    // Unclocked, nothing waits.
+    open(&s, &p, max_steps = 6000)
+    assert_eq(run(&s, ["continue"]), "step limit 6000 reached\n=> 0x0200 <start+0>  NOP\n")
+    assert_eq(s.d.pace.waited_us, 0)
+end debugger_paces_a_run_but_not_an_instruction_step
 
 // An abort ends the program: the stop says where, the status is 134, and only quit, regs and x are
 // taken after it.

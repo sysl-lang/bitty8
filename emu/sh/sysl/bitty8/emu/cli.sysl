@@ -3,7 +3,8 @@ module sh.sysl.bitty8.emu
 // The `b8emu` command line: load a flat image, reset, run hosted until the program exits, and answer
 // the program's status. It is here rather than in the program so the suite can run it.
 //
-//     b8emu prog.bin [--base 0xNNNN] [--root DIR] [--time SECONDS] [--trace] [--max-steps N]
+//     b8emu prog.bin [--base 0xNNNN] [--root DIR] [--time SECONDS] [--clock HZ | --realtime] [--trace]
+//           [--max-steps N]
 //     b8emu --debug prog.bin [--sym FILE] [--dbg FILE] [--source-dir DIR] [--input FILE] [--commands FILE]
 //           [other options]
 //
@@ -14,17 +15,24 @@ module sh.sysl.bitty8.emu
 // `--time` fixes the calendar time the `time` service answers at reset, in seconds since 1970-01-01
 // 00:00:00 UTC (negative before it), which then advances a second every 300,000 cycles, so a run
 // answers the same times every time; without it the service answers the host's clock.
+// `--clock HZ` paces the run to HZ cycles a second, one cycle an instruction, and `--realtime` to the
+// machine's nominal 300,000 (`pacer.sysl`); without either it runs as fast as the host goes. Pacing
+// changes only when the instructions run: the `clock` service still answers the cycles run, and
+// `--time`'s calendar still advances by them. A HLT nothing can wake ends the run as it does unpaced.
+// The last of `--clock` and `--realtime` given is the one that holds.
 // `--debug` runs the image under the debugger (`debugger.sysl`, `docs/debugger.md`).
 
 import isa.sh.sysl.bitty8.isa.{format, instruction}
 import obj.sh.sysl.bitty8.obj.parse_dbg
 import sysl.fs.{exists, read_bytes, read_text}
 import sysl.io.{Reader, bytes_reader, lines}
-import sysl.text.parse_int_base
+import sysl.text.{parse_int_base, parse_long}
+import sysl.time.{micros, monotonic, sleep}
 
-val USAGE = "usage: b8emu prog.bin [--base 0xNNNN] [--root DIR] [--time SECONDS] [--trace] [--max-steps N]\n" +
+val USAGE = "usage: b8emu prog.bin [--base 0xNNNN] [--root DIR] [--time SECONDS] [--clock HZ | --realtime] [--trace]\n" +
+    "             [--max-steps N]\n" +
     "       b8emu --debug prog.bin [--sym FILE] [--dbg FILE] [--source-dir DIR] [--input FILE] [--commands FILE]\n" +
-    "             [--base 0xNNNN] [--root DIR] [--time SECONDS] [--max-steps N]"
+    "             [--base 0xNNNN] [--root DIR] [--time SECONDS] [--clock HZ | --realtime] [--max-steps N]"
 
 // Exit statuses of the emulator itself, as opposed to the program's: a bad command line or image,
 // a run that did not end by `exit`, and a program that called `abort` (the host's status for
@@ -47,6 +55,9 @@ struct Options derives Eq, Display
     // The calendar time the program starts at (`--time`), seconds since 1970-01-01 00:00:00 UTC;
     // none for the host's clock.
     time: Option[i64] = None
+    // The clock the run is paced to, in cycles a second (`--clock`, `--realtime`); none to run flat
+    // out.
+    clock: Option[u64] = None
 
 // What `--debug` was given: the symbol file (`--sym`), the file the program reads on fd 0
 // (`--input`), a file of commands run before stdin's (`--commands`), the line information
@@ -80,6 +91,15 @@ parse_args(args: []string) -> Result[Options, string]
 
         if a == "--trace"
             opts.trace = true
+        elif a == "--realtime"
+            opts.clock = Some(NOMINAL_HZ)
+        elif a == "--clock"
+            if i + 1 >= args.len then return Err("--clock needs a value")
+
+            i += 1
+            opts.clock = parse_long(args[i]) match
+                Ok(n) -> if n < 1 then return Err(s"--clock: '${args[i]}' is not a positive number of cycles a second") else Some(u64(n))
+                Err(_) -> return Err(s"--clock: '${args[i]}' is not a positive number of cycles a second")
         elif a == "--debug"
             debug = true
         elif a == "--sym" || a == "--input" || a == "--commands" || a == "--dbg" || a == "--source-dir"
@@ -106,8 +126,8 @@ parse_args(args: []string) -> Result[Options, string]
             if i + 1 >= args.len then return Err("--time needs a value")
 
             i += 1
-            opts.time = parse_int_base(args[i], 10) match
-                Ok(n) -> Some(i64(n))
+            opts.time = parse_long(args[i]) match
+                Ok(n) -> Some(n)
                 Err(_) -> return Err(s"--time: '${args[i]}' is not a number of seconds")
         elif a == "--base" || a == "--max-steps"
             if i + 1 >= args.len then return Err(s"$a needs a value")
@@ -199,11 +219,22 @@ run_image(image: []const u8, opts: Options, out: *Writer, err: *Writer, input: *
     if !prepare(&m, image, opts, err) then return STATUS_USAGE
 
     var n: u64 = 0
+    // The step count the run stops at, and the one it next looks up from stepping at: the limit, or
+    // the end of a paced slice when that comes first. Unpaced and unlimited, it never looks up.
+    val limit = if opts.max_steps > 0 then opts.max_steps else ~u64(0)
+    val hz = opts.clock.unwrap_or(0)
+    val slice = slice_cycles(hz)
+    var pace = pacer(if hz > 0 then hz else 1, if hz > 0 then monotonic().us else 0)
+    var next = if hz > 0 && slice < limit then slice else limit
 
     loop
-        if opts.max_steps > 0 && n >= opts.max_steps
-            err.write(f"b8emu: step limit ${opts.max_steps} reached at PC 0x${m.pc}%04X\n".bytes)
-            return STATUS_FAULT
+        if n >= next
+            if n >= limit
+                err.write(f"b8emu: step limit ${opts.max_steps} reached at PC 0x${m.pc}%04X\n".bytes)
+                return STATUS_FAULT
+
+            sleep(micros(pace.wait(m.instructions, monotonic().us)))
+            next = if limit - n > slice then n + slice else limit
 
         if opts.trace && !m.halted then err.write(s"${trace_line(&m)}\n".bytes)
 
@@ -335,7 +366,7 @@ debug_image(image: []const u8, opts: Options, d: DebugOptions, out: *Writer, err
 
     if !prepare(&m, image, opts, err) then return STATUS_USAGE
 
-    var dbg = debugger(m, symbols, out, opts.max_steps)
+    var dbg = debugger(m, symbols, out, opts.max_steps, opts.clock.unwrap_or(0))
 
     dbg.use_lines(lines)
 

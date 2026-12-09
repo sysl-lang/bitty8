@@ -9,6 +9,7 @@ import sysl.fs.{make_dir, make_temp_dir, metadata, read_text, remove_dir_all, re
 import sysl.io.{bytes_reader, bytes_writer}
 import sysl.process.{Status, Stdio, capture}
 import sysl.text.{Search, from_utf8_lossy}
+import sysl.time.monotonic
 
 // Sums 1..10 and exits with the sum, the exit's block the word D pushes:
 //
@@ -258,6 +259,10 @@ parse_args_reads_every_option()
     assert_eq(parse_args(["b8emu", "p.bin", "--time", "1700000000"]),
         Ok(Options("p.bin", None, false, 0, None, None, Some(1_700_000_000))))
     assert_eq(parse_args(["b8emu", "--time", "-86400", "p.bin"]), Ok(Options("p.bin", None, false, 0, None, None, Some(-86400))))
+    // A time past 32 bits either way: 2100-01-01, 2038-01-19 03:14:08 and 1901-12-13 20:45:51.
+    assert_eq(parse_args(["b8emu", "p.bin", "--time", "4102444800"]).unwrap().time, Some(4_102_444_800))
+    assert_eq(parse_args(["b8emu", "p.bin", "--time", "2147483648"]).unwrap().time, Some(2_147_483_648))
+    assert_eq(parse_args(["b8emu", "p.bin", "--time", "-2147483649"]).unwrap().time, Some(-2_147_483_649))
 
 @test
 parse_args_refuses_what_it_cannot_read()
@@ -272,6 +277,56 @@ parse_args_refuses_what_it_cannot_read()
     assert_eq(parse_args(["b8emu", "p.bin", "--time"]), Err("--time needs a value"))
     assert_eq(parse_args(["b8emu", "p.bin", "--time", "0x10"]), Err("--time: '0x10' is not a number of seconds"))
     assert_eq(parse_args(["b8emu", "p.bin", "--time", "soon"]), Err("--time: 'soon' is not a number of seconds"))
+
+// `--clock HZ` paces to HZ, `--realtime` to the nominal clock, the last given holding; absent, the run
+// is unpaced. Under `--debug` too.
+@test
+parse_args_reads_the_clock()
+    assert_eq(parse_args(["b8emu", "p.bin"]).unwrap().clock, None)
+    assert_eq(Options("p.bin", None, false, 0, None, None).clock, None)
+    assert_eq(parse_args(["b8emu", "p.bin", "--clock", "600000"]), Ok(Options("p.bin", None, false, 0, None, None, None, Some(600_000))))
+    assert_eq(parse_args(["b8emu", "--realtime", "p.bin"]).unwrap().clock, Some(300_000))
+    assert_eq(parse_args(["b8emu", "--realtime", "p.bin"]).unwrap().clock, Some(NOMINAL_HZ))
+    assert_eq(parse_args(["b8emu", "p.bin", "--clock", "1"]).unwrap().clock, Some(1))
+    assert_eq(parse_args(["b8emu", "p.bin", "--clock", "1000000000000"]).unwrap().clock, Some(1_000_000_000_000))
+    assert_eq(parse_args(["b8emu", "p.bin", "--realtime", "--clock", "1000"]).unwrap().clock, Some(1000))
+    assert_eq(parse_args(["b8emu", "p.bin", "--clock", "1000", "--realtime"]).unwrap().clock, Some(300_000))
+    assert_eq(parse_args(["b8emu", "--debug", "p.bin", "--realtime"]).unwrap().clock, Some(300_000))
+
+@test
+parse_args_refuses_a_clock_it_cannot_read()
+    assert_eq(parse_args(["b8emu", "p.bin", "--clock"]), Err("--clock needs a value"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--clock", "0"]), Err("--clock: '0' is not a positive number of cycles a second"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--clock", "-300000"]), Err("--clock: '-300000' is not a positive number of cycles a second"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--clock", "fast"]), Err("--clock: 'fast' is not a positive number of cycles a second"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--clock", "300k"]), Err("--clock: '300k' is not a positive number of cycles a second"))
+    assert_eq(parse_args(["b8emu", "p.bin", "--clock", ""]), Err("--clock: '' is not a positive number of cycles a second"))
+    assert_eq(parse_args(["b8emu", "--clock", "p.bin"]), Err("--clock: 'p.bin' is not a positive number of cycles a second"))
+
+// A paced run takes at least the time its cycles make: 50,000 steps of a loop at 1,000,000 cycles a
+// second are 50 ms, the last slice's wait ending at 49. Only a lower bound is asserted; a loaded host
+// may take longer. Pacing changes nothing else: the step limit's fault, and a program's exit and
+// output.
+@test
+a_paced_run_takes_the_time_its_cycles_make()
+    val loop_image = assemble([Nop, Jr(-3)])
+    var paced = Options("prog.bin", Some(0x0200), false, 50_000, None, None, None, Some(1_000_000))
+    val began = monotonic().us
+    val r = run(loop_image.view(), paced)
+    val took = monotonic().us - began
+
+    assert_eq(r.status, STATUS_FAULT)
+    assert_eq(r.err, "b8emu: step limit 50000 reached at PC 0x0200\n")
+    assert(took >= 45_000, s"50,000 cycles at 1 MHz took $took us")
+
+    paced.max_steps = 0
+
+    val h = run(hello_program(0x0200).view(), paced)
+
+    assert_eq(h.status, 0)
+    assert_eq(h.out, "Hi!\n")
+    assert_eq(h.err, "")
+end a_paced_run_takes_the_time_its_cycles_make
 
 @test
 run_cli_reads_the_file()

@@ -39,6 +39,19 @@ the_length_of_every_opcode()
         assert_eq(length(u8(k)), want, s"opcode $k")
 end the_length_of_every_opcode
 
+// The table the emulator steps by is `length` and the opcode map, entry by entry, with no entry
+// past the 256 opcodes.
+@test
+the_length_table_is_length_for_every_opcode()
+    assert_eq(OPCODE_LENGTHS.len, 256)
+
+    for k in 0..<256
+        val op = u8(k)
+
+        assert_eq(usize(OPCODE_LENGTHS[k]), length(op), s"opcode $k")
+        assert_eq(OPCODE_LENGTHS[k], LENGTHS[k >> 4][k & 15] - u8('0'), s"opcode $k")
+end the_length_table_is_length_for_every_opcode
+
 @test
 the_spec_examples_decode_as_written()
     // §8: `0x2D` = `0010 1101` = ADD, B, mode 5.

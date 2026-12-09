@@ -2,9 +2,12 @@
 // with the program's status; 134 when it calls `abort`. Under `--debug` the debugger's commands are
 // read from stdin, prompted when stdin is a terminal (`docs/debugger.md`). With the `.dbg` a `b8cc -g`
 // link writes beside the image (or `--dbg FILE`) it debugs by source line, finding the sources beside
-// the `.dbg`, at their names, or under `--source-dir`; without one, by instruction.
+// the `.dbg`, at their names, or under `--source-dir`; without one, by instruction. It runs as fast as
+// the host goes, or at `--clock HZ` cycles (instructions) a second, `--realtime` being the machine's
+// nominal 300,000.
 //
-//     b8emu prog.bin [--base 0xNNNN] [--root DIR] [--time SECONDS] [--trace] [--max-steps N]
+//     b8emu prog.bin [--base 0xNNNN] [--root DIR] [--time SECONDS] [--clock HZ | --realtime] [--trace]
+//           [--max-steps N]
 //     b8emu --debug prog.bin [--sym FILE] [--dbg FILE] [--source-dir DIR] [--input FILE] [--commands FILE]
 //           [other options]
 

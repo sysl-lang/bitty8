@@ -1,0 +1,142 @@
+module sh.sysl.bitty8.emu
+@tests
+
+// The pacer against a host clock of the test's own: no test here sleeps.
+
+// The host's time a run starts at, in microseconds.
+private val START: long = 5_000_000
+
+// A paced run of `slices` slices at `p`'s clock on a fake host, from host time `START`, as `run_image`
+// steps one: each slice's cycles take `work_us` of host time, then the host waits what the pacer
+// asks, `over_us` longer than asked as a real sleep may. Before slice `stall_at`'s wait the host
+// stalls `stall_us` more. Answers the host's time at the end.
+private drive(p: *Pacer, slices: int, work_us: long = 0, over_us: long = 0, stall_at: int = -1, stall_us: long = 0) -> long
+    var t = START
+    var c = p.cycles
+    val slice = slice_cycles(p.hz)
+
+    for k in 0..<slices
+        c += slice
+        t += work_us
+
+        if k == stall_at then t += stall_us
+
+        val w = p.wait(c, t)
+
+        if w > 0 then t += w + over_us
+
+    t
+end drive
+
+@test
+a_slice_is_a_millisecond_of_cycles_and_at_least_one()
+    assert_eq(slice_cycles(300_000), 300)
+    assert_eq(slice_cycles(1_000_000), 1000)
+    assert_eq(slice_cycles(1_000_000_000_000), 1_000_000_000)
+    assert_eq(slice_cycles(1000), 1)
+    assert_eq(slice_cycles(999), 1)
+    assert_eq(slice_cycles(1), 1)
+    assert_eq(slice_cycles(1999), 1)
+    assert_eq(slice_cycles(2000), 2)
+
+@test
+at_the_nominal_clock_a_second_of_cycles_takes_a_second()
+    var p = pacer(NOMINAL_HZ, START)
+
+    assert_eq(drive(&p, 1000), START + 1_000_000)
+    assert_eq(p.waited_us, 1_000_000)
+
+    // What the cycles themselves take is not waited for again.
+    var q = pacer(NOMINAL_HZ, START)
+
+    assert_eq(drive(&q, 1000, work_us = 400), START + 1_000_000)
+    assert_eq(q.waited_us, 600_000)
+
+// Every deadline is measured from the start: 3,000 sleeps each 37 us longer than asked leave the run
+// 37 us late at the end, not 111 ms.
+@test
+oversleeping_does_not_accumulate()
+    var p = pacer(NOMINAL_HZ, START)
+
+    assert_eq(drive(&p, 3000, work_us = 100, over_us = 37), START + 3_000_000 + 37)
+
+// At 300,007 cycles a second a slice of 300 is 999.976 us: rounded once, not per slice, 900,000
+// cycles end at 2,999,930 us (300,007 x 2,999,930 = 899,999,999,510), where a rounding per slice
+// would end at 2,997,000.
+@test
+rounding_does_not_accumulate()
+    var p = pacer(300_007, START)
+
+    assert_eq(drive(&p, 3000), START + 2_999_930)
+    assert_eq(p.due(900_000), START + 2_999_930)
+
+// A run up to `MAX_LAG_US` behind runs its slices without waiting until it is level, and ends on time.
+@test
+a_run_a_little_behind_catches_up()
+    var p = pacer(NOMINAL_HZ, START)
+
+    assert_eq(drive(&p, 1000, stall_at = 99, stall_us = 50_000), START + 1_000_000)
+    assert_eq(p.waited_us, 950_000)
+
+    // Exactly `MAX_LAG_US` behind still catches up: slice 100 is due at 100,000 us, and the stall
+    // leaves the host at 99,000 + 101,000.
+    var q = pacer(NOMINAL_HZ, START)
+
+    assert_eq(drive(&q, 1000, stall_at = 99, stall_us = 101_000), START + 1_000_000)
+    assert_eq(q.cycles, 0)
+
+// Further behind, the lost time is forgiven: the pacer re-anchors where the run is, and the run goes
+// on at its clock from there rather than bursting to make the time up.
+@test
+a_run_far_behind_is_forgiven_and_goes_on_at_its_clock()
+    var p = pacer(NOMINAL_HZ, START)
+
+    // 99 slices on time, a stall leaving slice 100 (due at 100,000 us) 100,001 us late, then 900
+    // slices at the clock from there.
+    assert_eq(drive(&p, 1000, stall_at = 99, stall_us = 101_001), START + 99_000 + 101_001 + 900_000)
+    assert_eq(p.cycles, 30_000)
+    assert_eq(p.waited_us, 99_000 + 900_000)
+
+    // The wait that forgives, and the slice after it waiting its whole millisecond.
+    var q = pacer(NOMINAL_HZ, START)
+
+    assert_eq(q.wait(300, START + 1000 + 500_000), 0)
+    assert_eq(q.us, START + 501_000)
+    assert_eq(q.cycles, 300)
+    assert_eq(q.wait(600, START + 501_000), 1000)
+
+@test
+a_pacer_waits_until_due_and_no_longer()
+    var p = pacer(NOMINAL_HZ, START)
+
+    assert_eq(p.wait(300, START + 999), 1)
+    assert_eq(p.wait(300, START + 1000), 0)
+    assert_eq(p.wait(300, START + 1001), 0)
+    assert_eq(p.wait(0, START), 0)
+    assert_eq(p.waited_us, 1)
+
+    // Anchored where a debugger's run begins, mid-program.
+    var q = pacer(NOMINAL_HZ, START, 3000)
+
+    assert_eq(q.wait(3300, START), 1000)
+
+@test
+one_cycle_a_second()
+    var p = pacer(1, START)
+
+    assert_eq(slice_cycles(1), 1)
+    assert_eq(drive(&p, 5), START + 5_000_000)
+    assert_eq(p.waited_us, 5_000_000)
+
+// A clock far past the host's speed paces as surely, and a count of cycles times a million past 64
+// bits is still due when it should be.
+@test
+a_very_fast_clock()
+    var p = pacer(3_000_000_000, START)
+
+    assert_eq(drive(&p, 1000), START + 1_000_000)
+
+    val q = pacer(1_000_000_000_000, START)
+
+    assert_eq(q.due(1_000_000_000), START + 1000)
+    assert_eq(q.due(1_000_000_000_000_000), START + 1_000_000_000)
