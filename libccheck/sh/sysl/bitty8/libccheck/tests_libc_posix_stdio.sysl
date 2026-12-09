@@ -1,0 +1,368 @@
+module sh.sysl.bitty8.libccheck
+@tests
+
+// POSIX.1-2024's input and output that need no system (`docs/libc.md` § Memory streams, § POSIX input
+// and output): `getline` and `getdelim`, `asprintf` and `vasprintf`, and the memory streams `fmemopen`
+// and `open_memstream`. Every expected value is worked from POSIX.1-2024 by hand; the tests are mica's
+// own.
+
+import sysl.buf.{Buf, buf}
+import sysl.text.str_builder
+import cc.sh.sysl.bitty8.cc.*
+import e2e.sh.sysl.bitty8.e2e.linked_program
+
+// -- what a program links -------------------------------------------------------------------------------
+
+// A program calling none of the POSIX functions links what it linked before them but for the memory
+// streams' door into the stream core: `__mica_flush` and `__mica_get` call `_write` and `_read` through
+// a pointer of 2 bytes of `.data` each, which costs a byte of `.text` each (`docs/libc.md` § Memory
+// streams). Of `libc.b8a` and `libb8rt.b8a` its code and data (`bytes`), its `.bss`, and the whole of
+// mica's `.text`, for `putchar`, `printf("%d")` and `sscanf("%d")` at either width of `int`; before
+// them they were 628/261/484 3196/265/2301 3235/261/2908 1674/261/1087 6034/265/4824 6632/261/5837.
+@test
+posix_a_program_of_none_of_them_links_what_it_did()
+    val decls = "volatile int a = -1234;\nchar s[8] = \"42\";\nint v;\n"
+    var got: Buf[string] = buf()
+
+    for target in [default_target(), int32_target()]
+        val members = libc_members(true, target, transcendental = false)
+
+        for call in ["putchar('x');", "printf(\"%d\", a);", "sscanf(s, \"%d\", &v);"]
+            val c = cost_of(decls, call, members, target)
+
+            got.push(s"${c.bytes}/${c.bss}/${c.linked}")
+
+    assert_eq(got.join(" "), "631/261/485 3199/265/2302 3241/261/2910 1677/261/1088 6037/265/4825 6638/261/5839")
+
+// The members a program links: one of `fopen`, `fseek`, `ftell` and `fclose` none of the memory
+// streams', which `fmemopen` and `open_memstream` bring; `getline` brings `getdelim` and the allocator,
+// `asprintf` `vasprintf` and `vsnprintf`.
+@test
+pio_a_program_links_only_what_it_calls()
+    val c = (names: Buf[string], m: string) -> names.contains(s"libc.b8a(${m}.b8o)")
+    val head = "#include <stdio.h>\nchar b[8]; char *p; size_t n;\n"
+    val files = linked_names(head + "int main(void) { FILE *f = fopen(\"x\", \"r\"); fseek(f, 0L, SEEK_SET); return (int)ftell(f) + fclose(f); }\n")
+    val mem = linked_names(head + "int main(void) { FILE *f = fmemopen(b, 8, \"r\"); return fclose(f); }\n")
+    val dyn = linked_names(head + "int main(void) { FILE *f = open_memstream(&p, &n); return fclose(f); }\n")
+    val line = linked_names(head + "int main(void) { return (int)getline(&p, &n, stdin); }\n")
+    val fmt = linked_names(head + "int main(void) { return asprintf(&p, \"%d\", 1); }\n")
+
+    assert(c(files, "fseek") && c(files, "__mica_lseek") && !c(files, "__mica_mem_open") && !c(files, "fmemopen"))
+    assert(c(mem, "__mica_mem_open") && c(mem, "fmemopen") && !c(mem, "open_memstream"))
+    assert(c(dyn, "__mica_mem_open") && c(dyn, "open_memstream") && !c(dyn, "fmemopen"))
+    assert(c(line, "getdelim") && c(line, "realloc") && !c(line, "__mica_mem_open"))
+    assert(c(fmt, "vasprintf") && c(fmt, "vsnprintf") && c(fmt, "malloc") && !c(fmt, "getdelim"))
+
+// The names of the members a program of `text` links from `libc.b8a`.
+private linked_names(text: string) -> Buf[string]
+    val g = b8_compile(text)
+    val l = linked_program(pieces_with(g.text, libc_members()).view()).unwrap()
+    var names: Buf[string] = buf()
+
+    for i in 0..<l.units.len() do names.push(l.units[i].name)
+
+    names
+
+// -- getline and getdelim -------------------------------------------------------------------------------
+
+// `getline` reads a line and its newline, the last one without a newline when the file ends there,
+// answering the bytes stored with a NUL after them; at the end of the file before a byte it answers -1
+// with the end-of-file indicator set and the buffer as it was. Its buffer starts at 16 bytes from malloc
+// and grows by half again and 16 when a line and its NUL would not fit (POSIX.1-2024 getline).
+@test
+pio_getline_reads_lines()
+    val long = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWX"
+
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char *line = NULL;
+            size_t n = 0;
+            ssize_t r;
+            while ((r = getline(&line, &n, stdin)) != -1) {
+                pd((int16_t)r); pu(n); pd(strlen(line) == (size_t)r); pd(line[r - 1] == '\n'); nl();
+            }
+            pd((int16_t)r); pd(feof(stdin) != 0); pd(ferror(stdin) != 0); ps(line); nl();
+            return 0;
+        }
+        """, "3 16 1 1 \n9 16 1 1 \n1 16 1 1 \n52 76 1 1 \n4 76 1 0 \n-1 1 0 last\n",
+        input = "ab\ncdefghij\n\n" + long + "Y\nlast")
+
+// A buffer of the caller's: one the line and its NUL exactly fill is kept, one a byte short grown; a
+// null *lineptr is allocated whatever *n says (POSIX.1-2024 getline).
+@test
+pio_getline_takes_the_callers_buffer()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char *a = malloc(5), *b = malloc(4), *c = NULL;
+            size_t na = 5, nb = 4, nc = 1000;
+            pd((int16_t)getline(&a, &na, stdin)); pu(na); ps(a);
+            pd((int16_t)getline(&b, &nb, stdin)); pu(nb); ps(b);
+            pd((int16_t)getline(&c, &nc, stdin)); pu(nc); ps(c); nl();
+            return 0;
+        }
+        """, "4 5 abc\n4 22 def\n2 16 g\n\n", input = "abc\ndef\ng\n")
+
+// `getdelim` stops after the delimiter it is given, a NUL among them, and takes the delimiter as
+// (unsigned char)delimiter, so a negative char and its byte are one delimiter (POSIX.1-2024 getdelim).
+@test
+pio_getdelim_takes_any_delimiter()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char b[12] = { 'a', 'b', ',', 'x', 0, 'a', (char)0xE9, (char)0xE9, 'r', 'e', 's', 't' }, *p = NULL;
+            size_t n = 0;
+            FILE *f = fmemopen(b, 12, "r");
+            pd((int16_t)getdelim(&p, &n, ',', f)); ps(p); nl();
+            pd((int16_t)getdelim(&p, &n, 0, f)); pd(p[0]); pd(p[1]); nl();
+            pd((int16_t)getdelim(&p, &n, (signed char)0xE9, f)); pd((unsigned char)p[1]); nl();
+            pd((int16_t)getdelim(&p, &n, 0xE9, f)); pd((unsigned char)p[0]); nl();
+            pd((int16_t)getdelim(&p, &n, '\n', f)); ps(p); nl();
+            return 0;
+        }
+        """, "3 ab,\n2 120 0 \n2 233 \n1 233 \n4 rest\n")
+
+// A null lineptr or n is EINVAL, and with the heap taken a line is ENOMEM: each answers -1 and sets the
+// error indicator (POSIX.1-2024 getdelim).
+@test
+pio_getline_refusals()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char *p = NULL;
+            size_t n = 0;
+            errno = 0; pd((int16_t)getline(NULL, &n, stdin)); pd(errno == EINVAL); pd(ferror(stdin) != 0); clearerr(stdin);
+            errno = 0; pd((int16_t)getline(&p, NULL, stdin)); pd(errno == EINVAL); pd(ferror(stdin) != 0); clearerr(stdin);
+            exhaust();
+            errno = 0; pd((int16_t)getline(&p, &n, stdin)); pd(errno == ENOMEM); pd(ferror(stdin) != 0); pd(p == NULL); nl();
+            return 0;
+        }
+        """, "-1 1 1 -1 1 1 -1 1 1 1 \n", input = "abc\n")
+
+// A line of SSIZE_MAX bytes is stored; one byte more is EOVERFLOW, answered -1 with the error indicator
+// set. The caller's buffer is SSIZE_MAX bytes and the NUL, which getdelim never grows past
+// (POSIX.1-2024 getdelim).
+@test
+pio_getline_past_ssize_max()
+    var most = str_builder()
+
+    for _ in 0..<32767 do most.push("a")
+
+    val line = most.finish()
+    val body = raw"""
+        #include <limits.h>
+        int main(void) {
+            char *p = malloc(32768);
+            size_t n = 32768;
+            ssize_t r;
+            errno = 0; r = getline(&p, &n, stdin); pd((int16_t)r); pd(errno == EOVERFLOW); pd(ferror(stdin) != 0); pu(n);
+            pd(r > 0 && p[r - 1] == 'a' && p[r] == 0); pd(SSIZE_MAX); nl();
+            return 0;
+        }
+        """
+
+    val _ = posix_expect(body, "32767 0 0 32768 1 32767 \n", input = line, steps = 200_000_000)
+    val _ = posix_expect(body, "-1 1 1 32768 0 32767 \n", input = line + "a", steps = 200_000_000)
+
+// -- asprintf and vasprintf ------------------------------------------------------------------------------
+
+// `asprintf` and `vasprintf` write what sprintf would into memory from malloc of exactly its length and
+// a NUL, answering the length: an empty output, a NUL among the bytes, a long field; with the heap taken
+// they answer -1 and a null pointer with ENOMEM (POSIX.1-2024 asprintf).
+@test
+pio_asprintf_and_vasprintf()
+    val _ = posix_expect(raw"""
+        #include <stdarg.h>
+        static int va(char **s, const char *f, ...) { va_list ap; int r; va_start(ap, f); r = vasprintf(s, f, ap); va_end(ap); return r; }
+        int main(void) {
+            char *s;
+            pd(asprintf(&s, "%d-%s", 42, "ab")); ps(s); pd(strlen(s)); free(s);
+            pd(asprintf(&s, "")); pd(s[0]); free(s);
+            pd(asprintf(&s, "%c%c", 'x', 0)); pd(s[0]); pd(s[1]); pd(s[2]); free(s);
+            pd(asprintf(&s, "%200d", 7)); pd(strlen(s)); pd(s[199]); free(s);
+            pd(va(&s, "%s|%x", "va", 255)); ps(s); free(s); nl();
+            exhaust();
+            errno = 0; s = (char *)1; pd(asprintf(&s, "abc")); pd(s == NULL); pd(errno == ENOMEM); nl();
+            return 0;
+        }
+        """, "5 42-ab5 0 0 2 120 0 0 200 200 55 5 va|ff\n-1 1 1 \n")
+
+// -- fmemopen --------------------------------------------------------------------------------------------
+
+// Read: every byte to max_size is read, a NUL among them, then the end of the file; a write fails with
+// EBADF and leaves the memory alone; ftell and fseek move within it, to its end and no further, and
+// never below 0 (POSIX.1-2024 fmemopen).
+@test
+pio_fmemopen_reads_to_max_size()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char b[11] = "hello\0worl";
+            FILE *f = fmemopen(b, 11, "r");
+            int i;
+            for (i = 0; i < 11; i++) pd(fgetc(f));
+            pd(fgetc(f)); pd(feof(f) != 0); nl();
+            errno = 0; pd(fputc('x', f)); pd(errno == EBADF); pd(b[0]);
+            pd(fseek(f, 3, SEEK_SET)); pd((int16_t)ftell(f)); pd(fgetc(f)); pd(fseek(f, 0, SEEK_END)); pd((int16_t)ftell(f));
+            pd(fseek(f, 11, SEEK_SET)); errno = 0; pd(fseek(f, 12, SEEK_SET)); pd(errno == EINVAL); errno = 0; pd(fseek(f, -1, SEEK_SET));
+            pd(errno == EINVAL); pd(fseek(f, -2, SEEK_END)); pd(fgetc(f)); pd(fclose(f)); nl();
+            return 0;
+        }
+        """, "104 101 108 108 111 0 119 111 114 108 0 -1 1 \n-1 1 104 0 3 108 0 11 0 -1 1 -1 1 0 108 0 \n")
+
+// Write: w truncates with a NUL at the start; a write that moves the end of the contents writes a NUL
+// after them while it fits, one inside them does not; a write past max_size is short, its error ENOSPC,
+// and the memory holds what fitted — exactly fitting and one byte over (POSIX.1-2024 fmemopen).
+@test
+pio_fmemopen_writes_within_max_size()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char b[8];
+            FILE *f;
+            memset(b, 'x', 8); f = fmemopen(b, 8, "w"); pd(b[0]);
+            pd(fputs("abc", f)); pm(b, 8);
+            fseek(f, 1, SEEK_SET); fputc('Z', f); pm(b, 8); pd((int16_t)ftell(f));
+            fseek(f, 0, SEEK_END); pd((int16_t)ftell(f)); pd(fputs("defgh", f) >= 0); pm(b, 8);
+            errno = 0; pd(fputc('!', f)); pd(errno == ENOSPC); pd(ferror(f) != 0); pd(fclose(f)); nl();
+            memset(b, 'x', 8); f = fmemopen(b, 8, "w"); fputs("abcde", f);
+            errno = 0; pd(fputs("fgh!", f)); pd(errno == ENOSPC); pm(b, 8); fclose(f);
+            memset(b, 'x', 8); f = fmemopen(b, 8, "w"); pd(fprintf(f, "%d|%s", 12, "x")); pm(b, 8); fclose(f);
+            return 0;
+        }
+        """, "0 0 97 98 99 0 120 120 120 120 \n97 90 99 0 120 120 120 120 \n2 3 1 97 90 99 100 101 102 103 104 \n" +
+            "-1 1 1 0 \n-1 1 97 98 99 100 101 102 103 104 \n4 49 50 124 120 0 120 120 120 \n")
+
+// w+ reads back what it wrote, to the end of the contents and not past it; r+ keeps max_size as the end
+// and writes in place with no NUL; a seek past the end of the contents but within max_size is allowed
+// and a write there moves the end, the bytes between left as they were (POSIX.1-2024 fmemopen).
+@test
+pio_fmemopen_updates()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char b[8], c[8] = "abcdef";
+            FILE *f;
+            memset(b, 'x', 8); f = fmemopen(b, 8, "w+"); fputs("hey", f); rewind(f);
+            pd(fgetc(f)); pd(fgetc(f)); pd(fgetc(f)); pd(fgetc(f)); pd(feof(f) != 0); fclose(f); nl();
+            f = fmemopen(c, 8, "r+"); fseek(f, 2, SEEK_SET); fputc('X', f); pm(c, 8);
+            fseek(f, 0, SEEK_CUR); pd(fgetc(f)); fseek(f, 0, SEEK_END); pd((int16_t)ftell(f)); fclose(f); nl();
+            memset(b, 'x', 8); f = fmemopen(b, 8, "w+"); fputs("ab", f);
+            pd(fseek(f, 5, SEEK_SET)); fputc('Z', f); pm(b, 8);
+            pd(fseek(f, -1, SEEK_END)); pd(fgetc(f)); errno = 0; pd(fseek(f, 9, SEEK_SET)); pd(errno == EINVAL);
+            pd(fseek(f, 8, SEEK_SET)); errno = 0; pd(fputc('q', f)); pd(errno == ENOSPC); fclose(f); nl();
+            return 0;
+        }
+        """, "104 101 121 -1 1 \n97 98 88 100 101 102 0 0 \n100 8 \n0 97 98 0 120 120 90 0 120 \n0 90 -1 1 0 -1 1 \n")
+
+// Append: a and a+ start at the first NUL, or at max_size when there is none, and every write goes to
+// the end of the contents wherever the stream was moved; a+ reads from where it was moved
+// (POSIX.1-2024 fmemopen).
+@test
+pio_fmemopen_appends()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char b[8] = { 'a', 'b', 0, 'z', 'z', 'z', 'z', 'z' }, q[8];
+            FILE *f = fmemopen(b, 8, "a");
+            pd((int16_t)ftell(f)); fputs("cd", f); pm(b, 8);
+            fseek(f, 0, SEEK_SET); fputc('X', f); pm(b, 8); pd((int16_t)ftell(f)); fclose(f); nl();
+            memset(q, 'q', 8); f = fmemopen(q, 8, "a"); pd((int16_t)ftell(f)); errno = 0; pd(fputc('!', f)); pd(errno == ENOSPC); fclose(f);
+            f = fmemopen(b, 8, "a+"); pd((int16_t)ftell(f)); pd(fgetc(f)); fseek(f, 1, SEEK_SET); pd(fgetc(f)); fclose(f); nl();
+            return 0;
+        }
+        """, "2 97 98 99 100 0 122 122 122 \n97 98 99 100 88 0 122 122 \n5 \n8 -1 1 5 -1 98 \n")
+
+// A size of 0: every read is at the end of the file and every write fails with ENOSPC, the memory
+// untouched; a null buf takes max_size bytes from malloc, for a mode with + alone (EINVAL otherwise), and
+// with the heap taken is ENOMEM; a mode starting with none of r, w and a is EINVAL; b changes nothing
+// (POSIX.1-2024 fmemopen).
+@test
+pio_fmemopen_sizes_buffers_and_modes()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char b[4] = "xyz";
+            FILE *f = fmemopen(b, 0, "w+");
+            pd(f != NULL); errno = 0; pd(fputc('a', f)); pd(errno == ENOSPC); pd(fgetc(f)); pd(feof(f) != 0); pd(b[0]); fclose(f);
+            f = fmemopen(b, 0, "r"); pd(fgetc(f)); fclose(f); nl();
+            f = fmemopen(NULL, 8, "w+"); fputs("hi", f); rewind(f); pd(fgetc(f)); pd(fgetc(f)); pd(fgetc(f)); pd(fclose(f));
+            errno = 0; pd(fmemopen(NULL, 8, "r") == NULL); pd(errno == EINVAL); errno = 0; pd(fmemopen(NULL, 8, "w") == NULL); pd(errno == EINVAL);
+            errno = 0; pd(fmemopen(b, 4, "x") == NULL); pd(errno == EINVAL); errno = 0; pd(fmemopen(b, 4, "") == NULL); pd(errno == EINVAL); nl();
+            f = fmemopen(b, 4, "rb"); pd(fgetc(f)); pd(fputc('a', f)); fclose(f);
+            f = fmemopen(b, 4, "rb+"); fputc('A', f); fclose(f); f = fmemopen(b, 4, "r+b"); fseek(f, 1, SEEK_SET); fputc('B', f); fclose(f); ps(b); nl();
+            exhaust();
+            errno = 0; pd(fmemopen(NULL, 100, "w+") == NULL); pd(errno == ENOMEM); f = fmemopen(b, 4, "r"); pd(f != NULL); nl();
+            return 0;
+        }
+        """, "1 -1 1 -1 1 120 -1 \n104 105 -1 0 1 1 1 1 1 1 1 1 \n120 -1 ABz\n1 1 1 \n")
+
+// The table's slots: memory streams take them as fopen does, EMFILE when all are taken, and a slot
+// closed is open again (POSIX.1-2024 fmemopen).
+@test
+pio_fmemopen_takes_a_slot()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char b[4];
+            FILE *f[FOPEN_MAX];
+            int i;
+            for (i = 3; i < FOPEN_MAX; i++) f[i] = fmemopen(b, 4, "w");
+            errno = 0; pd(fmemopen(b, 4, "w") == NULL); pd(errno == EMFILE); errno = 0; pd(fopen("x", "r") == NULL); pd(errno == EMFILE);
+            fclose(f[4]); f[4] = fmemopen(b, 4, "r"); pd(f[4] != NULL); nl();
+            return 0;
+        }
+        """, "1 1 1 1 1 \n")
+
+// A memory stream is a stream of the core: ungetc pushes back, a buffer setvbuf gives it holds the
+// output until the flush, getline reads it, and fscanf (POSIX.1-2024 fmemopen; C99 §7.19.5.6).
+@test
+pio_fmemopen_is_a_stream()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char b[16] = "12 ab\ncd", w[8], mine[4], *p = NULL;
+            size_t n = 0;
+            int v = 0;
+            FILE *f = fmemopen(b, 8, "r");
+            pd(fscanf(f, "%d", &v)); pd(v); pd(fgetc(f)); pd(ungetc('Q', f)); pd(fgetc(f)); pd((int16_t)getline(&p, &n, f)); ps(p);
+            pd((int16_t)getline(&p, &n, f)); ps(p); pd((int16_t)getline(&p, &n, f)); fclose(f); nl();
+            memset(w, 'x', 8); f = fmemopen(w, 8, "w"); setvbuf(f, mine, _IOFBF, 4); fputs("abc", f); pd(w[1]); fflush(f); pd(w[1]);
+            fputs("de", f); pm(w, 8); fclose(f); pm(w, 8);
+            return 0;
+        }
+        """, "1 12 32 81 81 3 ab\n2 cd-1 \n120 98 97 98 99 0 120 120 120 120 \n97 98 99 100 101 0 120 120 \n")
+
+// -- open_memstream --------------------------------------------------------------------------------------
+
+// The buffer and size are published from the open — an empty string — and after each flush, the size
+// the smaller of the position and the length; a move past the end and a write there fill the gap with
+// NULs; the contents always end in a NUL; fclose publishes them a last time and the buffer is the
+// caller's to free; the stream does not read (POSIX.1-2024 open_memstream).
+@test
+pio_open_memstream()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char *p = (char *)1;
+            size_t z = 99;
+            FILE *f = open_memstream(&p, &z);
+            pd(z); pd(p[0]); fputs("hello", f); fflush(f); pd(z); ps(p); nl();
+            fprintf(f, " %d", 42); fflush(f); pd(z); ps(p); nl();
+            fseek(f, 2, SEEK_SET); fflush(f); pd(z); ps(p); fputc('X', f); fflush(f); pd(z); ps(p); nl();
+            fseek(f, 0, SEEK_END); fflush(f); pd(z); pd(fseek(f, 12, SEEK_SET)); fflush(f); pd(z); fputc('Y', f); fflush(f); pd(z);
+            errno = 0; pd(fgetc(f)); pd(errno == EBADF); errno = 0; pd(fseek(f, -1, SEEK_SET)); pd(errno == EINVAL);
+            pd(fclose(f)); pd(z); pm(p + 6, 8); free(p);
+            return 0;
+        }
+        """, "0 0 5 hello\n8 hello 42\n2 hello 423 heXlo 42\n8 0 8 13 -1 1 -1 1 0 13 52 50 0 0 0 0 89 0 \n")
+
+// The memory grows past the heap's first block as bytes are written; null bufp or sizep is EINVAL; with
+// the heap taken a write fails with ENOMEM once the memory cannot grow — the first byte still fits in
+// the block of the open's one byte, which the heap rounds up to two — and the size published stays
+// with what was written (POSIX.1-2024 open_memstream).
+@test
+pio_open_memstream_grows_and_refuses()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char *p, *q;
+            size_t z, y;
+            int i;
+            FILE *f = open_memstream(&p, &z), *g;
+            for (i = 0; i < 300; i++) fputc('a' + i % 26, f);
+            fclose(f); pd(z); pd(strlen(p)); pd(p[299]); free(p);
+            errno = 0; pd(open_memstream(NULL, &z) == NULL); pd(errno == EINVAL); errno = 0; pd(open_memstream(&p, NULL) == NULL); pd(errno == EINVAL);
+            g = open_memstream(&q, &y); exhaust();
+            errno = 0; pd(fputs("abc", g)); pd(errno == ENOMEM); pd(ferror(g) != 0); fflush(g); pd(y); pd(q[0]); nl();
+            return 0;
+        }
+        """, "300 300 110 1 1 1 1 -1 1 1 1 97 \n")

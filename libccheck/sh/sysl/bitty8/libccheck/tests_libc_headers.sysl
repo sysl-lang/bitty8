@@ -226,7 +226,11 @@ lib_putchar_of_a_negative_c_answers_its_low_byte()
 // `wcstof`, their 62 members, the cores they share with strtol and strtod apart — within 4352, of which
 // `mbrtowc` within 384, the wide input and output — the wide stream functions, the two wide families, the
 // wide builds of `__format`, `__mica_scan` and `__mica_scan_float`, the wide conversions and their hooks —
-// within 7808, `wcsftime` within `strftime`'s 3392, and of the transcendental functions' C, exp — `exp`,
+// within 7808, `wcsftime` within `strftime`'s 3392, POSIX.1-2024's functions that need no system —
+// `libc_posix_sources`, their 51 members — within 8704, of which the memory streams — `__mica_mem_open`,
+// `fmemopen` and `open_memstream` — within 2048, `inet_pton` and `inet_ntop` within 1792, the 48-bit
+// generator — `__mica_rand48` and the ten functions over it — within 960 and `getdelim` within 320, and
+// of the transcendental functions' C, exp — `exp`,
 // `__mica_expk`, `__mica_poly`, `__mica_scaled` and `__mica_scale2` — within its 2752, sin — `sin`,
 // `__mica_rem_pio2`, the two kernels, `__mica_mul_dd`, `__mica_poly` and `__mica_tiny` — within its 7680, pow —
 // `pow`, `__mica_log_dd`, `__mica_logk`, `__mica_expk`, `__mica_mul_dd`, `__mica_poly`, `__mica_scaled` and `__mica_scale2`
@@ -283,9 +287,17 @@ lib_function_sizes_and_the_budgets()
     var mbrtowc_total: i64 = 0
     var wio_total: i64 = 0
     var wcsftime_total: i64 = 0
+    var posix_total: i64 = 0
+    var memstream_total: i64 = 0
+    var inet_total: i64 = 0
+    var rand48_total: i64 = 0
+    var getdelim_total: i64 = 0
     var wide_names: Buf[string] = buf()
+    var posix_names: Buf[string] = buf()
 
     for s in libc_multibyte_sources() do wide_names.push(s.name)
+
+    for s in libc_posix_sources() do posix_names.push(s.name)
 
     wide_names.push("wcstod.c")
     wide_names.push("wcstof.c")
@@ -317,6 +329,14 @@ lib_function_sizes_and_the_budgets()
         if name == "mbrtowc.c" then mbrtowc_total += n
         if name == "wcsftime.c" then wcsftime_total += n
 
+        if name == "__mica_mem_open.c" || name == "fmemopen.c" || name == "open_memstream.c" then memstream_total += n
+
+        if name == "inet_pton.c" || name == "inet_ntop.c" then inet_total += n
+
+        if name.ends_with("rand48.c") || name == "seed48.c" || name == "lcong48.c" then rand48_total += n
+
+        if name == "getdelim.c" then getdelim_total += n
+
         if i < console.len() then core_total += n
 
         if name == "malloc.c" || name == "free.c" || name == "calloc.c" || name == "realloc.c" then heap_total += n
@@ -339,6 +359,8 @@ lib_function_sizes_and_the_budgets()
             if !is_float_member(name) then trans_total += n
         elif i >= sources.len() - trans_count - math_count then
             math_total += n
+        elif posix_names.contains(name) then
+            posix_total += n
         elif wio_names.contains(name) then
             wio_total += n
         elif name == "wcsftime.c" then
@@ -382,6 +404,7 @@ lib_function_sizes_and_the_budgets()
     print(s"libc size: sscanf ${scanf_total} bytes, scanf's floating conversions ${float_scanf} bytes")
     print(s"libc size: the multibyte and wide characters ${wide_total} bytes, mbrtowc ${mbrtowc_total} bytes")
     print(s"libc size: the wide input and output ${wio_total} bytes, wcsftime ${wcsftime_total} bytes")
+    print(s"libc size: POSIX's ${posix_total} bytes, the memory streams ${memstream_total} bytes, inet_pton and inet_ntop ${inet_total} bytes, the 48-bit generator ${rand48_total} bytes, getdelim ${getdelim_total} bytes")
     print(s"libc size: math.h ${math_total} bytes, printf with floating conversions ${float_printf} bytes, strtod ${float_strtod} bytes")
     print(s"libc size: the transcendental functions ${trans_total} bytes, exp ${exp_total} bytes, sin ${sin_total} bytes, pow ${pow_total} bytes")
     print(s"libc size: the float members ${floats_total} bytes, expf ${expf_total} bytes, sinf ${sinf_total} bytes, powf ${powf_total} bytes")
@@ -407,6 +430,11 @@ lib_function_sizes_and_the_budgets()
     assert(mbrtowc_total < 384)
     assert(wio_total < 7808)
     assert(wcsftime_total < 3392)
+    assert(posix_total < 8704)
+    assert(memstream_total < 2048)
+    assert(inet_total < 1792)
+    assert(rand48_total < 960)
+    assert(getdelim_total < 320)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
@@ -447,6 +475,8 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do print(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     print(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
+    // 160561 and 44956 from 151588 and 35983 when mica took POSIX.1-2024's functions that need no
+    // system (`libc_posix_sources`, `__mica_lseek` and the stream core's pointers to the stubs).
     // 151588 and 35983 from 150385 and 35111 when b8cc came to divide by a constant inline (`docs/cc.md`
     // § Division by a constant: the calendar, the temporary names, `__mica_assert`, `cbrt`, `cbrtf`,
     // `sqrt`, `sqrtf` and `__mica_format_float`). 150385 and 35111 from 185150 and 42823 when b8cc
@@ -454,8 +484,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 151588)
-    assert_eq(off_int, 35983)
+    assert_eq(off, 160561)
+    assert_eq(off_int, 44956)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
@@ -476,7 +506,7 @@ private val locale_sources = ["setlocale.c", "localeconv.c", "__mica_localeconv.
 private val time_sources = ["clock.c", "difftime.c", "mktime.c", "time.c", "asctime.c", "ctime.c", "gmtime.c", "localtime.c",
     "strftime.c", "__mica_tm.c", "__mica_time_names.c"]
 
-// Each function is its own member, named after it: the 405 C sources, then the 77 assembly members —
+// Each function is its own member, named after it: the 457 C sources, then the 77 assembly members —
 // setjmp and longjmp, the float, scan and wide hooks, the six inner loops of the decimal conversions, and the 64
 // functions that are another under a second name. (`__mica_atan_k` also defines `__mica_atan_big`, which
 // shares its table.)
@@ -496,7 +526,7 @@ lib_archive_has_one_member_per_function()
         "strtoimax.s strtoumax.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s div.s atexit.s " +
         "_Exit.s getenv.s system.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s " +
         "fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s " +
-        "setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s rewind.s fgetpos.s " +
+        "setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s __mica_lseek.s rewind.s fgetpos.s " +
         "fsetpos.s gets.s freopen.s tmpnam.s tmpfile.s __mica_tmpname.s __mica_scan.s scanf.s vscanf.s sscanf.s " +
         "vsscanf.s fscanf.s vfscanf.s __mica_wide.s __mica_assert.s signal.s setlocale.s localeconv.s " +
         "__mica_localeconv.s clock.s difftime.s mktime.s time.s asctime.s ctime.s gmtime.s localtime.s strftime.s " +
@@ -509,6 +539,12 @@ lib_archive_has_one_member_per_function()
         "__mica_format_wide.s __mica_scan_wide.s __mica_wformat.s __mica_wscan.s wcsftime.s wcstoimax.s wcstoumax.s " +
         "iswalnum.s iswalpha.s iswblank.s iswcntrl.s iswdigit.s iswgraph.s iswlower.s iswprint.s iswpunct.s " +
         "iswspace.s iswupper.s iswxdigit.s iswctype.s wctype.s towlower.s towupper.s towctrans.s wctrans.s " +
+        "memccpy.s memmem.s stpcpy.s stpncpy.s strdup.s strndup.s strerror_r.s strlcat.s strlcpy.s strnlen.s strtok_r.s " +
+        "ffs.s ffsl.s ffsll.s strcasecmp.s strncasecmp.s setenv.s unsetenv.s rand_r.s __mica_rand48.s drand48.s erand48.s " +
+        "lrand48.s nrand48.s mrand48.s jrand48.s srand48.s seed48.s lcong48.s posix_memalign.s reallocarray.s qsort_r.s " +
+        "getdelim.s getline.s asprintf.s vasprintf.s __mica_mem_open.s fmemopen.s open_memstream.s __mica_bswap16.s " +
+        "__mica_bswap32.s __mica_bswap64.s htonl.s htons.s ntohl.s ntohs.s inet_pton.s inet_ntop.s in6addr_any.s " +
+        "in6addr_loopback.s __mica_in6_is.s " +
         "__mica_format_float.s __mica_scan_float.s __mica_wscan_float.s __mica_fpwork.s __mica_unpack.s __mica_pack.s " +
         "__mica_strtod.s strtod.s strtof.s atof.s wcstod.s wcstof.s __mica_integral.s __mica_remainder.s __mica_fma.s " +
         "__mica_fpclassify.s __mica_fpclassifyf.s __mica_signbit.s __mica_signbitf.s __mica_islessgreater.s " +
@@ -537,7 +573,7 @@ lib_archive_has_one_member_per_function()
         "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +
         "log10l.s log1pl.s powl.s cbrtl.s hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s " +
         "coshl.s tanhl.s asinhl.s acoshl.s atanhl.s erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 482)
+    assert_eq(m.len(), 534)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

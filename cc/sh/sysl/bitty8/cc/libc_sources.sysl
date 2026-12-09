@@ -123,6 +123,11 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(template("include/time.h"))
     h.push(template("include/wchar.h"))
     h.push(header("include/wctype.h"))
+    h.push(template("include/strings.h"))
+    h.push(header("include/endian.h"))
+    h.push(header("include/sys/socket.h"))
+    h.push(header("include/netinet/in.h"))
+    h.push(header("include/arpa/inet.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -341,6 +346,7 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     all.push(core("src/stdio/perror.c"))
     all.push(core("src/stdio/fseek.c"))
     all.push(core("src/stdio/ftell.c"))
+    all.push(core("src/stdio/__mica_lseek.c"))
     all.push(core("src/stdio/rewind.c"))
     all.push(core("src/stdio/fgetpos.c"))
     all.push(core("src/stdio/fsetpos.c"))
@@ -374,6 +380,8 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     all.push(core("src/time/__mica_tm.c"))
     all.push(core("src/time/__mica_time_names.c"))
     for s in libc_multibyte_sources() do all.push(s)
+
+    for s in libc_posix_sources() do all.push(s)
 
     for s in libc_float_sources() do all.push(s)
 
@@ -433,6 +441,36 @@ libc_multibyte_sources() -> Buf[CSource]
 
     b
 end libc_multibyte_sources
+
+// POSIX.1-2024's functions that need no system (`docs/libc.md` § POSIX strings, § The environment,
+// § Pseudo-random numbers, § Memory allocation, § POSIX input and output, § Memory streams, § Byte order,
+// § Internet addresses): `string.h`'s and `strings.h`'s, `stdlib.h`'s — the environment, `rand_r` and the
+// 48-bit generator, `posix_memalign`, `reallocarray` and `qsort_r` — `stdio.h`'s getline, asprintf and
+// memory streams, `endian.h`'s byte swaps, and `arpa/inet.h`'s and `netinet/in.h`'s.
+libc_posix_sources() -> Buf[CSource]
+    var b: Buf[CSource] = buf()
+
+    for name in ["memccpy", "memmem", "stpcpy", "stpncpy", "strdup", "strndup", "strerror_r", "strlcat", "strlcpy", "strnlen",
+            "strtok_r"]
+        b.push(core(s"src/string/${name}.c"))
+
+    for name in ["ffs", "ffsl", "ffsll", "strcasecmp", "strncasecmp"] do b.push(core(s"src/strings/${name}.c"))
+
+    for name in ["setenv", "unsetenv", "rand_r", "__mica_rand48", "drand48", "erand48", "lrand48", "nrand48", "mrand48",
+            "jrand48", "srand48", "seed48", "lcong48", "posix_memalign", "reallocarray", "qsort_r"]
+        b.push(core(s"src/stdlib/${name}.c"))
+
+    for name in ["getdelim", "getline", "asprintf", "vasprintf", "__mica_mem_open", "fmemopen", "open_memstream"]
+        b.push(core(s"src/stdio/${name}.c"))
+
+    for name in ["__mica_bswap16", "__mica_bswap32", "__mica_bswap64"] do b.push(core(s"src/endian/${name}.c"))
+
+    for name in ["htonl", "htons", "ntohl", "ntohs", "inet_pton", "inet_ntop"] do b.push(core(s"src/arpa/${name}.c"))
+
+    for name in ["in6addr_any", "in6addr_loopback", "__mica_in6_is"] do b.push(core(s"src/netinet/${name}.c"))
+
+    b
+end libc_posix_sources
 
 // The floating conversions: printf's formatter, scanf's and wscanf's, the work area the formatter shares with
 // strtod, the unpacking and the rounding cores every exact computation starts and ends in,
@@ -852,7 +890,7 @@ alias_member(name: string, target: string) -> AsmFile =
 // the core's `internal/__stdio.h`, `stdlib/__heap.h`, `internal/__fp.h`, `math/__math.h`,
 // `signal/__signal.h` and `time/__time.h`, and the port's `__port.h`.
 val LIBC_INTERNAL_HEADERS = ["src/internal/__stdio.h", "src/stdlib/__heap.h", "src/internal/__fp.h", "src/math/__math.h",
-    "src/signal/__signal.h", "src/time/__time.h", "arch/bitty8/src/__port.h"]
+    "src/signal/__signal.h", "src/time/__time.h", "src/stdlib/__rand48.h", "arch/bitty8/src/__port.h"]
 
 // What the compiler makes of the library source `s`, with the library's headers as `<…>` and the
 // internal headers beside it (`LIBC_INTERNAL_HEADERS`), as a build of the tree finds them on its

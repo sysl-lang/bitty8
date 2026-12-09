@@ -1,0 +1,251 @@
+module sh.sysl.bitty8.libccheck
+@tests
+
+// POSIX.1-2024's string functions that need no system (`docs/libc.md` § POSIX strings): `string.h`'s
+// `strnlen`, `strdup`, `strndup`, `stpcpy`, `stpncpy`, `memccpy`, `memmem`, `strlcpy`, `strlcat`,
+// `strtok_r` and the XSI `strerror_r`, and `strings.h`'s `ffs`, `ffsl`, `ffsll`, `strcasecmp` and
+// `strncasecmp`. Every expected value is worked from POSIX.1-2024 by hand; the tests are mica's own.
+
+import cc.sh.sysl.bitty8.cc.*
+
+// What the string tests may call besides the preludes': `pt` prints a token, or `N` for a null pointer,
+// and a space; `exhaust` takes the whole heap, so that the next allocation fails.
+val posix_prelude = raw"""
+    #include <errno.h>
+    static void pt(const char *t) { ps(t ? t : "N"); putchar(' '); }
+    static void exhaust(void) { while (malloc(256)); while (malloc(16)); while (malloc(0)); }
+    """ + "\n"
+
+// `body` after the preludes and `posix_prelude`, as `libc_expect` runs it.
+posix_expect(body: string, out: string, out32: Option[string] = None, input: string = "", steps: u64 = STEPS) -> B8Run =
+    libc_expect(posix_prelude + body, out, out32 = out32, input = input, steps = steps)
+
+// -- string.h ------------------------------------------------------------------------------------------
+
+// `strnlen` counts to the NUL or to maxlen, whichever comes first, and never reads past maxlen bytes —
+// the array of three bytes has no NUL; `strdup` and `strndup` copy into memory from malloc, `strndup` at
+// most size bytes and always a NUL after them (POSIX.1-2024 strnlen, strdup, strndup).
+@test
+pstr_strnlen_strdup_and_strndup()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char nn[3] = { 'x', 'y', 'z' }, pq[2] = { 'p', 'q' }, *d;
+            pd(strnlen("abc", 5)); pd(strnlen("abc", 3)); pd(strnlen("abc", 2)); pd(strnlen("abc", 0)); pd(strnlen("", 4));
+            pd(strnlen(nn, 3)); nl();
+            d = strdup("hello"); ps(d); pd(strlen(d)); free(d);
+            d = strdup(""); pd(d[0]); free(d);
+            d = strndup("hello", 3); ps(d); pd(strlen(d)); free(d);
+            d = strndup("hi", 10); ps(d); pd(strlen(d)); free(d);
+            d = strndup("hi", 2); ps(d); pd(strlen(d)); free(d);
+            d = strndup("hi", 0); pd(strlen(d)); free(d);
+            d = strndup(pq, 2); ps(d); pd(strlen(d)); free(d); nl();
+            return 0;
+        }
+        """, "3 3 2 0 0 3 \nhello5 0 hel3 hi2 hi2 0 pq2 \n")
+
+// With the heap taken, `strdup` and `strndup` answer a null pointer with ENOMEM.
+@test
+pstr_strdup_and_strndup_without_memory()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            exhaust();
+            errno = 0; pd(strdup("") == NULL); pd(errno == ENOMEM);
+            errno = 0; pd(strndup("abc", 2) == NULL); pd(errno == ENOMEM); nl();
+            return 0;
+        }
+        """, "1 1 1 1 \n")
+
+// `stpcpy` answers the NUL it wrote; `stpncpy` writes exactly n bytes, NULs after a short source, and
+// answers the first NUL it wrote or dst + n when it wrote none: a source that exactly fits, one longer
+// and one a byte short, and n of 0, which writes nothing (POSIX.1-2024 stpcpy, stpncpy).
+@test
+pstr_stpcpy_and_stpncpy()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char b[8], *e;
+            e = stpcpy(b, "abc"); pd((int16_t)(e - b)); pd(*e); ps(b); e = stpcpy(b, ""); pd((int16_t)(e - b)); pd(b[0]); nl();
+            memset(b, 'x', 8); e = stpncpy(b, "ab", 5); pd((int16_t)(e - b)); pm(b, 6);
+            memset(b, 'x', 8); e = stpncpy(b, "abcde", 5); pd((int16_t)(e - b)); pm(b, 6);
+            memset(b, 'x', 8); e = stpncpy(b, "abcdefg", 5); pd((int16_t)(e - b)); pm(b, 6);
+            memset(b, 'x', 8); e = stpncpy(b, "abcd", 5); pd((int16_t)(e - b)); pm(b, 6);
+            memset(b, 'x', 8); e = stpncpy(b, "", 3); pd((int16_t)(e - b)); pm(b, 4);
+            memset(b, 'x', 8); e = stpncpy(b, "abc", 0); pd((int16_t)(e - b)); pm(b, 1);
+            return 0;
+        }
+        """, "3 0 abc0 0 \n2 97 98 0 0 0 120 \n5 97 98 99 100 101 120 \n5 97 98 99 100 101 120 \n" +
+            "4 97 98 99 100 0 120 \n0 0 0 0 120 \n0 120 \n")
+
+// `memccpy` copies up to and including the first (unsigned char)c and answers the byte after its copy,
+// or a null pointer when c is not among the n bytes: c found first, last and one past the end, n of 0,
+// c the NUL, and c given as a negative char (POSIX.1-2024 memccpy).
+@test
+pstr_memccpy()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char b[8];
+            unsigned char hi[3] = { 'a', 0xE9, 'b' };
+            memset(b, 'x', 8); pp(memccpy(b, "hello", 'l', 5), b); pm(b, 5);
+            memset(b, 'x', 8); pp(memccpy(b, "hello", 'z', 5), b); pm(b, 6);
+            memset(b, 'x', 8); pp(memccpy(b, "hello", 'o', 5), b); pm(b, 6);
+            memset(b, 'x', 8); pp(memccpy(b, "hello", 'o', 4), b); pm(b, 5);
+            memset(b, 'x', 8); pp(memccpy(b, "hello", 'h', 0), b); pm(b, 1);
+            memset(b, 'x', 8); pp(memccpy(b, "a\0b", 0, 3), b); pm(b, 3);
+            memset(b, 'x', 8); pp(memccpy(b, hi, (signed char)0xE9, 3), b); pm(b, 3);
+            memset(b, 'x', 8); pp(memccpy(b, hi, 0xE9 + 256, 3), b); pm(b, 3);
+            return 0;
+        }
+        """, "3 104 101 108 120 120 \nN 104 101 108 108 111 120 \n5 104 101 108 108 111 120 \nN 104 101 108 108 120 \n" +
+            "N 120 \n2 97 0 120 \n2 97 233 120 \n2 97 233 120 \n")
+
+// `memmem` finds the first occurrence of the needle's bytes, NULs among them, an empty needle at the
+// start of any haystack, the empty one too; a needle ending exactly at the haystack's end is found and
+// one a byte past it is not, nor one longer than the haystack (POSIX.1-2024 memmem).
+@test
+pstr_memmem()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            const char *h = "abcabcd", *z = "a\0b\0c";
+            pp(memmem(h, 7, "abcd", 4), h); pp(memmem(h, 7, "abc", 3), h); pp(memmem(h, 7, "bca", 3), h);
+            pp(memmem(h, 7, "", 0), h); pp(memmem(h, 0, "", 0), h); pp(memmem(h, 0, "a", 1), h);
+            pp(memmem(h, 7, "cd", 2), h); pp(memmem(h, 6, "cd", 2), h); pp(memmem(h, 3, "abcd", 4), h);
+            pp(memmem(h, 7, "abce", 4), h); pp(memmem(z, 5, "\0c", 2), z); pp(memmem(z, 5, "b\0", 2), z); pp(memmem(h, 7, "d", 1), h); nl();
+            return 0;
+        }
+        """, "3 0 1 0 0 N 5 N N N 3 2 6 \n")
+
+// `strlcpy` copies at most dstsize - 1 bytes and a NUL, none at all for dstsize 0, and answers the
+// length of src: a source that fits, one that exactly fits, one a byte over and one well over, the
+// empty one, and sizes 0 and 1 (POSIX.1-2024 strlcpy).
+@test
+pstr_strlcpy()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char b[6];
+            memset(b, 'x', 6); pd(strlcpy(b, "abc", 6)); pm(b, 6);
+            memset(b, 'x', 6); pd(strlcpy(b, "abcde", 6)); pm(b, 6);
+            memset(b, 'x', 6); pd(strlcpy(b, "abcdef", 6)); pm(b, 6);
+            memset(b, 'x', 6); pd(strlcpy(b, "abcdefgh", 6)); pm(b, 6);
+            memset(b, 'x', 6); pd(strlcpy(b, "", 6)); pm(b, 2);
+            memset(b, 'x', 6); pd(strlcpy(b, "abc", 0)); pm(b, 1);
+            memset(b, 'x', 6); pd(strlcpy(b, "abc", 1)); pm(b, 2);
+            return 0;
+        }
+        """, "3 97 98 99 0 120 120 \n5 97 98 99 100 101 0 \n6 97 98 99 100 101 0 \n8 97 98 99 100 101 0 \n0 0 120 \n" +
+            "3 120 \n3 0 120 \n")
+
+// `strlcat` appends at most dstsize - strlen(dst) - 1 bytes and a NUL where it fits and answers
+// strnlen(dst, dstsize) + strlen(src): an append that fits, exactly fits and is a byte over, an empty
+// src, a dst with no NUL within dstsize — left as it is, its length taken as dstsize — and dstsize equal
+// to dst's length, one more, and 0 (POSIX.1-2024 strlcat).
+@test
+pstr_strlcat()
+    val _ = posix_expect(raw"""
+        static char b[6];
+        static void ab(void) { memset(b, 'x', 6); b[0] = 'a'; b[1] = 'b'; b[2] = 0; }
+        int main(void) {
+            ab(); pd(strlcat(b, "cd", 6)); pm(b, 6);
+            ab(); pd(strlcat(b, "cde", 6)); pm(b, 6);
+            ab(); pd(strlcat(b, "cdef", 6)); pm(b, 6);
+            ab(); pd(strlcat(b, "", 6)); pm(b, 4);
+            memset(b, 'x', 6); pd(strlcat(b, "cd", 6)); pm(b, 6);
+            ab(); pd(strlcat(b, "cd", 2)); pm(b, 4);
+            ab(); pd(strlcat(b, "cd", 3)); pm(b, 4);
+            ab(); pd(strlcat(b, "cd", 0)); pm(b, 4);
+            return 0;
+        }
+        """, "4 97 98 99 100 0 120 \n5 97 98 99 100 101 0 \n6 97 98 99 100 101 0 \n2 97 98 0 120 \n" +
+            "8 120 120 120 120 120 120 \n4 97 98 0 120 \n4 97 98 0 120 \n2 97 98 0 120 \n")
+
+// `strtok_r` keeps each sequence's place in its own pointer, so two strings are taken apart turn and
+// turn about; delimiters are skipped and the one ending a token written over, an empty string or one of
+// delimiters alone has no token, a sequence may change its delimiters, and after the last token a null
+// s answers a null pointer until a new string (POSIX.1-2024 strtok_r).
+@test
+pstr_strtok_r()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char s1[] = "a,b,,c", s2[] = ";x;y;", s3[] = "", s4[] = ",,,", s5[] = "a-b+c", *p1, *p2, *p;
+            pt(strtok_r(s1, ",", &p1)); pt(strtok_r(s2, ";", &p2)); pt(strtok_r(NULL, ",", &p1)); pt(strtok_r(NULL, ";", &p2));
+            pt(strtok_r(NULL, ",", &p1)); pt(strtok_r(NULL, ";", &p2)); pt(strtok_r(NULL, ",", &p1)); pt(strtok_r(NULL, ",", &p1));
+            pm(s1, 6);
+            pt(strtok_r(s3, ",", &p)); pt(strtok_r(NULL, ",", &p)); pt(strtok_r(s4, ",", &p)); pt(strtok_r(NULL, ",", &p));
+            pt(strtok_r(s5, "-", &p)); pt(strtok_r(NULL, "+", &p)); pt(strtok_r(NULL, "+", &p)); pt(strtok_r(NULL, "+", &p)); nl();
+            return 0;
+        }
+        """, "a x b y c N N N 97 0 98 0 44 99 \nN N N N a b c N \n")
+
+// `strerror_r` writes strerror's message and answers 0, or ERANGE when the message and its NUL do not
+// fit — as much as fits written with a NUL, nothing for buflen 0 — or EINVAL for a number errno.h does
+// not have, 0 among them, having written "Unknown error"; errno is left alone. The two numbers POSIX's
+// functions here added have their messages (POSIX.1-2024 strerror_r).
+@test
+pstr_strerror_r()
+    val _ = posix_expect(raw"""
+        int main(void) {
+            char b[64];
+            errno = 7;
+            pd(strerror_r(ENOENT, b, sizeof b)); ps(b); nl();
+            pd(strerror_r(ENOENT, b, 26)); ps(b); nl();
+            pd(strerror_r(ENOENT, b, 25)); ps(b); nl();
+            b[0] = 'Q'; pd(strerror_r(ENOENT, b, 0)); pd(b[0]); nl();
+            pd(strerror_r(12345, b, sizeof b)); ps(b); nl();
+            pd(strerror_r(0, b, sizeof b)); ps(b); nl();
+            pd(strerror_r(-1, b, 3)); ps(b); nl();
+            pd(strerror_r(EOVERFLOW, b, sizeof b)); ps(b); nl();
+            pd(strerror_r(EAFNOSUPPORT, b, sizeof b)); ps(b); nl();
+            pd(errno); nl();
+            return 0;
+        }
+        """, "0 No such file or directory\n0 No such file or directory\n34 No such file or director\n34 81 \n" +
+            "22 Unknown error\n22 Unknown error\n22 Un\n0 Value too large to be stored in data type\n" +
+            "0 Address family not supported by protocol family\n7 \n")
+
+// A program may define a function of POSIX's that the headers declare: its own is the one it links, as
+// every function is a member of its own.
+@test
+pstr_a_program_may_define_its_own()
+    val _ = posix_expect(raw"""
+        #include <strings.h>
+        char *strdup(const char *s) { (void)s; return "mine"; }
+        int ffs(int i) { return i + 100; }
+        ssize_t getline(char **line, size_t *n, FILE *f) { (void)line; (void)n; (void)f; return 77; }
+        int main(void) {
+            ps(strdup("x")); pd(ffs(1)); pd((int16_t)getline(NULL, NULL, stdin)); pt(strndup("ab", 1)); nl();
+            return 0;
+        }
+        """, "mine101 77 a \n")
+
+// -- strings.h -----------------------------------------------------------------------------------------
+
+// `ffs`, `ffsl` and `ffsll` answer the place of the least significant bit set, counting from 1, or 0
+// for 0; the most negative value of each type has only its top bit (POSIX.1-2024 ffs).
+@test
+pstr_ffs_ffsl_and_ffsll()
+    val _ = posix_expect(raw"""
+        #include <strings.h>
+        #include <limits.h>
+        int main(void) {
+            pd(ffs(0)); pd(ffs(1)); pd(ffs(2)); pd(ffs(12)); pd(ffs(-1)); pd(ffs(0x100)); pd(ffs(INT_MIN)); nl();
+            pd(ffsl(0)); pd(ffsl(0x10000L)); pd(ffsl(-2L)); pd(ffsl(LONG_MIN)); nl();
+            pd(ffsll(0)); pd(ffsll(6)); pd(ffsll(1LL << 40)); pd(ffsll(LLONG_MIN)); nl();
+            return 0;
+        }
+        """, "0 1 2 3 1 9 16 \n0 17 2 32 \n0 2 41 64 \n", out32 = Some("0 1 2 3 1 9 32 \n0 17 2 32 \n0 2 41 64 \n"))
+
+// `strcasecmp` and `strncasecmp` compare as strcmp after tolower in the POSIX locale: the 26 letters
+// match either case and nothing else maps — '[' is below 'a' once 'A' is lowered, a byte from 128 up is
+// itself — and `strncasecmp` looks at most n bytes, none for n 0, stopping at a NUL within them
+// (POSIX.1-2024 strcasecmp).
+@test
+pstr_strcasecmp_and_strncasecmp()
+    val _ = posix_expect(raw"""
+        #include <strings.h>
+        int main(void) {
+            sg(strcasecmp("Hello", "hELLO")); sg(strcasecmp("abc", "ABD")); sg(strcasecmp("abd", "ABC")); sg(strcasecmp("ab", "AB C"));
+            sg(strcasecmp("", "")); sg(strcasecmp("a", "")); sg(strcasecmp("[", "A")); sg(strcasecmp("\xE9", "\xC9"));
+            sg(strcasecmp("@", "`")); sg(strcasecmp("Z", "z")); nl();
+            sg(strncasecmp("abcX", "ABCy", 3)); sg(strncasecmp("abcX", "ABCy", 4)); sg(strncasecmp("abc", "ABD", 0));
+            sg(strncasecmp("ab", "AB", 5)); sg(strncasecmp("a", "B", 1)); sg(strncasecmp("abz", "ABQ", 3)); sg(strncasecmp("abz", "ABQ", 2)); nl();
+            return 0;
+        }
+        """, "= < > < = > < > < = \n= < = = < > = \n")

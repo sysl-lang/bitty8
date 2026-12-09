@@ -1,0 +1,199 @@
+module sh.sysl.bitty8.libccheck
+@tests
+
+// POSIX.1-2024's byte order and Internet addresses (`docs/libc.md` § Byte order, § Internet addresses):
+// `endian.h`, `arpa/inet.h`'s byte-order functions, `inet_pton` and `inet_ntop`, and what `netinet/in.h`
+// and `sys/socket.h` define that needs no system. Every expected value is worked by hand from
+// POSIX.1-2024, RFC 4291 (the address text forms) and RFC 5952 (the text inet_ntop writes); the tests
+// are mica's own.
+
+import cc.sh.sysl.bitty8.cc.*
+
+// -- endian.h --------------------------------------------------------------------------------------------
+
+// The target is little-endian: the le conversions are the value, cast to the width, and the be ones
+// swap its bytes, so a value made big-endian lies most significant byte first in memory; each macro
+// reads its argument once; BYTE_ORDER is LITTLE_ENDIAN in #if (POSIX.1-2024 endian.h).
+@test
+pnet_endian_h()
+    val _ = posix_expect(raw"""
+        #include <endian.h>
+        int main(void) {
+            uint32_t v = htobe32(0x11223344ul);
+            uint64_t w = htobe64(0x0102030405060708ull);
+            int i = 0;
+        #if BYTE_ORDER == LITTLE_ENDIAN && LITTLE_ENDIAN != BIG_ENDIAN
+            ps("le ");
+        #endif
+            pu(htobe16(0x1234)); pu(be16toh(0x3412)); pu(htole16(0x1234)); pu(le16toh(0x12345)); nl();
+            pm(&v, 4); printf("%lx %lx %lx \n", (unsigned long)be32toh(v), (unsigned long)htole32(0x11223344ul), (unsigned long)le32toh(0x11223344ul));
+            pm(&w, 8); printf("%llx %llx %llx \n", (unsigned long long)be64toh(w), (unsigned long long)htole64(5), (unsigned long long)le64toh(w));
+            htobe16(i++); be32toh(i++); htobe64(i++); htole16(i++); pd(i); nl();
+            return 0;
+        }
+        """, "le 13330 4660 4660 9029 \n17 34 51 68 \n11223344 11223344 11223344 \n1 2 3 4 5 6 7 8 \n" +
+            "102030405060708 5 807060504030201 \n4 \n")
+
+// htonl and htons put a host value into network byte order — most significant byte first in memory —
+// and ntohl and ntohs take it back (POSIX.1-2024 htonl).
+@test
+pnet_byte_order_functions()
+    val _ = posix_expect(raw"""
+        #include <arpa/inet.h>
+        int main(void) {
+            uint32_t l = htonl(0x01020304ul);
+            uint16_t s = htons(0x0102);
+            pm(&l, 4); pm(&s, 2);
+            printf("%lx %x %lx %x \n", (unsigned long)ntohl(l), (unsigned)ntohs(s), (unsigned long)htonl(0xFF000000ul), (unsigned)ntohs(0xFF00));
+            return 0;
+        }
+        """, "1 2 3 4 \n1 2 \n1020304 102 ff ff \n")
+
+// -- inet_pton -------------------------------------------------------------------------------------------
+
+// `inet_pton` of AF_INET: exactly four parts of one to three decimal digits, each at most 255, leading
+// zeros allowed and read as decimal; every other text answers 0 and leaves dst alone — 256, three or
+// five parts, an empty part, four digits, blanks, hexadecimal, a sign; an unknown family answers -1 with
+// EAFNOSUPPORT (POSIX.1-2024 inet_pton).
+@test
+pnet_inet_pton_ipv4()
+    val _ = posix_expect(raw"""
+        #include <arpa/inet.h>
+        static unsigned char a[4];
+        static void v4(const char *s) { memset(a, 0xAA, 4); pd(inet_pton(AF_INET, s, a)); if (a[0] != 0xAA) pm(a, 4); }
+        int main(void) {
+            v4("192.168.1.255"); v4("0.0.0.0"); v4("255.255.255.255"); v4("001.010.000.255"); v4("1.2.3.04");
+            v4("256.1.1.1"); v4("1.2.3.256"); v4("1.2.3"); v4("1.2.3.4.5"); v4("1.2.3."); v4(".1.2.3"); v4("1..2.3");
+            v4("0001.2.3.4"); v4("1.2.3.4 "); v4(" 1.2.3.4"); v4(""); v4("0x1.2.3.4"); v4("1.2.3.-4"); v4("a.b.c.d"); v4("+1.2.3.4"); nl();
+            errno = 0; pd(inet_pton(99, "1.2.3.4", a)); pd(errno == EAFNOSUPPORT); nl();
+            return 0;
+        }
+        """, "1 192 168 1 255 \n1 0 0 0 0 \n1 255 255 255 255 \n1 1 10 0 255 \n1 1 2 3 4 \n" +
+            "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \n-1 1 \n")
+
+// `inet_pton` of AF_INET6: eight groups of one to four hexadecimal digits, either case; one "::" for
+// one or more zero groups, at the start, the middle or the end, or the whole address; the last 32 bits
+// as an AF_INET address, with or without "::" (POSIX.1-2024 inet_pton, RFC 4291 §2.2).
+@test
+pnet_inet_pton_ipv6()
+    val _ = posix_expect(raw"""
+        #include <arpa/inet.h>
+        static unsigned char a[16];
+        static void v6(const char *s) { memset(a, 0xAA, 16); pd(inet_pton(AF_INET6, s, a)); if (a[0] != 0xAA) pm(a, 16); }
+        int main(void) {
+            v6("::"); v6("::1"); v6("1::"); v6("2001:db8::8a2e:370:7334"); v6("2001:0DB8:0000:0000:0000:0000:1428:57aB");
+            v6("1:2:3:4:5:6:7:8"); v6("::ffff:192.0.2.1"); v6("1:2:3:4:5:6:1.2.3.4"); v6("::1.2.3.4"); v6("1:2:3:4:5:6:7::");
+            v6("::2:3:4:5:6:7:8"); v6("fFfF::0"); nl();
+            return 0;
+        }
+        """, "1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \n1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 \n1 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \n" +
+            "1 32 1 13 184 0 0 0 0 0 0 138 46 3 112 115 52 \n1 32 1 13 184 0 0 0 0 0 0 0 0 20 40 87 171 \n" +
+            "1 0 1 0 2 0 3 0 4 0 5 0 6 0 7 0 8 \n1 0 0 0 0 0 0 0 0 0 0 255 255 192 0 2 1 \n" +
+            "1 0 1 0 2 0 3 0 4 0 5 0 6 1 2 3 4 \n1 0 0 0 0 0 0 0 0 0 0 0 0 1 2 3 4 \n1 0 1 0 2 0 3 0 4 0 5 0 6 0 7 0 0 \n" +
+            "1 0 0 0 2 0 3 0 4 0 5 0 6 0 7 0 8 \n1 255 255 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \n\n")
+
+// What `inet_pton` of AF_INET6 refuses, answering 0 and leaving dst alone: ":::", "::" twice, nine
+// groups or seven without "::", five digits, eight groups with "::", a lone colon at either end, a
+// character that is no digit, an AF_INET address too late or not last or wrong, an AF_INET address
+// alone, and the empty text (POSIX.1-2024 inet_pton).
+@test
+pnet_inet_pton_ipv6_refusals()
+    val _ = posix_expect(raw"""
+        #include <arpa/inet.h>
+        static unsigned char a[16];
+        static void v6(const char *s) { memset(a, 0xAA, 16); pd(inet_pton(AF_INET6, s, a)); if (a[0] != 0xAA) pm(a, 16); }
+        int main(void) {
+            v6(":::"); v6("1::2::3"); v6("::1::"); v6("1:2:3:4:5:6:7:8:9"); v6("1:2:3:4:5:6:7"); v6("12345::"); v6("1:2:3:4::5:6:7:8");
+            v6("1::2:3:4:5:6:7:8"); v6(":1:2:3:4:5:6:7:8"); v6("1:2:3:4:5:6:7:8:"); v6("1::2:"); v6("g::"); v6("1:2:3:4:5:6:7:1.2.3.4");
+            v6("::1.2.3"); v6("::1.2.3.4:5"); v6("::256.1.1.1"); v6("1.2.3.4"); v6(""); v6(":"); v6("1: :2"); nl();
+            return 0;
+        }
+        """, "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 \n")
+
+// -- inet_ntop -------------------------------------------------------------------------------------------
+
+// `inet_ntop` of AF_INET writes d.d.d.d; of AF_INET6 as RFC 5952 recommends — lowercase, no leading
+// zeros, the longest run of two or more zero groups as "::" and of two runs as long the first, a single
+// zero group as 0, an IPv4-mapped address in its mixed form; when the text and its NUL do not fit it
+// answers a null pointer with ENOSPC and writes nothing — exactly fitting and one byte short — and of an
+// unknown family EAFNOSUPPORT (POSIX.1-2024 inet_ntop, RFC 5952 §4-5).
+@test
+pnet_inet_ntop()
+    val _ = posix_expect(raw"""
+        #include <arpa/inet.h>
+        static char t[INET6_ADDRSTRLEN];
+        static void n6(const char *s) { unsigned char a[16]; inet_pton(AF_INET6, s, a); pt(inet_ntop(AF_INET6, a, t, sizeof t)); }
+        int main(void) {
+            unsigned char a4[4] = { 192, 168, 1, 255 }, z4[4] = { 0, 0, 0, 0 }, f4[4] = { 255, 255, 255, 255 };
+            unsigned char x6[16];
+            pt(inet_ntop(AF_INET, a4, t, sizeof t)); pt(inet_ntop(AF_INET, z4, t, sizeof t)); pt(inet_ntop(AF_INET, f4, t, 16));
+            t[0] = 'Q'; errno = 0; pd(inet_ntop(AF_INET, f4, t, 15) == NULL); pd(errno == ENOSPC); pd(t[0]);
+            errno = 0; pd(inet_ntop(AF_INET, f4, t, 0) == NULL); pd(errno == ENOSPC); nl();
+            n6("::"); n6("::1"); n6("2001:db8::1"); n6("2001:db8:0:0:1:0:0:1"); n6("2001:db8:0:1:1:1:1:1"); nl();
+            n6("2001:0:0:1:0:0:0:1"); n6("1:0:0:0:0:0:0:0"); n6("::ffff:192.0.2.1"); n6("::ffff:0:0"); n6("::fffe:1.2.3.4"); nl();
+            n6("1:2:3:4:5:6:7:8"); n6("0001:00A0:0:0:0:0:0:BCDE"); n6("1:0:2:0:3:0:4:0"); n6("0:0:1:0:0:0:1:0"); nl();
+            inet_pton(AF_INET6, "ABCD:EF01:2345:6789:ABCD:EF01:2345:6789", x6); pt(inet_ntop(AF_INET6, x6, t, 40));
+            t[0] = 'Q'; errno = 0; pd(inet_ntop(AF_INET6, x6, t, 39) == NULL); pd(errno == ENOSPC); pd(t[0]);
+            errno = 0; pd(inet_ntop(7, x6, t, sizeof t) == NULL); pd(errno == EAFNOSUPPORT); nl();
+            return 0;
+        }
+        """, "192.168.1.255 0.0.0.0 255.255.255.255 1 1 81 1 1 \n:: ::1 2001:db8::1 2001:db8::1:0:0:1 2001:db8:0:1:1:1:1:1 \n" +
+            "2001:0:0:1::1 1:: ::ffff:192.0.2.1 ::ffff:0.0.0.0 ::fffe:102:304 \n1:2:3:4:5:6:7:8 1:a0::bcde 1:0:2:0:3:0:4:0 0:0:1::1:0 \n" +
+            "abcd:ef01:2345:6789:abcd:ef01:2345:6789 1 1 81 1 1 \n")
+
+// -- netinet/in.h and sys/socket.h ------------------------------------------------------------------------
+
+// The types and constants: arpa/inet.h alone makes AF_INET and AF_INET6 visible, through netinet/in.h
+// and sys/socket.h; socklen_t has 32 bits; the structures have the members and sizes POSIX gives them;
+// INADDR_ANY and INADDR_BROADCAST, the protocol numbers, the text lengths, and in6addr_any and
+// in6addr_loopback with the initializers they are made from (POSIX.1-2024 netinet/in.h, sys/socket.h).
+@test
+pnet_netinet_in_h()
+    val _ = posix_expect(raw"""
+        #include <arpa/inet.h>
+        int main(void) {
+            struct sockaddr_in s;
+            struct in6_addr any = IN6ADDR_ANY_INIT, lo = IN6ADDR_LOOPBACK_INIT;
+            s.sin_family = AF_INET; s.sin_port = htons(80); s.sin_addr.s_addr = INADDR_BROADCAST;
+            pd(AF_UNSPEC); pd(AF_INET); pd(AF_INET6); pd(AF_UNIX); pd(sizeof(socklen_t)); pd(sizeof(sa_family_t)); pd(sizeof(struct sockaddr)); nl();
+            pd(sizeof(struct sockaddr_in)); pd(sizeof(struct sockaddr_in6)); pd(sizeof(struct sockaddr_storage) >= sizeof(struct sockaddr_in6));
+            pd(sizeof(struct in6_addr)); pd(sizeof(in_port_t)); pd(sizeof(in_addr_t)); pd(INET_ADDRSTRLEN); pd(INET6_ADDRSTRLEN); nl();
+            pd(INADDR_ANY == 0); pd(INADDR_BROADCAST == 0xFFFFFFFFul); pd(s.sin_addr.s_addr == 0xFFFFFFFFul); pd(s.sin_port == 0x5000);
+            pd(IPPROTO_IP); pd(IPPROTO_ICMP); pd(IPPROTO_TCP); pd(IPPROTO_UDP); pd(IPPROTO_IPV6); pd(IPPROTO_RAW); nl();
+            pd(!memcmp(&any, &in6addr_any, 16)); pd(!memcmp(&lo, &in6addr_loopback, 16)); pd(in6addr_loopback.s6_addr[15]); pd(lo.s6_addr[14]); nl();
+            return 0;
+        }
+        """, "0 2 10 1 4 2 16 \n8 28 1 16 2 4 16 46 \n1 1 1 1 0 1 6 17 41 255 \n1 1 1 0 \n")
+
+// The IN6_IS_ADDR_ tests, each against addresses in and just outside its range (RFC 4291 §2.4-2.7,
+// RFC 3493 §6.4): :: is unspecified alone, ::1 the loopback, ff00::/8 multicast with its scope in the
+// low four bits of the second byte, fe80::/10 link-local and fec0::/10 site-local, ::ffff:0:0/96
+// IPv4-mapped, ::/96 IPv4-compatible but for :: and ::1. Each test reads its argument once.
+@test
+pnet_in6_is_addr()
+    val _ = posix_expect(raw"""
+        #include <arpa/inet.h>
+        static struct in6_addr a;
+        static void is(const char *s) {
+            inet_pton(AF_INET6, s, &a);
+            pd(IN6_IS_ADDR_UNSPECIFIED(&a)); pd(IN6_IS_ADDR_LOOPBACK(&a)); pd(IN6_IS_ADDR_MULTICAST(&a)); pd(IN6_IS_ADDR_LINKLOCAL(&a));
+            pd(IN6_IS_ADDR_SITELOCAL(&a)); pd(IN6_IS_ADDR_V4MAPPED(&a)); pd(IN6_IS_ADDR_V4COMPAT(&a)); pd(IN6_IS_ADDR_MC_NODELOCAL(&a));
+            pd(IN6_IS_ADDR_MC_LINKLOCAL(&a)); pd(IN6_IS_ADDR_MC_SITELOCAL(&a)); pd(IN6_IS_ADDR_MC_ORGLOCAL(&a)); pd(IN6_IS_ADDR_MC_GLOBAL(&a));
+            ps(s); nl();
+        }
+        int main(void) {
+            struct in6_addr list[2];
+            int i = 0;
+            is("::"); is("::1"); is("::2"); is("::0.0.1.0"); is("::1.2.3.4"); is("::ffff:1.2.3.4"); is("::1:ffff:1.2.3.4");
+            is("fe80::1"); is("febf::1"); is("fec0::1"); is("feff::1"); is("fe7f::1"); is("ff01::1"); is("ff02::1"); is("ff05::1");
+            is("ff08::1"); is("ff0e::1"); is("ff1e::1"); is("ff00::1"); is("fe00::");
+            memset(list, 0, sizeof list); pd(IN6_IS_ADDR_UNSPECIFIED(&list[i++])); pd(i); nl();
+            return 0;
+        }
+        """, "1 0 0 0 0 0 0 0 0 0 0 0 ::\n0 1 0 0 0 0 0 0 0 0 0 0 ::1\n0 0 0 0 0 0 1 0 0 0 0 0 ::2\n" +
+            "0 0 0 0 0 0 1 0 0 0 0 0 ::0.0.1.0\n0 0 0 0 0 0 1 0 0 0 0 0 ::1.2.3.4\n0 0 0 0 0 1 0 0 0 0 0 0 ::ffff:1.2.3.4\n" +
+            "0 0 0 0 0 0 0 0 0 0 0 0 ::1:ffff:1.2.3.4\n0 0 0 1 0 0 0 0 0 0 0 0 fe80::1\n0 0 0 1 0 0 0 0 0 0 0 0 febf::1\n" +
+            "0 0 0 0 1 0 0 0 0 0 0 0 fec0::1\n0 0 0 0 1 0 0 0 0 0 0 0 feff::1\n0 0 0 0 0 0 0 0 0 0 0 0 fe7f::1\n" +
+            "0 0 1 0 0 0 0 1 0 0 0 0 ff01::1\n0 0 1 0 0 0 0 0 1 0 0 0 ff02::1\n0 0 1 0 0 0 0 0 0 1 0 0 ff05::1\n" +
+            "0 0 1 0 0 0 0 0 0 0 1 0 ff08::1\n0 0 1 0 0 0 0 0 0 0 0 1 ff0e::1\n0 0 1 0 0 0 0 0 0 0 0 1 ff1e::1\n" +
+            "0 0 1 0 0 0 0 0 0 0 0 0 ff00::1\n0 0 0 0 0 0 0 0 0 0 0 0 fe00::\n1 1 \n")
