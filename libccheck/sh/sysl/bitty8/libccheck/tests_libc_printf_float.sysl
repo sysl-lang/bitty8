@@ -5,14 +5,10 @@ import sysl.buf.{Buf, buf}
 import cc.sh.sysl.bitty8.cc.*
 import e2e.sh.sysl.bitty8.e2e.{linked_program, run_program}
 
-// The printf family's floating conversions (`docs/libc.md` § Floating conversions). Every program whose
-// answer C99 fixes is held, with the peephole pass on and off and with `-mint32` (`libc_expect`), to
-// what host clang's printf printed for it, captured once into `tests_libc_printf_float_vectors.sysl`:
-// that printf is correctly rounded (`pff_correctly_rounded_against_exact_digits` holds this one to
-// exact digits written in), so there is one right answer. Where the host departs from C99 — it prints a
-// NaN without its sign or the `+` and space flags, and rounds `%a`'s halfway cases toward zero — the
-// program is held to the text (`pff_only`). Values are written as bit patterns, so no constant of the
-// program can differ.
+// The printf family's floating conversions (`docs/libc.md` § Floating conversions) as Bitty8 builds
+// and links them. What printf prints is mica's own suite (`libc/tests/printf_float/`, written by its
+// oracle `libc/tests/gen/printf_float.sysl`); here, the same programs over the portable core, and which
+// members a program links.
 
 // What a floating sweep may call: `db` makes a double from its bits.
 private val pff_prelude = raw"""
@@ -50,31 +46,15 @@ private sweep(values: []const string, formats: []const string) -> string
     b + "    return 0;\n}\n"
 end sweep
 
-// `body` after the preludes, compiled by this compiler alone for both widths of `int`, with the
-// peephole pass on and off, over the whole C library built the same way: each must print `expected`.
-private pff_only(body: string, expected: string)
-    val _ = expect_run(prelude + pff_prelude + body, expected, library = Library.Whole)
-
-// `body` after the preludes, run by `libc_expect`: it must print `want`'s lines.
-private pff_expect(want: []const string, body: string)
-    val _ = libc_expect(pff_prelude + body, lines_text(want))
-
 // `s` as a C bit pattern constant.
 private bits(u: u64) -> string = f"db(0x${u}%016XULL)"
 
 // The doubles at the edges: the zeros, the least and greatest subnormals and their neighbours, the
-// least normal, the greatest finite, ±1, the infinities, decimal halfway points that are exact in
-// binary, and powers of 10 and 2 near the ends of the range.
+// least normal, the greatest finite, ±1 and the infinities.
 private val edges = [
     bits(0), bits(0x8000_0000_0000_0000), bits(1), bits(2), bits(3), bits(0x000F_FFFF_FFFF_FFFF), bits(0x0010_0000_0000_0000),
     bits(0x0010_0000_0000_0001), bits(0x7FEF_FFFF_FFFF_FFFF), bits(0x7FEF_FFFF_FFFF_FFFE), bits(0x3FF0_0000_0000_0000),
     bits(0xBFF0_0000_0000_0000), bits(0x7FF0_0000_0000_0000), bits(0xFFF0_0000_0000_0000)]
-
-private val halfway = ["0.5", "1.5", "2.5", "3.5", "-2.5", "0.125", "0.375", "0.25", "9.5", "99.5", "999.5", "0.0625", "1e21 + 0.5 * 0",
-    "12345.5", "1.25", "-0.75", "4503599627370496.5", "9007199254740993.0"]
-
-private val tens = ["1e15", "1e16", "1e17", "1e21", "1e22", "1e23", "1e300", "1e308", "1e-5", "1e-300", "1e-307", "1e-308", "1e-310",
-    "1e-320", "1e-323", "0x1p1023", "0x1p-1022", "0x1p-1074", "0x1p52", "0x1p53", "0x1p64", "0x1.fffffffffffffp-1"]
 
 // -- digits known independently -------------------------------------------------------------------
 
@@ -90,15 +70,10 @@ private val five_to_the_1074 =
     "7017972677717585125660551199131504891101451037862738167250955837389733598993664809941164205702637090" +
     "279242767544565229087538682506419718265533447265625"
 
-// This printf against values whose digits are known independently — 2^-1074 is 5^1074 / 10^1074,
-// whose 751 digits are above; 0.1 is 3602879701896397 / 2^55; 1e23's double is the one below it — and
-// halfway cases rounding to even. Host clang's printf printed the same when the vectors were captured,
-// which is what makes its captured answers right ones.
-@test
-pff_correctly_rounded_against_exact_digits()
-    exact_digits(Library.Core)
-
-// The program of `pff_correctly_rounded_against_exact_digits`, over `library`.
+// mica's `pff_correctly_rounded_against_exact_digits` (`libc/tests/gen/printf_float.sysl`) over
+// `library`: printf against values whose digits are known independently — 2^-1074 is 5^1074 /
+// 10^1074, whose 751 digits are above; 0.1 is 3602879701896397 / 2^55; 1e23's double is the one below
+// it — and halfway cases rounding to even.
 private exact_digits(library: Library, steps: u64 = STEPS)
     val d = five_to_the_1074
     var want = d[0..<1] + "." + d[1..<d.len]
@@ -118,169 +93,9 @@ private exact_digits(library: Library, steps: u64 = STEPS)
         steps = steps, library = library)
 end exact_digits
 
-// -- the design ----------------------------------------------------------------------------------
-
-// Every conversion with every flag, a width and a precision, each alone and in combination, and `*`
-// for either: C99 §7.19.6.1's rules for e, f, g and a — the precision's defaults, `#` keeping the
-// point and g's zeros, `0` after the sign and the `0x`, `-` beating `0`, a negative `*` precision as
-// none.
-@test
-pff_conversions_flags_widths_and_precisions()
-    pff_expect(pff_conversions_flags_widths_and_precisions_out, raw"""
-        int main(void) {
-            double a = 1.5, b = -0.1, c = 123.456, d = 1e-5, z = 0.0, m = -0.0, h = 255.0, q = 1.0 / 3;
-            printf("[%f][%e][%g][%a][%F][%E][%G][%A]\n", c, c, c, c, c, c, c, c);
-            printf("[%f][%e][%g][%a][%f][%e][%g][%a]\n", z, z, z, z, m, m, m, m);
-            printf("[%.0f][%.1f][%.3f][%.10f][%.20f][%.0e][%.1e][%.10e][%.20e]\n", q, q, q, q, q, q, q, q, q);
-            printf("[%.0g][%.1g][%.2g][%.3g][%.10g][%.17g][%.20g][%g][%g]\n", c, c, c, c, c, c, c, d, 1e-4);
-            printf("[%#f][%#.0f][%#e][%#.0e][%#g][%#.0g][%#.3g][%#a][%#.0a][%#x]\n", a, a, a, a, a, a, a, a, 1.0, 0);
-            printf("[%+f][% f][%+e][% e][%+g][% g][%+a][% a][%+ f][% +e]\n", a, a, b, b, a, b, h, h, a, a);
-            printf("[%12f][%-12f][%012f][%+012.3f][% 012.3e][%-+15.4e][%015g][%#015.3g][%20a][%-20A][%020a][%-020a]\n",
-                b, b, b, a, a, c, c, d, h, h, h, h);
-            printf("[%012e][%012g][%012a][%-012e][%0-12f][%-0+12f][%06.0f][%6.2e]\n", -c, -c, -h, c, a, a, -0.5, 1e100);
-            printf("[%*.*f][%-*.*e][%.*g][%*f][%.*f][%.*e]\n", 10, 3, c, 12, 2, a, -1, q, -10, a, 0, 2.5, 2, 9.995);
-            printf("[%lf][%Lf][%Le][%Lg][%La][%lg]\n", a, (long double)c, (long double)d, (long double)q, (long double)h, q);
-            printf("[%5.1f][%-8.2e|][%+.3g][% .0e][%.0e][%.0e]\n", m, z, -1e-10, 9.5, 1.5, 2.5);
-            printf("[%g][%g][%g][%g][%g][%g][%G][%g][%g][%g]\n", 100000.0, 1000000.0, 0.0001, 0.00001, 123456789.0, 1e100, 1e-100, 9.9999995, 999999.5, 0.00009999995);
-            printf("[%.1g][%.2g][%#.1g][%#g][%g][%.3g][%#.3g][%g]\n", 9.5, 99.5, 0.0, 0.0, 1e-4, 1e-5, 100.0, 1e15);
-            return 0;
-        }
-        """)
-
-// The value is m · 2^e built exactly: an integer part from doublings of m and a fraction from halvings,
-// each digit as the exact expansion has it. Long expansions in full — every digit of 2^-1074, of the
-// greatest subnormal and of the greatest double, and 309-digit integers.
-@test
-pff_exact_expansions_in_full()
-    pff_expect(pff_exact_expansions_in_full_out, raw"""
-        int main(void) {
-            printf("%.1074f\n", db(1));
-            printf("%.766e\n", db(0x000FFFFFFFFFFFFFull));
-            printf("%f\n%.0f\n", db(0x7FEFFFFFFFFFFFFFull), 1e308);
-            printf("%.40e|%.40e|%.30f\n", db(1), db(2), 1e-300);
-            return 0;
-        }
-        """)
-
-// The rounding of the exact digits, to nearest with ties to even, at every place: halfway values that
-// binary holds exactly round to the even digit, values just off halfway round away from it, and a
-// carry runs through nines into a new digit (9.995 → 10.00, 999999.5 → 1e+06), moving e's exponent
-// and g's choice of style.
-@test
-pff_rounding_ties_to_even_and_carries()
-    val want = pff_rounding_ties_to_even_and_carries_out
-
-    sweeps(halfway, ["%.0f", "%.1f", "%.2f", "%.0e", "%.1e", "%.3g", "%.1g", "%.17g"], halfway.len, want[0..<halfway.len])
-    sweeps(["9.995", "99.995", "0.95", "0.995", "9.5", "99999.95", "999999.5", "9.9999999999999999e22", "0.000095",
-        "0.0000999999"], ["%.2f", "%.1f", "%.0f", "%.2e", "%.1e", "%.0e", "%g", "%.2g", "%.1g", "%#.2g"], 10, want[halfway.len..<want.len])
-
-// `%a`: the exact hexadecimal significand, a subnormal normalized to a leading 1, zero as 0x0p+0, with a
-// precision rounded to nearest with ties to even — `%.0a` of 1.5 is 0x2p+0 — the leading digit
-// becoming 2 rather than the exponent moving. The host rounds a tie toward zero, so the ties are held
-// to C99's correct rounding here; the rest of `%a` is held to the host in the sweeps.
-@test
-pff_hex_conversions_round_to_even()
-    pff_only(raw"""
-        int main(void) {
-            printf("[%.0a][%.0a][%.0a][%.0a][%.0a][%.1a][%.1a][%.1a][%.1a]\n", 1.5, 2.5, 3.0, 0x1.4p0, 0x1.cp0, 0x1.18p0, 0x1.28p0, 0x1.38p0, 0x1.f8p0);
-            printf("[%.2a][%.12a][%.12a][%.0a][%.1a][%.3a][%.0A]\n", 0x1.ff8p0, 0x1.0000000000008p0, 0x1.0000000000018p0, db(1), db(3), db(0x000FFFFFFFFFFFFFull), -1.5);
-            printf("[%.13a][%.20a][%a][%a][%A][%.0a][%#.0a]\n", 0.1, 0.1, db(0x000FFFFFFFFFFFFFull), db(1), -db(2), 0.0, 0.0);
-            return 0;
-        }
-        """, "[0x2p+0][0x1p+1][0x2p+1][0x1p+0][0x2p+0][0x1.2p+0][0x1.2p+0][0x1.4p+0][0x2.0p+0]\n" +
-        "[0x2.00p+0][0x1.000000000000p+0][0x1.000000000002p+0][0x1p-1074][0x1.8p-1073][0x2.000p-1023][-0X2P+0]\n" +
-        "[0x1.999999999999ap-4][0x1.999999999999a0000000p-4][0x1.ffffffffffffep-1023][0x1p-1074][-0X1P-1073][0x0p+0][0x0.p+0]\n")
-
-// C99 §7.19.6.1p8: an infinity is [-]inf and a NaN [-]nan, uppercase for F, E, G and A, a sign and the
-// `+` and space flags as for any value, and `0` padding with spaces. The host agrees for infinities,
-// and prints a NaN with no sign at all, so NaNs are held to the text.
-@test
-pff_infinities_and_nans()
-    val _ = libc_expect(pff_prelude + raw"""
-        int main(void) {
-            double i = db(0x7FF0000000000000ull);
-            printf("[%f][%e][%g][%a][%F][%E][%G][%A][%f][%+f][% f][%010f][%-10f|][%+010F][%.3f][%#g]\n", i, i, i, i, i, i, i, i, -i, i, i, i, i, i, i, i);
-            return 0;
-        }
-        """, "[inf][inf][inf][inf][INF][INF][INF][INF][-inf][+inf][ inf][       inf][inf       |][      +INF][inf][inf]\n")
-    pff_only(raw"""
-        int main(void) {
-            double n = db(0x7FF8000000000000ull), q = db(0xFFF8000000000001ull);
-            printf("[%f][%e][%g][%a][%F][%E][%G][%A]\n", n, n, n, n, n, n, n, n);
-            printf("[%f][%+f][% f][%010f][%-6f|][%+e][%F][%.2f]\n", q, n, n, n, n, q, q, q);
-            return 0;
-        }
-        """, "[nan][nan][nan][nan][NAN][NAN][NAN][NAN]\n[-nan][+nan][ nan][       nan][nan   |][-nan][-NAN][-nan]\n")
-
-// -- the edges ------------------------------------------------------------------------------------
-
-private val edge_formats = ["%f", "%e", "%g", "%a", "%.0f", "%.1e", "%.17g", "%.3g", "%#.0e", "%+.2f", "% .4e", "%-14.3g", "%014.2e", "%G",
-    "%E", "%A", "%.20e"]
-
-// The edge set under every conversion and the common precisions and flags, in programs whose
-// expansions fit one run's instruction budget.
-@test
-pff_edges_small()
-    sweeps([edges[0], edges[1], edges[10], edges[11], edges[12], edges[13]], edge_formats, 6, pff_edges_small_out)
-
-@test
-pff_edges_least_subnormals()
-    sweeps([edges[2], edges[3], edges[4]], least_subnormal_formats, 1, pff_edges_least_subnormals_out)
-
+// The formats of mica's `pff_edges_least_subnormals` and `pff_edges_greatest`.
 private val least_subnormal_formats = ["%e", "%g", "%.17g", "%.40e", "%a", "%.0e", "%E"]
-
-@test
-pff_edges_around_dbl_min()
-    sweeps([edges[5], edges[6], edges[7]], ["%e", "%.17g", "%g", "%a", "%.30e", "%.3G"], 1, pff_edges_around_dbl_min_out)
-
-@test
-pff_edges_greatest()
-    sweeps([edges[8], edges[9]], greatest_formats, 1, pff_edges_greatest_out)
-
 private val greatest_formats = ["%e", "%.17g", "%g", "%a", "%.0f", "%f", "%#.3e", "%.30e", "%G"]
-
-@test
-pff_powers_of_ten()
-    val want = pff_powers_of_ten_out
-
-    sweeps(tens[0..<6], ["%e", "%.17g", "%f", "%g", "%a", "%.0e", "%.25e"], 6, want[0..<6])
-    sweeps(tens[6..<8], ["%e", "%.17g", "%g", "%a", "%.0f"], 1, want[6..<8])
-    sweeps(tens[8..<15], ["%e", "%.17g", "%g", "%a", "%.20e"], 2, want[8..<15])
-
-@test
-pff_powers_of_two()
-    sweeps(tens[15..<22], ["%e", "%.17g", "%g", "%a", "%.20e"], 2, pff_powers_of_two_out)
-
-// -- random doubles -------------------------------------------------------------------------------
-
-// The next state of a 64-bit linear congruential generator (Knuth's MMIX constants).
-private next_random(s: u64) -> u64 = s *% 6364136223846793005 +% 1442695040888963407
-
-// `n` random finite doubles from `seed`: with `wide`, any exponent at all; otherwise exponents within
-// 2^±64, where most printing happens.
-private random_doubles(seed: u64, n: int, wide: bool) -> Buf[string]
-    var s = seed
-    var out: Buf[string] = buf()
-
-    while out.len() < usize(n)
-        s = next_random(s)
-
-        var u = s
-
-        if !wide then u = (u & 0x800F_FFFF_FFFF_FFFF) | ((1023 - 64 + ((s >> 40) % 129)) << 52)
-
-        if ((u >> 52) & 0x7FF) != 0x7FF then out.push(bits(u))
-
-    out
-end random_doubles
-
-@test
-pff_random_doubles_near_one()
-    sweeps(random_doubles(12345, 24, false).view(), ["%.17g", "%e", "%.3f", "%g", "%a", "%.10e"], 24, pff_random_doubles_near_one_out)
-
-@test
-pff_random_doubles_of_any_exponent()
-    sweeps(random_doubles(987654321, 16, true).view(), ["%.17g", "%.25e", "%a", "%g"], 2, pff_random_doubles_of_any_exponent_out)
 
 // -- the portable core alone ----------------------------------------------------------------------
 
