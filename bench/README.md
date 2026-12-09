@@ -30,19 +30,20 @@ The programs are compiled into a temporary directory; nothing is written into th
 
 ## Baseline
 
-Measured at dev b9fae39 (ISA revision 2; b8cc with the revision's instructions, division and
-multiplication by a constant inline; the runtime helpers rewritten on the 16-bit operations on D):
+Measured when `bench/` was added, on dev 6611075 with mica at 545a9a9 (ISA revision 2; b8cc with the
+revision's instructions, division and multiplication by a constant inline; the runtime helpers
+rewritten on the 16-bit operations on D):
 
 | Program | Executed | Compiled C | Assembly |
 | --- | ---: | ---: | ---: |
-| prog | 138,455 | 94,040 | 44,415 |
-| sieve | 925,955 | 901,819 | 24,136 |
-| calc | 227,909 | 185,971 | 41,938 |
-| words | 387,440 | 381,144 | 6,296 |
-| longs | 492,226 | 207,787 | 284,439 |
-| mandel | 15,717,720 | 566,226 | 15,151,494 |
-| game | 4,519,393 | 4,505,026 | 14,367 |
-| **all** | **22,409,098** | 6,842,013 (31%) | 15,567,085 (69%) |
+| prog | 138,456 | 94,041 | 44,415 |
+| sieve | 925,956 | 901,820 | 24,136 |
+| calc | 227,910 | 185,972 | 41,938 |
+| words | 387,407 | 381,133 | 6,274 |
+| longs | 492,227 | 207,788 | 284,439 |
+| mandel | 15,717,724 | 566,230 | 15,151,494 |
+| game | 4,519,394 | 4,505,027 | 14,367 |
+| **all** | **22,409,074** | 6,842,011 (31%) | 15,567,063 (69%) |
 
 The hottest objects are the soft-float helpers: `sfmul` 37.3%, `sfcore` 23.4%, `sfadd` 6.0%, all from
 `mandel`. For the record, the same seven programs executed 64,912,780 instructions on revision 1 of
