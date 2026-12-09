@@ -25,26 +25,6 @@ val getopt_prelude = raw"""
     }
     """ + "\n"
 
-// Options apart and grouped; an argument attached and separate, the separate one beginning with '-'
-// or empty; a group ending in the option that takes the argument; the end at an operand, at "--",
-// optind counting it, at "-" alone and at a null element, optind left; a leading '+' in optstring,
-// which changes nothing; and optind reset to 1 between runs, each starting from the first element
-// (POSIX.1-2024 getopt).
-@test
-popt_getopt_reads_options_and_arguments()
-    val _ = posix_expect(getopt_prelude + raw"""
-        int main(void) {
-            char *a[] = { "p", "-a", "-b", "x", NULL }, *b[] = { "p", "-ab", "-oval", "rest", NULL }, *c[] = { "p", "-o", "val", "-a", NULL };
-            char *d[] = { "p", "-aoval", NULL }, *e[] = { "p", "-ao", "v", NULL }, *f[] = { "p", "-a", "--", "-b", NULL };
-            char *g[] = { "p", "-a", "-", "-b", NULL }, *h[] = { "p", "-o", "-a", NULL }, *i[] = { "p", "-o", "", NULL }, *j[] = { "p", NULL };
-            run(4, a, "abo:"); run(4, b, "abo:"); run(4, c, "abo:"); nl();
-            run(2, d, "abo:"); run(3, e, "abo:"); run(4, f, "abo:"); run(4, g, "abo:"); nl();
-            run(3, h, "abo:"); run(3, i, "abo:"); run(1, j, "abo:"); run(2, a, "+abo:"); run(2, j, "abo:"); nl();
-            run(4, a, "abo:"); run(4, a, "abo:"); nl();
-            return 0;
-        }
-        """, "a b |3 a b o[val] |3 o[val] a |4 \na o[val] |2 a o[v] |3 a |3 a |2 \no[-a] |3 o[] |3 |1 a |2 |1 \na b |3 a b |3 \n")
-
 // An option not in optstring, and ':' as an option, answer '?'; a missing argument answers '?', or ':'
 // when optstring begins with ':', optind then argc + 1; either way optopt is the option. Each error
 // writes "<argv[0]>: illegal option -- c" or "<argv[0]>: option requires an argument -- c" on stderr,

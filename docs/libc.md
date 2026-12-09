@@ -202,7 +202,29 @@ removed, are absent too.
 
 ## Testing
 
-The library's tests are their own workspace member, **`libccheck/`** (module
+The library's tests are in two places. **mica's own suite is in mica's repository**, under
+`libc/tests/` (`libc/tests/README.md`): a C program `tests/<area>/<name>.c` and beside it the exact
+stdout it must print (`<name>.out`, or `<name>.int16.out` and `<name>.int32.out` where the widths of
+`int` differ), its exit status (`.exit`), its stdin (`.in`), its output with a binary32 `double`
+(`.double32.out`) or a signed plain `char` (`.signed-char.out`) where it is run that way too, and the
+calendar time it runs at (`.time`); the headers at the top of `tests/` (`test.h`, the `*_prelude.h`
+files) are the programs' helpers. Nothing in it names Bitty8, so another toolchain can run the same
+suite with a runner of its own. Bitty8's runner is `libccheck/…/mica_tests.sysl`: the files are read
+into the test binary while it is compiled (`embed_dir`, which `libc_sources.sysl` keeps out of the
+toolchain's own copy of mica), each program is compiled by `cc` and run over the whole of `libc.b8a`
+in every variant below, each library built once for all of them, and every program whose output or
+status differs is named with what it printed beside what it was to print. The number of programs and
+of runs is pinned (`tests_mica.sysl`), so a test that vanishes from `libc/tests/` fails the suite, as
+does a file the format does not know, a program with no `.out` and an expectation with no program.
+
+What stays in Bitty8, as sysl in `libccheck/`, is what is the toolchain's or the port's rather than
+the library's output: programs whose expected value the test computes (`ctype.h`'s classes, `rand`'s
+sequence, the vectors), sizes, budgets, steps and the members a program links, the heap's Bitty8
+layout over `_sbrk`, `b8cc`'s wide literals, the programs run beneath a scratch root with fixtures and
+the files they leave (`expect_files`), the console library, `assert`'s line numbers, the portable
+core (`Library.Portable`) and the port's own tests.
+
+The tests in `libccheck/` are their own workspace member (module
 `sh.sysl.bitty8.libccheck`), apart from the compiler's in `cc/`. They build `libc.b8a` from every
 source, link each test program as `crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a`, and run it
 hosted through the compiler's harness (`cc/…/harness.sysl`): `expect_run` (and `libc_expect`, which

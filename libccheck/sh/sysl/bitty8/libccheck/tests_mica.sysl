@@ -1,0 +1,94 @@
+module sh.sysl.bitty8.libccheck
+@tests
+
+// mica's own suite run by Bitty8 (`mica_tests.sysl`, `libc/tests/README.md`), and the runner's edge cases
+// over suites written here.
+
+import sysl.buf.{Buf, buf}
+import cc.sh.sysl.bitty8.cc.test_files
+
+// How many programs mica's suite holds and how many runs they make: a program that disappears from
+// `libc/tests/`, or an expectation that does, moves one of them.
+val MICA_PROGRAMS: usize = 267
+val MICA_RUNS: u64 = 1152
+
+@test
+mica_every_program_prints_what_its_files_say()
+    val tests = discover(MICA_TESTS).unwrap()
+
+    assert_eq(tests.len(), MICA_PROGRAMS)
+
+    val (failures, runs) = run_mica(tests, mica_headers(MICA_TESTS))
+
+    assert_eq(failures.join("\n"), "")
+    assert_eq(runs, MICA_RUNS)
+
+// A suite of `files`, each a path and its text, in the paths' order as `embed_dir` gives them.
+private suite(files: []const (string, string)) -> Buf[Embedded]
+    var b: Buf[Embedded] = buf()
+
+    for (p, t) in files do b.push(Embedded(p, t.bytes))
+
+    b
+
+private refusal(files: []const (string, string)) -> string = discover(suite(files).view()) match
+    Ok(_) -> "accepted"
+    Err(m) -> m
+
+@test
+mica_a_program_with_no_out_is_refused()
+    assert_eq(refusal([("a/x.c", "int main(void) { return 0; }\n")]), "a/x.c: no a/x.out")
+    assert_eq(refusal([("a/x.c", "int main(void) { return 0; }\n"), ("a/x.int16.out", "")]),
+        "a/x.c: one width's .out without the other's")
+
+@test
+mica_a_plain_out_beside_a_widths_own_is_refused()
+    assert_eq(refusal([("a/x.c", ""), ("a/x.int16.out", ""), ("a/x.int32.out", ""), ("a/x.out", "")]),
+        "a/x.c: a/x.out beside a width's own .out")
+
+@test
+mica_an_expectation_with_no_program_is_refused()
+    assert_eq(refusal([("a/x.out", "")]), "a/x.out: no program beside it")
+    assert_eq(refusal([("a/x.c", ""), ("a/x.out", ""), ("a/y.exit", "1\n")]), "a/y.exit: no program beside it")
+    assert_eq(refusal([("a/x.c", ""), ("a/x.exit", "one\n"), ("a/x.out", "")]), "a/x.exit holds 'one', not a number")
+    assert_eq(refusal([("a/x.c", ""), ("a/x.out", ""), ("a/x.txt", "")]), "a/x.txt: a file of no kind the suite knows")
+    assert_eq(refusal([("notes.txt", "")]), "notes.txt: a file of no kind the suite knows")
+
+@test
+mica_every_file_is_read_into_its_test()
+    val tests = discover(suite([("a/x.c", "C"), ("a/x.double32.out", "D"), ("a/x.exit", "3\n"), ("a/x.in", "I"),
+        ("a/x.int16.out", "S"), ("a/x.int32.out", "L"), ("a/x.signed-char.out", "G"), ("a/x.time", "1700000000\n"),
+        ("a/y.c", "Y"), ("a/y.out", "P"), ("t.h", "H")]).view()).unwrap()
+
+    assert_eq(tests.len(), 2)
+    assert_eq(s"${tests[0].name} ${tests[0].text} ${tests[0].out16} ${tests[0].out32} ${tests[0].exit} ${tests[0].input}", "a/x C S L 3 I")
+    assert_eq(s"${tests[0].d32} ${tests[0].signed} ${tests[0].time}", "Some(D) Some(G) Some(1700000000)")
+    assert_eq(s"${tests[1].name} ${tests[1].out16} ${tests[1].out32} ${tests[1].exit} ${tests[1].d32} ${tests[1].time}",
+        "a/y P P 0 None None")
+
+// Each width reads its own `.out`; a program that prints the wrong thing fails, naming its file and
+// showing what it printed beside what it was to print, in each variant it fails in; a binary32 `.out`
+// adds four runs.
+@test
+mica_the_runner_holds_each_variant_to_its_out()
+    val program = "#include \"t.h\"\nint main(void) { p((int)sizeof(int)); p((int)sizeof(double)); return 1; }\n"
+    val header = "#include <stdio.h>\nstatic void p(int n) { putchar('0' + n); }\n"
+    val doubles = "#include \"t.h\"\nint main(void) { p((int)sizeof(double)); return 0; }\n"
+    val chars = "#include \"t.h\"\nint main(void) { p((char)-1 < 0); return 0; }\n"
+    val good = discover(suite([("a/d.c", doubles), ("a/d.double32.out", "4"), ("a/d.out", "8"), ("a/s.c", chars),
+        ("a/s.out", "0"), ("a/s.signed-char.out", "1"), ("a/w.c", program), ("a/w.exit", "1\n"), ("a/w.int16.out", "28"),
+        ("a/w.int32.out", "48"), ("t.h", header)]).view()).unwrap()
+    val (none, runs) = run_mica(good, mica_headers(suite([("t.h", header)]).view()))
+
+    assert_eq(none.join("\n"), "")
+    assert_eq(runs, 20)
+
+    val bad = discover(suite([("a/w.c", program), ("a/w.exit", "1\n"), ("a/w.out", "28"), ("t.h", header)]).view()).unwrap()
+    val (failures, bad_runs) = run_mica(bad, mica_headers(suite([("t.h", header)]).view()))
+
+    assert_eq(bad_runs, 4)
+    assert_eq(failures.join("\n"),
+        "a/w.c, int 32 bits, double 64 bits, plain char unsigned, peephole pass true:\n" +
+        "  got:  Outcome(48, 1)\n  want: Outcome(28, 1)\n" +
+        "a/w.c, int 32 bits, double 64 bits, plain char unsigned, peephole pass false:\n" +
+        "  got:  Outcome(48, 1)\n  want: Outcome(28, 1)")

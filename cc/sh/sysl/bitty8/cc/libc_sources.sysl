@@ -7,7 +7,7 @@ import e2e.sh.sysl.bitty8.e2e.AsmFile
 import rtcheck.sh.sysl.bitty8.rtcheck.embedded_text
 
 // The C library this compiler carries, mica (`libc/README.md`, `docs/libc.md`), read into the binary
-// while it is compiled (`MICA`), so `b8cc --make-sysroot` needs no checkout. mica is a portable core —
+// while it is compiled (`mica_text`), so `b8cc --make-sysroot` needs no checkout. mica is a portable core —
 // the sources under `libc/src/`, a directory for each header and `internal/` for what several share,
 // and the header templates under `libc/include/` — and a port, Bitty8's under `libc/arch/bitty8/`: the
 // headers whose values are the target's, the internal `__port.h` through which the core reaches the
@@ -17,14 +17,34 @@ import rtcheck.sh.sysl.bitty8.rtcheck.embedded_text
 // from that list. The lists below name each file by its path under `libc/`, in the order the library
 // is built in, which is not the order of the paths.
 
-// Every file under `libc/`'s directories, read while compiling, each by its path under `libc/`
-// (`src/stdio/putchar.c`, `include/stdio.h`, `arch/bitty8/src/setjmp.s`); `libc/README.md`, at the
-// top, is not part of the library. The suite holds every one of them to being read by some
+// Every file of the library's three directories under `libc/`, read while compiling, each by its path
+// under its directory: the port's (`bitty8/src/setjmp.s`), the header templates' (`stdio.h`) and the
+// core's (`stdio/putchar.c`). `libc/README.md`, at the top, and mica's own suite under `libc/tests/`
+// are not part of the library and are not carried. The suite holds every file to being read by some
 // configuration of the library (`tests_libc_files.sysl`).
-val MICA = embed_dir("../../../../../libc", glob = "*/**")
+private val MICA_ARCH = embed_dir("../../../../../libc/arch")
+private val MICA_INCLUDE = embed_dir("../../../../../libc/include")
+private val MICA_SRC = embed_dir("../../../../../libc/src")
+
+// The library's directories under `libc/`, each with its files.
+private mica_dirs() -> [3](string, []const Embedded) = [("arch", MICA_ARCH), ("include", MICA_INCLUDE), ("src", MICA_SRC)]
+
+// The path under `libc/` of every file the toolchain carries, in the order of the paths
+// (`src/stdio/putchar.c`, `include/stdio.h`, `arch/bitty8/src/setjmp.s`).
+mica_paths() -> Buf[string]
+    var b: Buf[string] = buf()
+
+    for (dir, files) in mica_dirs()
+        for f in files do b.push(s"${dir}/${f.path}")
+
+    b
 
 // The text of mica's file at `path` under `libc/`. A path with no file is a fault of the toolchain.
-mica_text(path: string) -> string = embedded_text(MICA, "libc", path)
+mica_text(path: string) -> string
+    for (dir, files) in mica_dirs()
+        if path.starts_with(s"${dir}/") then return embedded_text(files, s"libc/${dir}", path[dir.len + 1..<path.len])
+
+    panic(s"there is no file 'libc/${path}'")
 
 // One source of the library: its file name (a header's relative to `include/`) and its text, whether
 // it is a member only of a library whose `double` is binary64 — a `double` function of `math.h` or a
