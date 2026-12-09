@@ -1,8 +1,8 @@
 module sh.sysl.bitty8.libccheck
 @tests
 
-// What the POSIX tests that stay in Bitty8 share (`tests_libc_posix_stdio.sysl`,
-// `tests_libc_posix_stdlib.sysl`). The POSIX string functions' own tests are mica's, under
+// What the POSIX tests that stay in Bitty8 share (`tests_libc_posix_stdio.sysl`). The POSIX string
+// and general utilities' own tests are mica's, under `libc/tests/posix_stdlib/` and
 // `libc/tests/posix_string/`, with this prelude as `libc/tests/posix_prelude.h`.
 
 import cc.sh.sysl.bitty8.cc.*

@@ -1,58 +1,12 @@
 module sh.sysl.bitty8.libccheck
 @tests
 
-// The wide input and output (`docs/libc.md` § Multibyte and wide characters, § Streams, § Formatted
-// output, § Formatted input): `wchar.h`'s wide character input and output, `fwide`, the wprintf and
-// wscanf families, `wcsftime`, and the printf and scanf families' `%lc`, `%ls` and `%l[`. A stream's
-// orientation is fixed by its first byte or wide operation; a wide stream reads and writes the "C"
-// locale's UTF-8 through its own conversion state. Every expected value is worked from C99 and the
-// UTF-8 table by hand; the tests are mica's own.
+// What the wide input and output (`docs/libc.md` § Multibyte and wide characters) links from
+// `libc.b8a`. How it behaves is mica's own suite's (`libc/tests/wio/`).
 
 import sysl.buf.{Buf, buf}
 import cc.sh.sysl.bitty8.cc.*
 import e2e.sh.sysl.bitty8.e2e.linked_program
-
-// `body` run as `libc_expect` runs it, with `wchar_prelude`'s helpers, and again with plain `char`
-// signed, program and library alike.
-private wio_expect(body: string, out: string, input: string = "")
-    val _ = libc_expect(wchar_prelude + body, out, input = input)
-    val _ = expect_run(prelude + libc_prelude + wchar_prelude + body, out, input = input, signed_char = true)
-
-// -- wide character input --------------------------------------------------------------------------------
-
-// fgetwc and getwchar read a character of any length, one the stream's buffer of 128 bytes cuts —
-// the 127 bytes before it filling the first — among them, and WEOF at the end with the end-of-file
-// indicator alone (C99 §7.24.3.1, §7.24.3.7).
-@test
-wio_a_character_split_across_the_buffer_is_read_whole()
-    wio_expect(raw"""
-        int main(void) {
-            int n = 0;
-            wint_t c;
-            while ((c = getwchar()) == L'a')
-                n++;
-            pd(n); pu(c); pu(getwc(stdin)); pd(fgetwc(stdin) == WEOF); pd(feof(stdin) != 0); pd(ferror(stdin) != 0); nl();
-            return 0;
-        }
-        """, "127 8364 122 1 1 0 \n", repeated("a", 127) + "€z")
-
-// -- wide character output -----------------------------------------------------------------------------
-
-// A wide stream writes each character as its multibyte character: fputwc, putwc, putwchar and fputws
-// alike, one the stream's buffer of 128 bytes cuts written whole, and fwprintf's output among them
-// (C99 §7.24.3.3-4, §7.24.3.8-9).
-@test
-wio_a_character_split_across_the_buffer_is_written_whole()
-    wio_expect(raw"""
-        int main(void) {
-            int i;
-            for (i = 0; i < 127; i++)
-                fputwc(L'a', stdout);
-            putwchar(0x20AC); putwc(L'z', stdout); fputws(L"\xE9\x416\n", stdout);
-            fwprintf(stdout, L"%d %d\n", fwide(stdout, 0), fputws(L"", stdout));
-            return 0;
-        }
-        """, repeated("a", 127) + "€zéЖ\n1 0\n")
 
 // -- what a program links ------------------------------------------------------------------------------
 
