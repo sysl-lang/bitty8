@@ -58,6 +58,9 @@ or, in a clone or worktree made without it, fetch it at the pinned commit:
 git submodule update --init
 ```
 
+Without it the build stops at `libc_sources.sysl` with `'.../libc' holds no file that 'glob = "*/**"'
+matches` — an empty `libc/` is that message, and `git submodule update --init` is the cure.
+
 A newer mica comes in by moving the pin: `git -C libc fetch`, `git -C libc checkout <commit>`, then
 commit `libc` in Bitty8 with the suite green.
 
