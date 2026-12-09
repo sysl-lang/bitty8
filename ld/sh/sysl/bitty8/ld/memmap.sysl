@@ -50,12 +50,12 @@ struct MapError derives Eq, Display
 // The default map, for the emulator's flat 64 KB of RAM (§ Memory map).
 val default_map_text =
     "region ram    0x0000 0xFF00\n" +
-    "region io     0xFF00 0x00FA\n" +
+    "region io     0xFF00 0x00F8\n" +
     "place  .text   ram\n" +
     "place  .rodata ram\n" +
     "place  .data   ram\n" +
     "place  .bss    ram\n" +
-    "place  .vectors at 0xFFFA\n" +
+    "place  .vectors at 0xFFF8\n" +
     "symbol __stack_top = 0xFF00\n"
 
 // The default map, parsed.

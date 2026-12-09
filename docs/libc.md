@@ -45,8 +45,8 @@ holds every file there to being read by some configuration of the library (§ Po
 4. `CALL main` (no `argc`/`argv`).
 5. Pass `main`'s result to `exit`.
 
-`crt0` also supplies the `.vectors` section: RESET → `_start`, TRAP → `__trap` and IRQ → `__irq`,
-whose defaults in `libb8rt` halt. A program overrides either by defining it. Nothing refers to
+`crt0` also supplies the `.vectors` section: RESET → `_start`, NMI → `__nmi`, TRAP → `__trap` and IRQ → `__irq`,
+whose defaults in `libb8rt` halt. A program overrides any of the three by defining it. Nothing refers to
 `_start`, so a link names `crt0.b8o` first as an object (`runtime.md` § Start-up).
 
 ## Headers and scope

@@ -38,4 +38,4 @@ wblock: .word 1, c, 4           ; fd, buffer, length
 c:      .space 4
 
         .section .vectors, rodata
-        .word spurious, _start, spurious
+        .word spurious, spurious, _start, spurious

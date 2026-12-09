@@ -12,7 +12,7 @@ import ld.sh.sysl.bitty8.ld.{Linked, MemoryMap, default_map, parse_map}
 import emu.sh.sysl.bitty8.emu.{Event, machine}
 
 // A board's map: code, constants and the stored `.data` in ROM, `.data` and `.bss` run in RAM.
-val rom_map_text = "region rom 0x0000 0x4000\nregion ram 0x4000 0xBF00\nplace .text rom\nplace .rodata rom\nplace .data ram load rom\nplace .bss ram\nplace .vectors at 0xFFFA\nsymbol __stack_top = 0xFF00\n"
+val rom_map_text = "region rom 0x0000 0x4000\nregion ram 0x4000 0xBF00\nplace .text rom\nplace .rodata rom\nplace .data ram load rom\nplace .bss ram\nplace .vectors at 0xFFF8\nsymbol __stack_top = 0xFF00\n"
 
 rom_map() -> MemoryMap = parse_map(rom_map_text).unwrap()
 
@@ -116,16 +116,18 @@ rt_crt0_sets_sp_from_stack_top_before_main()
     assert_eq(run_linked(linked(p, default_map()), [], 1000).status, 0xFEFE)
 
 @test
-rt_crt0_installs_reset_and_the_default_trap_and_irq_handlers()
+rt_crt0_installs_reset_and_the_default_nmi_trap_and_irq_handlers()
     val l = linked(program(0, 0, 0), default_map())
     val word = (at: usize) -> u16(l.image[at]) | (u16(l.image[at + 1]) << 8)
 
+    assert_eq(word(0xFFF8), address_of(l, "__nmi"))
     assert_eq(word(0xFFFA), address_of(l, "__trap"))
     assert_eq(word(0xFFFC), address_of(l, "_start"))
     assert_eq(word(0xFFFE), address_of(l, "__irq"))
 
     val names = pulled_members(l)
 
+    assert(names.contains("nmi.b8o"))
     assert(names.contains("trap.b8o"))
     assert(names.contains("irq.b8o"))
     // crt0 came in as an object, not from the archive, and a program needing no helper pulls none.
@@ -203,6 +205,56 @@ rt_the_default_irq_handler_halts_with_interrupts_off()
     assert(m.pc >= address_of(l, "__irq"))
     assert(m.pc < address_of(l, "__irq") + 4)
     assert(!m.flag(0x10))
+
+@test
+rt_the_default_nmi_handler_halts_with_interrupts_off()
+    // main spins with interrupts disabled; NMI is not held back by that, and the default stops the machine.
+    val l = linked("        .global main\nmain:   DI\n.w:     JR   .w\n", default_map())
+    var out = bytes_writer()
+    var input = bytes_reader([])
+    var m = machine(&out, &out, &input)
+
+    m.load(l.image.view(), 0)
+    m.reset()
+    // Long enough for crt0 to set SP and reach main's loop.
+    m.run(200)
+    m.set_nmi(true)
+    assert_eq(m.run(10_000), Event.Halted)
+    assert(m.pc >= address_of(l, "__nmi"))
+    assert(m.pc < address_of(l, "__nmi") + 4)
+    assert(!m.flag(0x10))
+
+@test
+rt_a_program_defining_its_own_nmi_handler_runs_it_and_returns()
+    val p = raw"""
+                .global main, __nmi
+        main:   DI
+                LD   X, #seen
+        .wait:  LD   A, [X]
+                CMP  A, #0
+                JZ   .wait
+                LD   B, A
+                LD   A, #0
+                RET
+        __nmi:  LD   X, #seen
+                LD   A, #7
+                ST   [X], A
+                RETI
+                .bss
+        seen:   .space 1
+        """
+    val l = linked(p, default_map())
+    var out = bytes_writer()
+    var input = bytes_reader([])
+    var m = machine(&out, &out, &input)
+
+    m.load(l.image.view(), 0)
+    m.reset()
+    m.run(200)
+    m.set_nmi(true)
+    assert_eq(m.run(10_000), Event.Exited(7))
+    assert(!pulled_members(l).contains("nmi.b8o"))
+    assert_eq(u16(l.image[0xFFF8]) | (u16(l.image[0xFFF9]) << 8), address_of(l, "__nmi"))
 
 @test
 rt_a_helper_call_pulls_its_member_only()
