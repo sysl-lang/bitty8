@@ -3,10 +3,9 @@ module sh.sysl.bitty8.libccheck
 
 // The C library over the system stubs (`docs/libc.md` § Streams, `docs/abi.md` § Stubs): `libc.b8a` is
 // portable C that reaches the system only through `libb8host.b8a`'s stubs, so none of its members
-// holds a TRAP; `putchar`, `getchar`, `puts`, `exit` and `abort` answer and end as C99 says, and
-// `errno.h`'s `errno` is the word the stubs store an error number in, with the numbers of the ABI's
-// table. Where the behaviour is Bitty8's own (closed descriptors, the whole exit word, the errno
-// numbers) the oracle is the documents.
+// holds a TRAP; the emulator gets `exit`'s whole word; and `errno.h`'s numbers are the ABI's table.
+// How `putchar`, `getchar`, `puts`, `exit`, `abort` and `errno` behave over the stubs is mica's own
+// suite's (`libc/tests/stdio`, `libc/tests/stdlib`, `libc/arch/bitty8/tests/sys`).
 
 import sysl.buf.{Buf, buf}
 import sysl.text.{fields, from_utf8_lossy, lines}
@@ -16,11 +15,6 @@ import rtcheck.sh.sysl.bitty8.rtcheck.{Source, archive_named, host_library, trap
 
 val abi_md = from_utf8_lossy(embed("../../../../../docs/abi.md"))
 val errno_h = mica_text("arch/bitty8/include/errno.h")
-
-// `body` after the prelude, linked with the console members alone and run by `expect_run`: it must
-// print `out` and exit with `exit`, reading `input`.
-private console_expect(body: string, out: string, exit: u16 = 0, input: string = "")
-    val _ = expect_run(prelude + body, out, exit, input = input, library = Library.Console)
 
 // `libc.b8a` as the toolchain builds it, from every member the compiler writes.
 libc_archive() -> Archive
@@ -56,143 +50,6 @@ libc_trap_scan_finds_the_stubs_traps()
     assert_eq(all, "_read.b8o+4 _write.b8o+4 _open.b8o+4 _close.b8o+4 _lseek.b8o+4 _isatty.b8o+4 _unlink.b8o+4 _rename.b8o+4 " +
         "_time.b8o+2 _clock.b8o+2 _exit.b8o+4 _abort.b8o+0 ")
 
-// `putchar` writes the low byte of its argument and answers it as an `unsigned char`, whatever the
-// high byte (C99 §7.19.7.3).
-@test
-libc_putchar_answers_the_byte_it_wrote()
-    console_expect(raw"""
-        int main(void) {
-            int a = putchar('A');
-            int b = putchar(0x142);
-            int c = putchar(-190);
-            int d = putchar(0);
-            nl();
-            pd(a); pd(b); pd(c); pd(d); nl();
-            return 0;
-        }
-        """, "ABB\u{0}\n65 66 66 0 \n")
-end libc_putchar_answers_the_byte_it_wrote
-
-// What a test writes to fd 2 once fd 1 is gone: `ed` prints a signed value and a space.
-val fd2_prelude = raw"""
-    static void e_u(unsigned v) { char c = '0' + v % 10; if (v >= 10) e_u(v / 10); _write(2, &c, 1); }
-    static void ed(int v) { if (v < 0) { _write(2, "-", 1); e_u(0u - (unsigned)v); } else e_u((unsigned)v); _write(2, " ", 1); }
-    """ + "\n"
-
-// With stdout unbuffered and fd 1 closed, `putchar` and `puts` answer EOF and leave EBADF in `errno`
-// (`docs/abi.md` § System calls: a write to an fd that is not open), and the error indicator is set.
-@test
-libc_putchar_and_puts_answer_eof_when_fd_1_is_closed()
-    val r = hosted_run(fd2_prelude + raw"""
-        int main(void) {
-            setvbuf(stdout, NULL, _IONBF, 0);
-            ps("open ");
-            _close(1);
-            errno = 0;
-            ed(putchar('x')); ed(errno);
-            errno = 0;
-            ed(puts("x")); ed(errno == EBADF); ed(ferror(stdout) != 0);
-            return 0;
-        }
-        """, None, libc = libc_members())
-
-    assert_eq(r.text(), "open ")
-    assert_eq(r.error_text(), "-1 9 -1 1 1 ")
-end libc_putchar_and_puts_answer_eof_when_fd_1_is_closed
-
-// Fully buffered — fd 1 is not a terminal — `putchar` only fills the buffer, so it answers its byte
-// with fd 1 closed; the failure surfaces at the flush, which answers EOF with EBADF and the error
-// indicator set, and the bytes are dropped.
-@test
-libc_a_buffered_putchar_fails_at_the_flush()
-    val r = hosted_run(fd2_prelude + raw"""
-        int main(void) {
-            _close(1);
-            errno = 0;
-            ed(putchar('x')); ed(errno); ed(ferror(stdout) != 0);
-            ed(fflush(stdout)); ed(errno); ed(ferror(stdout) != 0);
-            ed(fflush(stdout));
-            return 0;
-        }
-        """, None, libc = libc_members())
-
-    assert_eq(r.text(), "")
-    assert_eq(r.error_text(), "120 0 0 -1 9 1 0 ")
-end libc_a_buffered_putchar_fails_at_the_flush
-
-// A byte from 0x80 up is an `unsigned char` value, never sign-extended into EOF (C99 §7.19.7.6).
-@test
-libc_getchar_reads_bytes_from_0x80_up_unsigned()
-    console_expect(raw"""
-        int main(void) {
-            int c;
-            while ((c = getchar()) != EOF) pd(c);
-            nl();
-            return 0;
-        }
-        """, "195 169 195 191 97 \n", input = "\u{E9}\u{FF}a")
-end libc_getchar_reads_bytes_from_0x80_up_unsigned
-
-// At the end of the input `getchar` answers EOF, and again on every call after.
-@test
-libc_getchar_at_end_of_input()
-    val body = raw"""
-        int main(void) {
-            pd(getchar()); pd(getchar()); pd(getchar());
-            nl();
-            return 0;
-        }
-        """
-
-    console_expect(body, "-1 -1 -1 \n")
-    console_expect(body, "122 -1 -1 \n", input = "z")
-end libc_getchar_at_end_of_input
-
-// With fd 0 closed, `getchar` answers EOF though input is waiting, with EBADF in `errno` and the
-// error indicator set; what stdin's buffer already holds is still read first.
-@test
-libc_getchar_answers_eof_when_fd_0_is_closed()
-    val r = hosted_run(raw"""
-        int main(void) {
-            _close(0);
-            errno = 0;
-            pd(getchar()); pd(errno); pd(ferror(stdin) != 0); pd(feof(stdin) != 0);
-            nl();
-            return 0;
-        }
-        """, None, input = "abc", libc = libc_members())
-
-    assert_eq(r.text(), "-1 9 1 0 \n")
-
-    val s = hosted_run(raw"""
-        int main(void) {
-            pd(getchar());
-            _close(0);
-            errno = 0;
-            pd(getchar()); pd(getchar()); pd(errno);
-            pd(getchar()); pd(errno);
-            nl();
-            return 0;
-        }
-        """, None, input = "abc")
-
-    assert_eq(s.text(), "97 98 99 0 -1 9 \n")
-
-// `exit`'s status is the program's, its low byte as a host's shell sees it: 0, 1, 255, a negative
-// value and one past a byte, from below `main`; what was written before it stays written.
-@test
-libc_exit_status_is_its_low_byte()
-    for (s, status) in [("0", 0u16), ("1", 1), ("255", 255), ("-1", 255), ("256", 0), ("EXIT_FAILURE", 1)]
-        console_expect(s"static void deep(int n) { if (n == 0) exit(${s}); deep(n - 1); }\n" + raw"""
-            int main(void) {
-                ps("before ");
-                deep(3);
-                ps("after");
-                return 7;
-            }
-            """, "before ", status)
-end libc_exit_status_is_its_low_byte
-
 // The emulator gets `exit`'s whole word (`docs/abi.md` § System calls), and the end is an exit, not
 // an abort.
 @test
@@ -206,48 +63,6 @@ libc_exit_hands_the_whole_word_to_the_emulator()
 
     assert_eq(s.status, 0x1234)
     assert(!s.aborted)
-
-// `abort` ends the program abnormally from anywhere, nothing after it running; it does not flush, so
-// what was put on the fully buffered stdout is lost (C99 §7.20.4.1 leaves that to the library).
-@test
-libc_abort_is_an_abnormal_end()
-    val r = hosted_run(raw"""
-        static void deep(int n) { if (n == 0) abort(); deep(n - 1); }
-        int main(void) {
-            ps("before");
-            deep(4);
-            ps("after");
-            exit(1);
-        }
-        """, None)
-
-    assert(r.aborted)
-    assert_eq(r.status, 0)
-    assert_eq(r.text(), "")
-
-// `errno` is a modifiable lvalue (C99 §7.5p2), the very word a failing stub stores its number in and
-// a succeeding one leaves alone.
-@test
-libc_errno_is_the_word_the_stubs_set()
-    val r = hosted_run(raw"""
-        int main(void) {
-            int *p = &errno;
-            pd(p == &__b8_errno);
-            errno = 0;
-            pd(_close(5)); pd(errno); pd(errno == EBADF);
-            pd(_open("f", O_RDONLY, 0)); pd(errno == EACCES);
-            *p = 42;
-            pd(__b8_errno);
-            pd(_write(1, "", 0)); pd(errno);
-            errno += 1;
-            pd(errno);
-            nl();
-            return 0;
-        }
-        """, None)
-
-    assert_eq(r.text(), "1 -1 9 1 -1 1 42 0 42 43 \n")
-end libc_errno_is_the_word_the_stubs_set
 
 // One row's entry of `docs/abi.md`'s errno table: the name and its number as written.
 struct ErrnoEntry

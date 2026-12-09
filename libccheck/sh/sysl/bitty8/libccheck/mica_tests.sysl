@@ -55,6 +55,12 @@ struct MicaTest
     // Whether compiling it must fail at some width.
     nocompile -> bool = self.refuse16 || self.refuse32
 
+    // The name it is compiled under, as `__FILE__` and `assert`'s diagnostic say it: its own file's,
+    // without the directories.
+    file -> string = self.name.last_index_of("/") match
+        Some(i) -> self.name[i + 1..] + ".c"
+        None -> self.name + ".c"
+
 // The bytes of the file at `path` among `files`, if there is one, as a string holding them all: every
 // expectation is compared byte for byte, whether or not it is UTF-8.
 private text_at(files: []const Embedded, path: string) -> Option[string] = files.find(path) match
@@ -309,8 +315,8 @@ private files_beneath(dir: string, under: string, into: Buf[(string, string)])
         if is_dir(p) then files_beneath(p, s"${under}${n}/", b)
         else b.push((under + n, from_utf8_unchecked(read_bytes(p).unwrap().view())))
 
-// Whether b8cc refuses `t` for `target`, with the C library's headers as `<…>`.
-private refused(t: TestFiles, optimize: bool, target: Target) -> bool
+// Whether b8cc refuses `t`'s file `file` for `target`, with the C library's headers as `<…>`.
+private refused(t: TestFiles, file: string, optimize: bool, target: Target) -> bool
     var files = t.reader()
     val h = libc_headers(target)
 
@@ -320,7 +326,7 @@ private refused(t: TestFiles, optimize: bool, target: Target) -> bool
 
     dirs.push("include")
 
-    val (g, _) = compile_file(&files, "t.c", dirs, optimize, "", false, target)
+    val (g, _) = compile_file(&files, file, dirs, optimize, "", false, target)
 
     g.report.has_errors()
 end refused
@@ -328,7 +334,7 @@ end refused
 // `t` built in `v` over `members` and run, with a fresh root holding its `.files/` where it has a
 // `.files/` or an `.after/`: how it ended.
 private mica_run(t: MicaTest, files: TestFiles, members: Buf[AsmFile], v: MicaVariant, target: Target) -> MicaOutcome
-    val g = b8_compile_named(files, "t.c", v.optimize, target)
+    val g = b8_compile_named(files, t.file, v.optimize, target)
     val rooted = !t.inputs.is_empty() || !t.after.is_empty()
     val dir = make_temp_dir("mica").unwrap()
 
@@ -349,7 +355,8 @@ private mica_run(t: MicaTest, files: TestFiles, members: Buf[AsmFile], v: MicaVa
     files_beneath(dir, "", left)
 
     remove_dir_all(dir).unwrap()
-    MicaOutcome(from_utf8_unchecked(r.output.view()), from_utf8_unchecked(r.errors.view()), r.status & 0xFF, shown(left))
+    MicaOutcome(from_utf8_unchecked(r.output.view()), from_utf8_unchecked(r.errors.view()), if r.aborted then 134 else r.status & 0xFF,
+        shown(left))
 end mica_run
 
 // Each of `tests` run in every variant it runs in, over `headers`: the failures, each naming its file
@@ -369,14 +376,14 @@ run_mica(tests: Buf[MicaTest], headers: TestFiles) -> (Buf[string], u64)
 
             var files = test_files()
 
-            files.add("t.c", t.text)
+            files.add(t.file, t.text)
 
             for i in 0..<headers.names.len() do files.add(headers.names[i], headers.texts[i])
 
             runs += 1
 
             if (v.int_size == 2 && t.refuse16) || (v.int_size == 4 && t.refuse32)
-                if !refused(files, v.optimize, target) then
+                if !refused(files, t.file, v.optimize, target) then
                     failures.push(s"${t.name}.c, ${v.show()}: compiled, but a .nocompile says it must not")
                 continue
 
