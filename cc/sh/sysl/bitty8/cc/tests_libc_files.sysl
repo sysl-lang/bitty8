@@ -57,21 +57,26 @@ files_every_file_under_libc_is_read_by_some_library()
     val read = libc_files_read()
     var unread: Buf[string] = buf()
 
-    for f in MICA
-        if !read.contains(f.path) then unread.push(f.path)
+    val carried = mica_paths()
+
+    for p in carried
+        if !read.contains(p) then unread.push(p)
 
     assert_eq(unread.join(" "), "")
     assert_eq(repeated(read), "")
-    assert_eq(read.len(), MICA.len)
+    assert_eq(read.len(), carried.len())
 
+// Neither the top of `libc/` (its README) nor mica's suite under `libc/tests/` is carried: every file is
+// under `arch/`, `include/` or `src/`, and a path elsewhere is no file of the toolchain's.
 @test
-files_the_top_of_libc_is_not_embedded()
-    var top: Buf[string] = buf()
+files_only_the_library_of_libc_is_embedded()
+    var other: Buf[string] = buf()
 
-    for f in MICA
-        if !f.path.contains("/") then top.push(f.path)
+    for p in mica_paths()
+        if !p.starts_with("arch/") && !p.starts_with("include/") && !p.starts_with("src/") then other.push(p)
 
-    assert_eq(top.join(" "), "")
+    assert_eq(other.join(" "), "")
+    assert(mica_paths().len() > 500)
 
 @test
 files_member_and_header_names_are_unique()

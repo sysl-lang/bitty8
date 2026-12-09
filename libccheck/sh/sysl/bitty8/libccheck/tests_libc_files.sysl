@@ -311,11 +311,11 @@ files_strerror_of_every_errno_number()
     for e in abi_errno_table() do calls = calls + s"ps(strerror(${e.name})); nl(); "
 
     val _ = files_expect("int main(void) { " + calls + "return 0; }\n", [], [],
-        "Operation not permitted\nToo many open files\nNo such file or directory\nInappropriate ioctl for device\n" +
-        "Input/output error\nNo space left on device\nBad file descriptor\nIllegal seek\nCannot allocate memory\n" +
-        "Numerical argument out of domain\nPermission denied\nResult too large\nFile exists\nFile name too long\n" +
-        "Not a directory\nFunction not implemented\nIs a directory\nDirectory not empty\nInvalid argument\n" +
-        "Illegal byte sequence\n")
+        "Operation not permitted\nInappropriate ioctl for device\nNo such file or directory\nNo space left on device\n" +
+        "Input/output error\nIllegal seek\nBad file descriptor\nNumerical argument out of domain\nCannot allocate memory\n" +
+        "Result too large\nPermission denied\nFile name too long\nFile exists\nFunction not implemented\n" +
+        "Not a directory\nDirectory not empty\nIs a directory\nValue too large to be stored in data type\nInvalid argument\n" +
+        "Illegal byte sequence\nToo many open files\nAddress family not supported by protocol family\n")
 
 // A `+` stream read to its end may be written without a flush (C99 §7.19.5.3p6), and the write lands
 // at the end.

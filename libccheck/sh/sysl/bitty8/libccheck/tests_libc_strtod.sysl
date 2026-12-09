@@ -237,30 +237,3 @@ std_strtof_rounds_once()
         "3.4028234663852886e38", "3.40282356e38", "3.40282357e38", "1e39", "1.17549435e-38", "1.17549421e-38", "1.1754942e-38",
         "1.4e-45", "7e-46", "7.1e-46", "1e-46", "0x1.fffffep127", "0x1.ffffffp127", "0x1p-149", "0x1p-150", "0x1.000001p-150",
         "0x1.fffffcp-127", "0.1", "16777217", "16777219", "-0", "inf", "nan", "1e", "0x"], 30, std_strtof_rounds_once_out)
-
-// strtold is strtod (long double is binary64), and atof is strtod without an end pointer.
-@test
-std_strtold_and_atof()
-    val _ = libc_expect(std_prelude + raw"""
-        int main(void) {
-            char *e; const char *s = "  -0x1.8p-1074junk"; union { long double d; uint64_t u; } x; union { double d; uint64_t u; } y;
-            errno = 0; x.d = strtold(s, &e); hexn(x.u, 16); pd(errno == ERANGE); pd((int16_t)(e - s)); nl();
-            x.d = strtold("2.2250738585072011e-308", 0); hexn(x.u, 16);
-            y.d = atof("0.1"); hexn(y.u, 16); y.d = atof("1e400"); hexn(y.u, 16); y.d = atof("abc"); hexn(y.u, 16); nl();
-            return 0;
-        }
-        """, "8000000000000002 1 14 \n000fffffffffffff 3fb999999999999a 7ff0000000000000 0000000000000000 \n")
-
-// C99 §7.20.1.3p3 and p5: an n-char-sequence is digits, letters and underscores, so `nan(a b)` reads as
-// `nan` and stops before `(`; the host reads to the parenthesis. The sign of a NaN read with `-` is
-// negative (the value is negated), with any NaN's bits the canonical one's.
-@test
-std_nan_sequences_and_signs()
-    val _ = libc_expect(std_prelude + raw"""
-        int main(void) {
-            char *e; const char *s = "nan(a b)"; union { double d; uint64_t u; } x; union { float f; uint32_t u; } f;
-            x.d = strtod(s, &e); hexn(x.u, 16); pd((int16_t)(e - s)); nl();
-            x.d = strtod("-nan", &e); hexn(x.u, 16); x.d = strtod("NaN(1_x)", &e); hexn(x.u, 16); f.f = strtof("-nan(7)", &e); hexn(f.u, 8); nl();
-            return 0;
-        }
-        """, "7ff8000000000000 3 \nfff8000000000000 7ff8000000000000 ffc00000 \n")

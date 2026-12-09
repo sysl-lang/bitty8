@@ -1,0 +1,44 @@
+module sh.sysl.bitty8.libccheck
+@tests
+
+// POSIX.1-2024's `unistd.h`, the part mica has (`docs/libc.md` § Command options): `getopt`, `optarg`,
+// `optind`, `opterr` and `optopt`. Every expected value is worked from POSIX.1-2024 getopt and XBD
+// 12.2 by hand; the tests are mica's own.
+
+import cc.sh.sysl.bitty8.cc.*
+
+// `run` sets optind to 1 and prints each option getopt answers: the character, then `=` and optopt for
+// `?` or `:`, `[optarg]` for `o`, the option taking an argument; then `|` and optind where getopt
+// answered -1.
+val getopt_prelude = raw"""
+    #include <unistd.h>
+    static void run(int argc, char **argv, const char *opts) {
+        int c;
+        optind = 1;
+        while ((c = getopt(argc, argv, opts)) != -1) {
+            putchar(c);
+            if (c == '?' || c == ':') { putchar('='); putchar(optopt); }
+            if (c == 'o') { putchar('['); ps(optarg); putchar(']'); }
+            putchar(' ');
+        }
+        putchar('|'); pd(optind);
+    }
+    """ + "\n"
+
+// An option not in optstring, and ':' as an option, answer '?'; a missing argument answers '?', or ':'
+// when optstring begins with ':', optind then argc + 1; either way optopt is the option. Each error
+// writes "<argv[0]>: illegal option -- c" or "<argv[0]>: option requires an argument -- c" on stderr,
+// unless optstring begins with ':' (after a '+' too) or opterr is 0; reading goes on after an unknown
+// option (POSIX.1-2024 getopt).
+@test
+popt_getopt_reports_errors()
+    val _ = expect_files(getopt_prelude + raw"""
+        int main(void) {
+            char *a[] = { "p", "-x", "-a", NULL }, *b[] = { "p", "-o", NULL }, *c[] = { "p", "-:", NULL }, *d[] = { "p", "-axb", NULL };
+            run(3, a, "abo:"); run(2, b, "abo:"); run(2, c, "abo:"); nl();
+            run(2, b, ":abo:"); run(2, a, ":abo:"); run(2, b, "+:abo:"); run(2, d, ":ab"); nl();
+            opterr = 0; run(2, a, "abo:"); run(2, b, "abo:"); opterr = 1; pd(optopt); nl();
+            return 0;
+        }
+        """, [], [], FilesOutcome("?=x a |3 ?=o |3 ?=: |2 \n:=o |3 ?=x |2 :=o |3 a ?=x b |2 \n?=x |2 ?=o |3 111 \n",
+        "p: illegal option -- x\np: option requires an argument -- o\np: illegal option -- :\n"))

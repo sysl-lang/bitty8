@@ -37,7 +37,7 @@ libc_archive_holds_no_trap()
     val a = libc_archive()
     val found = traps_in(a)
 
-    assert_eq(a.members.len(), 482)
+    assert_eq(a.members.len(), 557)
 
     for i in 0..<found.len() do print(s"TRAP in libc.b8a: ${found[i]}")
 
@@ -281,7 +281,7 @@ libc_errno_h_numbers_are_the_abi_table()
     var calls = ""
     var expected = ""
 
-    assert_eq(table.len(), 20)
+    assert_eq(table.len(), 22)
 
     for e in table
         sysl.text.parse_int(e.value).unwrap()

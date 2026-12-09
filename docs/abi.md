@@ -288,22 +288,25 @@ Any other bit is EINVAL. `SEEK_SET`, `SEEK_CUR` and `SEEK_END` are 0, 1 and 2.
 
 | errno | Value | errno | Value |
 | --- | --- | --- | --- |
-| `EPERM` | 1 | `EMFILE` | 24 |
-| `ENOENT` | 2 | `ENOTTY` | 25 |
-| `EIO` | 5 | `ENOSPC` | 28 |
-| `EBADF` | 9 | `ESPIPE` | 29 |
-| `ENOMEM` | 12 | `EDOM` | 33 |
-| `EACCES` | 13 | `ERANGE` | 34 |
-| `EEXIST` | 17 | `ENAMETOOLONG` | 36 |
-| `ENOTDIR` | 20 | `ENOSYS` | 38 |
-| `EISDIR` | 21 | `ENOTEMPTY` | 39 |
+| `EPERM` | 1 | `ENOTTY` | 25 |
+| `ENOENT` | 2 | `ENOSPC` | 28 |
+| `EIO` | 5 | `ESPIPE` | 29 |
+| `EBADF` | 9 | `EDOM` | 33 |
+| `ENOMEM` | 12 | `ERANGE` | 34 |
+| `EACCES` | 13 | `ENAMETOOLONG` | 36 |
+| `EEXIST` | 17 | `ENOSYS` | 38 |
+| `ENOTDIR` | 20 | `ENOTEMPTY` | 39 |
+| `EISDIR` | 21 | `EOVERFLOW` | 75 |
 | `EINVAL` | 22 | `EILSEQ` | 84 |
+| `EMFILE` | 24 | `EAFNOSUPPORT` | 97 |
 
 They are Bitty8's own numbers, chosen to be the traditional Unix ones (Version 7's, 1 to 34) and,
 past those, Linux's, all below 128. A host failure none of them names is EIO. EDOM, ERANGE and
 EILSEQ are the C library's alone, the three C99 §7.5 requires (ERANGE: `strtol` and `strtoul` out
 of range; nothing in the library answers EDOM or EILSEQ, which name a math function's domain and a
-multibyte character); no service answers them. ENOSYS is for a target's stubs, answering a service the target does not
+multibyte character); no service answers them. EOVERFLOW (`getdelim` past `SSIZE_MAX`) and
+EAFNOSUPPORT (`inet_pton` and `inet_ntop` of an unknown family) are the C library's too, POSIX's
+(`libc.md` § POSIX input and output, § Internet addresses). ENOSYS is for a target's stubs, answering a service the target does not
 have (a board with no files); the emulator serves every service.
 
 ### The sandbox

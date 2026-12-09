@@ -8,12 +8,14 @@ import ld.sh.sysl.bitty8.ld.Linked
 
 // What a program linking one thing takes and costs: of `libc.b8a` and `libb8rt.b8a` its code, read-only
 // and initialized data (`bytes`) and apart from them its `.bss`; of mica's `.text` what the thing adds
-// (`text`); and how many instructions the thing runs (`steps`).
+// (`text`); how many instructions the thing runs (`steps`); and the whole of mica's `.text` the program
+// links (`linked`).
 struct Cost
     bytes: u64
     bss: u64
     text: u64
     steps: u64
+    linked: u64 = 0
 
 // The bytes of the link `l` from the two archives outside `.bss`, in `.bss`, and of `libc.b8a`'s `.text`.
 private archive_bytes_of(l: Linked) -> (u64, u64, u64)
@@ -44,7 +46,7 @@ cost_of(decls: string, call: string, members: Buf[AsmFile], target: Target) -> C
     val a = b8_run_with(with, members, "", true, target)
     val b = b8_run_with(without, members, "", true, target)
 
-    Cost(bytes, bss, text - base, a.steps - b.steps)
+    Cost(bytes, bss, text - base, a.steps - b.steps, text)
 end cost_of
 
 // `libc.b8a` as the toolchain builds it (`libc_members`, `cc/…/libc_sources.sysl`): every C source of

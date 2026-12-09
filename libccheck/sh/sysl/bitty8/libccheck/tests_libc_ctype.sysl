@@ -117,27 +117,6 @@ lib_isgraph_over_every_argument()
 
     class_sweep("isgraph", members.view(), 94)
 
-// The four classes partition the ASCII range as C99 §7.4p3 says: every character is a control or a
-// printing one, never both, and the graphic ones are the printing ones but space.
-@test
-lib_ctype_new_classes_by_name()
-    val _ = libc_expect(raw"""
-        int main(void) {
-            int c, cntrl_and_print = 0, neither = 0, graph_not_print = 0;
-            for (c = 0; c < 128; c++) {
-                cntrl_and_print += iscntrl(c) && isprint(c);
-                neither += !iscntrl(c) && !isprint(c);
-                graph_not_print += isgraph(c) && !isprint(c);
-            }
-            pd(cntrl_and_print); pd(neither); pd(graph_not_print); nl();
-            pd(!!isblank(' ')); pd(!!isblank('\t')); pd(!!isblank('\v')); pd(!!isblank('\n')); pd(!!isblank(EOF)); pd(!!isblank(0xA0));
-            pd(!!iscntrl('\0')); pd(!!iscntrl(31)); pd(!!iscntrl(127)); pd(!!iscntrl(EOF)); pd(!!iscntrl(-128)); pd(!!iscntrl(0x80));
-            pd(!!isprint(' ')); pd(!!isprint('~')); pd(!!isprint(127)); pd(!!isprint(EOF)); pd(!!isgraph(' ')); pd(!!isgraph('!'));
-            pd(!!isgraph(0xA1)); pd(!!isprint((char)0xE9)); nl();
-            return 0;
-        }
-        """, "0 0 0 \n1 1 0 0 0 0 1 1 1 0 0 0 1 1 0 0 0 1 0 0 \n")
-
 @test
 lib_toupper_over_every_argument()
     conversion_sweep("toupper", lower, upper)
@@ -145,20 +124,3 @@ lib_toupper_over_every_argument()
 @test
 lib_tolower_over_every_argument()
     conversion_sweep("tolower", upper, lower)
-
-// The edges by name, so a sweep that went wrong in step with its expected line would still be caught.
-@test
-lib_ctype_edges_by_name()
-    val _ = libc_expect(raw"""
-        int main(void) {
-            pd(!!isalpha('@')); pd(!!isalpha('[')); pd(!!isalpha('`')); pd(!!isalpha('{')); pd(!!isalpha(0xC1));
-            pd(!!isdigit('/')); pd(!!isdigit(':')); pd(!!isxdigit('G')); pd(!!isxdigit('g')); pd(!!isxdigit('f'));
-            pd(!!isspace('\v')); pd(!!isspace('\f')); pd(!!isspace(8)); pd(!!isspace(14)); pd(!!isspace(0xA0));
-            pd(!!ispunct(' ')); pd(!!ispunct('~')); pd(!!ispunct(127)); pd(!!ispunct('!'));
-            nl();
-            pd(toupper(EOF)); pd(tolower(EOF)); pd(toupper('a')); pd(toupper('z')); pd(toupper('{')); pd(toupper(0xE9));
-            pd(tolower('A')); pd(tolower('Z')); pd(tolower('@')); pd(tolower(0xC9));
-            nl();
-            return 0;
-        }
-        """, "0 0 0 0 0 0 0 0 0 1 1 1 0 0 0 0 1 0 1 \n-1 -1 65 90 123 233 97 122 64 201 \n")

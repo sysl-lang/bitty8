@@ -7,7 +7,7 @@ import e2e.sh.sysl.bitty8.e2e.AsmFile
 import rtcheck.sh.sysl.bitty8.rtcheck.embedded_text
 
 // The C library this compiler carries, mica (`libc/README.md`, `docs/libc.md`), read into the binary
-// while it is compiled (`MICA`), so `b8cc --make-sysroot` needs no checkout. mica is a portable core —
+// while it is compiled (`mica_text`), so `b8cc --make-sysroot` needs no checkout. mica is a portable core —
 // the sources under `libc/src/`, a directory for each header and `internal/` for what several share,
 // and the header templates under `libc/include/` — and a port, Bitty8's under `libc/arch/bitty8/`: the
 // headers whose values are the target's, the internal `__port.h` through which the core reaches the
@@ -17,14 +17,34 @@ import rtcheck.sh.sysl.bitty8.rtcheck.embedded_text
 // from that list. The lists below name each file by its path under `libc/`, in the order the library
 // is built in, which is not the order of the paths.
 
-// Every file under `libc/`'s directories, read while compiling, each by its path under `libc/`
-// (`src/stdio/putchar.c`, `include/stdio.h`, `arch/bitty8/src/setjmp.s`); `libc/README.md`, at the
-// top, is not part of the library. The suite holds every one of them to being read by some
+// Every file of the library's three directories under `libc/`, read while compiling, each by its path
+// under its directory: the port's (`bitty8/src/setjmp.s`), the header templates' (`stdio.h`) and the
+// core's (`stdio/putchar.c`). `libc/README.md`, at the top, and mica's own suite under `libc/tests/`
+// are not part of the library and are not carried. The suite holds every file to being read by some
 // configuration of the library (`tests_libc_files.sysl`).
-val MICA = embed_dir("../../../../../libc", glob = "*/**")
+private val MICA_ARCH = embed_dir("../../../../../libc/arch")
+private val MICA_INCLUDE = embed_dir("../../../../../libc/include")
+private val MICA_SRC = embed_dir("../../../../../libc/src")
+
+// The library's directories under `libc/`, each with its files.
+private mica_dirs() -> [3](string, []const Embedded) = [("arch", MICA_ARCH), ("include", MICA_INCLUDE), ("src", MICA_SRC)]
+
+// The path under `libc/` of every file the toolchain carries, in the order of the paths
+// (`src/stdio/putchar.c`, `include/stdio.h`, `arch/bitty8/src/setjmp.s`).
+mica_paths() -> Buf[string]
+    var b: Buf[string] = buf()
+
+    for (dir, files) in mica_dirs()
+        for f in files do b.push(s"${dir}/${f.path}")
+
+    b
 
 // The text of mica's file at `path` under `libc/`. A path with no file is a fault of the toolchain.
-mica_text(path: string) -> string = embedded_text(MICA, "libc", path)
+mica_text(path: string) -> string
+    for (dir, files) in mica_dirs()
+        if path.starts_with(s"${dir}/") then return embedded_text(files, s"libc/${dir}", path[dir.len + 1..<path.len])
+
+    panic(s"there is no file 'libc/${path}'")
 
 // One source of the library: its file name (a header's relative to `include/`) and its text, whether
 // it is a member only of a library whose `double` is binary64 — a `double` function of `math.h` or a
@@ -92,7 +112,7 @@ private header_name(path: string) -> string = path[path.index_of("include/").unw
 // The library's public headers for a sysroot configured by `c`, by their names under `include/`: the
 // core's (`libc/include/`) and the port's (`libc/arch/bitty8/include/`: `errno.h`, `setjmp.h` and
 // `sys/b8stubs.h`, whose values are Bitty8's). `limits.h`, `stdint.h`, `inttypes.h`, `stddef.h`,
-// `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
+// `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h`, `strings.h`, `search.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
 // (`header_values`), and `b8config.h` is `c` itself (`config_header`); the rest are as they are in the
 // tree. The library is compiled over the same headers it is installed with (`libc_compiled`).
 libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
@@ -123,6 +143,15 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(template("include/time.h"))
     h.push(template("include/wchar.h"))
     h.push(header("include/wctype.h"))
+    h.push(template("include/strings.h"))
+    h.push(header("include/endian.h"))
+    h.push(header("include/sys/socket.h"))
+    h.push(header("include/netinet/in.h"))
+    h.push(header("include/arpa/inet.h"))
+    h.push(header("include/libgen.h"))
+    h.push(template("include/search.h"))
+    h.push(header("include/fnmatch.h"))
+    h.push(header("include/unistd.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -341,6 +370,7 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     all.push(core("src/stdio/perror.c"))
     all.push(core("src/stdio/fseek.c"))
     all.push(core("src/stdio/ftell.c"))
+    all.push(core("src/stdio/__mica_lseek.c"))
     all.push(core("src/stdio/rewind.c"))
     all.push(core("src/stdio/fgetpos.c"))
     all.push(core("src/stdio/fsetpos.c"))
@@ -374,6 +404,8 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     all.push(core("src/time/__mica_tm.c"))
     all.push(core("src/time/__mica_time_names.c"))
     for s in libc_multibyte_sources() do all.push(s)
+
+    for s in libc_posix_sources() do all.push(s)
 
     for s in libc_float_sources() do all.push(s)
 
@@ -433,6 +465,50 @@ libc_multibyte_sources() -> Buf[CSource]
 
     b
 end libc_multibyte_sources
+
+// POSIX.1-2024's functions that need no system (`docs/libc.md` § POSIX strings, § The environment,
+// § Pseudo-random numbers, § Memory allocation, § POSIX input and output, § Memory streams, § Byte order,
+// § Internet addresses, § Path names, § Search tables, § Pattern matching, § Command options, § Time):
+// `string.h`'s and `strings.h`'s, `stdlib.h`'s — the environment, `rand_r` and the 48-bit generator,
+// `posix_memalign`, `reallocarray` and `qsort_r` — `stdio.h`'s getline, asprintf and memory streams,
+// `endian.h`'s byte swaps, `arpa/inet.h`'s and `netinet/in.h`'s, `libgen.h`'s, `search.h`'s, `fnmatch`,
+// `unistd.h`'s getopt and its variables, and `time.h`'s `gmtime_r`, `localtime_r`, `timegm` and `strptime`.
+libc_posix_sources() -> Buf[CSource]
+    var b: Buf[CSource] = buf()
+
+    for name in ["memccpy", "memmem", "stpcpy", "stpncpy", "strdup", "strndup", "strerror_r", "strlcat", "strlcpy", "strnlen",
+            "strtok_r"]
+        b.push(core(s"src/string/${name}.c"))
+
+    for name in ["ffs", "ffsl", "ffsll", "strcasecmp", "strncasecmp"] do b.push(core(s"src/strings/${name}.c"))
+
+    for name in ["setenv", "unsetenv", "rand_r", "__mica_rand48", "drand48", "erand48", "lrand48", "nrand48", "mrand48",
+            "jrand48", "srand48", "seed48", "lcong48", "posix_memalign", "reallocarray", "qsort_r"]
+        b.push(core(s"src/stdlib/${name}.c"))
+
+    for name in ["getdelim", "getline", "asprintf", "vasprintf", "__mica_mem_open", "fmemopen", "open_memstream"]
+        b.push(core(s"src/stdio/${name}.c"))
+
+    for name in ["__mica_bswap16", "__mica_bswap32", "__mica_bswap64"] do b.push(core(s"src/endian/${name}.c"))
+
+    for name in ["htonl", "htons", "ntohl", "ntohs", "inet_pton", "inet_ntop"] do b.push(core(s"src/arpa/${name}.c"))
+
+    for name in ["in6addr_any", "in6addr_loopback", "__mica_in6_is"] do b.push(core(s"src/netinet/${name}.c"))
+
+    for name in ["basename", "dirname"] do b.push(core(s"src/libgen/${name}.c"))
+
+    for name in ["hcreate", "hsearch", "hdestroy", "lfind", "lsearch", "tsearch", "tfind", "tdelete", "twalk", "insque",
+            "remque"]
+        b.push(core(s"src/search/${name}.c"))
+
+    b.push(core("src/fnmatch/fnmatch.c"))
+
+    for name in ["getopt", "optarg", "optind", "opterr", "optopt"] do b.push(core(s"src/unistd/${name}.c"))
+
+    for name in ["gmtime_r", "localtime_r", "timegm", "strptime"] do b.push(core(s"src/time/${name}.c"))
+
+    b
+end libc_posix_sources
 
 // The floating conversions: printf's formatter, scanf's and wscanf's, the work area the formatter shares with
 // strtod, the unpacking and the rounding cores every exact computation starts and ends in,
@@ -850,9 +926,11 @@ alias_member(name: string, target: string) -> AsmFile =
 
 // The internal headers a library source includes by their bare names, by their paths under `libc/`:
 // the core's `internal/__stdio.h`, `stdlib/__heap.h`, `internal/__fp.h`, `math/__math.h`,
-// `signal/__signal.h` and `time/__time.h`, and the port's `__port.h`.
+// `signal/__signal.h`, `time/__time.h`, `stdlib/__rand48.h` and `search/__search.h`, and the port's
+// `__port.h`.
 val LIBC_INTERNAL_HEADERS = ["src/internal/__stdio.h", "src/stdlib/__heap.h", "src/internal/__fp.h", "src/math/__math.h",
-    "src/signal/__signal.h", "src/time/__time.h", "arch/bitty8/src/__port.h"]
+    "src/signal/__signal.h", "src/time/__time.h", "src/stdlib/__rand48.h", "src/search/__search.h",
+    "arch/bitty8/src/__port.h"]
 
 // What the compiler makes of the library source `s`, with the library's headers as `<…>` and the
 // internal headers beside it (`LIBC_INTERNAL_HEADERS`), as a build of the tree finds them on its

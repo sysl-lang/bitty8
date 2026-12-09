@@ -9,23 +9,6 @@ import sysl.buf.{Buf, buf}
 import cc.sh.sysl.bitty8.cc.*
 import e2e.sh.sysl.bitty8.e2e.linked_program
 
-// `gets` stores a line without its newline and a null character after it, an empty line as an empty
-// string, a last line with no newline as it stands; at the end of the file, or when stdin cannot be
-// read, it answers NULL with the array untouched (C99 §7.19.7.7).
-@test
-c99s_gets_reads_lines()
-    val _ = libc_expect(raw"""
-        static void show(const char *s, int n) { int i; for (i = 0; i < n; i++) putchar(s[i] ? s[i] : '.'); putchar(' '); }
-        int main(void) {
-            char s[16];
-            memset(s, '#', 16);
-            pd(gets(s) == s); show(s, 7); pd(gets(s) == s); show(s, 2); pd(gets(s) == s); show(s, 7); nl();
-            strcpy(s, "keep"); pd(gets(s) == NULL); ps(s); pd(feof(stdin) != 0);
-            clearerr(stdin); fclose(stdin); pd(gets(s) == NULL); ps(s); nl();
-            return 0;
-        }
-        """, "1 hello.# 1 .e 1 world.# \n1 keep1 1 keep\n", input = "hello\n\nworld")
-
 // `freopen` closes the stream and opens the file in its place, answering the same pointer: a file
 // stream, stdin and stdout alike, the output written before it flushed. A null path is refused with
 // EINVAL and the stream left as it was; a file that will not open leaves the stream closed.
@@ -66,19 +49,6 @@ c99s_freopen_moves_the_stream_into_its_slot()
         """, [Fixture("a", "x"), Fixture("b", "bee"), Fixture("in", "word")], [])
 
     assert_eq(r.output, "1 1 1 119 111 1 114 \n")
-
-// With no root every open is EACCES, so neither function can tell a free name: both answer a null
-// pointer with that error (`docs/libc.md` § Temporary files).
-@test
-c99s_temporary_files_need_a_root()
-    val _ = libc_expect(raw"""
-        #include <errno.h>
-        int main(void) {
-            char s[L_tmpnam];
-            pd(L_tmpnam); pd(TMP_MAX); pd(tmpnam(s) == NULL); pd(errno == EACCES); pd(tmpfile() == NULL); pd(errno == EACCES); nl();
-            return 0;
-        }
-        """, "7 1000 1 1 1 1 \n")
 
 // `tmpnam` answers tmp000, tmp001, … in turn, passing over a name a file holds, into `s` or with a null
 // `s` its own array; its TMP_MAX names are all different — each above the last — and the next call

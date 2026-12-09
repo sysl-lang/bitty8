@@ -58,23 +58,32 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `inttypes.h` | `stdint.h`, the `PRI` and `SCN` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax`, `wcstoimax`, `wcstoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
 | `iso646.h` | the eleven alternative spellings: `and`, `and_eq`, `bitand`, `bitor`, `compl`, `not`, `not_eq`, `or`, `or_eq`, `xor`, `xor_eq` |
-| `limits.h` | `CHAR_BIT`, `MB_LEN_MAX` (3: § Multibyte and wide characters), `INT_MAX`, `LONG_MAX`, `LLONG_MAX`, … |
+| `limits.h` | `CHAR_BIT`, `MB_LEN_MAX` (3: § Multibyte and wide characters), `INT_MAX`, `LONG_MAX`, `LLONG_MAX`, …, POSIX's `SSIZE_MAX` (32767) |
 | `float.h` | every characteristic of C99 §5.2.4.2.2: `FLT_RADIX`, `FLT_ROUNDS`, `FLT_EVAL_METHOD`, `DECIMAL_DIG`, and `FLT_`, `DBL_` and `LDBL_` `MANT_DIG`, `DIG`, `MIN_EXP`, `MIN_10_EXP`, `MAX_EXP`, `MAX_10_EXP`, `MAX`, `EPSILON`, `MIN` (§ float.h) |
 | `stdarg.h` | `va_list` (a `char *`), `va_start`, `va_arg`, `va_end`, `va_copy` |
-| `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strcmp`, `strncmp`, `strcoll`, `strxfrm`, `strchr`, `strrchr`, `strstr`, `strspn`, `strcspn`, `strpbrk`, `strtok`, `strerror` |
+| `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strcmp`, `strncmp`, `strcoll`, `strxfrm`, `strchr`, `strrchr`, `strstr`, `strspn`, `strcspn`, `strpbrk`, `strtok`, `strerror`; POSIX's `memccpy`, `memmem`, `stpcpy`, `stpncpy`, `strdup`, `strndup`, `strnlen`, `strlcpy`, `strlcat`, `strtok_r`, `strerror_r` (§ POSIX strings) |
 | `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isblank`, `iscntrl`, `isgraph`, `isprint`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
-| `stdlib.h` | `size_t`, `wchar_t`, `div_t`, `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`, `abort`, `getenv`, `system`, `MB_CUR_MAX`, `mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs` (§ Multibyte and wide characters) |
+| `stdlib.h` | `size_t`, `wchar_t`, `div_t`, `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`, `abort`, `getenv`, `system`, `MB_CUR_MAX`, `mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs` (§ Multibyte and wide characters); POSIX's `setenv`, `unsetenv` (§ The environment), `rand_r`, `drand48`, `erand48`, `lrand48`, `nrand48`, `mrand48`, `jrand48`, `srand48`, `seed48`, `lcong48` (§ Pseudo-random numbers), `posix_memalign`, `reallocarray` (§ Memory allocation), `qsort_r` |
 | `wchar.h` | `wchar_t`, `size_t`, `mbstate_t`, `wint_t`, `NULL`, `WCHAR_MIN`, `WCHAR_MAX`, `WEOF`; `wcstod`, `wcstof`, `wcstold`, `wcstol`, `wcstoll`, `wcstoul`, `wcstoull`; `wcscpy`, `wcsncpy`, `wmemcpy`, `wmemmove`, `wcscat`, `wcsncat`, `wcscmp`, `wcscoll`, `wcsncmp`, `wcsxfrm`, `wmemcmp`, `wcschr`, `wcscspn`, `wcspbrk`, `wcsrchr`, `wcsspn`, `wcsstr`, `wcstok`, `wmemchr`, `wcslen`, `wmemset`; `btowc`, `wctob`, `mbsinit`, `mbrlen`, `mbrtowc`, `wcrtomb`, `mbsrtowcs`, `wcsrtombs`; `struct tm`, `wcsftime`; `fwprintf`, `wprintf`, `swprintf`, `vfwprintf`, `vwprintf`, `vswprintf`, `fwscanf`, `wscanf`, `swscanf`, `vfwscanf`, `vwscanf`, `vswscanf`; `fgetwc`, `getwc`, `getwchar`, `fgetws`, `fputwc`, `putwc`, `putwchar`, `fputws`, `ungetwc`, `fwide` (§ Multibyte and wide characters, § Streams) — all of C99 §7.24 |
 | `wctype.h` | `wint_t`, `wctrans_t`, `wctype_t`, `WEOF`, `iswalnum` … `iswxdigit`, `iswctype`, `wctype`, `towlower`, `towupper`, `towctrans`, `wctrans` — ASCII alone classified and mapped, the "C" locale's (§ Multibyte and wide characters) — all of C99 §7.25 |
 | `signal.h` | `sig_atomic_t`, `SIG_DFL`, `SIG_ERR`, `SIG_IGN`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGINT`, `SIGSEGV`, `SIGTERM`, `signal`, `raise` (§ Signals) |
 | `locale.h` | `struct lconv`, `NULL`, the `LC_` macros, `setlocale`, `localeconv` — the "C" locale alone (§ Locales) |
-| `time.h` | `NULL`, `CLOCKS_PER_SEC`, `size_t`, `clock_t`, `time_t`, `struct tm`, `clock`, `difftime`, `mktime`, `time`, `asctime`, `ctime`, `gmtime`, `localtime`, `strftime` — UTC, the one time zone (§ Time) — all of C99 §7.23 |
+| `time.h` | `NULL`, `CLOCKS_PER_SEC`, `size_t`, `clock_t`, `time_t`, `struct tm`, `clock`, `difftime`, `mktime`, `time`, `asctime`, `ctime`, `gmtime`, `localtime`, `strftime` — UTC, the one time zone (§ Time) — all of C99 §7.23; POSIX's `gmtime_r`, `localtime_r`, `strptime` and C23's `timegm` (§ Time) |
 | `math.h` | the functions whose results are exact or correctly rounded by definition, and the transcendental functions within 1 ulp (§ Transcendental functions), in double, `f` and `l` forms; the classification and comparison macros; `HUGE_VAL`, `INFINITY`, `NAN`, `FP_` and `MATH_` macros, `float_t`, `double_t` (§ math.h) |
-| `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `freopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `gets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `tmpfile`, `tmpnam`, `L_tmpnam`, `TMP_MAX`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf`, `fscanf`, `scanf`, `sscanf`, `vfscanf`, `vscanf`, `vsscanf` (§ Streams) — all of C99 §7.19 |
+| `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `freopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `gets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `tmpfile`, `tmpnam`, `L_tmpnam`, `TMP_MAX`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf`, `fscanf`, `scanf`, `sscanf`, `vfscanf`, `vscanf`, `vsscanf` (§ Streams) — all of C99 §7.19; POSIX's `ssize_t`, `getline`, `getdelim`, `asprintf`, `vasprintf` (§ POSIX input and output), `fmemopen`, `open_memstream` (§ Memory streams) |
 | `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
 | `sys/b8stubs.h` | the system stubs of `abi.md` § Stubs and `_open`'s `O_` flags (Bitty8's own header) |
 | `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address; § Non-local jumps) |
 | `assert.h` | `assert` (writes the expression, file, line and function on `stderr`, then `abort`; § Diagnostics) |
+| `strings.h` | POSIX's `size_t`, `ffs`, `ffsl`, `ffsll`, `strcasecmp`, `strncasecmp` (§ POSIX strings) |
+| `endian.h` | POSIX's `BYTE_ORDER`, `LITTLE_ENDIAN`, `BIG_ENDIAN`, `uint16_t`, `uint32_t`, `uint64_t`, `htobe16` … `le64toh` (§ Byte order) |
+| `sys/socket.h` | of POSIX's, what needs no system: `sa_family_t`, `socklen_t`, `struct sockaddr`, `struct sockaddr_storage`, `AF_UNSPEC`, `AF_UNIX`, `AF_INET`, `AF_INET6` (§ Internet addresses) |
+| `netinet/in.h` | POSIX's `in_port_t`, `in_addr_t`, `struct in_addr`, `struct sockaddr_in`, `struct in6_addr`, `struct sockaddr_in6`, `in6addr_any`, `in6addr_loopback`, `IN6ADDR_ANY_INIT`, `IN6ADDR_LOOPBACK_INIT`, the `IPPROTO_` numbers, `INADDR_ANY`, `INADDR_BROADCAST`, `INET_ADDRSTRLEN`, `INET6_ADDRSTRLEN`, the `IN6_IS_ADDR_` tests, `htonl`, `htons`, `ntohl`, `ntohs` (§ Internet addresses) |
+| `arpa/inet.h` | `netinet/in.h`, `inet_pton`, `inet_ntop` (§ Internet addresses) |
+| `libgen.h` | POSIX's `basename`, `dirname` (§ Path names) |
+| `search.h` | POSIX's `ENTRY`, `ACTION`, `VISIT`, `posix_tnode`, `size_t`, `hcreate`, `hsearch`, `hdestroy`, `lfind`, `lsearch`, `tsearch`, `tfind`, `tdelete`, `twalk`, `insque`, `remque` (§ Search tables) |
+| `fnmatch.h` | POSIX's `FNM_NOMATCH`, `FNM_PATHNAME`, `FNM_PERIOD`, `FNM_NOESCAPE`, `FNM_CASEFOLD`, `FNM_IGNORECASE`, `fnmatch` (§ Pattern matching) |
+| `unistd.h` | of POSIX's, what needs no system: `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options) |
 
 `int16_t` and `uint16_t` are `int` and
 `unsigned int` (clang's msp430 headers make them `short`; the widths are the same), `int32_t`
@@ -152,7 +161,7 @@ without the `unsigned char` cast C asks for) is in no class, as the byte is.
 `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`,
 `free`, `calloc`, `realloc` (§ Memory allocation), `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`,
 `abort` (§ Streams, § Signals), `getenv` and `system`. A Bitty8 program has no environment and no
-command processor: `getenv` answers `NULL` for every name (§7.20.4.5), `system(NULL)` answers 0, which
+command processor: `getenv` answers `NULL` for every name until `setenv` puts one in (§7.20.4.5, § The environment), `system(NULL)` answers 0, which
 says there is no command processor, and `system` of any command answers −1, having run nothing and
 leaving `errno` alone (§7.20.4.6 leaves that value to the implementation). `atoi`,
 `atol` and `atoll` skip `isspace` bytes, take one `+` or `-`, and read decimal digits up to the first byte that
@@ -176,11 +185,46 @@ numerator's sign. `qsort` is a heapsort — O(n log n)
 comparisons on any input, no recursion, no memory beyond its frame — so equal elements may end in
 any order; `bsearch` passes the key as the first argument of every comparison (C99 §7.20.5.1).
 
-Not provided: `fenv.h` and any locale but "C".
+**POSIX.1-2024.** Beside C99, mica has the functions of POSIX.1-2024 that need no system (§ POSIX
+strings, § The environment, § Memory streams, § POSIX input and output, § Byte order, § Internet
+addresses, § Path names, § Search tables, § Pattern matching, § Command options, and the additions to
+§ Pseudo-random numbers, § Memory allocation and § Time). b8cc has no
+strict-ISO mode, so their declarations are not hidden behind a feature-test macro: a C99 header
+declares them always, as glibc's does by default. Each is its own member, so a program calling none
+of them links what it linked before them, but for the memory streams' door into the stream core
+(§ Memory streams), one byte of `.text` in each of `__mica_flush` and `__mica_get`.
+
+Not provided: `fenv.h` and any locale but "C"; of POSIX, everything that needs a system (sockets,
+processes, `unistd.h` but `getopt`), the `_l` forms (`strcasecmp_l`, `strncasecmp_l`: there is no
+`locale_t`), the obsolescent `inet_addr` and `inet_ntoa`, `netinet/in.h`'s `IPV6_` socket options,
+`struct tm`'s `tm_gmtoff` and `tm_zone`, and `regex.h`; `asctime_r` and `ctime_r`, which POSIX.1-2024
+removed, are absent too.
 
 ## Testing
 
-The library's tests are their own workspace member, **`libccheck/`** (module
+The library's tests are in two places. **mica's own suite is in mica's repository**, under
+`libc/tests/` (`libc/tests/README.md`): a C program `tests/<area>/<name>.c` and beside it the exact
+stdout it must print (`<name>.out`, or `<name>.int16.out` and `<name>.int32.out` where the widths of
+`int` differ), its exit status (`.exit`), its stdin (`.in`), its output with a binary32 `double`
+(`.double32.out`) or a signed plain `char` (`.signed-char.out`) where it is run that way too, and the
+calendar time it runs at (`.time`); the headers at the top of `tests/` (`test.h`, the `*_prelude.h`
+files) are the programs' helpers. Nothing in it names Bitty8, so another toolchain can run the same
+suite with a runner of its own. Bitty8's runner is `libccheck/…/mica_tests.sysl`: the files are read
+into the test binary while it is compiled (`embed_dir`, which `libc_sources.sysl` keeps out of the
+toolchain's own copy of mica), each program is compiled by `cc` and run over the whole of `libc.b8a`
+in every variant below, each library built once for all of them, and every program whose output or
+status differs is named with what it printed beside what it was to print. The number of programs and
+of runs is pinned (`tests_mica.sysl`), so a test that vanishes from `libc/tests/` fails the suite, as
+does a file the format does not know, a program with no `.out` and an expectation with no program.
+
+What stays in Bitty8, as sysl in `libccheck/`, is what is the toolchain's or the port's rather than
+the library's output: programs whose expected value the test computes (`ctype.h`'s classes, `rand`'s
+sequence, the vectors), sizes, budgets, steps and the members a program links, the heap's Bitty8
+layout over `_sbrk`, `b8cc`'s wide literals, the programs run beneath a scratch root with fixtures and
+the files they leave (`expect_files`), the console library, `assert`'s line numbers, the portable
+core (`Library.Portable`) and the port's own tests.
+
+The tests in `libccheck/` are their own workspace member (module
 `sh.sysl.bitty8.libccheck`), apart from the compiler's in `cc/`. They build `libc.b8a` from every
 source, link each test program as `crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a`, and run it
 hosted through the compiler's harness (`cc/…/harness.sysl`): `expect_run` (and `libc_expect`, which
@@ -255,6 +299,10 @@ either (§ Configuration), and `int` 16 or 32 bits.
    failing stub answers −1 with `errno` set, except `_isatty`, which answers 0, and `_time` and
    `_clock`, which answer all ones (`time` and `clock` then answer −1). Bitty8 supplies them in an archive of
    their own (`libb8host.b8a`, from `sys/hosted/`, or `sys/none/`'s for a sysroot with no host).
+   The stream core calls `_write`, `_read`, `_lseek` and `_close` through four pointers,
+   `__mica_write`, `__mica_read`, `__mica_lseek` and `__mica_close`, each set to its stub statically,
+   which the memory streams replace (§ Memory streams); `__port.h`'s `__MICA_SYS_INT` and
+   `__MICA_SYS_UINT` name the stubs' word types, so the core can declare the pointers.
 3. **`errno.h`**: `errno` as a modifiable `int` lvalue the stubs store into, and the `E` numbers the
    stubs answer, among them those the core sets itself: `EBADF`, `EDOM`, `EINVAL`, `EMFILE`,
    `ENOMEM`, `ERANGE` and `ESPIPE`.
@@ -337,7 +385,11 @@ library (macOS's) for the same name — `strerror(ENOENT)` is "No such file or d
 "Unknown error" for any other number, 0 and negative ones among them. The messages are one table of
 `.rodata`, each after a byte of its number, walked from the first. `stdio.h`'s `perror(s)` writes `s`,
 a colon and a space — none of them when `s` is null or empty — then `strerror(errno)` and a newline,
-on `stderr`.
+on `stderr`. Two numbers serve POSIX's functions alone: EOVERFLOW ("Value too large to be stored in
+data type"), which `getline` and `getdelim` set for a line longer than `SSIZE_MAX`, and EAFNOSUPPORT
+("Address family not supported by protocol family"), which `inet_pton` and `inet_ntop` set for a
+family other than AF_INET and AF_INET6 — Linux's numbers, 75 and 97 (`abi.md` § System calls).
+`strerror_r` writes the same messages into a caller's buffer (§ POSIX strings).
 
 ## Streams
 
@@ -1539,7 +1591,8 @@ written as `strftime` writes it; output and its null wide character that do not 
 
 ## Time
 
-`time.h` (C99 §7.23) is mica's own, written from C99 alone. **`time_t` is a signed 64-bit `long
+`time.h` (C99 §7.23) is mica's own, written from C99 alone, its POSIX.1-2024 and C23 additions from
+those texts alone. **`time_t` is a signed 64-bit `long
 long`** of seconds since 1970-01-01 00:00:00 UTC, leap seconds not counted, so it has no year-2038
 limit and reaches back before 1970; **`clock_t` is `unsigned long`** and **`CLOCKS_PER_SEC` 1000**.
 
@@ -1582,8 +1635,37 @@ limit and reaches back before 1970; **`clock_t` is `unsigned long`** and **`CLOC
   when the characters and the null character do not fit in `maxsize`, and writes nothing when
   `maxsize` is 0. `wcsftime` is the same text compiled over wide characters (§ Multibyte and wide
   characters).
+- **`gmtime_r` and `localtime_r`** (POSIX.1-2024) break a time down into the caller's structure
+  and answer it, through `gmtime`'s own `__mica_tm`, so a program calling `gmtime` links neither and
+  one calling `gmtime_r` links not `gmtime`'s static structure; where the year does not fit `tm_year`
+  they answer `NULL` with EOVERFLOW, the structure untouched. `localtime_r` is `gmtime_r`.
+  **`timegm`** (C23 §7.29.2.4; POSIX.1-2024 does not have it) reads its structure as UTC and
+  normalizes it as `mktime` does — it is a call of `mktime`, UTC being the one zone. `gmtime` itself
+  still sets no `errno` where it answers `NULL`, which would cost every program calling it the store.
+  POSIX.1-2024 removed `asctime_r` and `ctime_r` (Austin Group Defect 1410), so mica has neither.
+  POSIX.1-2024's `tm_gmtoff` and `tm_zone` members of `struct tm` are not provided: `struct tm` is
+  C99's nine `int`s, and setting two more would grow `gmtime`.
+- **`strptime`** (POSIX.1-2024) reads a string by a format into the fields its conversions name and
+  leaves the others as they were; it answers the first byte not read, or `NULL` when the string does
+  not match. Every conversion POSIX.1-2024 lists is read, in the "C" locale: names English, whole or
+  their first three letters, either case; `%c` `"%a %b %e %H:%M:%S %Y"`, `%x` and `%D` `"%m/%d/%y"`,
+  `%X` and `%T` `"%H:%M:%S"`, `%r` `"%I:%M:%S %p"`, `%R` `"%H:%M"`, `%p` AM or PM, `%F` `%Y-%m-%d`
+  with a year of any width. A white-space byte of the format, `%n` and `%t` skip any white space,
+  none included; every conversion but `%%` and `%z` skips white space before what it reads, as `%e`'s
+  space-padded day needs. A number has at most the digits of its range's largest value (`%d` 2, `%j`
+  3, `%Y` 4, `%C` and `%y` 2), leading zeros counting among them, or as many as a width allows, which
+  counts a sign too (`%F`'s width bounds its three numbers and two hyphens together); a value outside
+  its range refuses the string. `%C` and `%y` together make `tm_year` in either order, `%C` alone the
+  century's year 00, `%y` alone 1969 to 2068; a sign is accepted before `%C`, `%y` and `%Y`, as POSIX
+  allows, `%C`'s making the year negative; `%Y`, `%F` or `%s` after them makes the year alone. `%I`
+  sets `tm_hour` with `%p`'s half of the day, the morning without one, and `%p` alone sets nothing.
+  `%j` sets `tm_yday`, `%u` `tm_wday` (7 is Sunday), and no field is computed from another. `%s` sets
+  every field as `gmtime` does; `%Z` reads UTC or GMT and sets `tm_isdst` 0; `%g`, `%G`, `%U`, `%V`,
+  `%W` and `%z` (±hhmm) are read and set nothing, their effect being unspecified. `E` and `O` are read
+  and ignored where POSIX names them, the "C" locale having no alternative forms, and refuse the string
+  elsewhere (`%EH`), as does a conversion POSIX does not name.
 
-The calendar's arithmetic is `__mica_tm` (time to fields, which `gmtime` and `mktime` share; days
+The calendar's arithmetic is `__mica_tm` (time to fields, which `gmtime`, `gmtime_r`, `mktime` and `strptime`'s `%s` share; days
 counted from 0000-03-01 in 400-year eras of 146097 days, so a leap day ends its year), and the names
 are `__mica_time_names` (the days, then the months), the abbreviations being their first three
 letters.
@@ -1604,6 +1686,17 @@ power-of-two modulus. The state is an `unsigned short`, so the sequence is the s
 if `srand(1)` had been called (C99 §7.20.2.2). The sequence is fixed: the tests compute it from the
 formula and hold `rand` to it. The C
 standard's example generator needs a 32-bit `long` of state, which the compiler does not yet have.
+
+POSIX's **`rand_r(seed)`** steps the same generator over the caller's `unsigned`, so its sequence from
+a seed is `srand`'s from that seed. The **`drand48` family** is POSIX.1-2024's exact 48-bit generator,
+X' = (aX + c) mod 2⁴⁸ with a = 0x5DEECE66D and c = 0xB, kept as three `unsigned short`s and stepped in
+`__mica_rand48` by 16-bit pieces, so it needs no 64-bit arithmetic. `drand48` and `erand48` answer
+X / 2⁴⁸ exactly (with `-mdouble=32`, the top 24 bits), `lrand48` and `nrand48` the top 31 bits,
+`mrand48` and `jrand48` the top 32 bits as a signed `long`; the `e`, `n` and `j` forms step the
+caller's X. `srand48(v)` sets X to v's low 32 bits and 0x330E below them, `seed48` sets all 48 bits and
+answers the previous ones in a static array, and `lcong48` sets X, a and c, which `srand48` and
+`seed48` put back. Before any of them X is 0x1234ABCD330E, the traditional value. The tests compute the
+sequences in 128-bit sysl arithmetic and hold the family to them.
 
 ## Memory allocation
 
@@ -1649,11 +1742,222 @@ ENOMEM and leaves p valid, its contents and its place as they were.
 functions: `malloc(0)` answers a block with no payload, a header alone, a non-null pointer of its own;
 `realloc(p, 0)` cuts p's block to that and answers p, the rest freed. Either is freed like any other.
 
+POSIX's **`posix_memalign(memptr, alignment, size)`**: every block is already even, `sizeof(void *)`,
+so an alignment of 2 is `malloc`'s; a greater one `malloc`s alignment bytes more and, when the payload
+is not where it must be, gives the bytes before the aligned address back as a free block of their own
+— at least a header, the address and the payload being even — and the tail as `malloc` cuts one. It
+answers 0 with `*memptr` set, EINVAL for an alignment that is not a power of two multiple
+of `sizeof(void *)`, or ENOMEM, `*memptr` and `errno` left alone. **`reallocarray(p, nmemb, size)`** is
+`realloc(p, nmemb × size)`, ENOMEM when the product passes `size_t`, p left alone. `qsort_r` is
+`qsort` with a third argument passed to every comparison, last, as POSIX.1-2024 has it.
+
 The allocator takes itself to be the break's only mover: a program that moves the break with `_sbrk`
 itself must not also use `malloc`. The tests hold what is portable — contents kept across `realloc`,
 results even and disjoint, `calloc` zeroing, a 2000-operation fixed-seed stress run's counts and
 checksum — to what host clang's library gave, captured once, and where each block lands, how far the break moves, exhaustion and
 `calloc`'s overflow to this section.
+
+## POSIX strings
+
+`string.h`'s POSIX functions (POSIX.1-2024): **`strnlen(s, maxlen)`** reads at most `maxlen` bytes;
+**`stpcpy`** answers the end of what it copied, its NUL; **`stpncpy`** pads with NULs as `strncpy` does
+and answers the first of them, or `dst + n` when there is none; **`memccpy(dst, src, c, n)`** stops after
+the first `(unsigned char)c`, answering the byte after it, or NULL when none was among the n;
+**`memmem`** finds a byte string in another, an empty needle at the haystack's start (its definition
+in POSIX.1-2024); **`strdup`** and **`strndup`** copy into memory from `malloc`, NULL with ENOMEM when
+there is none, `strndup` at most n bytes and always a NUL; **`strtok_r`** is `strtok` with its place in
+the caller's pointer, so two scans interleave; **`strlcpy(dst, src, size)`** copies what fits of `src`
+with a NUL — none when size is 0 — and **`strlcat`** appends what fits after `dst`'s string within
+size, each answering the length it tried to make, `strlen(src)` and the bytes of `dst`'s string within
+size plus `strlen(src)`, so a result of size or more says the copy was cut; **`strerror_r(errnum, buf,
+buflen)`** is the XSI form: it writes `strerror`'s message (§ Errors), answering 0, EINVAL for a number
+`strerror` does not know (writing "Unknown error" all the same), or ERANGE when the message and its
+NUL do not fit, writing what fits with a NUL.
+
+`strings.h` (a new header, a template like `string.h` for `size_t`): **`ffs`**, **`ffsl`** and
+**`ffsll`** answer the position of the lowest set bit from 1, or 0 for 0; **`strcasecmp`** and
+**`strncasecmp`** compare as `strcmp` and `strncmp` do after `tolower` of each byte as an `unsigned
+char`, the "C" locale's.
+
+## The environment
+
+A Bitty8 program starts with no environment; it holds what **`setenv`** puts in it, and **`getenv`**
+reads that. The environment is `__mica_env`, null until the first `setenv`: an array from `malloc` of
+"name=value" strings, each from `malloc`, ended by a null pointer — `getenv`'s member, so a program
+calling `getenv` alone links it, `strncmp` and `strcspn`, and no allocator. **`setenv(name, value, overwrite)`** copies
+both strings into one; a variable already there keeps its value when overwrite is 0 and otherwise gets
+the new string, the old one freed, so a pointer `getenv` answered for it is no longer good, which
+POSIX allows; a new one is added at the end, the array grown with `realloc`. A null or empty name or
+one holding '=' is EINVAL, and no memory ENOMEM, the environment left as it was. **`unsetenv(name)`**
+frees the variable's string and moves the entries after it up; a missing name is no error. There is
+no `environ` and no `putenv`, whose caller-owned strings the allocation design does not fit.
+
+## Memory streams
+
+**`fmemopen(buf, size, mode)`** opens a stream over size bytes of memory, and
+**`open_memstream(bufp, sizep)`** one that writes into memory it takes from `malloc` and grows
+(POSIX.1-2024). A memory stream is a slot of the stream table like any other, so `FOPEN_MAX` counts it
+and a full table is EMFILE; its fd is −1 − its slot. The stream core reaches every file through four
+pointers (§ Porting), set to the stubs statically; the first memory stream puts `__mica_mem_open`'s
+four in their place, which serve a negative fd from the slot's memory (`__mica_mems`, `FOPEN_MAX`
+entries of `.bss`) as the stubs serve a file and hand any other fd to the stub. So
+`ftell`, `fseek`, `ungetc`, the update rules, `setvbuf` and the formatted functions are the core's own,
+and a program that never opens a memory stream links none of it: the pointers cost the core 2 bytes of
+`.data` each and a byte of `.text` per call. A flag the core tested instead would have cost every
+program calling `putchar` 31 bytes (6.4%). A memory stream starts unbuffered, so the memory follows
+every write; `setvbuf` may give it a buffer, which the memory then follows at each flush.
+
+`fmemopen`'s modes: r reads, w writes, a appends, a `+` anywhere after the first letter does both, and
+a `b` changes nothing; any other first letter is EINVAL. Reads stop at the end of the contents, which
+is size for r and r+, 0 for w and w+ (whose first byte is made a NUL), and for a and a+ the first NUL
+within size, or size when there is none, where the position starts too; an append writes at the end of
+the contents wherever the stream was moved. A write that moves the end of the contents writes a NUL
+after them where it fits, and one within them none; the memory never grows, so a write past it is
+short and its error ENOSPC. `fseek` moves anywhere from 0 to size, SEEK_END from the end of the
+contents; past them is EINVAL. A size of 0 is taken: every read is at the end, every write fails.
+With buf null the size bytes come from `malloc`, freed at `fclose`, for a mode with `+` alone (EINVAL
+otherwise), ENOMEM when the heap has no room.
+
+`open_memstream` writes only (a read is EBADF), at the position, which starts at 0. A write past the
+end of the contents — after a move there — fills the gap with NULs; the memory grows by half again
+when it must grow at all, and the contents are always followed by a NUL that is not counted. The
+buffer and its size are published at `*bufp` and `*sizep` from the open — an empty string — and after
+every write, move and close, the size the smaller of the position and the length of the contents, so
+they are as POSIX has them after each `fflush` and at `fclose`; after `fclose` the buffer is the
+caller's to free. A write the heap has no room for fails with ENOMEM and sets the error indicator, the
+buffer and size as they were. A null bufp or sizep is EINVAL.
+
+## POSIX input and output
+
+**`getdelim(lineptr, n, delimiter, stream)`** reads up to and including the first `(unsigned
+char)delimiter` or to the end of the file, and **`getline`** is `getdelim` with '\n'; a NUL among the
+bytes is an ordinary byte. The buffer is taken from `malloc` when `*lineptr` is null, whatever `*n`
+says (16 bytes), and grown with `realloc` by half again and 16 whenever the bytes and the NUL would
+not fit (16, 40, 76, …), never past `SSIZE_MAX` and the NUL; a caller's buffer the line and its NUL
+exactly fill is kept. They answer the bytes stored, or −1: at the end of the file before any byte,
+with the end-of-file indicator set and the buffer as it was; or with the error indicator set and
+EINVAL for a null lineptr or n, ENOMEM when the buffer cannot grow, EOVERFLOW for a line of more than
+`SSIZE_MAX` (32767) bytes. `ssize_t` is `size_t`'s signed type, `ptrdiff_t`, 16 bits at either width
+of `int`.
+
+**`asprintf`** and **`vasprintf`** format as `sprintf` does into memory from `malloc` of exactly the
+length and a NUL, answering the length: `vsnprintf` measures, then writes. With the heap taken they
+answer −1, ENOMEM, and set the pointer to NULL, as POSIX.1-2024 has it.
+
+## Byte order
+
+`endian.h`'s `htobe16`, `htole16`, `be16toh`, `le16toh` and their 32- and 64-bit forms are macros —
+POSIX allows them to be — over three members, `__mica_bswap16`, `__mica_bswap32` and
+`__mica_bswap64`, called only by the big-endian forms; Bitty8 is little-endian, so the `le` forms are
+the value cast to the width. Each macro reads its argument once. `BYTE_ORDER` is `LITTLE_ENDIAN`
+(1234); `BIG_ENDIAN` is 4321.
+
+## Internet addresses
+
+POSIX puts AF_INET in `sys/socket.h` and the address types in `netinet/in.h`, which `arpa/inet.h`
+includes. mica gives the part of each that needs no system: **`sys/socket.h`** has `sa_family_t`
+(`unsigned short`), `socklen_t` (`uint32_t`, at least 32 bits as POSIX asks), `struct sockaddr`,
+`struct sockaddr_storage` and AF_UNSPEC 0, AF_UNIX 1, AF_INET 2 and AF_INET6 10, Linux's numbers;
+**`netinet/in.h`** the types, structures and macros of the table above, `in6addr_any` and
+`in6addr_loopback` as members of their own, the `IN6_IS_ADDR_` tests as calls of one member,
+`__mica_in6_is`, so each reads its argument once, and the byte-order functions; **`arpa/inet.h`**
+`inet_pton` and `inet_ntop`. `htonl`, `htons`, `ntohl` and `ntohs` are functions, each a member.
+
+**`inet_pton(af, src, dst)`** answers 1 having stored the address in network byte order, 0 for a text
+that is not one (dst left alone), or −1 with EAFNOSUPPORT for a family other than AF_INET and
+AF_INET6. AF_INET's text is exactly four decimal parts of one to three digits, each at most 255;
+leading zeros are allowed, as POSIX.1-2024 says, and read as decimal, so 010 is 10. AF_INET6's is eight
+groups of one to four hexadecimal digits, either case, with one "::" for one or more zero groups, the
+last 32 bits optionally an AF_INET address (RFC 4291 §2.2).
+
+**`inet_ntop(af, src, dst, size)`** writes AF_INET as d.d.d.d and AF_INET6 as RFC 5952 recommends:
+lowercase, no leading zeros, the longest run of two or more zero groups — the first of two as long —
+as "::", a single zero group as 0, and an IPv4-mapped address (::ffff:0:0/96) in its mixed form. It
+answers dst, or NULL with ENOSPC when the text and its NUL do not fit in size (nothing written), and
+EAFNOSUPPORT for another family. `INET_ADDRSTRLEN` (16) and `INET6_ADDRSTRLEN` (46) always fit.
+
+## Path names
+
+`libgen.h` is mica's own, written from POSIX.1-2024 alone. Both functions take the path as text and
+look at no file; each writes into its argument, as POSIX allows, and answers a pointer into it or to
+a constant string.
+
+- **`basename(path)`** answers the last component with its trailing '/'s overwritten by a NUL:
+  `usr/` is `usr`, `a//b//` is `b`. A path of '/'s alone is `/` — `//` too, mica's choice where
+  POSIX leaves it to the implementation — and a null pointer or an empty string `.`.
+- **`dirname(path)`** cuts the path by a NUL after the directory holding the last component, the
+  trailing '/'s not counting as part of it and the '/'s before it dropped: `a//b//` is `a`, `/usr/lib`
+  `/usr`, `/a/../b` `/a/..` (a `..` before the last component stays). The root's children answer `/`,
+  as do '/'s alone, `//` among them; a path with no '/', a null pointer and an empty string answer `.`.
+
+## Search tables
+
+`search.h` is mica's own, written from POSIX.1-2024 alone; each function is a member.
+
+- **`hcreate(nel)`** makes the one table, room for exactly `nel` entries (one when `nel` is 0), from
+  `calloc`; it answers 0 with ENOMEM when there is no memory, and 0 when a table already exists, which
+  it keeps. **`hsearch(item, action)`** finds the entry whose key `strcmp` makes equal; ENTER puts a new
+  one in the first empty entry from the key's hash on (h × 31 + each byte, modulo the size, the next
+  entry on a collision) and answers it, and answers an entry found as it stands. FIND of a key not
+  there answers NULL and leaves `errno`; ENTER into a full table, or with no table, answers NULL with
+  ENOMEM. **`hdestroy`** frees the table, not the keys and data it points to; `hcreate` may follow.
+- **`lfind(key, base, nelp, width, compar)`** answers the first element `compar(key, element)`
+  answers 0 for, or NULL; **`lsearch`** appends the key's `width` bytes when it finds nothing, counts
+  it in `*nelp`, and answers the copy. The table must have room.
+- **`tsearch`, `tfind`, `tdelete` and `twalk`** keep an **unbalanced binary search tree**: a node is
+  the element's pointer and two children, 6 bytes from `malloc` at either width of `int`, and its
+  first member is the element's pointer, so a `posix_tnode *` (POSIX.1-2024's `typedef void
+  posix_tnode`) reads as a pointer to the element's. The tree's shape is the order of insertion, so a
+  sorted insertion makes a list: a balanced tree would bound the depth, at the cost of a balance field
+  per node and rotations in `tsearch` and `tdelete` on an 8-bit target where the four members are 515
+  bytes together. `tsearch` answers the node found or the new leaf, NULL when `rootp` is null or
+  there is no memory (the tree untouched); `tfind` finds without adding. `tdelete` answers the deleted
+  node's parent, `rootp` itself for the root, NULL for a key not there; a node with one child gives way
+  to it, one with two to its successor, the leftmost node of its right subtree, moved into its place, so
+  every other node keeps its element. `twalk` visits depth first, left to right: a node with children
+  as `preorder` before its left subtree, `postorder` between and `endorder` after its right one (a node
+  with one child too), a leaf once as `leaf`, each with its depth, the root's 0; it is recursive, a
+  frame per level.
+- **`insque(element, pred)`** links an element just after `pred` in a queue whose elements begin
+  with their forward and backward pointers, linear or circular; a null `pred` starts a linear queue,
+  both pointers null. **`remque`** joins the element's neighbours and leaves its own pointers.
+
+## Pattern matching
+
+`fnmatch.h` is mica's own, written from POSIX.1-2024 and its shell's pattern rules (XCU 2.14) alone.
+**`fnmatch(pattern, string, flags)`** answers 0 for a match and `FNM_NOMATCH` (1) for none; the flags
+have Linux's values, `FNM_PATHNAME` 1, `FNM_NOESCAPE` 2, `FNM_PERIOD` 4 and `FNM_CASEFOLD` 16, with
+`FNM_IGNORECASE`, which POSIX.1-2024 added beside it, the same. `?` is any one character, `*` any run,
+taken shortest first and one character longer at each failure, so a pattern is matched without
+recursion. A bracket expression is a set of characters, ranges by byte value (the "C" locale's
+collation), `!` first negating it, `]` first and `-` first or last standing for themselves, the
+twelve classes of `ctype.h` by name (`[:alpha:]` …; a name no class has holds nothing), and `[.c.]`
+and `[=c=]` the one character `c` — the "C" locale has no collating element of more than one
+character, and one written so matches nothing. Without `FNM_NOESCAPE`, `\` makes the next character
+ordinary, within brackets too, and a trailing `\` is itself; with it, `\` is ordinary. A `[` that no
+`]` closes is itself. `FNM_PATHNAME` keeps `*`, `?` and brackets from taking a '/'; `FNM_PERIOD`
+keeps them from a leading '.', which is the first character, or with `FNM_PATHNAME` one after a '/';
+`FNM_CASEFOLD` matches letters of either case, in ranges and classes too.
+
+## Command options
+
+POSIX puts `getopt` in `unistd.h`; mica's **`unistd.h`** holds only `getopt`, `optarg`, `optind`,
+`opterr` and `optopt`, a Bitty8 program reaching the system through `sys/b8stubs.h` (`abi.md` § Stubs),
+so a program including it for `getopt` gets nothing else. Each of the five is its own member (the
+variables `optind` and `opterr` in `.data`, `optarg` and `optopt` in `.bss`), so a program defining
+its own `getopt` or `optind` keeps it.
+**`getopt(argc, argv, optstring)`** follows POSIX.1-2024 and XBD 12.2's guidelines: it answers the next
+option character, reading a group (`-ab`) one character a call; it answers −1 without moving `optind`
+at a null element, one not starting with `-`, or `-` alone, and −1 after `--`, `optind` past it. An
+option followed by `:` in `optstring` takes the rest of its element (`-oval`) or the whole next one
+(`-o val`, `optind` moving 2), even one starting with `-`; when that would pass `argc` the argument is
+missing, `optind` then `argc` + 1. An unknown option, or `:`, answers `?`; a missing argument `:` when
+`optstring` begins with `:` (after an optional `+`, which changes nothing) and `?` otherwise; `optopt`
+is the option either way. Unless `optstring` begins with `:` or `opterr` is 0, an error writes
+`<argv[0]>: illegal option -- c` or `<argv[0]>: option requires an argument -- c` and a newline on
+`stderr`, so `getopt` links the stream core. Where `getopt` is within a group is kept apart from
+`optind` and starts over whenever `optind` is not the element it was in, so a program rescans by
+setting `optind` to 1.
 
 ## Configuration
 
@@ -1740,7 +2044,10 @@ Target sizes: `crt0` under 64 bytes, `string.h` complete under 1324 bytes, `prin
 bytes, `printf` with its floating conversions under 8128, strtod under 8064, `sscanf` under 2496 and
 scanf's floating conversions under 1088 more, the stream core under
 1136 bytes, the allocator under 768, `time.h` under 9856 and its `strftime` under 3392, the multibyte and wide characters under 4352 and
-their `mbrtowc` under 384, the wide input and output under 7808 and `wcsftime` under 3392; of the transcendental functions' C, exp under 2752, sin under
+their `mbrtowc` under 384, the wide input and output under 7808 and `wcsftime` under 3392, POSIX.1-2024's functions that need
+no system under 13824, of which the memory streams under 2048, `inet_pton` and `inet_ntop` under 1792,
+the 48-bit generator under 960, `getdelim` under 320, `libgen.h` under 320, `search.h` under 1152, `fnmatch`
+under 1152, `getopt` under 512 and `strptime` under 3072; of the transcendental functions' C, exp under 2752, sin under
 7680, pow under 11008, and the double ones together under 73728; of the float functions' own C
 (§ The float forms), expf under 2304, sinf under 3328, powf under 6272, and every float member of
 `math.h` together under 45952. Each budget is the measurement below with about a tenth more, room for
@@ -1754,7 +2061,11 @@ links — under its 2176, `printf` with floating conversions — those, `__mica_
 `__mica_strtod`, `__mica_pack` and the four `__mica_big_` loops — under its 8064, `sscanf` — `sscanf`,
 `vsscanf` and `__mica_scan` — under its 2496, `__mica_scan_float` under its 1088, the stream core — the
 members every program can reach through `putchar`, `getchar`, `exit` and `abort` — under its 1136, and the
-allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, and the transcendental budgets
+allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, POSIX's — `libc_posix_sources`,
+74 members — under its 13824, the memory streams — `__mica_mem_open`, `fmemopen` and `open_memstream` —
+under 2048, `inet_pton` and `inet_ntop` under 1792, the 48-bit generator — `__mica_rand48` and the ten
+functions over it — under 960, `getdelim` under 320, `libgen.h`'s two under 320, `search.h`'s eleven under
+1152, `fnmatch` under 1152, `getopt` under 512 and `strptime` under 3072, and the transcendental budgets
 below their table; `lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
 pass). The tables are measured from code written with the instruction set's second revision (the
 operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`; `cc.md` § Code generation), the
@@ -1790,16 +2101,16 @@ mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 | | | | | `realloc` | 118 (129) |
 | | | | | `div` | 43 (47) |
 | | | | | `atexit` | 74 (91) |
-| | | | | `_Exit`, `getenv`, `system` | 7 (7), 2 (6), 10 (14) |
-| **total** | **1150 (1616)** | **total** | **409 (453)** | **total** | **4370 (4863)** |
+| | | | | `_Exit`, `getenv`, `system` | 7 (7), 116 (151), 10 (14) |
+| **total** | **1150 (1616)** | **total** | **409 (453)** | **total** | **4484 (5008)** |
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
 | `__mica_files` | 0 (0) | `__format` | 1675 (1917) | `fopen` | 315 (361) |
-| `__mica_flush` | 115 (145) | `printf` | 26 (32) | `fclose` | 74 (96) |
+| `__mica_flush` | 116 (147) | `printf` | 26 (32) | `fclose` | 75 (98) |
 | `__mica_put` | 233 (267) | `vprintf` | 15 (17) | `fflush` | 70 (86) |
 | `__mica_in` | 90 (115) | `fprintf` | 24 (30) | `setvbuf` | 128 (147) |
-| `__mica_get` | 264 (331) | `vfprintf` | 115 (139) | `setbuf` | 26 (27) |
+| `__mica_get` | 265 (333) | `vfprintf` | 115 (139) | `setbuf` | 26 (27) |
 | `fputc` | 37 (43) | `sprintf` | 24 (30) | `fgets` | 84 (112) |
 | `fgetc` | 33 (37) | `vsprintf` | 46 (54) | `fputs` | 36 (42) |
 | `putchar` | 12 (14) | `snprintf` | 26 (32) | `puts` | 38 (41) |
@@ -1810,15 +2121,52 @@ mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 | | | `fscanf` | 24 (30) | `clearerr` | 18 (23) |
 | | | `vfscanf` | 28 (30) | `remove`, `rename` | 7 (9), 10 (12) |
 | | | `sscanf` | 24 (30) | `perror` | 69 (78) |
-| | | `vsscanf` | 31 (33) | `fseek` | 179 (199) |
-| | | | | `ftell` | 244 (277) |
+| | | `vsscanf` | 31 (33) | `fseek` | 180 (201) |
+| | | | | `ftell` | 245 (279) |
 | | | | | `rewind` | 34 (39) |
 | | | | | `fgetpos`, `fsetpos` | 61 (74), 19 (22) |
 | | | | | `gets` | 71 (97) |
 | | | | | `freopen` | 112 (134) |
 | | | | | `tmpnam`, `__mica_tmpname` | 96 (110), 163 (187) |
 | | | | | `tmpfile` | 324 (358) |
-| **total** | **810 (984)** | **total** | **4172 (4755)** | **total** | **2331 (2725)** |
+| **total** | **812 (988)** | **total** | **4172 (4755)** | **total** | **2334 (2731)** |
+
+POSIX.1-2024's functions that need no system (§ POSIX strings and the sections after it), 13289 bytes
+(15507) in all, 7591 (8862) in this table and 5698 (6645) in the next; `__mica_lseek`, `in6addr_any`,
+`in6addr_loopback`, `optarg`, `optind`, `opterr` and `optopt` are data alone:
+
+| strings | bytes | `stdlib.h` | bytes | `stdio.h` | bytes | addresses | bytes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `memccpy` | 59 (72) | `setenv` | 246 (295) | `getdelim` | 248 (305) | `__mica_bswap16` | 17 (19) |
+| `memmem` | 69 (89) | `unsetenv` | 90 (115) | `getline` | 17 (19) | `__mica_bswap32` | 164 (170) |
+| `stpcpy` | 28 (38) | `rand_r` | 48 (58) | `asprintf` | 24 (30) | `__mica_bswap64` | 258 (268) |
+| `stpncpy` | 65 (96) | `__mica_rand48` | 455 (474) | `vasprintf` | 112 (122) | `htonl`, `ntohl` | 164 (170) each |
+| `strnlen` | 29 (48) | `drand48` | 40 (42) | `__mica_mem_open` | 1183 (1440) | `htons`, `ntohs` | 17 (19) each |
+| `strdup` | 42 (48) | `erand48` | 88 (91) | `fmemopen` | 384 (436) | `inet_pton` | 714 (814) |
+| `strndup` | 52 (65) | `lrand48`, `mrand48` | 11 (13) each | `open_memstream` | 211 (235) | `inet_ntop` | 819 (944) |
+| `strlcpy` | 57 (70) | `nrand48`, `jrand48` | 28 (30) each | | | `__mica_in6_is` | 324 (377) |
+| `strlcat` | 34 (50) | `srand48` | 21 (28) | | | | |
+| `strtok_r` | 86 (120) | `seed48` | 63 (89) | | | | |
+| `strerror_r` | 71 (76) | `lcong48` | 66 (94) | | | | |
+| `ffs`, `ffsl`, `ffsll` | 41 (53), 105 (111), 187 (197) | `posix_memalign` | 188 (222) | | | | |
+| `strcasecmp` | 62 (79) | `reallocarray` | 45 (49) | | | | |
+| `strncasecmp` | 74 (94) | `qsort_r` | 265 (356) | | | | |
+| **total** | **1061 (1306)** | **total** | **1693 (1999)** | **total** | **2179 (2587)** | **total** | **2658 (2970)** |
+
+| `libgen.h`, `fnmatch.h`, `unistd.h` | bytes | `search.h` | bytes | `time.h` | bytes |
+| --- | --- | --- | --- | --- | --- |
+| `basename` | 106 (149) | `hcreate` | 44 (50) | `gmtime_r` | 32 (37) |
+| `dirname` | 147 (208) | `hsearch` | 188 (212) | `localtime_r` | 10 (12) |
+| `fnmatch` | 1038 (1231) | `hdestroy` | 16 (16) | `timegm` | 38 (40) |
+| `getopt` | 445 (510) | `lfind` | 49 (63) | `strptime` | 2888 (3240) |
+| | | `lsearch` | 64 (78) | | |
+| | | `tsearch` | 118 (136) | | |
+| | | `tfind` | 61 (80) | | |
+| | | `tdelete` | 199 (259) | | |
+| | | `twalk` | 137 (167) | | |
+| | | `insque` | 75 (90) | | |
+| | | `remque` | 43 (67) | | |
+| **total** | **1736 (2098)** | **total** | **994 (1218)** | **total** | **2968 (3329)** |
 
 `tmpfile`'s table of each stream's name is `FOPEN_MAX` shorts of `.bss`, and the hook through which
 `fclose` and `exit` remove one two bytes beside `exit`.
