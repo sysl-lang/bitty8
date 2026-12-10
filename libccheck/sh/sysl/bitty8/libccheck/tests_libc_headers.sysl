@@ -130,6 +130,8 @@ lib_function_sizes_and_the_budgets()
     var fnmatch_total: i64 = 0
     var getopt_total: i64 = 0
     var strptime_total: i64 = 0
+    var regex_total: i64 = 0
+    val regex_set = ["regcomp.c", "regexec.c", "regerror.c", "regfree.c", "__mica_re_vm.c", "__mica_re_bt.c"]
     val search_set = ["hcreate.c", "hsearch.c", "hdestroy.c", "lfind.c", "lsearch.c", "tsearch.c", "tfind.c", "tdelete.c", "twalk.c",
         "insque.c", "remque.c"]
     var wide_names: Buf[string] = buf()
@@ -187,6 +189,8 @@ lib_function_sizes_and_the_budgets()
 
         if name == "strptime.c" then strptime_total += n
 
+        if regex_set.contains(name) then regex_total += n
+
         if i < console.len() then core_total += n
 
         if name == "malloc.c" || name == "free.c" || name == "calloc.c" || name == "realloc.c" then heap_total += n
@@ -209,6 +213,8 @@ lib_function_sizes_and_the_budgets()
             if !is_float_member(name) then trans_total += n
         elif i >= sources.len() - trans_count - math_count then
             math_total += n
+        elif regex_set.contains(name) then
+            ()
         elif posix_names.contains(name) then
             posix_total += n
         elif wio_names.contains(name) then
@@ -255,7 +261,7 @@ lib_function_sizes_and_the_budgets()
     print(s"libc size: the multibyte and wide characters ${wide_total} bytes, mbrtowc ${mbrtowc_total} bytes")
     print(s"libc size: the wide input and output ${wio_total} bytes, wcsftime ${wcsftime_total} bytes")
     print(s"libc size: POSIX's ${posix_total} bytes, the memory streams ${memstream_total} bytes, inet_pton and inet_ntop ${inet_total} bytes, the 48-bit generator ${rand48_total} bytes, getdelim ${getdelim_total} bytes")
-    print(s"libc size: libgen.h ${libgen_total} bytes, search.h ${search_total} bytes, fnmatch ${fnmatch_total} bytes, getopt ${getopt_total} bytes, strptime ${strptime_total} bytes")
+    print(s"libc size: libgen.h ${libgen_total} bytes, search.h ${search_total} bytes, fnmatch ${fnmatch_total} bytes, getopt ${getopt_total} bytes, strptime ${strptime_total} bytes, regex.h ${regex_total} bytes")
     print(s"libc size: math.h ${math_total} bytes, printf with floating conversions ${float_printf} bytes, strtod ${float_strtod} bytes")
     print(s"libc size: the transcendental functions ${trans_total} bytes, exp ${exp_total} bytes, sin ${sin_total} bytes, pow ${pow_total} bytes")
     print(s"libc size: the float members ${floats_total} bytes, expf ${expf_total} bytes, sinf ${sinf_total} bytes, powf ${powf_total} bytes")
@@ -291,6 +297,7 @@ lib_function_sizes_and_the_budgets()
     assert(fnmatch_total < 1152)
     assert(getopt_total < 512)
     assert(strptime_total < 3072)
+    assert(regex_total < 20096)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
@@ -331,6 +338,8 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do print(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     print(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
+    // 189221 and 73618 from 167289 and 51686 when mica took `regex.h` (`regcomp`, `regexec`,
+    // `regerror`, `regfree`, `__mica_re_vm`, `__mica_re_bt`: 21932 bytes without the pass).
     // 167289 and 51686 from 160644 and 45041 when mica took the rest of POSIX.1-2024's functions that
     // need no system (`libgen.h`, `search.h`, `fnmatch`, `getopt`, `gmtime_r`, `localtime_r`, `timegm`,
     // `strptime`).
@@ -346,8 +355,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 167289)
-    assert_eq(off_int, 51686)
+    assert_eq(off, 189221)
+    assert_eq(off_int, 73618)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
