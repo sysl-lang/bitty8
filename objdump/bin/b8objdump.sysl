@@ -13,7 +13,7 @@ private fail(message: string) -> never
 
 main(args: []string)
     if args.len == 2 && (args[1] == "-h" || args[1] == "--help") then
-        print(usage)
+        println(usage)
         exit(0)
 
     if args.len != 2 then fail(usage)

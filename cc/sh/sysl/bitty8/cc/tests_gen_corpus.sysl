@@ -51,7 +51,7 @@ gen_corpus_programs_assemble_to_the_counted_size()
     val state = corpus_size("state.c", state_c)
     val format = corpus_size("format.c", format_c)
 
-    print(s"code size: list.c ${list} bytes, strings.c ${strings} bytes, state.c ${state} bytes, format.c ${format} bytes")
+    println(s"code size: list.c ${list} bytes, strings.c ${strings} bytes, state.c ${state} bytes, format.c ${format} bytes")
     assert(list > 0 && strings > 0 && state > 0 && format > 0)
 
 // `format.c` walks the arguments with macros of its own, which take the address of the last named

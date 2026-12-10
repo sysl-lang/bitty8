@@ -53,7 +53,7 @@ trnf_float_functions_link_no_double_arithmetic()
     for i in 0..<l.units.len()
         val name = l.units[i].name
 
-        print(s"linked: ${name}")
+        println(s"linked: ${name}")
 
         if name.starts_with("libc.b8a(") then
             val member = s"${name[9..<name.len - 5]}.s"
@@ -92,7 +92,7 @@ soft_float_members(l: Linked) -> (string, u64)
             val name = l.units[p.unit].name
 
             if name.starts_with("libb8rt.b8a(sf") || name.starts_with("libb8rt.b8a(df")
-                print(s"${name}: ${p.size} bytes")
+                println(s"${name}: ${p.size} bytes")
                 n += u64(p.size)
 
     for u in l.units
@@ -177,6 +177,6 @@ trnf_costs_on_the_narrow_helpers()
         val n = cost_of(decls, s"r = ${f}(${args});", members, default_target())
         val w = cost_of(decls, s"r = (float)${double}(${args});", members, default_target())
 
-        print(s"float cost: ${f}(${x}${if y == "" then "" else ", " + y}) ${n.steps} instructions (${w.steps}), ${n.text} bytes (${w.text})")
+        println(s"float cost: ${f}(${x}${if y == "" then "" else ", " + y}) ${n.steps} instructions (${w.steps}), ${n.text} bytes (${w.text})")
         assert(n.steps < w.steps)
 end trnf_costs_on_the_narrow_helpers

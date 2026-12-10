@@ -163,7 +163,7 @@ lib_function_sizes_and_the_budgets()
         val g = libc_compiled(sources[i])
         val n = text_size(g.text, g.text_bytes)
 
-        print(s"libc size: ${name} ${n} bytes")
+        println(s"libc size: ${name} ${n} bytes")
 
         if name == "printf.c" || name == "vfprintf.c" || name == "__format.c" then printf_total += n
 
@@ -260,7 +260,7 @@ lib_function_sizes_and_the_budgets()
     for i in 0..<asm.len()
         val n = asm_text_bytes(asm[i])
 
-        print(s"libc size: ${asm[i].name} ${n} bytes")
+        println(s"libc size: ${asm[i].name} ${n} bytes")
 
         if asm[i].name == "__mica_halve12.s" || asm[i].name == "__mica_quadruple.s" then float_printf += n
 
@@ -268,16 +268,16 @@ lib_function_sizes_and_the_budgets()
 
     float_printf += printf_total
 
-    print(s"libc size: string.h ${string_total} bytes, ctype.h ${ctype_total} bytes, stdlib.h ${stdlib_total} bytes, stdio.h ${stdio_total} bytes, printf ${printf_total} bytes, the stream core ${core_total} bytes, the allocator ${heap_total} bytes")
-    print(s"libc size: signal.h ${signal_total} bytes, locale.h ${locale_total} bytes, time.h ${time_total} bytes, strftime ${strftime_total} bytes")
-    print(s"libc size: sscanf ${scanf_total} bytes, scanf's floating conversions ${float_scanf} bytes")
-    print(s"libc size: the multibyte and wide characters ${wide_total} bytes, mbrtowc ${mbrtowc_total} bytes")
-    print(s"libc size: the wide input and output ${wio_total} bytes, wcsftime ${wcsftime_total} bytes")
-    print(s"libc size: POSIX's ${posix_total} bytes, the memory streams ${memstream_total} bytes, inet_pton and inet_ntop ${inet_total} bytes, the 48-bit generator ${rand48_total} bytes, getdelim ${getdelim_total} bytes")
-    print(s"libc size: libgen.h ${libgen_total} bytes, search.h ${search_total} bytes, fnmatch ${fnmatch_total} bytes, getopt ${getopt_total} bytes, strptime ${strptime_total} bytes, regex.h ${regex_total} bytes, the descriptor functions ${desc_total} bytes, the clocks and sleeps ${clock_total} bytes")
-    print(s"libc size: math.h ${math_total} bytes, printf with floating conversions ${float_printf} bytes, strtod ${float_strtod} bytes")
-    print(s"libc size: the transcendental functions ${trans_total} bytes, exp ${exp_total} bytes, sin ${sin_total} bytes, pow ${pow_total} bytes")
-    print(s"libc size: the float members ${floats_total} bytes, expf ${expf_total} bytes, sinf ${sinf_total} bytes, powf ${powf_total} bytes")
+    println(s"libc size: string.h ${string_total} bytes, ctype.h ${ctype_total} bytes, stdlib.h ${stdlib_total} bytes, stdio.h ${stdio_total} bytes, printf ${printf_total} bytes, the stream core ${core_total} bytes, the allocator ${heap_total} bytes")
+    println(s"libc size: signal.h ${signal_total} bytes, locale.h ${locale_total} bytes, time.h ${time_total} bytes, strftime ${strftime_total} bytes")
+    println(s"libc size: sscanf ${scanf_total} bytes, scanf's floating conversions ${float_scanf} bytes")
+    println(s"libc size: the multibyte and wide characters ${wide_total} bytes, mbrtowc ${mbrtowc_total} bytes")
+    println(s"libc size: the wide input and output ${wio_total} bytes, wcsftime ${wcsftime_total} bytes")
+    println(s"libc size: POSIX's ${posix_total} bytes, the memory streams ${memstream_total} bytes, inet_pton and inet_ntop ${inet_total} bytes, the 48-bit generator ${rand48_total} bytes, getdelim ${getdelim_total} bytes")
+    println(s"libc size: libgen.h ${libgen_total} bytes, search.h ${search_total} bytes, fnmatch ${fnmatch_total} bytes, getopt ${getopt_total} bytes, strptime ${strptime_total} bytes, regex.h ${regex_total} bytes, the descriptor functions ${desc_total} bytes, the clocks and sleeps ${clock_total} bytes")
+    println(s"libc size: math.h ${math_total} bytes, printf with floating conversions ${float_printf} bytes, strtod ${float_strtod} bytes")
+    println(s"libc size: the transcendental functions ${trans_total} bytes, exp ${exp_total} bytes, sin ${sin_total} bytes, pow ${pow_total} bytes")
+    println(s"libc size: the float members ${floats_total} bytes, expf ${expf_total} bytes, sinf ${sinf_total} bytes, powf ${powf_total} bytes")
     assert(expf_total < 2304)
     assert(sinf_total < 3328)
     assert(powf_total < 6272)
@@ -340,7 +340,7 @@ lib_the_peephole_pass_shrinks_the_library()
         val n0 = text_size(g0.text, g0.text_bytes)
         val n1 = text_size(g1.text, g1.text_bytes)
 
-        print(s"libc peephole: ${sources[i].name} ${n1} (${n0})")
+        println(s"libc peephole: ${sources[i].name} ${n1} (${n0})")
         assert(n1 <= n0)
         p.absorb(g1.peephole)
         off += n0
@@ -350,9 +350,9 @@ lib_the_peephole_pass_shrinks_the_library()
             off_int += n0
             on_int += n1
 
-    for r in 0..<RULES.len do print(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
+    for r in 0..<RULES.len do println(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
-    print(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
+    println(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
     // 192415 and 76812 from 190031 and 74428 when mica took the clocks and sleeps (`__mica_clock`,
     // `clock_gettime`, `clock_getres`, `__mica_wait_until`, `clock_nanosleep`, `nanosleep`,
     // `timespec_get`, `sleep`: 2384 bytes without the pass).

@@ -48,7 +48,7 @@ main(args: []string)
             base = true
             i += 1
         elif arg == "-h" || arg == "--help" then
-            print(usage)
+            println(usage)
             exit(0)
         elif arg.starts_with("-") then
             fail(s"unknown option '${arg}'\n${usage}")
@@ -106,5 +106,5 @@ main(args: []string)
     elif exists(s"${stem}.dbg") then
         written(s"${stem}.dbg", remove_file(s"${stem}.dbg"))
 
-    if base then print(s"base ${hex4(ulong(l.low))}")
+    if base then println(s"base ${hex4(ulong(l.low))}")
 end main

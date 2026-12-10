@@ -61,7 +61,7 @@ sm_programs_link_none_of_the_exact_cores()
 
     assert_eq(linked_members("r = sin(x);", members, small),
         "sin __mica_tiny __mica_small_rem_pio2 __mica_small_rem_big __mica_small_sin_k __mica_small_cos_k __mica_poly")
-    print(s"small tier: exp links ${linked_members("r = exp(x);", members, small)}")
+    println(s"small tier: exp links ${linked_members("r = exp(x);", members, small)}")
 
     val calls = ["r = exp(x) + exp2(x) + expm1(x) + log(y) + log2(y) + log10(y) + log1p(x) + pow(y, x) + cbrt(x);",
         "r = hypot(x, y) + sin(x) + cos(x) + tan(x) + asin(x) + acos(x) + atan(x) + atan2(x, y);",
@@ -70,7 +70,7 @@ sm_programs_link_none_of_the_exact_cores()
     for c in calls
         val linked = linked_members(c, members, small)
 
-        print(s"small tier: ${c} links ${linked}")
+        println(s"small tier: ${c} links ${linked}")
 
         for m in EXACT_CORES do assert(!s" ${linked} ".contains(s" ${m[0..<m.len - 2]} "))
 end sm_programs_link_none_of_the_exact_cores
@@ -108,7 +108,7 @@ sm_sizes_and_costs_against_the_exact_tier()
         val s = cost_of(decls, s"r = ${call};", small, small_math_target())
         val n = cost_of(decls, s"r = ${call};", narrow, double32_target())
 
-        print(s"small cost: ${name}: exact ${e.bytes} bytes (mica .text ${e.text}), ${e.steps} instructions; " +
+        println(s"small cost: ${name}: exact ${e.bytes} bytes (mica .text ${e.text}), ${e.steps} instructions; " +
             s"small ${s.bytes} bytes (mica .text ${s.text}), ${s.steps} instructions; -mdouble=32 ${n.bytes} bytes, ${n.steps} instructions")
 
         if name.starts_with("cbrt") then
@@ -131,7 +131,7 @@ sm_sizes_and_costs_against_the_exact_tier()
         for src in libc_transcendental_sources()
             if src.binary64 && src.tier != MathTier.Exact && asm_name_of(src.name) == m.name then tiers[1] += asm_text_bytes(m)
 
-    print(s"small size: the double transcendental functions' .text, exact ${tiers[0]} bytes, small ${tiers[1]}")
+    println(s"small size: the double transcendental functions' .text, exact ${tiers[0]} bytes, small ${tiers[1]}")
     assert(tiers[1] < 40960)
     // Three quarters, not two thirds, since b8cc wrote the operations on D: the exact tier's 64-bit
     // integer arithmetic shrank by more than the small tier's polynomials (34604 of 46895).

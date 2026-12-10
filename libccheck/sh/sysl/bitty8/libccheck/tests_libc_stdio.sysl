@@ -24,7 +24,7 @@ stdio_what_writing_an_int_costs()
         for (name, call) in [("printf(\"%d\")", "printf(\"%d\", a);"), ("sprintf(\"%d\")", "char s[8]; sprintf(s, \"%d\", a);")]
             val c = cost_of(decls, call, members, target)
 
-            print(s"printf cost: int ${target.int_size * 8} bits, ${name}: ${c.bytes} bytes (${c.bss} bss, mica .text ${c.text}), ${c.steps} instructions")
+            println(s"printf cost: int ${target.int_size * 8} bits, ${name}: ${c.bytes} bytes (${c.bss} bss, mica .text ${c.text}), ${c.steps} instructions")
             got.push(s"${c.text}")
 
     assert_eq(got.join(" "), "1816 1745 3737 3530")

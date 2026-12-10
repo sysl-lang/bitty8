@@ -62,7 +62,7 @@ val D_X: u64 = 0x40C8_1CD6_C8B4_3958
 private within(helper: string, words: Buf[u16], budget: u64)
     val n = helper_cost(helper, words.view())
 
-    print(s"${helper}: ${n} instructions")
+    println(s"${helper}: ${n} instructions")
     assert(n < budget)
 
 // The float helpers on the narrow core, each within its budget at an ordinary operand; when every
@@ -114,9 +114,9 @@ rt_float_members_within_their_byte_budget()
     for m in ["sfcore.b8o", "sfadd.b8o", "sfmul.b8o", "sfdiv.b8o", "sfcmp.b8o", "sffloat.b8o", "sffix.b8o"]
         val b = member_bytes(m)
 
-        print(s"${m}: ${b} bytes")
+        println(s"${m}: ${b} bytes")
         n += b
 
-    print(s"together: ${n} bytes")
+    println(s"together: ${n} bytes")
     assert(n < 2048)
 end rt_float_members_within_their_byte_budget

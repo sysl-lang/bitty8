@@ -510,8 +510,8 @@ int32_library_sizes()
 
         narrow_total += n
         wide_total += w
-        print(s"libc size: ${sources[i].name} ${n} bytes, ${w} with -mint32")
+        println(s"libc size: ${sources[i].name} ${n} bytes, ${w} with -mint32")
 
-    print(s"libc size: every C member ${narrow_total} bytes, ${wide_total} with -mint32")
+    println(s"libc size: every C member ${narrow_total} bytes, ${wide_total} with -mint32")
     assert(wide_total > narrow_total)
 end int32_library_sizes

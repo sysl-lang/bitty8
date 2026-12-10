@@ -155,7 +155,7 @@ d32_sizes_and_costs_against_the_default()
         val w = cost_of(decls, call, wide, default_target())
         val n = cost_of(decls, call, narrow, double32_target())
 
-        print(s"d32 cost: ${name}: ${w.bytes} bytes (${w.bss} bss, mica .text ${w.text}), ${w.steps} instructions; " +
+        println(s"d32 cost: ${name}: ${w.bytes} bytes (${w.bss} bss, mica .text ${w.text}), ${w.steps} instructions; " +
             s"-mdouble=32 ${n.bytes} bytes (${n.bss} bss, mica .text ${n.text}), ${n.steps} instructions")
         assert(n.bytes < w.bytes && n.steps < w.steps && n.bss <= w.bss)
         narrow_costs.push(n)
@@ -164,7 +164,7 @@ d32_sizes_and_costs_against_the_default()
         ("-mint32", library_text(libc_members(true, int32_target()))),
         ("-mint32 -mdouble=32", library_text(libc_members(true, with_int_size(double32_target(), 4))))]
 
-    for (name, n) in sizes do print(s"d32 size: the library's .text, ${name}: ${n} bytes")
+    for (name, n) in sizes do println(s"d32 size: the library's .text, ${name}: ${n} bytes")
 
     val printf_set = ["printf.s", "vfprintf.s", "__format.s", "__mica_format_float.s", "__mica_unpack.s", "__mica_halve12.s", "__mica_quadruple.s"]
     val strtod_set = ["strtod.s", "strtof.s", "__mica_strtod.s", "__mica_pack.s", "__mica_packf.s", "__mica_big_mul10.s", "__mica_big_mul125.s",
@@ -183,7 +183,7 @@ d32_sizes_and_costs_against_the_default()
 
         if strtod_set.contains(m.name) then sets[3] += asm_text_bytes(m)
 
-    print(s"d32 size: printf with floating conversions ${sets[0]} bytes, -mdouble=32 ${sets[1]}; strtod ${sets[2]} bytes, -mdouble=32 ${sets[3]}")
+    println(s"d32 size: printf with floating conversions ${sets[0]} bytes, -mdouble=32 ${sets[1]}; strtod ${sets[2]} bytes, -mdouble=32 ${sets[3]}")
     assert(narrow_costs[0].bytes < 8192)
     assert(narrow_costs[1].bytes < 7680)
     assert(narrow_costs[2].bytes < 5888)

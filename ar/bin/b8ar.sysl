@@ -38,7 +38,7 @@ private put(file: string, bytes: []const u8)
 
 main(args: []string)
     if args.len == 2 && (args[1] == "-h" || args[1] == "--help") then
-        print(usage)
+        println(usage)
         exit(0)
 
     if args.len < 3 then fail(usage)
