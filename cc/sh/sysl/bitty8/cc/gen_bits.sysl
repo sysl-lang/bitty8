@@ -52,12 +52,10 @@ impl Gen
         val id = t.kind match
             TRecord(i) -> i
             _ -> return None
-        val rec = self.c.checker.tables.records[id]
 
-        for i in 0..<rec.members.len()
-            if rec.members[i].name == name then return if rec.members[i].width.is_some() then Some(rec.members[i]) else None
-
-        None
+        self.c.checker.tables.find_member(id, name) match
+            Some(m) -> if m.width.is_some() then Some(m) else None
+            None -> None
     end bit_member
 
     // The bit-field whose value `e` is, as clang reads one for its promotion: a member access naming

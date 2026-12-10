@@ -189,33 +189,38 @@ impl Gen
                 if !is_array(ty) && !is_record(ty) then return self.flatten(ty, items[0].init, off, out)
 
                 var i: usize = 0
-                val _ = self.fill(ty, items, &i, true, off, out)
+                val _ = self.fill(ty, items, &i, true, 0, false, off, out)
     end flatten
 
     entry(*self, ty: CType, e: Expr, off: i64, out: *Buf[Entry])
         out.push(entry_of(off, ty, e,is_string_init(ty, e, self.target().wchar_type)))
 
-    fill(*self, ty: CType, items: Buf[InitItem], i: *usize, top: bool, off: i64, out: *Buf[Entry]) -> u64
+    // The subobjects of `ty` from the element or member numbered `from`, as the checker's `fill`
+    // takes them; with `lead`, the item at `*i` is taken in order though it has designators, which
+    // its caller has applied.
+    fill(*self, ty: CType, items: Buf[InitItem], i: *usize, top: bool, from: u64, lead: bool, off: i64, out: *Buf[Entry]) -> u64
+        var leading = lead
+
         ty.kind match
             TArray(of, len, _) ->
                 val es = self.size(of)
-                var idx: u64 = 0
+                var idx: u64 = from
                 var most: u64 = 0
 
                 while *i < items.len()
                     val item = items[*i]
 
-                    if !item.designators.is_empty() then
+                    if !item.designators.is_empty() && !leading then
                         if !top then return most
 
-                        idx = self.designated(ty, item, 0, off, out)
-                        *i += 1
+                        idx = self.designated(ty, items, i, 0, false, off, out)
                     else
                         len match
                             Some(n) -> if idx >= n then return most
                             None -> ()
 
-                        self.init_element(of, items, i, off + i64(idx) * es, out)
+                        self.init_element(of, items, i, off + i64(idx) * es, out, leading)
+                        leading = false
 
                     idx += 1
 
@@ -224,19 +229,18 @@ impl Gen
                 most
             TRecord(id) ->
                 val rec = self.c.checker.tables.records[id]
-                var k: usize = 0
+                var k: usize = usize(from)
 
                 while *i < items.len()
                     val item = items[*i]
 
-                    if !item.designators.is_empty() then
+                    if !item.designators.is_empty() && !leading then
                         if !top then return 0
 
-                        k = usize(self.designated(ty, item, 0, off, out)) + 1
-                        *i += 1
+                        k = usize(self.designated(ty, items, i, 0, false, off, out)) + 1
                         continue
 
-                    while k < rec.members.len() && rec.members[k].name == ""
+                    while k < rec.members.len() && rec.members[k].name == "" && !is_anonymous(rec.members[k])
                         k += 1
 
                     if k >= rec.members.len() || (rec.is_union && k > 0) then return 0
@@ -247,7 +251,8 @@ impl Gen
 
                     val first = out.len()
 
-                    self.init_element(m.ty, items, i, off + i64(m.offset), out)
+                    self.init_element(m.ty, items, i, off + i64(m.offset), out, leading)
+                    leading = false
                     mark_field(out, first, m)
                     k += 1
 
@@ -277,7 +282,7 @@ impl Gen
         self.union_members.put(key, m)
     end choose_member
 
-    init_element(*self, ty: CType, items: Buf[InitItem], i: *usize, off: i64, out: *Buf[Entry])
+    init_element(*self, ty: CType, items: Buf[InitItem], i: *usize, off: i64, out: *Buf[Entry], lead: bool)
         val item = items[*i]
 
         item.init.kind match
@@ -296,49 +301,57 @@ impl Gen
                         *i += 1
                         return
 
-                    val _ = self.fill(ty, items, i, false, off, out)
+                    val _ = self.fill(ty, items, i, false, 0, lead, off, out)
                     return
 
                 if is_array(ty) then
-                    val _ = self.fill(ty, items, i, false, off, out)
+                    val _ = self.fill(ty, items, i, false, 0, lead, off, out)
                     return
 
                 out.push(entry_of(off, ty, e,false))
                 *i += 1
     end init_element
 
-    designated(*self, ty: CType, item: InitItem, k: usize, off: i64, out: *Buf[Entry]) -> u64
+    // The item at `*i` from its `k`th designator on, applied within `ty` at `off`, as the checker's
+    // `designated` takes it, with the items after it in order where `nested`.
+    designated(*self, ty: CType, items: Buf[InitItem], i: *usize, k: usize, nested: bool, off: i64, out: *Buf[Entry]) -> u64
+        val item = items[*i]
+
         if k == item.designators.len() then
-            var one: Buf[InitItem] = buf()
-
-            one.push(InitItem(buf(), item.init))
-
-            var j: usize = 0
-
-            self.init_element(ty, one, &j, off, out)
+            self.init_element(ty, items, i, off, out, true)
             return 0
 
         item.designators[k] match
             At(e) ->
                 val of = element(ty)
                 val n = self.value_of(e).unwrap_or(0)
-                val _ = self.designated(of, item, k + 1, off + n * self.size(of), out)
+                val _ = self.designated(of, items, i, k + 1, true, off + n * self.size(of), out)
+
+                if nested then
+                    val _ = self.fill(ty, items, i, false, u64(n) + 1, false, off, out)
 
                 u64(n)
             Field(name) ->
                 val id = ty.kind match
                     TRecord(id) -> id
                     _ -> return 0
-                val rec = self.c.checker.tables.records[id]
+                val tables = self.c.checker.tables
+                val rec = tables.records[id]
 
                 for m in 0..<rec.members.len()
-                    if rec.members[m].name == name then
+                    val direct = rec.members[m].name == name
+
+                    if direct || tables.leads_to(rec.members[m], name) then
                         if rec.is_union then self.choose_member(id, off, m, out)
 
                         val first = out.len()
-                        val _ = self.designated(rec.members[m].ty, item, k + 1, off + i64(rec.members[m].offset), out)
+                        val _ = self.designated(rec.members[m].ty, items, i, if direct then k + 1 else k, true, off + i64(rec.members[m].offset), out)
 
                         mark_field(out, first, rec.members[m])
+
+                        if nested then
+                            val _ = self.fill(ty, items, i, false, u64(m) + 1, false, off, out)
+
                         return u64(m)
 
                 0

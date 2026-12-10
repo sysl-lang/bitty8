@@ -230,14 +230,10 @@ impl Gen
         val id = t.kind match
             TRecord(i) -> i
             _ -> return (0, t_error())
-        val rec = self.c.checker.tables.records[id]
 
-        for i in 0..<rec.members.len()
-            val m = rec.members[i]
-
-            if m.name == name then return (i64(m.offset), m.ty)
-
-        (0, t_error())
+        self.c.checker.tables.find_member(id, name) match
+            Some(m) -> (i64(m.offset), m.ty)
+            None -> (0, t_error())
     end member_of
 
     // The address of the object `e` designates in D. An expression of struct or union type that is
