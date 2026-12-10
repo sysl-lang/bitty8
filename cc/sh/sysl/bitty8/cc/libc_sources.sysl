@@ -112,9 +112,9 @@ private ports(paths: Buf[string]) -> Buf[AsmFile]
 private header_name(path: string) -> string = path[path.index_of("include/").unwrap() + 8..]
 
 // The library's public headers for a sysroot configured by `c`, by their names under `include/`: the
-// core's (`libc/include/`) and the port's (`libc/arch/bitty8/include/`: `errno.h`, `setjmp.h` and
-// `sys/b8stubs.h`, whose values are Bitty8's). `limits.h`, `stdint.h`, `inttypes.h`, `stddef.h`,
-// `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h`, `strings.h`, `search.h`, `regex.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
+// core's (`libc/include/`) and the port's (`libc/arch/bitty8/include/`: `errno.h`, `setjmp.h`,
+// `fcntl.h` and `sys/b8stubs.h`, whose values are Bitty8's). `limits.h`, `stdint.h`, `inttypes.h`, `stddef.h`,
+// `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h`, `strings.h`, `search.h`, `unistd.h`, `regex.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
 // (`header_values`), and `b8config.h` is `c` itself (`config_header`); the rest are as they are in the
 // tree. The library is compiled over the same headers it is installed with (`libc_compiled`).
 libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
@@ -153,8 +153,9 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/libgen.h"))
     h.push(template("include/search.h"))
     h.push(header("include/fnmatch.h"))
-    h.push(header("include/unistd.h"))
+    h.push(template("include/unistd.h"))
     h.push(template("include/regex.h"))
+    h.push(header("arch/bitty8/include/fcntl.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -469,14 +470,16 @@ libc_multibyte_sources() -> Buf[CSource]
     b
 end libc_multibyte_sources
 
-// POSIX.1-2024's functions that need no system (`docs/libc.md` § POSIX strings, § The environment,
+// POSIX.1-2024's functions (`docs/libc.md` § POSIX strings, § The environment,
 // § Pseudo-random numbers, § Memory allocation, § POSIX input and output, § Memory streams, § Byte order,
-// § Internet addresses, § Path names, § Search tables, § Pattern matching, § Command options, § Time):
-// `string.h`'s and `strings.h`'s, `stdlib.h`'s — the environment, `rand_r` and the 48-bit generator,
-// `posix_memalign`, `reallocarray` and `qsort_r` — `stdio.h`'s getline, asprintf and memory streams,
-// `endian.h`'s byte swaps, `arpa/inet.h`'s and `netinet/in.h`'s, `libgen.h`'s, `search.h`'s, `fnmatch`,
-// `unistd.h`'s getopt and its variables, `time.h`'s `gmtime_r`, `localtime_r`, `timegm` and `strptime`, and
-// `regex.h`'s four functions with the two matchers `regexec` runs.
+// § Internet addresses, § Path names, § Search tables, § Pattern matching, § Command options, § Descriptors,
+// § Time): those that need no system — `string.h`'s and `strings.h`'s, `stdlib.h`'s (the environment,
+// `rand_r` and the 48-bit generator, `posix_memalign`, `reallocarray` and `qsort_r`), `stdio.h`'s getline,
+// asprintf and memory streams, `endian.h`'s byte swaps, `arpa/inet.h`'s and `netinet/in.h`'s, `libgen.h`'s,
+// `search.h`'s, `fnmatch`, `unistd.h`'s getopt and its variables, `time.h`'s `gmtime_r`, `localtime_r`,
+// `timegm` and `strptime`, and `regex.h`'s four functions with the two matchers `regexec` runs — and those
+// over the system stubs: `unistd.h`'s read, write, close, lseek, isatty and unlink, `fcntl.h`'s open and
+// creat, and `stdio.h`'s fileno and fdopen.
 libc_posix_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
@@ -508,6 +511,12 @@ libc_posix_sources() -> Buf[CSource]
     b.push(core("src/fnmatch/fnmatch.c"))
 
     for name in ["getopt", "optarg", "optind", "opterr", "optopt"] do b.push(core(s"src/unistd/${name}.c"))
+
+    for name in ["read", "write", "close", "lseek", "isatty", "unlink"] do b.push(core(s"src/unistd/${name}.c"))
+
+    for name in ["open", "creat"] do b.push(core(s"src/fcntl/${name}.c"))
+
+    for name in ["fileno", "fdopen"] do b.push(core(s"src/stdio/${name}.c"))
 
     for name in ["gmtime_r", "localtime_r", "timegm", "strptime"] do b.push(core(s"src/time/${name}.c"))
 

@@ -22,7 +22,13 @@ import e2e.sh.sysl.bitty8.e2e.linked_program
 // the rest of POSIX.1-2024's second set (`libgen.h`, `search.h`, `fnmatch`, `getopt`), are members of
 // their own that touch no old one, so the four programs link the same bytes with them and without.
 // `regex.h`'s six members touch no old one either: the four, and a program calling `fnmatch` (whose
-// bracket code regex does not share), link the same bytes with them and without.
+// bracket code regex does not share), link the same bytes with them and without. The functions over
+// the stubs (`docs/libc.md` § Descriptors) are members of their own too, touching no old one, so with
+// a 16-bit `int` the five programs, and a sixth of `fopen` and `fclose` (whose members `fdopen` and
+// `fileno` leave as they were), link the same bytes with them and without; with a 32-bit `int` each
+// links 5 bytes more of `exit`, which hands `_exit` its whole `int` now that `sys/b8stubs.h` declares
+// `_exit` as POSIX does (before them the first five were 1681/261/1088 6041/265/4825 6642/261/5839
+// 5867/297/4642 5618/261/4919).
 @test
 posix_a_program_of_none_of_them_links_what_it_did()
     val decls = "#include <time.h>\n#include <fnmatch.h>\nvolatile int a = -1234;\nchar s[8] = \"42\";\nint v;\ntime_t t = 1709210096;\n"
@@ -32,13 +38,13 @@ posix_a_program_of_none_of_them_links_what_it_did()
         val members = libc_members(true, target, transcendental = false)
 
         for call in ["putchar('x');", "printf(\"%d\", a);", "sscanf(s, \"%d\", &v);", "v = (int)mktime(gmtime(&t));",
-            "v = fnmatch(\"[[:digit:]]*\", s, FNM_PERIOD);"]
+            "v = fnmatch(\"[[:digit:]]*\", s, FNM_PERIOD);", "FILE *f = fopen(s, \"r\"); v = f != NULL && fclose(f) == 0;"]
             val c = cost_of(decls, call, members, target)
 
             got.push(s"${c.bytes}/${c.bss}/${c.linked}")
 
-    assert_eq(got.join(" "), "635/261/485 3150/265/2301 3192/261/2909 4875/279/3682 2302/261/2046 1681/261/1088 6041/265/4825 " +
-        "6642/261/5839 5867/297/4642 5618/261/4919")
+    assert_eq(got.join(" "), "635/261/485 3150/265/2301 3192/261/2909 4875/279/3682 2302/261/2046 1453/265/1294 1686/261/1093 " +
+        "6046/265/4830 6647/261/5844 5872/297/4647 5623/261/4924 3425/265/2823")
 
 // The members a program links: one of `fopen`, `fseek`, `ftell` and `fclose` none of the memory
 // streams', which `fmemopen` and `open_memstream` bring; `getline` brings `getdelim` and the allocator,

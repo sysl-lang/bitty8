@@ -70,7 +70,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `locale.h` | `struct lconv`, `NULL`, the `LC_` macros, `setlocale`, `localeconv` — the "C" locale alone (§ Locales) |
 | `time.h` | `NULL`, `CLOCKS_PER_SEC`, `size_t`, `clock_t`, `time_t`, `struct tm`, `clock`, `difftime`, `mktime`, `time`, `asctime`, `ctime`, `gmtime`, `localtime`, `strftime` — UTC, the one time zone (§ Time) — all of C99 §7.23; POSIX's `gmtime_r`, `localtime_r`, `strptime` and C23's `timegm` (§ Time) |
 | `math.h` | the functions whose results are exact or correctly rounded by definition, and the transcendental functions within 1 ulp (§ Transcendental functions), in double, `f` and `l` forms; the classification and comparison macros; `HUGE_VAL`, `INFINITY`, `NAN`, `FP_` and `MATH_` macros, `float_t`, `double_t` (§ math.h) |
-| `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `freopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `gets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `tmpfile`, `tmpnam`, `L_tmpnam`, `TMP_MAX`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf`, `fscanf`, `scanf`, `sscanf`, `vfscanf`, `vscanf`, `vsscanf` (§ Streams) — all of C99 §7.19; POSIX's `ssize_t`, `getline`, `getdelim`, `asprintf`, `vasprintf` (§ POSIX input and output), `fmemopen`, `open_memstream` (§ Memory streams) |
+| `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `freopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `gets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `tmpfile`, `tmpnam`, `L_tmpnam`, `TMP_MAX`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf`, `fscanf`, `scanf`, `sscanf`, `vfscanf`, `vscanf`, `vsscanf` (§ Streams) — all of C99 §7.19; POSIX's `ssize_t`, `getline`, `getdelim`, `asprintf`, `vasprintf` (§ POSIX input and output), `fmemopen`, `open_memstream` (§ Memory streams), `fileno`, `fdopen` (§ Descriptors) |
 | `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
 | `sys/b8stubs.h` | the system stubs of `abi.md` § Stubs and `_open`'s `O_` flags (Bitty8's own header) |
 | `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address; § Non-local jumps) |
@@ -84,7 +84,8 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `search.h` | POSIX's `ENTRY`, `ACTION`, `VISIT`, `posix_tnode`, `size_t`, `hcreate`, `hsearch`, `hdestroy`, `lfind`, `lsearch`, `tsearch`, `tfind`, `tdelete`, `twalk`, `insque`, `remque` (§ Search tables) |
 | `fnmatch.h` | POSIX's `FNM_NOMATCH`, `FNM_PATHNAME`, `FNM_PERIOD`, `FNM_NOESCAPE`, `FNM_CASEFOLD`, `FNM_IGNORECASE`, `fnmatch` (§ Pattern matching) |
 | `regex.h` | POSIX's `size_t`, `regoff_t`, `regex_t`, `regmatch_t`, `REG_EXTENDED`, `REG_ICASE`, `REG_NEWLINE`, `REG_NOSUB`, `REG_MINIMAL`, `REG_NOTBOL`, `REG_NOTEOL`, the thirteen error codes `REG_NOMATCH` … `REG_BADRPT`, `regcomp`, `regexec`, `regerror`, `regfree` (§ Regular expressions) |
-| `unistd.h` | of POSIX's, what needs no system: `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options) |
+| `unistd.h` | POSIX's `size_t`, `ssize_t`, `off_t`, `NULL`, `STDIN_FILENO`, `STDOUT_FILENO`, `STDERR_FILENO`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` (§ Descriptors), `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options) |
+| `fcntl.h` | POSIX's `mode_t`, `off_t`, `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_ACCMODE`, `O_CREAT`, `O_TRUNC`, `O_APPEND`, `O_EXCL`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, the permission bits `S_IRWXU` … `S_IXOTH`, `open`, `creat` (§ Descriptors; the port's header, its values the stubs') |
 
 `int16_t` and `uint16_t` are `int` and
 `unsigned int` (clang's msp430 headers make them `short`; the widths are the same), `int32_t`
@@ -189,15 +190,16 @@ any order; `bsearch` passes the key as the first argument of every comparison (C
 **POSIX.1-2024.** Beside C99, mica has the functions of POSIX.1-2024 that need no system (§ POSIX
 strings, § The environment, § Memory streams, § POSIX input and output, § Byte order, § Internet
 addresses, § Path names, § Search tables, § Pattern matching, § Regular expressions, § Command
-options, and the additions to
+options, § Descriptors, and the additions to
 § Pseudo-random numbers, § Memory allocation and § Time). b8cc has no
 strict-ISO mode, so their declarations are not hidden behind a feature-test macro: a C99 header
 declares them always, as glibc's does by default. Each is its own member, so a program calling none
 of them links what it linked before them, but for the memory streams' door into the stream core
 (§ Memory streams), one byte of `.text` in each of `__mica_flush` and `__mica_get`.
 
-Not provided: `fenv.h` and any locale but "C"; of POSIX, everything that needs a system (sockets,
-processes, `unistd.h` but `getopt`), the `_l` forms (`strcasecmp_l`, `strncasecmp_l`: there is no
+Not provided: `fenv.h` and any locale but "C"; of POSIX, everything that needs a system no stub
+serves (sockets, processes, and of `unistd.h` and `fcntl.h` all but § Descriptors' functions:
+§ Descriptors lists them), the `_l` forms (`strcasecmp_l`, `strncasecmp_l`: there is no
 `locale_t`), the obsolescent `inet_addr` and `inet_ntoa`, `netinet/in.h`'s `IPV6_` socket options,
 and `struct tm`'s `tm_gmtoff` and `tm_zone`; `asctime_r` and `ctime_r`, which POSIX.1-2024 removed,
 are absent too.
@@ -313,7 +315,7 @@ through one internal header, `__port.h`, and the public header templates' `@NAME
 | `libc/include/` | the public headers, as templates: a `@NAME@` is written in by the port's sysroot builder (`b8cc --make-sysroot`, `header_values`) — `int`'s width, the types of `size_t`, `intptr_t` and `int16_t`, the limits that go with them, `BUFSIZ`, `FOPEN_MAX`, `FILENAME_MAX`, and `@CONFIG_HEADER@`, the port's configuration header that each written-in header includes |
 | `libc/src/<header>/` | `ctype/`, `string/`, `stdlib/`, `stdio/`, `assert/`, `inttypes/`, `math/`, `signal/`, `locale/`, `time/`: the functions of that header, one to a file, with the internals only it uses (`stdlib/__heap.h` and strtod's core and loops, `signal/__signal.h`, `time/__time.h` with the calendar's core and the names, `stdio/`'s stream core, formatter and its loops, `math/__math.h` and the transcendental kernels) |
 | `libc/src/internal/` | what several headers share: `__fp.h` (a double's and a float's bits, the work area, the structs of the inner loops), `__stdio.h` (the stream flags, the sink, the formatter's hook), `__mica_pack.c`, `__mica_unpack.c` and `__mica_fpwork.c` |
-| `libc/arch/bitty8/` | the Bitty8 port: `include/` (`errno.h`, `setjmp.h`, `sys/b8stubs.h`), `src/__port.h`, the assembly members in `src/`, and `src/int32/`, the members a 32-bit `int` needs instead |
+| `libc/arch/bitty8/` | the Bitty8 port: `include/` (`errno.h`, `fcntl.h`, `setjmp.h`, `sys/b8stubs.h`), `src/__port.h`, the assembly members in `src/`, and `src/int32/`, the members a 32-bit `int` needs instead |
 
 A core source includes the public headers as `<…>` and the internal ones by name (`"__fp.h"`,
 `"__stdio.h"`, `"__heap.h"`, `"__math.h"`, `"__signal.h"`, `"__time.h"`, `"__port.h"`), found beside it or on the include path, so
@@ -343,10 +345,13 @@ either (§ Configuration), and `int` 16 or 32 bits.
    The stream core calls `_write`, `_read`, `_lseek` and `_close` through four pointers,
    `__mica_write`, `__mica_read`, `__mica_lseek` and `__mica_close`, each set to its stub statically,
    which the memory streams replace (§ Memory streams); `__port.h`'s `__MICA_SYS_INT` and
-   `__MICA_SYS_UINT` name the stubs' word types, so the core can declare the pointers.
+   `__MICA_SYS_UINT` name the stubs' word types, so the core can declare the pointers. `_exit` takes
+   an `int`, as POSIX's `unistd.h` declares it, the one stub that is also a POSIX function
+   (§ Descriptors).
 3. **`errno.h`**: `errno` as a modifiable `int` lvalue the stubs store into, and the `E` numbers the
    stubs answer, among them those the core sets itself: `EBADF`, `EDOM`, `EINVAL`, `EMFILE`,
-   `ENOMEM`, `ERANGE` and `ESPIPE`.
+   `ENOMEM`, `ERANGE` and `ESPIPE`; and **`fcntl.h`**, POSIX's `open` and `creat` with the `O_` flags
+   `_open` takes, spelled as `__port.h`'s header spells them (§ Descriptors).
 4. **`setjmp.h`, `setjmp` and `longjmp`**, which no C can write.
 5. **The header templates' values** and the configuration header `@CONFIG_HEADER@` names (Bitty8's is
    `b8config.h`, § Configuration).
@@ -422,7 +427,9 @@ test holds `errno.h` to that table, read from the document itself, not to host c
 
 `sys/b8stubs.h` declares the stubs and `_open`'s `O_` flags. It is Bitty8's own header rather than
 a `unistd.h`, because the stubs are not POSIX's functions: they take the underscore names a target
-supplies, `_isatty` answers 0 on failure, and `_sbrk` is the allocator's.
+supplies, `_isatty` answers 0 on failure, and `_sbrk` is the allocator's. POSIX's functions over
+them are `unistd.h`'s and `fcntl.h`'s (§ Descriptors), and the one stub POSIX names itself, `_exit`,
+both headers declare alike.
 
 `string.h`'s `strerror(n)` answers a message for each number of `errno.h`, in the words of the host C
 library (glibc's wording) for the same name — `strerror(ENOENT)` is "No such file or directory" —
@@ -1989,9 +1996,8 @@ keeps them from a leading '.', which is the first character, or with `FNM_PATHNA
 
 ## Command options
 
-POSIX puts `getopt` in `unistd.h`; mica's **`unistd.h`** holds only `getopt`, `optarg`, `optind`,
-`opterr` and `optopt`, a Bitty8 program reaching the system through `sys/b8stubs.h` (`abi.md` § Stubs),
-so a program including it for `getopt` gets nothing else. Each of the five is its own member (the
+POSIX puts `getopt` in `unistd.h`, beside the descriptor functions (§ Descriptors). Each of the five
+is its own member (the
 variables `optind` and `opterr` in `.data`, `optarg` and `optopt` in `.bss`), so a program defining
 its own `getopt` or `optind` keeps it.
 **`getopt(argc, argv, optstring)`** follows POSIX.1-2024 and XBD 12.2's guidelines: it answers the next
@@ -2006,6 +2012,68 @@ is the option either way. Unless `optstring` begins with `:` or `opterr` is 0, a
 `stderr`, so `getopt` links the stream core. Where `getopt` is within a group is kept apart from
 `optind` and starts over whenever `optind` is not the element it was in, so a program rescans by
 setting `optind` to 1.
+
+## Descriptors
+
+POSIX.1-2024's functions over file descriptors are thin C over the stubs (`abi.md` § Stubs), each its
+own member, so a program defining its own `read` or `open` keeps it; the stream functions call the
+stubs, not these, so they work beneath such a program. **`unistd.h`** has `read`, `write`, `close`,
+`lseek`, `isatty` and `unlink`, `STDIN_FILENO`, `STDOUT_FILENO` and `STDERR_FILENO`, `SEEK_SET`,
+`SEEK_CUR` and `SEEK_END` (stdio.h's values), `ssize_t` (`size_t`'s signed type, as `stdio.h` has
+it), `off_t` and `_exit`. `off_t` is `long`, the offset `_lseek` takes and `fseek` and `ftell` use;
+mica has no `sys/types.h`, so `unistd.h` and `fcntl.h` define it, each behind the same guard.
+**`fcntl.h`** is the port's header, as `errno.h` is (§ Porting), since its values are the stubs': `open`
+(its `mode`, a `mode_t` — `unsigned int` — read only with `O_CREAT`), `creat` (`_open` with
+`O_WRONLY | O_CREAT | O_TRUNC`), `mode_t`, `off_t`, the `SEEK_` values, the nine permission bits with
+their three masks (`S_IRWXU` 0700 … `S_IXOTH` 01, POSIX's values), and exactly the flags `_open` has a
+bit for: `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_ACCMODE` (3), `O_CREAT`, `O_TRUNC`, `O_APPEND`,
+`O_EXCL`, each spelled as `sys/b8stubs.h` spells it, so the two headers are included together (an
+identical redefinition is allowed, C99 §6.10.3p2). A flag the service has no bit for — `O_CLOEXEC`,
+`O_CLOFORK`, `O_DIRECTORY`, `O_NOFOLLOW`, `O_NOCTTY`, `O_NONBLOCK`, `O_SYNC`, `O_DSYNC`, `O_RSYNC`,
+`O_TTY_INIT`, `O_EXEC`, `O_SEARCH` — is not defined rather than accepted and ignored, nor are the
+set-ID and sticky bits, which the service does not give a file; any other bit of `oflag` is EINVAL.
+
+The stubs take words whatever `int` is (`abi.md` § Stubs), so with a 32-bit `int` an `fd`, a `whence`
+or an `oflag` the word cannot hold would reach the service as its low 16 bits — 65537 as stdout. Each
+function refuses such an argument instead: EBADF for an `fd`, EINVAL for a `whence` or an `oflag`.
+A count past the word's largest positive value, 0x7FFF, asks for 0x7FFF bytes, which is what one
+transfer of the service moves (`abi.md` § System calls), so `read` and `write` never answer a
+negative count. The rest is the service's: `read` answers 0 at the end of a file, every time; a count
+of 0 answers 0 once the fd checks; an fd that is not open, or not open for that direction, is EBADF;
+`lseek` to a position below 0, or with another `whence`, is EINVAL and moves nothing, and past the end
+is allowed, a write there leaving zeroes between; `lseek` of the console is ESPIPE; `isatty` answers 1
+for a terminal, else 0 with ENOTTY (an open fd, a file always) or EBADF; `open` answers the lowest
+free fd, EEXIST for `O_CREAT | O_EXCL` where a file is, ENOENT for a missing file without `O_CREAT`,
+EINVAL for `O_TRUNC` with `O_RDONLY`, for an access mode of 3 and for `O_EXCL` without `O_CREAT`;
+`unlink` removes a name, a file still open at an fd staying readable there until it is closed.
+
+**`_exit`** is the stub itself, as POSIX declares it: `void _exit(int status)` in both `unistd.h` and
+`sys/b8stubs.h`, so the two agree at either width of `int`. It was `void _exit(__b8_word)`, which
+with a 32-bit `int` is `short` and clashed with POSIX's. An `int` travels low word first (`abi.md`
+§ The 32-bit int), so the stub, unchanged, reads the status's low 16 bits where it always did, and the
+exit service ends the program with them, a host seeing their low byte; `exit`, `_Exit` and `raise`,
+which call it, now pass a 32-bit `int` its whole width. It flushes no stream and calls no `atexit`
+function.
+
+**`stdio.h`**'s `fileno(f)` answers a stream's fd — 0, 1 and 2 for the standard streams — and −1
+with EBADF for a memory stream, which has none. `fdopen(fd, mode)` makes a stream over an fd already
+open, as `fopen` makes one (a buffer of `stream_buffer` bytes from `malloc`, unbuffered when the
+heap has none), line-buffered where `_isatty` says the fd is a terminal, starting at the fd's
+offset; `w` truncates nothing, and `fclose` closes the fd. Its mode is `r`, `w` or `a`, then `b` and
+`+` at most once each in either order; any other is EINVAL, checked before the fd. A negative fd, which
+would name a memory stream, is EBADF, as is one `_isatty` answers EBADF for; errno is otherwise left
+as it was. What no stub can say is not checked: whether the fd's access mode allows the stream's
+(`fdopen(0, "w")` makes a stream whose writes fail), and whether the fd appends — fdopen cannot give
+it `O_APPEND` as POSIX's systems do for `a`, so an `a` stream counts its waiting output at the end
+(`ftell`), as an fd opened with `O_APPEND` writes it.
+
+Not provided, since no stub serves them: `dup`, `dup2`, `dup3`, `pipe`, `access`, `faccessat`,
+`rmdir`, `mkdir`, `link`, `symlink`, `readlink`, `getcwd`, `chdir`, `fchdir`, `fsync`, `fdatasync`,
+`ftruncate`, `truncate`, `pread`, `pwrite`, `openat`, `fcntl` and its `F_` commands, `posix_fadvise`,
+`posix_fallocate`, the process functions (`fork`, `exec`, `getpid`, …) and `pid_t`; no ENOSYS
+stand-in is defined. mica's `tests/posix_fd/` tests them, and the port's `arch/bitty8/tests/posix_fd/`
+what is the emulator's own: the refused flags, ESPIPE, a count past one transfer, `_exit`'s status at
+either width and the four headers included together.
 
 ## Regular expressions
 
@@ -2193,7 +2261,8 @@ scanf's floating conversions under 1088 more, the stream core under
 their `mbrtowc` under 384, the wide input and output under 7808 and `wcsftime` under 3392, POSIX.1-2024's functions that need
 no system under 13824, of which the memory streams under 2048, `inet_pton` and `inet_ntop` under 1792,
 the 48-bit generator under 960, `getdelim` under 320, `libgen.h` under 320, `search.h` under 1152, `fnmatch`
-under 1152, `getopt` under 512 and `strptime` under 3072, and `regex.h` apart from them under 20096; of the transcendental functions' C, exp under 2752, sin under
+under 1152, `getopt` under 512 and `strptime` under 3072, and `regex.h` apart from them under 20096, and
+the functions over the stubs (§ Descriptors) apart from them under 768; of the transcendental functions' C, exp under 2752, sin under
 7680, pow under 11008, and the double ones together under 73728; of the float functions' own C
 (§ The float forms), expf under 2304, sinf under 3328, powf under 6272, and every float member of
 `math.h` together under 45952. Each budget is the measurement below with about a tenth more, room for
@@ -2212,7 +2281,9 @@ allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, POSIX'
 under 2048, `inet_pton` and `inet_ntop` under 1792, the 48-bit generator — `__mica_rand48` and the ten
 functions over it — under 960, `getdelim` under 320, `libgen.h`'s two under 320, `search.h`'s eleven under
 1152, `fnmatch` under 1152, `getopt` under 512 and `strptime` under 3072, `regex.h`'s six — `regcomp`,
-`regexec`, `regerror`, `regfree` and the two matchers — under 20096, and the transcendental budgets
+`regexec`, `regerror`, `regfree` and the two matchers — under 20096, the ten functions over the stubs
+— `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `open`, `creat`, `fileno` and `fdopen` —
+under 768, and the transcendental budgets
 below their table; `lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
 pass). The tables are measured from code written with the instruction set's second revision (the
 operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`; `cc.md` § Code generation), the
@@ -2324,6 +2395,21 @@ POSIX.1-2024's functions that need no system (§ POSIX strings and the sections 
 | `__mica_re_vm` (the state machine) | 7315 (8950) |
 | `__mica_re_bt` (the backtracker) | 3403 (4299) |
 | **total** | **17918 (22004)** |
+
+| `unistd.h`, `fcntl.h` | bytes | `stdio.h` | bytes |
+| --- | --- | --- | --- |
+| `read` | 41 (47) | `fileno` | 21 (34) |
+| `write` | 41 (47) | `fdopen` | 354 (395) |
+| `close` | 23 (29) | | |
+| `lseek` | 51 (61) | | |
+| `isatty` | 21 (27) | | |
+| `unlink` | 7 (9) | | |
+| `open` | 58 (72) | | |
+| `creat` | 15 (17) | | |
+| **total** | **257 (309)** | **total** | **375 (429)** |
+
+`_exit` is the stub's own 6 bytes. With a 32-bit `int`, `exit` hands it a whole `int`, so a program
+links 5 bytes more of `exit` than before the descriptor functions came (§ Descriptors).
 
 `tmpfile`'s table of each stream's name is `FOPEN_MAX` shorts of `.bss`, and the hook through which
 `fclose` and `exit` remove one two bytes beside `exit`.

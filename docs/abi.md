@@ -408,7 +408,9 @@ the stack, as the default map places them.
 **The stubs take and answer words whatever `int` is.** The table is the default's spelling;
 `sys/b8stubs.h` declares them with `__b8_word` and `__b8_uword`, which are `int` and `unsigned int`
 with a 16-bit `int` and `short` and `unsigned short` with a 32-bit one, so the same assembly serves
-both libraries. Beside a 32-bit-`int` library, `__b8_errno` is four bytes and a failure stores the
+both libraries. `_exit` alone takes an `int` at either width, as POSIX's `unistd.h` declares it: a
+32-bit `int` travels low word first (§ The 32-bit int), so the stub reads the status's low 16 bits at
+`[SP+2]` either way. Beside a 32-bit-`int` library, `__b8_errno` is four bytes and a failure stores the
 error number with its high word cleared (`sys/hosted/int32/`'s `__b8_errno.s` and `_sbrk.s`, the
 two members of that `libb8host.b8a` that differ).
 
