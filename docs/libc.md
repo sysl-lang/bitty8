@@ -58,7 +58,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `inttypes.h` | `stdint.h`, the `PRI` and `SCN` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax`, `wcstoimax`, `wcstoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
 | `iso646.h` | the eleven alternative spellings: `and`, `and_eq`, `bitand`, `bitor`, `compl`, `not`, `not_eq`, `or`, `or_eq`, `xor`, `xor_eq` |
-| `limits.h` | `CHAR_BIT`, `MB_LEN_MAX` (3: § Multibyte and wide characters), `INT_MAX`, `LONG_MAX`, `LLONG_MAX`, …, POSIX's `SSIZE_MAX` (32767) |
+| `limits.h` | `CHAR_BIT`, `MB_LEN_MAX` (3: § Multibyte and wide characters), `INT_MAX`, `LONG_MAX`, `LLONG_MAX`, …, POSIX's `SSIZE_MAX` (32767) and `RE_DUP_MAX` (255) |
 | `float.h` | every characteristic of C99 §5.2.4.2.2: `FLT_RADIX`, `FLT_ROUNDS`, `FLT_EVAL_METHOD`, `DECIMAL_DIG`, and `FLT_`, `DBL_` and `LDBL_` `MANT_DIG`, `DIG`, `MIN_EXP`, `MIN_10_EXP`, `MAX_EXP`, `MAX_10_EXP`, `MAX`, `EPSILON`, `MIN` (§ float.h) |
 | `stdarg.h` | `va_list` (a `char *`), `va_start`, `va_arg`, `va_end`, `va_copy` |
 | `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strcmp`, `strncmp`, `strcoll`, `strxfrm`, `strchr`, `strrchr`, `strstr`, `strspn`, `strcspn`, `strpbrk`, `strtok`, `strerror`; POSIX's `memccpy`, `memmem`, `stpcpy`, `stpncpy`, `strdup`, `strndup`, `strnlen`, `strlcpy`, `strlcat`, `strtok_r`, `strerror_r` (§ POSIX strings) |
@@ -83,6 +83,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `libgen.h` | POSIX's `basename`, `dirname` (§ Path names) |
 | `search.h` | POSIX's `ENTRY`, `ACTION`, `VISIT`, `posix_tnode`, `size_t`, `hcreate`, `hsearch`, `hdestroy`, `lfind`, `lsearch`, `tsearch`, `tfind`, `tdelete`, `twalk`, `insque`, `remque` (§ Search tables) |
 | `fnmatch.h` | POSIX's `FNM_NOMATCH`, `FNM_PATHNAME`, `FNM_PERIOD`, `FNM_NOESCAPE`, `FNM_CASEFOLD`, `FNM_IGNORECASE`, `fnmatch` (§ Pattern matching) |
+| `regex.h` | POSIX's `size_t`, `regoff_t`, `regex_t`, `regmatch_t`, `REG_EXTENDED`, `REG_ICASE`, `REG_NEWLINE`, `REG_NOSUB`, `REG_MINIMAL`, `REG_NOTBOL`, `REG_NOTEOL`, the thirteen error codes `REG_NOMATCH` … `REG_BADRPT`, `regcomp`, `regexec`, `regerror`, `regfree` (§ Regular expressions) |
 | `unistd.h` | of POSIX's, what needs no system: `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options) |
 
 `int16_t` and `uint16_t` are `int` and
@@ -187,7 +188,8 @@ any order; `bsearch` passes the key as the first argument of every comparison (C
 
 **POSIX.1-2024.** Beside C99, mica has the functions of POSIX.1-2024 that need no system (§ POSIX
 strings, § The environment, § Memory streams, § POSIX input and output, § Byte order, § Internet
-addresses, § Path names, § Search tables, § Pattern matching, § Command options, and the additions to
+addresses, § Path names, § Search tables, § Pattern matching, § Regular expressions, § Command
+options, and the additions to
 § Pseudo-random numbers, § Memory allocation and § Time). b8cc has no
 strict-ISO mode, so their declarations are not hidden behind a feature-test macro: a C99 header
 declares them always, as glibc's does by default. Each is its own member, so a program calling none
@@ -197,8 +199,8 @@ of them links what it linked before them, but for the memory streams' door into 
 Not provided: `fenv.h` and any locale but "C"; of POSIX, everything that needs a system (sockets,
 processes, `unistd.h` but `getopt`), the `_l` forms (`strcasecmp_l`, `strncasecmp_l`: there is no
 `locale_t`), the obsolescent `inet_addr` and `inet_ntoa`, `netinet/in.h`'s `IPV6_` socket options,
-`struct tm`'s `tm_gmtoff` and `tm_zone`, and `regex.h`; `asctime_r` and `ctime_r`, which POSIX.1-2024
-removed, are absent too.
+and `struct tm`'s `tm_gmtoff` and `tm_zone`; `asctime_r` and `ctime_r`, which POSIX.1-2024 removed,
+are absent too.
 
 ## Testing
 
@@ -1999,6 +2001,104 @@ is the option either way. Unless `optstring` begins with `:` or `opterr` is 0, a
 `optind` and starts over whenever `optind` is not the element it was in, so a program rescans by
 setting `optind` to 1.
 
+## Regular expressions
+
+`regex.h` is mica's own, written from POSIX.1-2024 alone (XBD Chapter 9 and the `regcomp` page). The
+flags and error codes have Linux's values (`REG_EXTENDED` 1, `REG_ICASE` 2, `REG_NEWLINE` 4,
+`REG_NOSUB` 8; `REG_NOTBOL` 1, `REG_NOTEOL` 2; `REG_NOMATCH` 1 to `REG_BADRPT` 13), and
+`REG_MINIMAL`, which POSIX.1-2024 added and Linux lacks, takes the next bit, 16. `regoff_t` is
+`ssize_t`'s type, `regex_t` holds `re_nsub` and a pointer to the compiled program, and `limits.h`
+gains `RE_DUP_MAX`, 255. `regcomp`, `regexec`, `regerror` and `regfree` are each a member, over two
+internal ones, `__mica_re_vm` and `__mica_re_bt` (the two matchers below); `regcomp` links `ctype.h`,
+`wctype` and the allocator, so a program calling none of them links what it did before them.
+
+**`regcomp(preg, pattern, cflags)`** compiles a basic regular expression (BRE) or, with
+`REG_EXTENDED`, an extended one (ERE), without recursion: an open subexpression is a frame on a heap
+stack, and a repetition is code put around its atom. The grammars are XBD 9.3 and 9.4's: ordinary
+characters, `.`, bracket expressions, `^` and `$`, subexpressions (`\(…\)`, `(…)`), back-references
+`\1` to `\9`, `*`, and in an ERE `+`, `?`, `{m,n}` and `|`, in a BRE `\{m,n\}` and `\|`, with `\+` and
+`\?`, which POSIX.1-2024 lets an implementation read either way, the operators. A repetition followed
+by `?` in an ERE (`*?`, `+?`, `??`, `{m,n}?`, POSIX.1-2024's minimal repetitions) takes the shortest
+match, the null one included; under `REG_MINIMAL` every repetition is minimal and a following `?`
+makes it longest again. A bracket expression is a set of bytes: ranges by byte value (the "C"
+locale's collation; one out of order is `REG_ERANGE`, as is a range with a class at either end), `^`
+first negating it, `]` first and `-` first or last standing for themselves, the twelve classes of
+`wctype` by name (`[:alpha:]` …; another name is `REG_ECTYPE`), and `[.c.]` and `[=c=]` the one byte
+`c` — the "C" locale has no collating element of more than one byte, so a longer one, `[.space.]`
+too, is `REG_ECOLLATE`. `REG_ICASE` puts each letter's other case into a set and compares letters,
+and what a back-reference repeats, folded. `REG_NEWLINE` keeps `.` and a negated set from '\n' and
+makes `^` match after a '\n' and `$` before one. `REG_NOSUB` makes `regexec` look for any match and
+store none. `re_nsub` is the number of subexpressions. Each error has XBD's code: an unclosed `[`
+`REG_EBRACK`, an unbalanced `\(` or `\)` (or an ERE's unclosed `(`) `REG_EPAREN`, an unclosed `\{` or
+`{` `REG_EBRACE`, a bad count `REG_BADBR`, a back-reference to a subexpression not yet closed or past
+`re_nsub` `REG_ESUBREG`, a trailing `\` `REG_EESCAPE`, a repetition with nothing to repeat in an ERE
+`REG_BADRPT`; `REG_BADPAT` is never answered. On an error nothing is left allocated.
+
+**`regexec(preg, string, nmatch, pmatch, eflags)`** finds the leftmost match and, of those starting
+there, the one XBD 9.1 and the `regexec` page ask for, into `pmatch[0]`, and subexpression `i`'s part
+of it into `pmatch[i]` (−1 and −1 for one that took no part, and for `i` past `re_nsub`); with
+`REG_NOSUB` or `nmatch` 0, `pmatch` is not touched and may be NULL. `REG_NOTBOL` and `REG_NOTEOL` keep
+`^` from the string's start and `$` from its end (with `REG_NEWLINE` they still match at a '\n').
+The match chosen:
+
+- the whole match is the longest (leftmost-longest), unless minimal repetitions decide first;
+- each subexpression, from left to right, is the longest the ones before it and the whole match
+  allow, the earlier start first (`(a|ab)(c|bcd)(d*)` on "abcd" gives (0,4) (0,2) (2,3) (3,4));
+- a repeated subexpression reports its last iteration, its iterations each the longest from left to
+  right (`(a{1,2}){2}` on "aaa" gives \1 (2,3)), and a subexpression within it that took no part in
+  the last iteration −1 (`((a)|b)*` on "ab" gives \2 −1); an iteration matches null only when that is
+  the only match (XBD 9.3.6: `\(a*\)*` on "b" gives \1 (0,0), `(a|)*` on "aa" (1,2));
+- a minimal repetition is the shortest the whole match allows, before the length of what holds it
+  (9.1's `(.*?).*` on "abcdef" gives \1 empty, 9.4.6's `.*?c` stops at the first c); a repeated
+  subexpression whose body holds one compares its iterations from the first (the mirror rule), each by
+  its own parts in order, so the first iteration's minimal parts are the shortest, then the second's:
+  `((a{1,2}?)b?)*` on "aaab" takes "a", "a", "ab"; a minimal repetition of a greedy body takes the
+  shortest span and in it the longest iterations (`(a*b*)*?c` on "abc" gives \1 (0,2)).
+
+Both matchers compare matches by one list of keys `regcomp` makes from the pattern (`src/regex/__regex.h`
+explains it): each names a record — a subexpression, a repetition's span, the body of a repetition —
+and compares its start, its end, its span or its iterations' history.
+
+**Two matchers.** A pattern without a back-reference runs on a **state machine** (`__mica_re_vm`): every
+way through the program followed at once, a byte at a time, one partial match a state, the better of
+two kept when they meet (the key list guarantees the better now is the better whatever follows), so its
+time is linear in the string's length. A pattern with a back-reference runs on a **backtracker**
+(`__mica_re_bt`): every match from each starting position in turn, the best kept, over an explicit
+stack, so the C stack holds one fixed frame however long the pattern or the string. Neither recurses.
+Both answer the same for every pattern the state machine can run, and the state machine hands a
+pattern too big for its tables to the backtracker.
+
+**Bounds.** Each is a constant in `__regex.h`, and past each the answer is `REG_ESPACE`, as it is when
+`malloc` fails:
+
+| bound | value | past it |
+| --- | --- | --- |
+| a compiled program | 8192 bytes | `regcomp` answers `REG_ESPACE` (no 256-byte pattern without repetition copies reaches it, XBD 9.2's least) |
+| the state machine's two tables of slots | 8192 values, 2 × states × (2 records + 2 + histories) | the backtracker is asked instead |
+| the state machine's tables of order (a body holding a minimal repetition) | 262144 bytes, 2 × histories × (states + 1)², and each table within half of what `size_t` counts — 32767 bytes with Bitty8's 16-bit `size_t` | the backtracker is asked instead |
+| the backtracker's stack | 1024 entries (from 32, grown by `realloc`) | `regexec` answers `REG_ESPACE` |
+| the backtracker's steps | 1000000 (an instruction run or an entry taken back) | `regexec` answers `REG_ESPACE` (`(a*)*b` on 16 a's) |
+| a string's length | what `regoff_t` holds | `regexec` answers `REG_ESPACE` |
+
+So a pattern without a back-reference is refused only when the backtracker cannot run it either. The
+memory per `regexec`, all of it from `malloc` and given back before it returns: for the state
+machine the two tables of slots, a rank per state, four 16-bit numbers per instruction and a few
+bytes per state, and under the mirror rule the tables of order and a copy of the slots per iteration
+ended at one position; for the backtracker its stack and the histories' nodes, no more of them than
+the stack's entries.
+
+**Undefined forms**, as mica reads them: `a**` and `a{1}{2}` repeat the repetition; an ERE repetition
+first, or after `(`, `|`, `^` or `$`, is `REG_BADRPT`; a BRE `*` first, or after `\(`, `^` or `\|`, is
+the character, and a BRE `\{` there is `REG_BADRPT`; `a{,2}` and `a{3,2}` are `REG_BADBR`; a BRE `^` is
+an anchor only at a branch's start and `$` only at its end, else the character, and an ERE `a^b` is
+valid and matches nothing; the empty pattern, `()`, `(|a)` and `a|` are valid (an empty alternative
+matches null); a backslash before an ordinary character is the character; an ERE `)` with no `(` is the
+character (XBD 9.4.3); back-references are accepted in an ERE too; one to a subexpression that took no
+part does not match. **`regerror(errcode, preg, errbuf, errbuf_size)`** answers the bytes the message
+takes with its NUL and writes it, cut to `errbuf_size` − 1 bytes and a NUL, writing nothing when
+`errbuf_size` is 0 (`errbuf` may then be NULL); 0 is "Success" and a code of no meaning "Unknown
+error". **`regfree`** gives back what `regcomp` took and leaves `errno` alone, as POSIX.1-2024 asks.
+
 ## Configuration
 
 A sysroot is built for one **configuration** (`cc.md` § The sysroot): the target's `int`, `double`
@@ -2087,7 +2187,7 @@ scanf's floating conversions under 1088 more, the stream core under
 their `mbrtowc` under 384, the wide input and output under 7808 and `wcsftime` under 3392, POSIX.1-2024's functions that need
 no system under 13824, of which the memory streams under 2048, `inet_pton` and `inet_ntop` under 1792,
 the 48-bit generator under 960, `getdelim` under 320, `libgen.h` under 320, `search.h` under 1152, `fnmatch`
-under 1152, `getopt` under 512 and `strptime` under 3072; of the transcendental functions' C, exp under 2752, sin under
+under 1152, `getopt` under 512 and `strptime` under 3072, and `regex.h` apart from them under 20096; of the transcendental functions' C, exp under 2752, sin under
 7680, pow under 11008, and the double ones together under 73728; of the float functions' own C
 (§ The float forms), expf under 2304, sinf under 3328, powf under 6272, and every float member of
 `math.h` together under 45952. Each budget is the measurement below with about a tenth more, room for
@@ -2102,10 +2202,11 @@ links — under its 2176, `printf` with floating conversions — those, `__mica_
 `vsscanf` and `__mica_scan` — under its 2496, `__mica_scan_float` under its 1088, the stream core — the
 members every program can reach through `putchar`, `getchar`, `exit` and `abort` — under its 1136, and the
 allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, POSIX's — `libc_posix_sources`,
-74 members — under its 13824, the memory streams — `__mica_mem_open`, `fmemopen` and `open_memstream` —
+74 members besides `regex.h`'s — under its 13824, the memory streams — `__mica_mem_open`, `fmemopen` and `open_memstream` —
 under 2048, `inet_pton` and `inet_ntop` under 1792, the 48-bit generator — `__mica_rand48` and the ten
 functions over it — under 960, `getdelim` under 320, `libgen.h`'s two under 320, `search.h`'s eleven under
-1152, `fnmatch` under 1152, `getopt` under 512 and `strptime` under 3072, and the transcendental budgets
+1152, `fnmatch` under 1152, `getopt` under 512 and `strptime` under 3072, `regex.h`'s six — `regcomp`,
+`regexec`, `regerror`, `regfree` and the two matchers — under 20096, and the transcendental budgets
 below their table; `lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
 pass). The tables are measured from code written with the instruction set's second revision (the
 operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`; `cc.md` § Code generation), the
@@ -2207,6 +2308,16 @@ POSIX.1-2024's functions that need no system (§ POSIX strings and the sections 
 | | | `insque` | 75 (90) | | |
 | | | `remque` | 43 (67) | | |
 | **total** | **1736 (2098)** | **total** | **994 (1218)** | **total** | **2968 (3329)** |
+
+| `regex.h` | bytes |
+| --- | --- |
+| `regcomp` | 6168 (7463) |
+| `regexec` | 847 (1068) |
+| `regerror` | 115 (141) |
+| `regfree` | 70 (83) |
+| `__mica_re_vm` (the state machine) | 7315 (8950) |
+| `__mica_re_bt` (the backtracker) | 3403 (4299) |
+| **total** | **17918 (22004)** |
 
 `tmpfile`'s table of each stream's name is `FOPEN_MAX` shorts of `.bss`, and the hook through which
 `fclose` and `exit` remove one two bytes beside `exit`.

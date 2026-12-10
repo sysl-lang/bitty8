@@ -58,12 +58,12 @@ lib_headers_values_as_this_compiler_reads_them()
 // `mbrtowc` within 384, the wide input and output — the wide stream functions, the two wide families, the
 // wide builds of `__format`, `__mica_scan` and `__mica_scan_float`, the wide conversions and their hooks —
 // within 7808, `wcsftime` within `strftime`'s 3392, POSIX.1-2024's functions that need no system —
-// `libc_posix_sources`, their 74 members — within 13824, of which the memory streams — `__mica_mem_open`,
+// `libc_posix_sources`, their 74 members besides `regex.h`'s — within 13824, of which the memory streams — `__mica_mem_open`,
 // `fmemopen` and `open_memstream` — within 2048, `inet_pton` and `inet_ntop` within 1792, the 48-bit
 // generator — `__mica_rand48` and the ten functions over it — within 960, `getdelim` within 320,
 // `libgen.h` — `basename` and `dirname` — within 320, `search.h`'s eleven within 1152, `fnmatch`
-// within 1152, `getopt` within 512 and `strptime` within 3072, and
-// of the transcendental functions' C, exp — `exp`,
+// within 1152, `getopt` within 512 and `strptime` within 3072, `regex.h` — `regcomp`, `regexec`,
+// `regerror`, `regfree`, `__mica_re_vm` and `__mica_re_bt` — within 20096, and of the transcendental functions' C, exp — `exp`,
 // `__mica_expk`, `__mica_poly`, `__mica_scaled` and `__mica_scale2` — within its 2752, sin — `sin`,
 // `__mica_rem_pio2`, the two kernels, `__mica_mul_dd`, `__mica_poly` and `__mica_tiny` — within its 7680, pow —
 // `pow`, `__mica_log_dd`, `__mica_logk`, `__mica_expk`, `__mica_mul_dd`, `__mica_poly`, `__mica_scaled` and `__mica_scale2`
@@ -379,7 +379,7 @@ private val locale_sources = ["setlocale.c", "localeconv.c", "__mica_localeconv.
 private val time_sources = ["clock.c", "difftime.c", "mktime.c", "time.c", "asctime.c", "ctime.c", "gmtime.c", "localtime.c",
     "strftime.c", "__mica_tm.c", "__mica_time_names.c"]
 
-// Each function is its own member, named after it: the 480 C sources, then the 77 assembly members —
+// Each function is its own member, named after it: the 486 C sources, then the 77 assembly members —
 // setjmp and longjmp, the float, scan and wide hooks, the six inner loops of the decimal conversions, and the 64
 // functions that are another under a second name. (`__mica_atan_k` also defines `__mica_atan_big`, which
 // shares its table.)
@@ -419,7 +419,7 @@ lib_archive_has_one_member_per_function()
         "__mica_bswap32.s __mica_bswap64.s htonl.s htons.s ntohl.s ntohs.s inet_pton.s inet_ntop.s in6addr_any.s " +
         "in6addr_loopback.s __mica_in6_is.s basename.s dirname.s hcreate.s hsearch.s hdestroy.s lfind.s lsearch.s tsearch.s " +
         "tfind.s tdelete.s twalk.s insque.s remque.s fnmatch.s getopt.s optarg.s optind.s opterr.s optopt.s gmtime_r.s " +
-        "localtime_r.s timegm.s strptime.s " +
+        "localtime_r.s timegm.s strptime.s regcomp.s regexec.s regerror.s regfree.s __mica_re_vm.s __mica_re_bt.s " +
         "__mica_format_float.s __mica_scan_float.s __mica_wscan_float.s __mica_fpwork.s __mica_unpack.s __mica_pack.s " +
         "__mica_strtod.s strtod.s strtof.s atof.s wcstod.s wcstof.s __mica_integral.s __mica_remainder.s __mica_fma.s " +
         "__mica_fpclassify.s __mica_fpclassifyf.s __mica_signbit.s __mica_signbitf.s __mica_islessgreater.s " +
@@ -448,7 +448,7 @@ lib_archive_has_one_member_per_function()
         "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +
         "log10l.s log1pl.s powl.s cbrtl.s hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s " +
         "coshl.s tanhl.s asinhl.s acoshl.s atanhl.s erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 557)
+    assert_eq(m.len(), 563)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

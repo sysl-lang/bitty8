@@ -748,8 +748,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__mica_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 11269686625939488927)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 10832902073233956466)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 6033014592621197594)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 9695350006464476059)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain
