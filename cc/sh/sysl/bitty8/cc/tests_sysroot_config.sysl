@@ -286,7 +286,7 @@ config_headers_are_written_in()
     for cfg in [default_config(), c]
         val h = libc_include(cfg)
 
-        assert_eq(h.len(), 35)
+        assert_eq(h.len(), 37)
 
         for i in 0..<h.len()
             assert(!h[i].text.contains("@"))
