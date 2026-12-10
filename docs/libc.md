@@ -191,7 +191,7 @@ any order; `bsearch` passes the key as the first argument of every comparison (C
 **POSIX.1-2024.** Beside C99, mica has the functions of POSIX.1-2024 that need no system (§ POSIX
 strings, § The environment, § Memory streams, § POSIX input and output, § Byte order, § Internet
 addresses, § Path names, § Search tables, § Pattern matching, § Regular expressions, § Command
-options, § Descriptors, § Clocks and sleeping, and the additions to
+options, § Descriptors, § Clocks and sleeping, § File status, and the additions to
 § Pseudo-random numbers, § Memory allocation and § Time). b8cc has no
 strict-ISO mode, so their declarations are not hidden behind a feature-test macro: a C99 header
 declares them always, as glibc's does by default. Each is its own member, so a program calling none
@@ -316,7 +316,7 @@ through one internal header, `__port.h`, and the public header templates' `@NAME
 | Directory | What is in it |
 | --- | --- |
 | `libc/include/` | the public headers, as templates: a `@NAME@` is written in by the port's sysroot builder (`b8cc --make-sysroot`, `header_values`) — `int`'s width, the types of `size_t`, `intptr_t` and `int16_t`, the limits that go with them, `BUFSIZ`, `FOPEN_MAX`, `FILENAME_MAX`, and `@CONFIG_HEADER@`, the port's configuration header that each written-in header includes |
-| `libc/src/<header>/` | `ctype/`, `string/`, `stdlib/`, `stdio/`, `assert/`, `inttypes/`, `math/`, `signal/`, `locale/`, `time/`: the functions of that header, one to a file, with the internals only it uses (`stdlib/__heap.h` and strtod's core and loops, `signal/__signal.h`, `time/__time.h` with the calendar's core and the names, `stdio/`'s stream core, formatter and its loops, `math/__math.h` and the transcendental kernels) |
+| `libc/src/<header>/` | `ctype/`, `string/`, `strings/`, `stdlib/`, `stdio/`, `assert/`, `inttypes/`, `math/`, `signal/`, `locale/`, `time/`, `wchar/`, `wctype/`, `endian/`, `arpa/`, `netinet/`, `libgen/`, `search/`, `fnmatch/`, `regex/`, `unistd/`, `fcntl/`, `sys/` (`sys/stat.h`'s): the functions of that header, one to a file, with the internals only it uses (`stdlib/__heap.h` and strtod's core and loops, `signal/__signal.h`, `time/__time.h` with the calendar's core and the names, `stdio/`'s stream core, formatter and its loops, `math/__math.h` and the transcendental kernels) |
 | `libc/src/internal/` | what several headers share: `__fp.h` (a double's and a float's bits, the work area, the structs of the inner loops), `__stdio.h` (the stream flags, the sink, the formatter's hook), `__mica_pack.c`, `__mica_unpack.c` and `__mica_fpwork.c` |
 | `libc/arch/bitty8/` | the Bitty8 port: `include/` (`errno.h`, `fcntl.h`, `setjmp.h`, `sys/b8stubs.h`), `src/__port.h`, the assembly members in `src/`, and `src/int32/`, the members a 32-bit `int` needs instead |
 
@@ -457,14 +457,13 @@ both headers declare alike.
 library (glibc's wording) for the same name — `strerror(ENOENT)` is "No such file or directory" —
 and "Unknown error" for any other number, 0, negative ones and 255 and up among them. The messages
 are one table of `.rodata` (76 of them, 1830 bytes with the answer for the rest; 541 before the
-full POSIX set, a growth of 1289 bytes that only a program calling `strerror`, `strerror_r` or
-`perror` links, the code unchanged), each after a byte of its number (every number is below 255),
-walked from the first. `stdio.h`'s `perror(s)` writes `s`,
+full POSIX set; only a program calling `strerror`, `strerror_r` or `perror` links them), each after a
+byte of its number (every number is below 255), walked from the first. `stdio.h`'s `perror(s)` writes `s`,
 a colon and a space — none of them when `s` is null or empty — then `strerror(errno)` and a newline,
-on `stderr`. Two numbers serve POSIX's functions alone: EOVERFLOW ("Value too large to be stored in
-data type"), which `getline` and `getdelim` set for a line longer than `SSIZE_MAX`, and EAFNOSUPPORT
-("Address family not supported by protocol family"), which `inet_pton` and `inet_ntop` set for a
-family other than AF_INET and AF_INET6 — Linux's numbers, 75 and 97 (`abi.md` § System calls).
+on `stderr`. Among the numbers the library's POSIX functions set are EOVERFLOW ("Value too large to
+be stored in data type", 75), which `getline` and `getdelim` set for a line longer than `SSIZE_MAX`,
+and EAFNOSUPPORT ("Address family not supported by protocol family", 97), which `inet_pton` and
+`inet_ntop` set for a family other than AF_INET and AF_INET6 (`abi.md` § System calls).
 `strerror_r` writes the same messages into a caller's buffer (§ POSIX strings).
 
 ## Streams
@@ -2043,7 +2042,7 @@ stubs, not these, so they work beneath such a program. **`unistd.h`** has `read`
 `lseek`, `isatty` and `unlink`, `STDIN_FILENO`, `STDOUT_FILENO` and `STDERR_FILENO`, `SEEK_SET`,
 `SEEK_CUR` and `SEEK_END` (stdio.h's values), `ssize_t` (`size_t`'s signed type, as `stdio.h` has
 it), `off_t` and `_exit`. `off_t` is `long`, the offset `_lseek` takes and `fseek` and `ftell` use;
-mica has no `sys/types.h`, so `unistd.h` and `fcntl.h` define it, each behind the same guard.
+mica has no `sys/types.h`, so `unistd.h`, `fcntl.h` and `sys/stat.h` define it, each behind the same guard.
 **`fcntl.h`** is the port's header, as `errno.h` is (§ Porting), since its values are the stubs': `open`
 (its `mode`, a `mode_t` — `unsigned int` — read only with `O_CREAT`), `creat` (`_open` with
 `O_WRONLY | O_CREAT | O_TRUNC`), `mode_t`, `off_t`, the `SEEK_` values, the nine permission bits with
