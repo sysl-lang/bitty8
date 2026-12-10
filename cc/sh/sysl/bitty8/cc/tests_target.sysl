@@ -694,9 +694,11 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by the rest of POSIX.1-2024's functions that need no
-// system (`docs/libc.md` § Path names, § Search tables, § Pattern matching, § Command options, § Time):
-// 23 new members — `basename`, `dirname`, search.h's eleven, `fnmatch`, `getopt` and its four
+// numbers, made on purpose. Each was last moved by `regex.h` (`docs/libc.md` § Regular expressions):
+// 6 new members — `regcomp`, `regexec`, `regerror`, `regfree` and the two matchers `regexec` runs,
+// `__mica_re_vm` and `__mica_re_bt` — and none of the old ones changed. Before that, by the rest of
+// POSIX.1-2024's functions that need no system (`docs/libc.md` § Path names, § Search tables,
+// § Pattern matching, § Command options, § Time): 23 new members — `basename`, `dirname`, search.h's eleven, `fnmatch`, `getopt` and its four
 // variables, `gmtime_r`, `localtime_r`, `timegm` and `strptime` — and none of the old ones changed.
 // Before that, by POSIX.1-2024's first functions that need no system
 // (`docs/libc.md` § POSIX strings, § Memory streams, § Internet addresses): 52 new members, among them
@@ -746,8 +748,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__mica_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 3136682946600390198)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 10303431523160289802)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 11269686625939488927)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 10832902073233956466)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain
@@ -766,7 +768,9 @@ end target_the_default_library_is_unchanged
 // `fmemopen` reads its mode's ASCII letters, and `inet_pton` and `inet_ntop` order a digit against
 // ASCII ranges; `basename` and `dirname` compare with '/', `getopt` with '-' and ':', `fnmatch` reads
 // its pattern's characters as `unsigned char` and compares the rest for equality, and `strptime`
-// compares with ASCII and orders a digit against '0'–'9'. The programs above and below run the signed library and are held to host clang's output.
+// compares with ASCII and orders a digit against '0'–'9'; `regcomp` compares a pattern's characters
+// with ASCII, orders a digit against '0'–'9' and orders a range's ends as `unsigned char`, and
+// `regerror` copies its message. The programs above and below run the signed library and are held to host clang's output.
 @test
 target_the_library_differs_only_where_it_loads_plain_char()
     val sources = libc_c_sources()
@@ -780,7 +784,7 @@ target_the_library_differs_only_where_it_loads_plain_char()
         "vsnprintf.c fgets.c fopen.c perror.c gets.c __mica_tmpname.c __mica_scan.c __mica_assert.c setlocale.c localeconv.c " +
         "__mica_localeconv.c asctime.c strftime.c wcrtomb.c wcsrtombs.c __mica_scan_wide.c __mica_wformat.c __mica_wscan.c wcsftime.c " +
         "stpcpy.c stpncpy.c strndup.c strlcpy.c strnlen.c strtok_r.c setenv.c unsetenv.c getdelim.c fmemopen.c inet_pton.c inet_ntop.c " +
-        "basename.c dirname.c fnmatch.c getopt.c strptime.c __mica_format_float.c __mica_scan_float.c __mica_wscan_float.c __mica_strtod.c")
+        "basename.c dirname.c fnmatch.c getopt.c strptime.c regcomp.c regerror.c __mica_format_float.c __mica_scan_float.c __mica_wscan_float.c __mica_strtod.c")
 end target_the_library_differs_only_where_it_loads_plain_char
 
 // The floating members that differ, with bytes from 0x80 up where they read a plain `char`: strtod and

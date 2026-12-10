@@ -286,7 +286,7 @@ config_headers_are_written_in()
     for cfg in [default_config(), c]
         val h = libc_include(cfg)
 
-        assert_eq(h.len(), 32)
+        assert_eq(h.len(), 33)
 
         for i in 0..<h.len()
             assert(!h[i].text.contains("@"))
@@ -375,6 +375,10 @@ config_the_default_headers_pinned()
 
         /* POSIX's greatest ssize_t (stdio.h): size_t's signed type, 16 bits at either width of int. */
         #define SSIZE_MAX 32767
+
+        /* POSIX's greatest count in a regular expression's interval, \{m,n\} or {m,n} (regex.h): the least
+           POSIX allows. */
+        #define RE_DUP_MAX 255
 
         #endif
         """)
@@ -1005,7 +1009,7 @@ config_the_default_sysroot_is_the_old_one()
         "include/stddef.h include/stdbool.h include/iso646.h include/limits.h include/float.h include/string.h include/ctype.h include/stdarg.h include/errno.h " +
         "include/sys/b8stubs.h include/setjmp.h include/assert.h include/math.h include/signal.h include/locale.h include/time.h include/wchar.h include/wctype.h " +
         "include/strings.h include/endian.h include/sys/socket.h include/netinet/in.h include/arpa/inet.h include/libgen.h include/search.h " +
-        "include/fnmatch.h include/unistd.h include/b8config.h sysroot.conf")
+        "include/fnmatch.h include/unistd.h include/regex.h include/b8config.h sysroot.conf")
     assert(same_bytes(files[1].bytes, archive_bytes(libc_members())))
     assert(same_bytes(files[2].bytes, write_archive(host_library())))
 
