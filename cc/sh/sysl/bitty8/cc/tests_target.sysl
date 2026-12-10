@@ -694,7 +694,11 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by the full POSIX errno set (`docs/libc.md` § Errors): `strerror` alone changed, for its 56 new messages. Before that, by `regex.h` (`docs/libc.md` § Regular expressions):
+// numbers, made on purpose. Each was last moved by the clocks and sleeps (`docs/libc.md` § Clocks and
+// sleeping): 8 new members — `__mica_clock`, `clock_gettime`, `clock_getres`, `__mica_wait_until`,
+// `clock_nanosleep`, `nanosleep`, `timespec_get` and `sleep` — and none of the old ones changed (with
+// the eight left out the first library is the one pinned before, 6021018698029884623). Before that, by the
+// full POSIX errno set (`docs/libc.md` § Errors): `strerror` alone changed, for its 56 new messages. Before that, by `regex.h` (`docs/libc.md` § Regular expressions):
 // 6 new members — `regcomp`, `regexec`, `regerror`, `regfree` and the two matchers `regexec` runs,
 // `__mica_re_vm` and `__mica_re_bt` — and none of the old ones changed. Before that, by the rest of
 // POSIX.1-2024's functions over the system stubs (`docs/libc.md` § Descriptors): 10 new members —
@@ -752,8 +756,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__mica_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 6021018698029884623)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 6258832399723889094)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 13133015736371962915)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 14035820579211645284)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain

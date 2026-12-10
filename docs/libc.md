@@ -68,7 +68,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `wctype.h` | `wint_t`, `wctrans_t`, `wctype_t`, `WEOF`, `iswalnum` … `iswxdigit`, `iswctype`, `wctype`, `towlower`, `towupper`, `towctrans`, `wctrans` — ASCII alone classified and mapped, the "C" locale's (§ Multibyte and wide characters) — all of C99 §7.25 |
 | `signal.h` | `sig_atomic_t`, `SIG_DFL`, `SIG_ERR`, `SIG_IGN`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGINT`, `SIGSEGV`, `SIGTERM`, `signal`, `raise` (§ Signals) |
 | `locale.h` | `struct lconv`, `NULL`, the `LC_` macros, `setlocale`, `localeconv` — the "C" locale alone (§ Locales) |
-| `time.h` | `NULL`, `CLOCKS_PER_SEC`, `size_t`, `clock_t`, `time_t`, `struct tm`, `clock`, `difftime`, `mktime`, `time`, `asctime`, `ctime`, `gmtime`, `localtime`, `strftime` — UTC, the one time zone (§ Time) — all of C99 §7.23; POSIX's `gmtime_r`, `localtime_r`, `strptime` and C23's `timegm` (§ Time) |
+| `time.h` | `NULL`, `CLOCKS_PER_SEC`, `size_t`, `clock_t`, `time_t`, `struct tm`, `clock`, `difftime`, `mktime`, `time`, `asctime`, `ctime`, `gmtime`, `localtime`, `strftime` — UTC, the one time zone (§ Time) — all of C99 §7.23; POSIX's `gmtime_r`, `localtime_r`, `strptime` and C23's `timegm` (§ Time); POSIX's `struct timespec`, `clockid_t`, `CLOCK_REALTIME`, `CLOCK_MONOTONIC`, `CLOCK_PROCESS_CPUTIME_ID`, `TIMER_ABSTIME`, `clock_gettime`, `clock_getres`, `clock_nanosleep`, `nanosleep`, and C17's `timespec_get` with `TIME_UTC` (§ Clocks and sleeping) |
 | `math.h` | the functions whose results are exact or correctly rounded by definition, and the transcendental functions within 1 ulp (§ Transcendental functions), in double, `f` and `l` forms; the classification and comparison macros; `HUGE_VAL`, `INFINITY`, `NAN`, `FP_` and `MATH_` macros, `float_t`, `double_t` (§ math.h) |
 | `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `freopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `gets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `tmpfile`, `tmpnam`, `L_tmpnam`, `TMP_MAX`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf`, `fscanf`, `scanf`, `sscanf`, `vfscanf`, `vscanf`, `vsscanf` (§ Streams) — all of C99 §7.19; POSIX's `ssize_t`, `getline`, `getdelim`, `asprintf`, `vasprintf` (§ POSIX input and output), `fmemopen`, `open_memstream` (§ Memory streams), `fileno`, `fdopen` (§ Descriptors) |
 | `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
@@ -84,7 +84,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `search.h` | POSIX's `ENTRY`, `ACTION`, `VISIT`, `posix_tnode`, `size_t`, `hcreate`, `hsearch`, `hdestroy`, `lfind`, `lsearch`, `tsearch`, `tfind`, `tdelete`, `twalk`, `insque`, `remque` (§ Search tables) |
 | `fnmatch.h` | POSIX's `FNM_NOMATCH`, `FNM_PATHNAME`, `FNM_PERIOD`, `FNM_NOESCAPE`, `FNM_CASEFOLD`, `FNM_IGNORECASE`, `fnmatch` (§ Pattern matching) |
 | `regex.h` | POSIX's `size_t`, `regoff_t`, `regex_t`, `regmatch_t`, `REG_EXTENDED`, `REG_ICASE`, `REG_NEWLINE`, `REG_NOSUB`, `REG_MINIMAL`, `REG_NOTBOL`, `REG_NOTEOL`, the thirteen error codes `REG_NOMATCH` … `REG_BADRPT`, `regcomp`, `regexec`, `regerror`, `regfree` (§ Regular expressions) |
-| `unistd.h` | POSIX's `size_t`, `ssize_t`, `off_t`, `NULL`, `STDIN_FILENO`, `STDOUT_FILENO`, `STDERR_FILENO`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` (§ Descriptors), `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options) |
+| `unistd.h` | POSIX's `size_t`, `ssize_t`, `off_t`, `NULL`, `STDIN_FILENO`, `STDOUT_FILENO`, `STDERR_FILENO`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` (§ Descriptors), `sleep` (§ Clocks and sleeping), `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options) |
 | `fcntl.h` | POSIX's `mode_t`, `off_t`, `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_ACCMODE`, `O_CREAT`, `O_TRUNC`, `O_APPEND`, `O_EXCL`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, the permission bits `S_IRWXU` … `S_IXOTH`, `open`, `creat` (§ Descriptors; the port's header, its values the stubs') |
 
 `int16_t` and `uint16_t` are `int` and
@@ -190,7 +190,7 @@ any order; `bsearch` passes the key as the first argument of every comparison (C
 **POSIX.1-2024.** Beside C99, mica has the functions of POSIX.1-2024 that need no system (§ POSIX
 strings, § The environment, § Memory streams, § POSIX input and output, § Byte order, § Internet
 addresses, § Path names, § Search tables, § Pattern matching, § Regular expressions, § Command
-options, § Descriptors, and the additions to
+options, § Descriptors, § Clocks and sleeping, and the additions to
 § Pseudo-random numbers, § Memory allocation and § Time). b8cc has no
 strict-ISO mode, so their declarations are not hidden behind a feature-test macro: a C99 header
 declares them always, as glibc's does by default. Each is its own member, so a program calling none
@@ -198,8 +198,9 @@ of them links what it linked before them, but for the memory streams' door into 
 (§ Memory streams), one byte of `.text` in each of `__mica_flush` and `__mica_get`.
 
 Not provided: `fenv.h` and any locale but "C"; of POSIX, everything that needs a system no stub
-serves (sockets, processes, and of `unistd.h` and `fcntl.h` all but § Descriptors' functions:
-§ Descriptors lists them), the `_l` forms (`strcasecmp_l`, `strncasecmp_l`: there is no
+serves (sockets, processes, and of `unistd.h` and `fcntl.h` all but § Descriptors' functions and
+`sleep`: § Descriptors lists them; of the clocks, timers — `timer_create` and the rest —,
+`clock_settime`, `clock_getcpuclockid` and the thread CPU-time clock), the `_l` forms (`strcasecmp_l`, `strncasecmp_l`: there is no
 `locale_t`), the obsolescent `inet_addr` and `inet_ntoa`, `netinet/in.h`'s `IPV6_` socket options,
 and `struct tm`'s `tm_gmtoff` and `tm_zone`; `asctime_r` and `ctime_r`, which POSIX.1-2024 removed,
 are absent too.
@@ -334,13 +335,15 @@ either (§ Configuration), and `int` 16 or 32 bits.
    declarations and `_open`'s `O_` flags, and three macros, `__MICA_CONFIG_STREAM_BUFFER` (the bytes of
    stdin's and stdout's static buffers and of a buffer `fopen` takes from `malloc`),
    `__MICA_CONFIG_SINK_BUFFER` (the bytes printf gathers before putting them on the stream) and
-   `__MICA_CYCLES_PER_SECOND` (what `_clock` counts in a second, a multiple of `CLOCKS_PER_SEC`, 1000).
+   `__MICA_CYCLES_PER_SECOND` (what `_clock` counts in a second, a multiple of `CLOCKS_PER_SEC`, 1000,
+   and at most 18,446,744,073, so that `clock_gettime`'s nanoseconds are exact, § Clocks and sleeping).
    Bitty8's includes `sys/b8stubs.h`, maps the first two onto `b8config.h`'s tunables and gives the
    nominal clock, 300,000 (`bitty8.md` §5, Timing).
 2. **The system stubs**: `_read`, `_write`, `_open`, `_close`, `_lseek`, `_isatty`, `_unlink`,
    `_rename`, `_time`, `_clock`, `_exit`, `_abort` and `_sbrk`, as `abi.md` § Stubs describes them — a
    failing stub answers −1 with `errno` set, except `_isatty`, which answers 0, and `_time` and
-   `_clock`, which answer all ones (`time` and `clock` then answer −1). Bitty8 supplies them in an archive of
+   `_clock`, which answer all ones (`time` and `clock` then answer −1, and the clocks of § Clocks and
+   sleeping EINVAL). Bitty8 supplies them in an archive of
    their own (`libb8host.b8a`, from `sys/hosted/`, or `sys/none/`'s for a sysroot with no host).
    The stream core calls `_write`, `_read`, `_lseek` and `_close` through four pointers,
    `__mica_write`, `__mica_read`, `__mica_lseek` and `__mica_close`, each set to its stub statically,
@@ -382,6 +385,15 @@ for each is in `libc_replaceable_sources`:
   `__mica_big_mul10`, `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half` (strtod's), each
   with the contract its C states, over the structs of `__fp.h`. Bitty8's are assembly, because at a
   32-bit `int` the C does every step in 32-bit arithmetic, some five times slower.
+- **`__mica_wait_until`**, the wait `clock_nanosleep`, `nanosleep` and `sleep` make (§ Clocks and
+  sleeping): `int __mica_wait_until(clockid_t clock_id, const struct timespec *until)` returns once
+  `clock_id`, `CLOCK_REALTIME` or `CLOCK_MONOTONIC`, reads `*until` or later — an absolute time,
+  `tv_sec` 0 or more and `tv_nsec` within [0, 1e9), a relative request arriving as the clock's reading
+  plus the interval — answering 0, or an error number, which `clock_nanosleep` answers (EINVAL where
+  the clock cannot be read). The core's reads `_time` or `_clock` until then, costing the processor
+  the whole wait; a port's may be a sleep of its system's or a low-power wait. Bitty8 builds the
+  core's (an ordinary member, not in `libc_replaceable_sources`), and a program may define its own,
+  which then takes the member's place as any program's definition does.
 
 **Sources built twice.** The formatted functions' cores serve both widths from one text: `__format.c`,
 `__mica_scan.c` and `__mica_scan_float.c` are written over the names `__stdio.h` gives a source built
@@ -2075,6 +2087,63 @@ stand-in is defined. mica's `tests/posix_fd/` tests them, and the port's `arch/b
 what is the emulator's own: the refused flags, ESPIPE, a count past one transfer, `_exit`'s status at
 either width and the four headers included together.
 
+## Clocks and sleeping
+
+POSIX.1-2024's clocks are C over two stubs (`abi.md` § Stubs), each function its own member.
+**`time.h`** has `struct timespec` (`tv_sec` a `time_t`, `tv_nsec` a `long`), `clockid_t` (`int`),
+`CLOCK_REALTIME` 0, `CLOCK_MONOTONIC` 1 and `CLOCK_PROCESS_CPUTIME_ID` 2, `TIMER_ABSTIME` 1 (Linux's
+values), `clock_gettime`, `clock_getres`, `clock_nanosleep` and `nanosleep`, and C17's `timespec_get`
+with `TIME_UTC` 1, which POSIX.1-2024, aligned with C17, requires in `time.h` too. **`unistd.h`** has
+`sleep`.
+
+| clock | reads | resolution (`clock_getres`) |
+| --- | --- | --- |
+| `CLOCK_REALTIME` | `_time`, whole seconds since the Epoch, `tv_nsec` 0 | 1 s |
+| `CLOCK_MONOTONIC` | `_clock`'s cycles since reset over `__MICA_CYCLES_PER_SECOND`, to the nanosecond, rounded down | one cycle, rounded up: 3334 ns on Bitty8 (3333 1/3) |
+| `CLOCK_PROCESS_CPUTIME_ID` | the same count, the one process having run since reset | the same |
+
+**The nanoseconds are exact** for any 64-bit count c at a rate r: c = q r + m with m < r, so c 1e9 / r
+is q 1e9 + m 1e9 / r — the seconds q = c / r and the nanoseconds m 1e9 / r rounded down, below 1e9.
+m 1e9 is below r 1e9, which fits an `unsigned long long` while r is at most 18,446,744,073 (2^64 / 1e9);
+a compile-time check holds the port's rate to that, and to 2 at least, so that a cycle is less than a
+second. One division gives q, m is c − q r, and a second division the nanoseconds: on Bitty8 a reading
+costs some 17 ms of 64-bit arithmetic (5,000 cycles).
+
+**A clock the target cannot read.** `_time` answering −1 and `_clock` answering all ones are their
+failures (`sys/none/`'s, which also set ENOSYS): `clock_gettime` and `clock_getres` then answer −1 with
+EINVAL, the answer POSIX gives for a clock that is not known — on such a target there is no such
+clock — `timespec_get` answers 0, and the sleeps fail as below. `clock_getres` reads the clock once to
+know. So −1 is never a calendar time here, as it is not `time`'s: 1969-12-31 23:59:59 reads as a
+failure. An unknown clock id is EINVAL, and the timespec is untouched whenever the answer is −1.
+
+**The sleeps.** `clock_nanosleep(clock_id, flags, rqtp, rmtp)` waits on `CLOCK_REALTIME` or
+`CLOCK_MONOTONIC` until the clock reads `*rqtp` with `TIMER_ABSTIME` in `flags` (a time passed
+returns at once), else for the interval `*rqtp` from the clock's reading now; the other bits of `flags`
+are ignored. It answers 0 or an error number and leaves `errno` as it was (a failing stub sets its
+own): EINVAL for `tv_nsec` outside [0, 1e9) or a negative `tv_sec` (absolute or not), an unknown clock
+id, or a clock the target cannot read; ENOTSUP for `CLOCK_PROCESS_CPUTIME_ID`, which a port's own wait
+(below) need not advance. An interval whose end passes the largest `time_t` ends there (`tv_nsec`
+999,999,999). `nanosleep(rqtp, rmtp)` is `clock_nanosleep` on `CLOCK_MONOTONIC` with no flags, −1 with
+the error in `errno`; `sleep(seconds)` the same for whole seconds, answering 0, or `seconds` where
+the clock cannot be read. No signal is delivered while a sleep runs (§ Signals: `raise` alone), so
+nothing interrupts one, and `*rmtp`, which POSIX has written only on an interruption, is never
+written.
+
+**The wait is a port hook**, `__mica_wait_until` (§ Porting), given the clock and the absolute
+deadline. The core's reads the stubs until the deadline: on `CLOCK_REALTIME` until `_time` answers
+the deadline's second with `tv_nsec` 0, or a later second; on `CLOCK_MONOTONIC` it turns the deadline
+once into the first cycle count whose reading is the deadline or later, s r + ⌈ns r / 1e9⌉, and reads
+`_clock` until the count gets there — exactly the readings `clock_gettime` makes, with no
+conversion in the loop. A deadline past what the count holds (from 61,489,146,912,365 s 172,046,667
+ns on Bitty8, some 1.9 million years) is never reached, the count's all ones being the stub's failure:
+the wait ends only if `_clock` fails, with EINVAL. Measured by `CLOCK_MONOTONIC`, a sleep waits the
+interval or more and overshoots by its own work — the reading it starts from, the deadline's
+conversion, one call of `_clock` past it — under four readings: on Bitty8 `nanosleep` of 1 ms takes
+about 50 ms. The emulator advances its fixed calendar time by the seconds its cycles make (`abi.md`
+§ Stubs), so with a `.time` the two clocks agree. mica's `tests/posix_time/` tests them over the
+emulator's stubs and over a program's own `_clock`, `_time` and `__mica_wait_until`, the none host's
+failures among them.
+
 ## Regular expressions
 
 `regex.h` is mica's own, written from POSIX.1-2024 alone (XBD Chapter 9 and the `regcomp` page). The
@@ -2262,7 +2331,8 @@ their `mbrtowc` under 384, the wide input and output under 7808 and `wcsftime` u
 no system under 13824, of which the memory streams under 2048, `inet_pton` and `inet_ntop` under 1792,
 the 48-bit generator under 960, `getdelim` under 320, `libgen.h` under 320, `search.h` under 1152, `fnmatch`
 under 1152, `getopt` under 512 and `strptime` under 3072, and `regex.h` apart from them under 20096, and
-the functions over the stubs (§ Descriptors) apart from them under 768; of the transcendental functions' C, exp under 2752, sin under
+the functions over the stubs (§ Descriptors) apart from them under 768, and the clocks and sleeps
+(§ Clocks and sleeping) apart from them under 2432; of the transcendental functions' C, exp under 2752, sin under
 7680, pow under 11008, and the double ones together under 73728; of the float functions' own C
 (§ The float forms), expf under 2304, sinf under 3328, powf under 6272, and every float member of
 `math.h` together under 45952. Each budget is the measurement below with about a tenth more, room for
@@ -2283,7 +2353,9 @@ functions over it — under 960, `getdelim` under 320, `libgen.h`'s two under 32
 1152, `fnmatch` under 1152, `getopt` under 512 and `strptime` under 3072, `regex.h`'s six — `regcomp`,
 `regexec`, `regerror`, `regfree` and the two matchers — under 20096, the ten functions over the stubs
 — `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `open`, `creat`, `fileno` and `fdopen` —
-under 768, and the transcendental budgets
+under 768, the eight of the clocks and sleeps — `__mica_clock`, `clock_gettime`, `clock_getres`,
+`__mica_wait_until`, `clock_nanosleep`, `nanosleep`, `timespec_get` and `sleep` — under 2432, and the
+transcendental budgets
 below their table; `lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
 pass). The tables are measured from code written with the instruction set's second revision (the
 operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`; `cc.md` § Code generation), the
@@ -2410,6 +2482,17 @@ POSIX.1-2024's functions that need no system (§ POSIX strings and the sections 
 
 `_exit` is the stub's own 6 bytes. With a 32-bit `int`, `exit` hands it a whole `int`, so a program
 links 5 bytes more of `exit` than before the descriptor functions came (§ Descriptors).
+
+| the clocks and sleeps | bytes | | bytes |
+| --- | --- | --- | --- |
+| `__mica_clock` | 495 (519) | `clock_nanosleep` | 541 (563) |
+| `clock_gettime` | 28 (36) | `nanosleep` | 35 (43) |
+| `clock_getres` | 201 (219) | `timespec_get` | 162 (173) |
+| `__mica_wait_until` | 731 (752) | `sleep` | 77 (79) |
+| **total** | **1455 (1526)** | **total** | **815 (858)** |
+
+Most of it is 64-bit arithmetic on `time_t` and the cycle count; the divisions themselves are the
+runtime's helpers. A program calling `time` and `clock` links none of them (§ Clocks and sleeping).
 
 `tmpfile`'s table of each stream's name is `FOPEN_MAX` shorts of `.bss`, and the hook through which
 `fclose` and `exit` remove one two bytes beside `exit`.

@@ -856,11 +856,15 @@ end config_none_host_fails_with_enosys_and_allocates
 
 // `--host none` has no clock: `_time` and `_clock` write all ones with ENOSYS, so `time` answers -1,
 // storing it, and `clock` answers (clock_t)-1, C99's "not available" (§7.23.2.4, §7.23.2.1); the rest
-// of `time.h` computes as ever. The same for `-mint32`, whose errno is four bytes.
+// of `time.h` computes as ever. Every clock of `clock_gettime` is then one the target cannot read
+// (`docs/libc.md` § Clocks and sleeping): it and `clock_getres` answer -1 with EINVAL, the timespec
+// untouched, `timespec_get` 0, `nanosleep` -1 with EINVAL, `clock_nanosleep` EINVAL with errno as the
+// stub left it, ENOSYS, and `sleep` its whole count. The same for `-mint32`, whose errno is four bytes.
 @test
 config_none_host_has_no_clock()
     val program = raw"""
         #include <time.h>
+        #include <unistd.h>
         #include <errno.h>
         #include <string.h>
         char out[32];
@@ -868,6 +872,8 @@ config_none_host_has_no_clock()
         static void flag(int ok) { out[n++] = ok ? '1' : '0'; }
         int main(void) {
             time_t t = 5;
+            struct timespec s = { 5, 6 }, q = { 0, 1 };
+            int id;
             errno = 0;
             flag(time(&t) == -1); flag(t == -1); flag(errno == ENOSYS);
             errno = 0;
@@ -876,6 +882,20 @@ config_none_host_has_no_clock()
             flag(clock() == (clock_t)-1); flag(errno == ENOSYS);
             t = 86400;
             flag(strcmp(asctime(gmtime(&t)), "Fri Jan  2 00:00:00 1970\n") == 0);
+            for (id = CLOCK_REALTIME; id <= CLOCK_PROCESS_CPUTIME_ID; id++) {
+                errno = 0;
+                flag(clock_gettime(id, &s) == -1 && errno == EINVAL && s.tv_sec == 5 && s.tv_nsec == 6);
+                errno = 0;
+                flag(clock_getres(id, NULL) == -1 && errno == EINVAL);
+            }
+            flag(timespec_get(&s, TIME_UTC) == 0 && s.tv_sec == 5);
+            errno = 0;
+            flag(nanosleep(&q, &s) == -1 && errno == EINVAL && s.tv_sec == 5);
+            errno = 0;
+            flag(clock_nanosleep(CLOCK_MONOTONIC, 0, &q, NULL) == EINVAL && errno == ENOSYS);
+            errno = 0;
+            flag(clock_nanosleep(CLOCK_REALTIME, TIMER_ABSTIME, &q, NULL) == EINVAL && errno == ENOSYS);
+            flag(sleep(5) == 5);
             return 0;
         }
         """ + "\n"
@@ -883,7 +903,7 @@ config_none_host_has_no_clock()
     for setting in ["int = 16", "int = 32"]
         val h = none_run(conf(s"host = none\n${setting}"), program)
 
-        assert_eq(h.out, "11111111")
+        assert_eq(h.out, "1111111111111111111")
         assert_eq(h.status, 0)
         assert(h.in_exit)
 

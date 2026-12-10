@@ -222,8 +222,9 @@ address types, `libgen.h`, `search.h`, `fnmatch.h`, `regex.h` (basic and extende
 expressions, POSIX's leftmost-longest matching), `unistd.h`'s `getopt`, `getline`, `asprintf`,
 `fmemopen`, `open_memstream`, `setenv`, `drand48`, `posix_memalign`, `strdup`, `strlcpy`, `gmtime_r`,
 `strptime` and their fellows, and C23's `timegm` — and those over the system stubs: `unistd.h`'s
-`read`, `write`, `close`, `lseek`, `isatty`, `unlink` and `_exit`, `fcntl.h`'s `open` and `creat`, and
-`fileno` and `fdopen`. It is **mica**, a portable core in plain C99 over the system
+`read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` and `sleep`, `fcntl.h`'s `open` and
+`creat`, `fileno` and `fdopen`, and `time.h`'s `clock_gettime`, `clock_getres`, `clock_nanosleep`,
+`nanosleep` and `timespec_get`. It is **mica**, a portable core in plain C99 over the system
 stubs with a small porting interface (`docs/libc.md` § Porting); the Bitty8 port adds `setjmp`,
 `longjmp`, the weak float hook and the decimal conversions' inner loops in assembly, and the core's
 own C for those loops is tested alone too. It is compiled by `cc` and checked by `libccheck`, which

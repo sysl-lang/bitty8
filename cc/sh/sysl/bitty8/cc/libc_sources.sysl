@@ -479,7 +479,9 @@ end libc_multibyte_sources
 // `search.h`'s, `fnmatch`, `unistd.h`'s getopt and its variables, `time.h`'s `gmtime_r`, `localtime_r`,
 // `timegm` and `strptime`, and `regex.h`'s four functions with the two matchers `regexec` runs — and those
 // over the system stubs: `unistd.h`'s read, write, close, lseek, isatty and unlink, `fcntl.h`'s open and
-// creat, and `stdio.h`'s fileno and fdopen.
+// creat, `stdio.h`'s fileno and fdopen, and the clocks and sleeps (§ Clocks and sleeping): `time.h`'s
+// clock_gettime, clock_getres, clock_nanosleep, nanosleep and timespec_get, the clock reading and the
+// wait they share (`__mica_clock`, `__mica_wait_until`, a port hook), and `unistd.h`'s sleep.
 libc_posix_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
@@ -517,6 +519,12 @@ libc_posix_sources() -> Buf[CSource]
     for name in ["open", "creat"] do b.push(core(s"src/fcntl/${name}.c"))
 
     for name in ["fileno", "fdopen"] do b.push(core(s"src/stdio/${name}.c"))
+
+    for name in ["__mica_clock", "clock_gettime", "clock_getres", "__mica_wait_until", "clock_nanosleep", "nanosleep",
+            "timespec_get"]
+        b.push(core(s"src/time/${name}.c"))
+
+    b.push(core("src/unistd/sleep.c"))
 
     for name in ["gmtime_r", "localtime_r", "timegm", "strptime"] do b.push(core(s"src/time/${name}.c"))
 
