@@ -408,6 +408,13 @@ config_the_default_headers_pinned()
 
         #define offsetof(type, member) __builtin_offsetof(type, member)
 
+        /* C11's type of the greatest fundamental alignment (§7.19p2), for a program read as C11 or later:
+           every alignment the target has is 1 (docs/abi.md), so any object type would do, and the widest
+           is taken. */
+        #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+        typedef long double max_align_t;
+        #endif
+
         #endif
         """)
 
@@ -1029,7 +1036,7 @@ config_the_default_sysroot_is_the_old_one()
         "include/stddef.h include/stdbool.h include/iso646.h include/limits.h include/float.h include/string.h include/ctype.h include/stdarg.h include/errno.h " +
         "include/sys/b8stubs.h include/setjmp.h include/assert.h include/math.h include/signal.h include/locale.h include/time.h include/wchar.h include/wctype.h " +
         "include/strings.h include/endian.h include/sys/socket.h include/netinet/in.h include/arpa/inet.h include/libgen.h include/search.h " +
-        "include/fnmatch.h include/unistd.h include/regex.h include/fcntl.h include/sys/stat.h include/b8config.h sysroot.conf")
+        "include/fnmatch.h include/unistd.h include/regex.h include/fcntl.h include/sys/stat.h include/stdalign.h include/stdnoreturn.h include/b8config.h sysroot.conf")
     assert(same_bytes(files[1].bytes, archive_bytes(libc_members())))
     assert(same_bytes(files[2].bytes, write_archive(host_library())))
 

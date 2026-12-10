@@ -1,0 +1,105 @@
+module sh.sysl.bitty8.libccheck
+@tests
+
+// What C11's library additions change in the headers as this compiler reads them under each edition
+// (`docs/libc.md` § C11's additions). What they do at C17, the default, is tested in mica's suite
+// (`libc/tests/c11/`); these are the two things mica's runner cannot ask of a program: the edition it
+// is read as, and the warnings it draws.
+
+import sysl.buf.{Buf, buf}
+import sysl.text.str_builder
+import cc.sh.sysl.bitty8.cc.*
+
+// The diagnostics of `text` compiled as `t.c` over the library's headers, read as `std`, one to a line.
+private diagnostics_as(std: CStd, text: string) -> string
+    var files = test_file(text).reader()
+    val target = with_std(default_target(), std)
+    val h = libc_headers(target, default_tunables())
+
+    for i in 0..<h.names.len() do files.add(h.names[i], h.texts[i])
+
+    var dirs: Buf[string] = buf()
+
+    dirs.push("include")
+
+    val (g, c) = compile_file(&files, "t.c", dirs, true, "", false, target)
+    var b = str_builder()
+
+    for i in 0..<g.report.len()
+        b.push(s"${c.parsed.sources.set.where(g.report.at(i).span.start)}: ${g.report.at(i).message}\n")
+
+    b.finish()
+end diagnostics_as
+
+// A function specified `_Noreturn` that ends in a call of `exit`, `_Exit`, `abort`, `quick_exit`,
+// `longjmp`, `_exit` or the stubs `_exit` and `_abort` draws no warning at C17, since the headers say
+// that none of them returns (C11 §7.22.4, §7.13.2.1; POSIX's `_exit`); the program runs, ending through
+// the one it calls. At `-std=c99` the headers say nothing of it (`_Noreturn` is C11's to spell), so
+// each such function draws clang's warning at its closing brace, as one ending in a call of a function
+// of its own would.
+@test
+c11_the_functions_that_do_not_return_are_declared_so()
+    val text = raw"""
+        #include <stdlib.h>
+        #include <setjmp.h>
+        #include <unistd.h>
+        #include <sys/b8stubs.h>
+        static jmp_buf env;
+        _Noreturn void a(int s) { exit(s); }
+        _Noreturn void b(int s) { _Exit(s); }
+        _Noreturn void c(void) { abort(); }
+        _Noreturn void e(int s) { longjmp(env, s); }
+        _Noreturn void f(int s) { _exit(s); }
+        _Noreturn void g(void) { _abort(); }
+        #if __STDC_VERSION__ >= 201112L
+        _Noreturn void d(int s) { quick_exit(s); }
+        #else
+        void d(int s) { (void)s; }
+        #endif
+        int main(void) {
+            int v = setjmp(env);
+            if (v == 0) e(6);
+            if (v == 9) a(1), b(2), c(), d(3), f(4), g();
+            a(v + 1);
+        }
+        """
+
+    assert_eq(diagnostics_as(CStd.C17, text), "")
+    expect_run(text, "", exit = 7, library = Library.Core)
+    // C99's `stdlib.h` declares no `quick_exit`, so `d` is one of its own there; the other six warn.
+    assert_eq(diagnostics_as(CStd.C99, text), "t.c:6:36: function declared 'noreturn' should not return\n" +
+        "t.c:7:37: function declared 'noreturn' should not return\nt.c:8:35: function declared 'noreturn' should not return\n" +
+        "t.c:9:44: function declared 'noreturn' should not return\nt.c:10:37: function declared 'noreturn' should not return\n" +
+        "t.c:11:36: function declared 'noreturn' should not return\n")
+end c11_the_functions_that_do_not_return_are_declared_so
+
+// A program read as C99 sees the headers as C99 wrote them: `gets` is declared and reads a line, and
+// none of C11's names is — `static_assert`, `max_align_t`, `aligned_alloc`, `at_quick_exit`,
+// `quick_exit` and float.h's nine are the program's own to use, here as variables. stdalign.h and
+// stdnoreturn.h are C11's headers and are not included.
+@test
+c11_a_c99_program_reads_the_headers_as_c99()
+    val text = raw"""
+        #include <assert.h>
+        #include <float.h>
+        #include <stddef.h>
+        #include <stdio.h>
+        #include <stdlib.h>
+        static int static_assert = 1, max_align_t = 2, aligned_alloc = 3, at_quick_exit = 4, quick_exit = 5;
+        static int FLT_DECIMAL_DIG = 6, DBL_DECIMAL_DIG = 7, LDBL_DECIMAL_DIG = 8, FLT_HAS_SUBNORM = 9,
+            DBL_HAS_SUBNORM = 10, LDBL_HAS_SUBNORM = 11, FLT_TRUE_MIN = 12, DBL_TRUE_MIN = 13, LDBL_TRUE_MIN = 14;
+        int main(void) {
+            char line[16];
+            int sum = static_assert + max_align_t + aligned_alloc + at_quick_exit + quick_exit + FLT_DECIMAL_DIG +
+                DBL_DECIMAL_DIG + LDBL_DECIMAL_DIG + FLT_HAS_SUBNORM + DBL_HAS_SUBNORM + LDBL_HAS_SUBNORM +
+                FLT_TRUE_MIN + DBL_TRUE_MIN + LDBL_TRUE_MIN;
+            if (gets(line) == line) printf("%s %d\n", line, sum);
+            return 0;
+        }
+        """
+
+    assert_eq(diagnostics_as(CStd.C99, text), "")
+    expect_run(text, "hello 105\n", input = "hello\nworld\n", library = Library.Core, std = CStd.C99)
+    assert_eq(diagnostics_as(CStd.C17, "#include <stdio.h>\nchar b[4];\nchar *p(void) { return gets(b); }\n"),
+        "t.c:3:24: 'gets' is not declared\n")
+end c11_a_c99_program_reads_the_headers_as_c99

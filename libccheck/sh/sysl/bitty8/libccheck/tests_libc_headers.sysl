@@ -359,6 +359,8 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do println(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     println(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
+    // 193118 and 77515 from 192926 and 77323 when mica took C11's additions (`aligned_alloc`,
+    // `at_quick_exit`, `quick_exit` and `fopen`'s `x`: 192 bytes without the pass).
     // 192926 and 77323 from 192415 and 76812 when mica took `sys/stat.h` (`__mica_fstat`, `fstat`,
     // `stat`, `lstat`: 511 bytes without the pass).
     // 192415 and 76812 from 190031 and 74428 when mica took the clocks and sleeps (`__mica_clock`,
@@ -386,8 +388,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 192926)
-    assert_eq(off_int, 77323)
+    assert_eq(off, 193118)
+    assert_eq(off_int, 77515)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
@@ -426,7 +428,7 @@ lib_archive_has_one_member_per_function()
         "isblank.s iscntrl.s isgraph.s isprint.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __mica_strto.s " +
         "strtol.s strtoul.s llabs.s lldiv.s atoll.s __mica_strtoll.s strtoll.s strtoull.s imaxabs.s imaxdiv.s " +
         "strtoimax.s strtoumax.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s div.s atexit.s " +
-        "_Exit.s getenv.s system.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s " +
+        "_Exit.s aligned_alloc.s at_quick_exit.s quick_exit.s getenv.s system.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s " +
         "fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s " +
         "setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s __mica_lseek.s rewind.s fgetpos.s " +
         "fsetpos.s gets.s freopen.s tmpnam.s tmpfile.s __mica_tmpname.s __mica_scan.s scanf.s vscanf.s sscanf.s " +
@@ -479,7 +481,7 @@ lib_archive_has_one_member_per_function()
         "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +
         "log10l.s log1pl.s powl.s cbrtl.s hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s " +
         "coshl.s tanhl.s asinhl.s acoshl.s atanhl.s erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 585)
+    assert_eq(m.len(), 588)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

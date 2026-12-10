@@ -53,28 +53,30 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 
 | Header | Provides |
 | --- | --- |
-| `stddef.h` | `size_t`, `ptrdiff_t`, `wchar_t` (the unsigned type 16 bits wide, `abi.md` § Data types), `NULL`, `offsetof` |
+| `stddef.h` | `size_t`, `ptrdiff_t`, `wchar_t` (the unsigned type 16 bits wide, `abi.md` § Data types), `NULL`, `offsetof`; C11's `max_align_t` (§ C11's additions) |
+| `stdalign.h` | C11's `alignas`, `alignof`, `__alignas_is_defined`, `__alignof_is_defined` (§ C11's additions) |
+| `stdnoreturn.h` | C11's `noreturn` (§ C11's additions) |
 | `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically, as `signal.h` declares it; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int`, as `wchar.h` and `wctype.h` declare it), `INT8_C` … `UINTMAX_C` |
 | `inttypes.h` | `stdint.h`, the `PRI` and `SCN` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax`, `wcstoimax`, `wcstoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
 | `iso646.h` | the eleven alternative spellings: `and`, `and_eq`, `bitand`, `bitor`, `compl`, `not`, `not_eq`, `or`, `or_eq`, `xor`, `xor_eq` |
 | `limits.h` | `CHAR_BIT`, `MB_LEN_MAX` (3: § Multibyte and wide characters), `INT_MAX`, `LONG_MAX`, `LLONG_MAX`, …, POSIX's `SSIZE_MAX` (32767) and `RE_DUP_MAX` (255) |
-| `float.h` | every characteristic of C99 §5.2.4.2.2: `FLT_RADIX`, `FLT_ROUNDS`, `FLT_EVAL_METHOD`, `DECIMAL_DIG`, and `FLT_`, `DBL_` and `LDBL_` `MANT_DIG`, `DIG`, `MIN_EXP`, `MIN_10_EXP`, `MAX_EXP`, `MAX_10_EXP`, `MAX`, `EPSILON`, `MIN` (§ float.h) |
+| `float.h` | every characteristic of C99 §5.2.4.2.2: `FLT_RADIX`, `FLT_ROUNDS`, `FLT_EVAL_METHOD`, `DECIMAL_DIG`, and `FLT_`, `DBL_` and `LDBL_` `MANT_DIG`, `DIG`, `MIN_EXP`, `MIN_10_EXP`, `MAX_EXP`, `MAX_10_EXP`, `MAX`, `EPSILON`, `MIN` (§ float.h); C11's `DECIMAL_DIG`, `HAS_SUBNORM` and `TRUE_MIN` of each (§ C11's additions) |
 | `stdarg.h` | `va_list` (a `char *`), `va_start`, `va_arg`, `va_end`, `va_copy` |
 | `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strcmp`, `strncmp`, `strcoll`, `strxfrm`, `strchr`, `strrchr`, `strstr`, `strspn`, `strcspn`, `strpbrk`, `strtok`, `strerror`; POSIX's `memccpy`, `memmem`, `stpcpy`, `stpncpy`, `strdup`, `strndup`, `strnlen`, `strlcpy`, `strlcat`, `strtok_r`, `strerror_r` (§ POSIX strings) |
 | `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isblank`, `iscntrl`, `isgraph`, `isprint`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
-| `stdlib.h` | `size_t`, `wchar_t`, `div_t`, `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`, `abort`, `getenv`, `system`, `MB_CUR_MAX`, `mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs` (§ Multibyte and wide characters); POSIX's `setenv`, `unsetenv` (§ The environment), `rand_r`, `drand48`, `erand48`, `lrand48`, `nrand48`, `mrand48`, `jrand48`, `srand48`, `seed48`, `lcong48` (§ Pseudo-random numbers), `posix_memalign`, `reallocarray` (§ Memory allocation), `qsort_r` |
+| `stdlib.h` | `size_t`, `wchar_t`, `div_t`, `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`, `abort`, `getenv`, `system`, `MB_CUR_MAX`, `mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs` (§ Multibyte and wide characters); C11's `aligned_alloc`, `at_quick_exit`, `quick_exit` (§ C11's additions); POSIX's `setenv`, `unsetenv` (§ The environment), `rand_r`, `drand48`, `erand48`, `lrand48`, `nrand48`, `mrand48`, `jrand48`, `srand48`, `seed48`, `lcong48` (§ Pseudo-random numbers), `posix_memalign`, `reallocarray` (§ Memory allocation), `qsort_r` |
 | `wchar.h` | `wchar_t`, `size_t`, `mbstate_t`, `wint_t`, `NULL`, `WCHAR_MIN`, `WCHAR_MAX`, `WEOF`; `wcstod`, `wcstof`, `wcstold`, `wcstol`, `wcstoll`, `wcstoul`, `wcstoull`; `wcscpy`, `wcsncpy`, `wmemcpy`, `wmemmove`, `wcscat`, `wcsncat`, `wcscmp`, `wcscoll`, `wcsncmp`, `wcsxfrm`, `wmemcmp`, `wcschr`, `wcscspn`, `wcspbrk`, `wcsrchr`, `wcsspn`, `wcsstr`, `wcstok`, `wmemchr`, `wcslen`, `wmemset`; `btowc`, `wctob`, `mbsinit`, `mbrlen`, `mbrtowc`, `wcrtomb`, `mbsrtowcs`, `wcsrtombs`; `struct tm`, `wcsftime`; `fwprintf`, `wprintf`, `swprintf`, `vfwprintf`, `vwprintf`, `vswprintf`, `fwscanf`, `wscanf`, `swscanf`, `vfwscanf`, `vwscanf`, `vswscanf`; `fgetwc`, `getwc`, `getwchar`, `fgetws`, `fputwc`, `putwc`, `putwchar`, `fputws`, `ungetwc`, `fwide` (§ Multibyte and wide characters, § Streams) — all of C99 §7.24 |
 | `wctype.h` | `wint_t`, `wctrans_t`, `wctype_t`, `WEOF`, `iswalnum` … `iswxdigit`, `iswctype`, `wctype`, `towlower`, `towupper`, `towctrans`, `wctrans` — ASCII alone classified and mapped, the "C" locale's (§ Multibyte and wide characters) — all of C99 §7.25 |
 | `signal.h` | `sig_atomic_t`, `SIG_DFL`, `SIG_ERR`, `SIG_IGN`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGINT`, `SIGSEGV`, `SIGTERM`, `signal`, `raise` (§ Signals) |
 | `locale.h` | `struct lconv`, `NULL`, the `LC_` macros, `setlocale`, `localeconv` — the "C" locale alone (§ Locales) |
 | `time.h` | `NULL`, `CLOCKS_PER_SEC`, `size_t`, `clock_t`, `time_t`, `struct tm`, `clock`, `difftime`, `mktime`, `time`, `asctime`, `ctime`, `gmtime`, `localtime`, `strftime` — UTC, the one time zone (§ Time) — all of C99 §7.23; POSIX's `gmtime_r`, `localtime_r`, `strptime` and C23's `timegm` (§ Time); POSIX's `struct timespec`, `clockid_t`, `CLOCK_REALTIME`, `CLOCK_MONOTONIC`, `CLOCK_PROCESS_CPUTIME_ID`, `TIMER_ABSTIME`, `clock_gettime`, `clock_getres`, `clock_nanosleep`, `nanosleep`, and C17's `timespec_get` with `TIME_UTC` (§ Clocks and sleeping) |
 | `math.h` | the functions whose results are exact or correctly rounded by definition, and the transcendental functions within 1 ulp (§ Transcendental functions), in double, `f` and `l` forms; the classification and comparison macros; `HUGE_VAL`, `INFINITY`, `NAN`, `FP_` and `MATH_` macros, `float_t`, `double_t` (§ math.h) |
-| `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `freopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `gets`, `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `tmpfile`, `tmpnam`, `L_tmpnam`, `TMP_MAX`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf`, `fscanf`, `scanf`, `sscanf`, `vfscanf`, `vscanf`, `vsscanf` (§ Streams) — all of C99 §7.19; POSIX's `ssize_t`, `getline`, `getdelim`, `asprintf`, `vasprintf` (§ POSIX input and output), `fmemopen`, `open_memstream` (§ Memory streams), `fileno`, `fdopen` (§ Descriptors) |
+| `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `freopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `gets` (declared under `-std=c99` alone), `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `tmpfile`, `tmpnam`, `L_tmpnam`, `TMP_MAX`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf`, `fscanf`, `scanf`, `sscanf`, `vfscanf`, `vscanf`, `vsscanf` (§ Streams) — all of C99 §7.19; POSIX's `ssize_t`, `getline`, `getdelim`, `asprintf`, `vasprintf` (§ POSIX input and output), `fmemopen`, `open_memstream` (§ Memory streams), `fileno`, `fdopen` (§ Descriptors) |
 | `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
 | `sys/b8stubs.h` | the system stubs of `abi.md` § Stubs and `_open`'s `O_` flags (Bitty8's own header) |
 | `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address; § Non-local jumps) |
-| `assert.h` | `assert` (writes the expression, file, line and function on `stderr`, then `abort`; § Diagnostics) |
+| `assert.h` | `assert` (writes the expression, file, line and function on `stderr`, then `abort`; § Diagnostics); C11's `static_assert` |
 | `strings.h` | POSIX's `size_t`, `ffs`, `ffsl`, `ffsll`, `strcasecmp`, `strncasecmp` (§ POSIX strings) |
 | `endian.h` | POSIX's `BYTE_ORDER`, `LITTLE_ENDIAN`, `BIG_ENDIAN`, `uint16_t`, `uint32_t`, `uint64_t`, `htobe16` … `le64toh` (§ Byte order) |
 | `sys/socket.h` | of POSIX's, what needs no system: `sa_family_t`, `socklen_t`, `struct sockaddr`, `struct sockaddr_storage`, `AF_UNSPEC`, `AF_UNIX`, `AF_INET`, `AF_INET6` (§ Internet addresses) |
@@ -489,7 +491,8 @@ opens the file with `_open` and the permission bits 0666:
 | `a+` | `O_RDWR \| O_CREAT \| O_APPEND` | yes, from the start | yes, at the end |
 
 After the first letter every `b` is ignored, as there is no text translation, and a `+` anywhere
-makes the access both ways, so `rb+` and `r+b` are one mode. A mode starting with anything else is
+makes the access both ways, so `rb+` and `r+b` are one mode. An `x` adds `O_EXCL` to a mode that
+creates (`w`, `a`), so a file already there is EEXIST (C11's exclusive modes, § C11's additions). A mode starting with anything else is
 EINVAL. A failing `_open` leaves its own `errno`: ENOENT for a missing file under `r`, and EACCES for
 every path when the emulator has no `--root`. **`fclose`** flushes, closes the fd, frees a buffer
 `fopen` allocated, and frees the slot, `stdin`'s, `stdout`'s and `stderr`'s included; it answers
@@ -2318,6 +2321,45 @@ takes with its NUL and writes it, cut to `errbuf_size` − 1 bytes and a NUL, wr
 `errbuf_size` is 0 (`errbuf` may then be NULL); 0 is "Success" and a code of no meaning "Unknown
 error". **`regfree`** gives back what `regcomp` took and leaves `errno` alone, as POSIX.1-2024 asks.
 
+## C11's additions
+
+What C11 added to the library (N1570 Foreword p6), as C17 reads it, beside what other sections give
+(`timespec_get`, § Clocks and sleeping). The headers declare each name only to a program read as C11
+or later (`__STDC_VERSION__ >= 201112L`, b8cc's default C17; `docs/cc.md` § C17), so a `-std=c99`
+program sees the headers as C99 wrote them and may use the names as its own; the library itself is
+built as C17 either way, and its members are the same whichever edition reads the headers.
+
+- **`stdalign.h`**: `alignas` and `alignof` are `_Alignas` and `_Alignof`, `__alignas_is_defined` and
+  `__alignof_is_defined` 1. Every alignment is 1 (`abi.md` § Data types). **`stdnoreturn.h`**:
+  `noreturn` is `_Noreturn`. Both are C11's headers and spell their keywords in any edition.
+- **`assert.h`**'s `static_assert` is `_Static_assert`, whatever `NDEBUG` says. **`stddef.h`**'s
+  `max_align_t` is `long double`, of alignment 1, as every type is.
+- **`float.h`**: `FLT_DECIMAL_DIG` 9, `DBL_DECIMAL_DIG` and `LDBL_DECIMAL_DIG` 17 (ceil(1 + p log10 2)
+  for p bits of significand), `*_HAS_SUBNORM` 1, `FLT_TRUE_MIN` 1.40129846e-45F (2^-149) and
+  `DBL_TRUE_MIN` and `LDBL_TRUE_MIN` 4.9406564584124654e-324 (2^-1074), each from the compiler's
+  `__*_DECIMAL_DIG__`, `__*_HAS_DENORM__` and `__*_DENORM_MIN__`; under `-mdouble=32` the `DBL_` and
+  `LDBL_` ones are `FLT_`'s.
+- **`_Noreturn`** is on `exit`, `_Exit`, `abort` and `quick_exit` (`stdlib.h`), `longjmp` (`setjmp.h`),
+  `_exit` (`unistd.h`) and the stubs `_exit` and `_abort` (`sys/b8stubs.h`), so a `_Noreturn` function
+  ending in a call of one draws no warning. It changes no code (`docs/cc.md` § C17).
+- **`gets`** is declared to a `-std=c99` program alone: C11 removed it. Its member stays.
+- **`fopen`'s and `freopen`'s `x`** (§7.21.5.3p5): "wx", "wbx", "w+x", "w+bx" and "wb+x" open with
+  `O_EXCL`, so a file already there is EEXIST and is left as it was. A mode C11 does not name is read
+  the same way: `x` may stand anywhere after the first letter, makes "ax" and "a+x" exclusive too, and
+  is let pass on `r`, which creates nothing.
+- **`aligned_alloc(alignment, size)`** (§7.22.3.1 as DR 460 left it): an alignment of 1 is `malloc`'s
+  and any other power of two `posix_memalign`'s (§ Memory allocation); `size` need not be a multiple of
+  it. An alignment that is not a power of two, 0 among them, is one this library does not support: a
+  null pointer with `errno` EINVAL. No room is a null pointer with ENOMEM.
+- **`at_quick_exit(func)`** registers up to 32 functions, as §7.22.4.3 asks at least, and refuses the
+  33rd with 1; the list is apart from `atexit`'s. **`quick_exit(status)`** calls them the last first, a
+  function one of them registers next, then ends the program as `_Exit` does: no `atexit` function
+  runs, no stream is flushed or closed, and the status is `status`'s. A program that registers nothing
+  links neither list.
+
+They are tested in mica's `tests/c11/` at C17, and in `tests_libc_c11.sysl` under `-std=c99` and for
+the warnings the `_Noreturn` declarations keep away.
+
 ## Configuration
 
 A sysroot is built for one **configuration** (`cc.md` § The sysroot): the target's `int`, `double`
@@ -2473,7 +2515,7 @@ mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_files` | 0 (0) | `__format` | 1675 (1917) | `fopen` | 315 (361) |
+| `__mica_files` | 0 (0) | `__format` | 1675 (1917) | `fopen` | 339 (389) |
 | `__mica_flush` | 116 (147) | `printf` | 26 (32) | `fclose` | 75 (98) |
 | `__mica_put` | 233 (267) | `vprintf` | 15 (17) | `fflush` | 70 (86) |
 | `__mica_in` | 90 (115) | `fprintf` | 24 (30) | `setvbuf` | 128 (147) |
@@ -2518,6 +2560,8 @@ POSIX.1-2024's functions that need no system (§ POSIX strings and the sections 
 | `ffs`, `ffsl`, `ffsll` | 41 (53), 105 (111), 187 (197) | `posix_memalign` | 188 (222) | | | | |
 | `strcasecmp` | 62 (79) | `reallocarray` | 45 (49) | | | | |
 | `strncasecmp` | 74 (94) | `qsort_r` | 265 (356) | | | | |
+| | | C11's `aligned_alloc` | 49 (55) | | | | |
+| | | `at_quick_exit`, `quick_exit` | 74 (91), 16 (18) | | | | |
 | **total** | **1061 (1306)** | **total** | **1693 (1999)** | **total** | **2179 (2587)** | **total** | **2658 (2970)** |
 
 | `libgen.h`, `fnmatch.h`, `unistd.h` | bytes | `search.h` | bytes | `time.h` | bytes |

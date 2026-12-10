@@ -157,6 +157,8 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(template("include/regex.h"))
     h.push(header("arch/bitty8/include/fcntl.h"))
     h.push(header("include/sys/stat.h"))
+    h.push(header("include/stdalign.h"))
+    h.push(header("include/stdnoreturn.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -343,6 +345,9 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     all.push(core("src/stdlib/div.c"))
     all.push(core("src/stdlib/atexit.c"))
     all.push(core("src/stdlib/_Exit.c"))
+    all.push(core("src/stdlib/aligned_alloc.c"))
+    all.push(core("src/stdlib/at_quick_exit.c"))
+    all.push(core("src/stdlib/quick_exit.c"))
     all.push(core("src/stdlib/getenv.c"))
     all.push(core("src/stdlib/system.c"))
     all.push(core("src/stdio/__format.c"))
