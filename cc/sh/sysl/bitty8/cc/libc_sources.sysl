@@ -113,7 +113,7 @@ private header_name(path: string) -> string = path[path.index_of("include/").unw
 
 // The library's public headers for a sysroot configured by `c`, by their names under `include/`: the
 // core's (`libc/include/`) and the port's (`libc/arch/bitty8/include/`: `errno.h`, `setjmp.h`,
-// `fcntl.h` and `sys/b8stubs.h`, whose values are Bitty8's). `limits.h`, `stdint.h`, `inttypes.h`, `stddef.h`,
+// `fcntl.h` and `sys/b8stubs.h`, whose values are Bitty8's; the core's `sys/stat.h` beside `fcntl.h`). `limits.h`, `stdint.h`, `inttypes.h`, `stddef.h`,
 // `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h`, `strings.h`, `search.h`, `unistd.h`, `regex.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
 // (`header_values`), and `b8config.h` is `c` itself (`config_header`); the rest are as they are in the
 // tree. The library is compiled over the same headers it is installed with (`libc_compiled`).
@@ -156,6 +156,7 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(template("include/unistd.h"))
     h.push(template("include/regex.h"))
     h.push(header("arch/bitty8/include/fcntl.h"))
+    h.push(header("include/sys/stat.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -481,7 +482,8 @@ end libc_multibyte_sources
 // over the system stubs: `unistd.h`'s read, write, close, lseek, isatty and unlink, `fcntl.h`'s open and
 // creat, `stdio.h`'s fileno and fdopen, and the clocks and sleeps (§ Clocks and sleeping): `time.h`'s
 // clock_gettime, clock_getres, clock_nanosleep, nanosleep and timespec_get, the clock reading and the
-// wait they share (`__mica_clock`, `__mica_wait_until`, a port hook), and `unistd.h`'s sleep.
+// wait they share (`__mica_clock`, `__mica_wait_until`, a port hook), and `unistd.h`'s sleep; and
+// `sys/stat.h`'s fstat, stat and lstat over the status a port hook gives (§ File status: `__mica_fstat`).
 libc_posix_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
@@ -525,6 +527,8 @@ libc_posix_sources() -> Buf[CSource]
         b.push(core(s"src/time/${name}.c"))
 
     b.push(core("src/unistd/sleep.c"))
+
+    for name in ["__mica_fstat", "fstat", "stat", "lstat"] do b.push(core(s"src/sys/${name}.c"))
 
     for name in ["gmtime_r", "localtime_r", "timegm", "strptime"] do b.push(core(s"src/time/${name}.c"))
 

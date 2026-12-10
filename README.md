@@ -224,7 +224,7 @@ expressions, POSIX's leftmost-longest matching), `unistd.h`'s `getopt`, `getline
 `strptime` and their fellows, and C23's `timegm` — and those over the system stubs: `unistd.h`'s
 `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` and `sleep`, `fcntl.h`'s `open` and
 `creat`, `fileno` and `fdopen`, and `time.h`'s `clock_gettime`, `clock_getres`, `clock_nanosleep`,
-`nanosleep` and `timespec_get`. It is **mica**, a portable core in plain C99 over the system
+`nanosleep` and `timespec_get`, and `sys/stat.h`'s `fstat`, `stat` and `lstat`. It is **mica**, a portable core in plain C99 over the system
 stubs with a small porting interface (`docs/libc.md` § Porting); the Bitty8 port adds `setjmp`,
 `longjmp`, the weak float hook and the decimal conversions' inner loops in assembly, and the core's
 own C for those loops is tested alone too. It is compiled by `cc` and checked by `libccheck`, which

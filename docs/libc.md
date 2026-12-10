@@ -86,6 +86,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `regex.h` | POSIX's `size_t`, `regoff_t`, `regex_t`, `regmatch_t`, `REG_EXTENDED`, `REG_ICASE`, `REG_NEWLINE`, `REG_NOSUB`, `REG_MINIMAL`, `REG_NOTBOL`, `REG_NOTEOL`, the thirteen error codes `REG_NOMATCH` … `REG_BADRPT`, `regcomp`, `regexec`, `regerror`, `regfree` (§ Regular expressions) |
 | `unistd.h` | POSIX's `size_t`, `ssize_t`, `off_t`, `NULL`, `STDIN_FILENO`, `STDOUT_FILENO`, `STDERR_FILENO`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` (§ Descriptors), `sleep` (§ Clocks and sleeping), `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options) |
 | `fcntl.h` | POSIX's `mode_t`, `off_t`, `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_ACCMODE`, `O_CREAT`, `O_TRUNC`, `O_APPEND`, `O_EXCL`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, the permission bits `S_IRWXU` … `S_IXOTH`, `open`, `creat` (§ Descriptors; the port's header, its values the stubs') |
+| `sys/stat.h` | POSIX's `struct stat`, `st_atime`, `st_mtime`, `st_ctime`, `dev_t`, `ino_t`, `mode_t`, `nlink_t`, `uid_t`, `gid_t`, `off_t`, `blksize_t`, `blkcnt_t`, `S_IFMT` and the seven `S_IF` file types, `S_ISBLK` … `S_ISSOCK`, `S_TYPEISMQ`, `S_TYPEISSEM`, `S_TYPEISSHM`, the permission bits `S_IRWXU` … `S_IXOTH`, `S_ISUID`, `S_ISGID`, `S_ISVTX`, `fstat`, `stat`, `lstat`, and `time.h`'s names (§ File status) |
 
 `int16_t` and `uint16_t` are `int` and
 `unsigned int` (clang's msp430 headers make them `short`; the widths are the same), `int32_t`
@@ -200,7 +201,8 @@ of them links what it linked before them, but for the memory streams' door into 
 Not provided: `fenv.h` and any locale but "C"; of POSIX, everything that needs a system no stub
 serves (sockets, processes, and of `unistd.h` and `fcntl.h` all but § Descriptors' functions and
 `sleep`: § Descriptors lists them; of the clocks, timers — `timer_create` and the rest —,
-`clock_settime`, `clock_getcpuclockid` and the thread CPU-time clock), the `_l` forms (`strcasecmp_l`, `strncasecmp_l`: there is no
+`clock_settime`, `clock_getcpuclockid` and the thread CPU-time clock; of `sys/stat.h`, all but
+`fstat`, `stat` and `lstat`: § File status lists them), the `_l` forms (`strcasecmp_l`, `strncasecmp_l`: there is no
 `locale_t`), the obsolescent `inet_addr` and `inet_ntoa`, `netinet/in.h`'s `IPV6_` socket options,
 and `struct tm`'s `tm_gmtoff` and `tm_zone`; `asctime_r` and `ctime_r`, which POSIX.1-2024 removed,
 are absent too.
@@ -394,6 +396,14 @@ for each is in `libc_replaceable_sources`:
   the whole wait; a port's may be a sleep of its system's or a low-power wait. Bitty8 builds the
   core's (an ordinary member, not in `libc_replaceable_sources`), and a program may define its own,
   which then takes the member's place as any program's definition does.
+- **`__mica_fstat`**, the status `fstat`, `stat` and `lstat` give (§ File status):
+  `int __mica_fstat(int fd, struct stat *st)` writes `*st` with the status of the file open at `fd`
+  and answers 0, or answers an error number (EBADF for an fd that is not open) with `*st` untouched;
+  it may change `errno`, which `fstat` restores on success and sets to the error number on failure.
+  The core's learns what `_isatty` and `_lseek` can say — a terminal, a pipe, or a regular file and its
+  size, the offset set back — and gives fixed values for the rest; a port whose system keeps its
+  files' status supplies its own. Bitty8 builds the core's, as for `__mica_wait_until`, and a program
+  may define its own.
 
 **Sources built twice.** The formatted functions' cores serve both widths from one text: `__format.c`,
 `__mica_scan.c` and `__mica_scan_float.c` are written over the names `__stdio.h` gives a source built
@@ -2144,6 +2154,73 @@ about 50 ms. The emulator advances its fixed calendar time by the seconds its cy
 emulator's stubs and over a program's own `_clock`, `_time` and `__mica_wait_until`, the none host's
 failures among them.
 
+## File status
+
+POSIX.1-2024's `sys/stat.h` is the core's header (`libc/include/sys/stat.h`), its functions C over a
+port hook and the stubs (`abi.md` § Stubs), each its own member: `__mica_fstat`, `fstat`, `stat` and
+`lstat`. It includes `time.h`, as POSIX allows, for `struct timespec` and `time_t`, and defines
+**`struct stat`** with every member POSIX requires — `st_dev`, `st_ino`, `st_mode`, `st_nlink`,
+`st_uid`, `st_gid`, `st_rdev`, `st_size`, `st_atim`, `st_mtim` and `st_ctim` (each a `struct
+timespec`; `st_atime`, `st_mtime` and `st_ctime` name their seconds), `st_blksize`, `st_blocks` —
+and their types, each behind a guard of its own as `unistd.h` and `fcntl.h` guard `off_t` and
+`mode_t` (mica has no `sys/types.h`):
+
+| type | is | bytes, `int` 16 / 32 |
+| --- | --- | --- |
+| `dev_t`, `mode_t`, `nlink_t`, `uid_t`, `gid_t` | `unsigned int` | 2 / 4 |
+| `ino_t` | `unsigned long` | 4 |
+| `off_t`, `blkcnt_t` | `long` (`off_t` as `unistd.h` and `fcntl.h` have it) | 4 |
+| `blksize_t` | `int` | 2 / 4 |
+| `struct stat` | | 62 / 76 |
+
+`S_IFMT` 0170000 and the file types with Linux's values — `S_IFBLK` 060000, `S_IFCHR` 020000,
+`S_IFIFO` 010000, `S_IFREG` 0100000, `S_IFDIR` 040000, `S_IFLNK` 0120000, `S_IFSOCK` 0140000 — and
+`S_ISBLK`, `S_ISCHR`, `S_ISFIFO`, `S_ISREG`, `S_ISDIR`, `S_ISLNK` and `S_ISSOCK` over a mode;
+`S_TYPEISMQ`, `S_TYPEISSEM` and `S_TYPEISSHM`, which are always 0; the permission bits `S_IRWXU` …
+`S_IXOTH`, spelled as `fcntl.h` spells them so the two headers can be included together in either
+order, and `S_ISUID` 04000, `S_ISGID` 02000 and `S_ISVTX` 01000, which no file here is given.
+
+**`fstat(fd, buf)`** answers 0 with `*buf` written and `errno` as it was, or −1 with `errno` set and
+`*buf` untouched: EBADF for an fd that is not open (one past the stubs' word among them). It calls
+`__mica_fstat`, whose core member learns what the stubs can say:
+
+| the fd | `st_mode` | `st_size` |
+| --- | --- | --- |
+| a terminal (`_isatty` 1) | `S_IFCHR` \| 0620, 020620 (`crw--w----`, a terminal's on Linux) | 0 |
+| not one, `_lseek` failing with ESPIPE (the emulator's console) | `S_IFIFO` \| 0600, 010600 (`prw-------`) | 0 |
+| one `_lseek` answers | `S_IFREG` \| 0644, 0100644 (`rw-r--r--`) | the offset of its end |
+
+The size is found by seeking: the offset now (`SEEK_CUR`), the end (`SEEK_END`), then the offset set
+back, so the fd's offset is unchanged — at the start, in the middle, at the end or past it. A failure
+of the first two answers the stub's error with nothing moved; a failure setting the offset back
+answers its error with the offset left at the end. What the stubs cannot know is fixed: `st_dev`,
+`st_ino`, `st_uid`, `st_gid` and `st_rdev` 0, `st_nlink` 1, every time 0 s 0 ns (the Epoch),
+`st_blksize` 512, and `st_blocks` the 512-byte blocks the size fills, a part-filled last one counted
+(0 bytes 0, 1 to 512 bytes 1, 513 2, 0x7FFFFFFF 4,194,304). The size is the file's, not a stream's:
+what `fputs` has written into a stream's buffer is not in it until `fflush` or `fclose` writes it.
+
+**`stat(path, buf)`** opens the file for reading through `_open`, takes its `fstat`, and closes it
+through `_close`, answering −1 with `errno` from whichever failed — the open's first (ENOENT for a
+missing file and for the empty path, as POSIX requires; the sandbox's refusals, `abi.md` § The
+sandbox), then `fstat`'s, then the close's — and never leaving an fd open. A file that cannot be
+opened for reading has no status here, and a **directory** has none: the open service refuses one
+with EISDIR, the root itself (`"."`) among them. **`lstat`** is `stat`: no stub makes or reads a
+symbolic link, and the sandbox follows one that stays beneath the root.
+
+**The status is a port hook**, `__mica_fstat(int fd, struct stat *st)` (§ Porting): it writes `*st`
+and answers 0, or answers an error number with `*st` untouched, and may change `errno`, which `fstat`
+restores on success and sets to the error number on failure. A port whose system knows its files'
+status supplies its own member of the name, which takes the core's place, and `fstat`, `stat` and
+`lstat` all reach it; a program may define its own too.
+
+Not provided, since no stub serves them: `chmod`, `fchmod`, `fchmodat`, `mkdir`, `mkdirat`,
+`mkfifo`, `mkfifoat`, `mknod`, `mknodat`, `umask`, `futimens`, `utimensat`, `fstatat` and the
+`UTIME_NOW` and `UTIME_OMIT` they take; no ENOSYS stand-in is defined. mica's `tests/posix_stat/`
+tests them (the headers together at both widths, each `S_IS` macro on each type, a terminal, files
+open for reading, writing and appending, a stream's fd, bad fds, `stat` and `lstat`, a program's
+own hook), and the port's `arch/bitty8/tests/posix_stat/` what is the emulator's own (the console a
+pipe, the sandbox's refusals and directories) and the hook over a program's own failing stubs.
+
 ## Regular expressions
 
 `regex.h` is mica's own, written from POSIX.1-2024 alone (XBD Chapter 9 and the `regcomp` page). The
@@ -2354,7 +2431,8 @@ functions over it — under 960, `getdelim` under 320, `libgen.h`'s two under 32
 `regexec`, `regerror`, `regfree` and the two matchers — under 20096, the ten functions over the stubs
 — `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `open`, `creat`, `fileno` and `fdopen` —
 under 768, the eight of the clocks and sleeps — `__mica_clock`, `clock_gettime`, `clock_getres`,
-`__mica_wait_until`, `clock_nanosleep`, `nanosleep`, `timespec_get` and `sleep` — under 2432, and the
+`__mica_wait_until`, `clock_nanosleep`, `nanosleep`, `timespec_get` and `sleep` — under 2432, the four
+of the file status — `__mica_fstat`, `fstat`, `stat` and `lstat` — under 576, and the
 transcendental budgets
 below their table; `lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
 pass). The tables are measured from code written with the instruction set's second revision (the
@@ -2493,6 +2571,17 @@ links 5 bytes more of `exit` than before the descriptor functions came (§ Descr
 
 Most of it is 64-bit arithmetic on `time_t` and the cycle count; the divisions themselves are the
 runtime's helpers. A program calling `time` and `clock` links none of them (§ Clocks and sleeping).
+
+| `sys/stat.h` | bytes |
+| --- | --- |
+| `__mica_fstat` | 357 |
+| `fstat` | 40 |
+| `stat` | 74 |
+| `lstat` | 10 |
+| **total** | **481 (511 without the peephole pass)** |
+
+`__mica_fstat` links `memset`. A program calling `isatty`, `lseek` and `close` links none of the four
+(§ File status).
 
 `tmpfile`'s table of each stream's name is `FOPEN_MAX` shorts of `.bss`, and the hook through which
 `fclose` and `exit` remove one two bytes beside `exit`.
