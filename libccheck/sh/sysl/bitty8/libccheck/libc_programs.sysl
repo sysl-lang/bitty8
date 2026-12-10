@@ -89,11 +89,6 @@ val libc_prelude = raw"""
     static void pm(const void *p, uint16_t n) { const unsigned char *b = p; uint16_t i; for (i = 0; i < n; i++) pu(b[i]); nl(); }
     """ + "\n"
 
-// The instruction budget of a run over the portable library (`Library.Portable`): the core's C for
-// the decimal conversions' inner loops does every step in `int` arithmetic, several times the port's
-// assembly at a 32-bit `int`.
-val PORTABLE_STEPS: u64 = 200_000_000
-
 // `body` after the preludes, run by `expect_run` over `libc.b8a` without the transcendental functions
 // (which no such program calls), or over the other members `library` names: with the peephole pass on
 // and off and `int` 16 and 32 bits, each run must print `out` and exit with `exit` (at a 32-bit `int`,

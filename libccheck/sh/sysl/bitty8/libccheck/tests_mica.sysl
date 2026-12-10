@@ -10,13 +10,14 @@ import cc.sh.sysl.bitty8.cc.test_files
 
 // How many programs mica's suite holds and how many runs they make: a program that disappears from
 // `libc/tests/`, or an expectation that does, moves one of them.
-val MICA_PROGRAMS: usize = 552
-val MICA_PORT_PROGRAMS: usize = 47
-val MICA_RUNS: u64 = 2492
+val MICA_PROGRAMS: usize = 585
+val MICA_PORT_PROGRAMS: usize = 48
+val MICA_RUNS: u64 = 2680
 
 // How many of the programs are of each kind: with a `.files/` or an `.after/`, with an `.err`, with a
-// `.nocompile` (plain or a width's), with a `.ttys`, and with a `.merged.out`.
-val MICA_KINDS = "files 47, err 14, nocompile 5, ttys 7, merged 12"
+// `.nocompile` (plain or a width's), with a `.ttys`, with a `.merged.out`, with a `.build` (over a
+// build but the default alone), and with a `.double32.out` alone.
+val MICA_KINDS = "files 47, err 14, nocompile 5, ttys 7, merged 12, build 46, narrow 0"
 
 @test
 mica_every_program_prints_what_its_files_say()
@@ -27,6 +28,8 @@ mica_every_program_prints_what_its_files_say()
     var nocompile = 0
     var ttys = 0
     var merged = 0
+    var build = 0
+    var narrow = 0
 
     for t in tests
         if t.name.starts_with("arch/") then port += 1
@@ -35,9 +38,12 @@ mica_every_program_prints_what_its_files_say()
         if t.nocompile then nocompile += 1
         if t.ttys != 0 then ttys += 1
         if t.merged then merged += 1
+        if t.builds != 1 then build += 1
+        if t.narrow then narrow += 1
 
     assert_eq(s"${tests.len() - port} ${port}", s"${MICA_PROGRAMS} ${MICA_PORT_PROGRAMS}")
-    assert_eq(s"files ${files}, err ${err}, nocompile ${nocompile}, ttys ${ttys}, merged ${merged}", MICA_KINDS)
+    assert_eq(s"files ${files}, err ${err}, nocompile ${nocompile}, ttys ${ttys}, merged ${merged}, build ${build}, narrow ${narrow}",
+        MICA_KINDS)
 
     val (failures, runs) = run_mica(tests, headers)
 
@@ -276,6 +282,62 @@ mica_another_ports_tests_are_not_read()
 
     assert_eq(s"${tests.len()} ${tests[0].name}", "1 arch/bitty8/tests/a/x")
     assert_eq(mica_headers(port.view()).names.join(" "), "p.h")
+
+// A `.build` names the library builds a program runs over, one a line; one naming a build of no such
+// name, one with no program beside it, one naming none (empty, or blank lines alone), one naming a
+// build twice, and `math-small` beside a `.double32.out` (the small tier has no binary32 form) are
+// refused. With no `.build` a program runs over the default build alone.
+@test
+mica_a_build_file_is_refused_where_it_cannot_hold()
+    assert_eq(refusal([("a/x.build", "default\nsmall\n"), ("a/x.c", ""), ("a/x.out", "")]),
+        "a/x.build names 'small', not default, portable or math-small")
+    assert_eq(refusal([("a/x.c", ""), ("a/x.out", ""), ("a/y.build", "portable\n")]), "a/y.build: no program beside it")
+    assert_eq(refusal([("a/x.build", ""), ("a/x.c", ""), ("a/x.out", "")]), "a/x.build names no build")
+    assert_eq(refusal([("a/x.build", "\n\n"), ("a/x.c", ""), ("a/x.out", "")]), "a/x.build names no build")
+    assert_eq(refusal([("a/x.build", "portable\ndefault\nportable\n"), ("a/x.c", ""), ("a/x.out", "")]),
+        "a/x.build names 'portable' twice")
+    assert_eq(refusal([("a/x.build", "math-small\n"), ("a/x.c", ""), ("a/x.double32.out", ""), ("a/x.out", "")]),
+        "a/x.c: math-small beside a/x.double32.out")
+
+    val tests = discover(suite([("a/x.build", "math-small\nportable\ndefault\n"), ("a/x.c", ""), ("a/x.out", ""), ("a/y.c", ""),
+        ("a/y.out", ""), ("a/z.build", "portable"), ("a/z.c", ""), ("a/z.out", "")]).view()).unwrap()
+
+    assert_eq(s"${tests[0].builds} ${tests[1].builds} ${tests[2].builds}", "7 1 2")
+
+// A program runs over each build its `.build` names, in the four variants of `expect_run` each, the
+// build made for the variant: `math-small`'s programs are compiled for the small tier (which predefines
+// `__B8_MATH_SMALL__`), the others not; a failure over a build but the default names it.
+@test
+mica_a_program_runs_over_each_build_it_names()
+    val program = "#include \"t.h\"\n#include <math.h>\nint main(void) {\n#ifdef __B8_MATH_SMALL__\n    putchar('S');\n#endif\n" +
+        "    putchar('0' + (int)sqrt(9.0)); return 0; }\n"
+
+    assert_eq(ran([("a/x.build", "default\nportable\n"), ("a/x.c", program), ("a/x.out", "3"), T_H]), ("", 8))
+    assert_eq(ran([("a/x.build", "math-small\n"), ("a/x.c", program), ("a/x.out", "S3"), T_H]), ("", 4))
+
+    val (failures, runs) = ran([("a/x.build", "math-small\ndefault\n"), ("a/x.c", program), ("a/x.out", "3"), T_H])
+
+    assert_eq(runs, 8)
+    assert_eq(failures.split("  got:").len, 5)
+    assert_eq(failures.split(", library math-small:\n").len, 5)
+    assert(failures.starts_with("a/x.c, int 16 bits, double 64 bits, plain char unsigned, peephole pass true, library math-small:\n" +
+        "  got:  MicaOutcome(S3, , 0, )\n  want: MicaOutcome(3, , 0, )"))
+
+// A program giving a `.double32.out` and no other output runs with a binary32 `double` alone, in the
+// four variants of `expect_run`; a `.signed-char.out` beside it, which no run of it could reach, is
+// refused.
+@test
+mica_a_double32_out_alone_runs_with_a_binary32_double_alone()
+    val program = "#include \"t.h\"\nint main(void) { putchar('0' + (int)sizeof(double)); return 0; }\n"
+
+    assert_eq(ran([("a/x.c", program), ("a/x.double32.out", "4"), T_H]), ("", 4))
+
+    val (failures, runs) = ran([("a/x.c", program), ("a/x.double32.out", "8"), T_H])
+
+    assert_eq(runs, 4)
+    assert(failures.starts_with("a/x.c, int 16 bits, double 32 bits, plain char unsigned, peephole pass true:\n"))
+    assert_eq(refusal([("a/x.c", ""), ("a/x.double32.out", ""), ("a/x.signed-char.out", "")]),
+        "a/x.c: a/x.signed-char.out beside a .double32.out alone")
 
 // A program is compiled under its own file's name, which `__FILE__` and a failing assertion's
 // diagnostic write, and a program that aborts ends with status 134 (`b8emu`'s, 128 + SIGABRT's 6):

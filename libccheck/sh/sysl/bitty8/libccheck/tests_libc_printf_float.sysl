@@ -7,112 +7,13 @@ import e2e.sh.sysl.bitty8.e2e.{linked_program, run_program}
 
 // The printf family's floating conversions (`docs/libc.md` § Floating conversions) as Bitty8 builds
 // and links them. What printf prints is mica's own suite (`libc/tests/printf_float/`, written by its
-// oracle `libc/tests/gen/printf_float.sysl`); here, the same programs over the portable core, and which
-// members a program links.
-
-// What a floating sweep may call: `db` makes a double from its bits.
-private val pff_prelude = raw"""
-    static double db(uint64_t u) { union { double d; uint64_t u; } x; x.u = u; return x.d; }
-    """ + "\n"
-
-// `values` under `formats` held by `libc_expect` over `library` to `want`, a line for each value, in
-// programs of at most `per` values each, so that each run's expansions fit its instruction budget (an
-// extreme value's take about 1.2 million instructions a conversion).
-private sweeps(values: []const string, formats: []const string, per: usize, want: []const string,
-        library: Library = Library.Core, steps: u64 = STEPS)
-    assert_eq(want.len, values.len)
-
-    var i: usize = 0
-
-    while i < values.len
-        val end = if i + per < values.len then i + per else values.len
-        val _ = libc_expect(sweep(values[i..<end], formats), lines_text(want[i..<end]), steps = steps, library = library)
-
-        i = end
-end sweeps
-
-// A program printing each of `values` (C expressions of type double) under each of `formats`, every
-// conversion between brackets, one line a value.
-private sweep(values: []const string, formats: []const string) -> string
-    var b = pff_prelude + "int main(void) {\n"
-
-    for i in 0..<values.len
-        b = b + s"    { volatile double v = ${values[i]};\n"
-
-        for j in 0..<formats.len do b = b + s"      printf(\"[${formats[j]}]\", v);\n"
-
-        b = b + "      putchar('\\n'); }\n"
-
-    b + "    return 0;\n}\n"
-end sweep
-
-// `s` as a C bit pattern constant.
-private bits(u: u64) -> string = f"db(0x${u}%016XULL)"
-
-// The doubles at the edges: the zeros, the least and greatest subnormals and their neighbours, the
-// least normal, the greatest finite, ±1 and the infinities.
-private val edges = [
-    bits(0), bits(0x8000_0000_0000_0000), bits(1), bits(2), bits(3), bits(0x000F_FFFF_FFFF_FFFF), bits(0x0010_0000_0000_0000),
-    bits(0x0010_0000_0000_0001), bits(0x7FEF_FFFF_FFFF_FFFF), bits(0x7FEF_FFFF_FFFF_FFFE), bits(0x3FF0_0000_0000_0000),
-    bits(0xBFF0_0000_0000_0000), bits(0x7FF0_0000_0000_0000), bits(0xFFF0_0000_0000_0000)]
-
-// -- digits known independently -------------------------------------------------------------------
-
-// The 751 digits of 5^1074, so that 2^-1074 is 4.940…625e-324: computed once with exact integer
-// arithmetic and written here.
-private val five_to_the_1074 =
-    "4940656458412465441765687928682213723650598026143247644255856825006755072702087518652998363616359923" +
-    "7979656469544571773092665671035593979639877479601078187812630071319031140452784581716784898210368871" +
-    "8636056998730723050006387409153564984387312473397273169615140031715385398074126238565591171026658556" +
-    "6867681870395603106249319452715914924553293054565444011274801297099995419319894090804165633245247571" +
-    "4786901472678015935523861155013480352649347201937902681071074917033322268447533357208324319360923828" +
-    "9345836806010601150616980975307834227731832924790498252473077637592724787465608477820373446969953364" +
-    "7017972677717585125660551199131504891101451037862738167250955837389733598993664809941164205702637090" +
-    "279242767544565229087538682506419718265533447265625"
-
-// mica's `pff_correctly_rounded_against_exact_digits` (`libc/tests/gen/printf_float.sysl`) over
-// `library`: printf against values whose digits are known independently — 2^-1074 is 5^1074 /
-// 10^1074, whose 751 digits are above; 0.1 is 3602879701896397 / 2^55; 1e23's double is the one below
-// it — and halfway cases rounding to even.
-private exact_digits(library: Library, steps: u64 = STEPS)
-    val d = five_to_the_1074
-    var want = d[0..<1] + "." + d[1..<d.len]
-
-    for _ in d.len..<1075 do want = want + "0"
-
-    assert_eq(d.len, 751)
-
-    val _ = libc_expect(pff_prelude + raw"""
-        int main(void) {
-            printf("%.1074e\n", db(1));
-            printf("%.55f|%.0f|%.0f|%.1f|%.2f|%.17g|%.0f\n", 0.1, 0.5, 2.5, 0.25, 0.125, 1e23, 1e23);
-            return 0;
-        }
-        """, want + "e-324\n" +
-        "0.1000000000000000055511151231257827021181583404541015625|0|2|0.2|0.12|9.9999999999999992e+22|99999999999999991611392\n",
-        steps = steps, library = library)
-end exact_digits
-
-// The formats of mica's `pff_edges_least_subnormals` and `pff_edges_greatest`.
-private val least_subnormal_formats = ["%e", "%g", "%.17g", "%.40e", "%a", "%.0e", "%E"]
-private val greatest_formats = ["%e", "%.17g", "%g", "%a", "%.0f", "%f", "%#.3e", "%.30e", "%G"]
-
-// -- the portable core alone ----------------------------------------------------------------------
-
-// Over the core's own C for the members the Bitty8 port supplies in assembly (`Library.Portable`,
-// `docs/libc.md` § Porting), printf prints what it prints over the port's: every digit of 2^-1074,
-// which runs `__mica_halve12` its longest, and the extreme values — DBL_MAX's integer, built by
-// `__mica_quadruple`, and the least and greatest subnormals — at both widths of `int`.
-@test
-pff_the_portable_core_prints_the_same()
-    exact_digits(Library.Portable, PORTABLE_STEPS)
-    sweeps([edges[2], edges[3], edges[4]], least_subnormal_formats, 1, pff_edges_least_subnormals_out, Library.Portable,
-        PORTABLE_STEPS)
-    sweeps([edges[8], edges[9]], greatest_formats, 1, pff_edges_greatest_out, Library.Portable, PORTABLE_STEPS)
+// oracle `libc/tests/gen/printf_float.sysl`, its hardest programs over the `portable` build as well);
+// here, which members a program links.
 
 // The core's own `__mica_float_hook` is an ordinary reference to the formatter, so over the portable
 // library a program printing only integers links the formatter, its loops and its work area as well —
-// what a port whose linker has no weak imports pays — and still prints its integers.
+// what a port whose linker has no weak imports pays. That it still prints its integers is mica's
+// `pff_the_portable_core_prints_integers`.
 @test
 pff_the_portable_core_links_the_formatter_with_any_printf()
     val text = "#include <stdio.h>\nint main(void) { printf(\"%d %s\\n\", 42, \"x\"); return 0; }\n"
@@ -120,8 +21,6 @@ pff_the_portable_core_links_the_formatter_with_any_printf()
 
     assert(links(ints, "__format.b8o") && links(ints, "__mica_float_hook.b8o") && links(ints, "__mica_format_float.b8o"))
     assert(links(ints, "__mica_fpwork.b8o") && links(ints, "__mica_halve12.b8o") && links(ints, "__mica_quadruple.b8o"))
-
-    val _ = expect_run(text, "42 x\n", library = Library.Portable)
 
 // -- the cost to a program that prints no float -------------------------------------------------------
 

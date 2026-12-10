@@ -3,8 +3,8 @@ module sh.sysl.bitty8.libccheck
 import sysl.buf.{Buf, buf}
 import sysl.fs.{entries, is_dir, make_dir_all, make_temp_dir, read_bytes, remove_dir_all, write_bytes}
 import sysl.text.{from_utf8_unchecked, is_utf8}
-import cc.sh.sysl.bitty8.cc.{Library, Target, TestFiles, b8_compile_named, compile_file, libc_headers, library_members,
-    pieces_with, test_files, variant_target}
+import cc.sh.sysl.bitty8.cc.{Library, Target, TestFiles, b8_compile_named, compile_file, libc_headers, libc_members,
+    library_members, pieces_with, small_math_target, test_files, variant_target}
 import e2e.sh.sysl.bitty8.e2e.{AsmFile, run_program}
 
 // mica's own suite (`libc/tests/README.md`): a C program `tests/<area>/<name>.c` and the files beside it
@@ -12,7 +12,9 @@ import e2e.sh.sysl.bitty8.e2e.{AsmFile, run_program}
 // `arch/bitty8/tests/` for what is the Bitty8 port's own. Bitty8 runs each program as `expect_run` runs
 // one, linked over the whole of `libc.b8a` — `int` 16 bits and 32, the peephole pass on and off — then
 // again with `double` binary32 where a `.double32.out` is given and with plain `char` signed where a
-// `.signed-char.out` is. A program with a `.files/` or an `.after/` runs with a fresh root directory
+// `.signed-char.out` is (with a binary32 `double` alone where that is all it gives), and over each
+// library build its `.build` names: the whole library, the portable one, the small math tier's.
+// A program with a `.files/` or an `.after/` runs with a fresh root directory
 // holding its `.files/`, which must hold exactly its `.after/` when it ends; any other runs with no
 // root, its file paths refused.
 val MICA_TESTS = embed_dir("../../../../../libc/tests")
@@ -33,7 +35,9 @@ val MICA_STEPS: u64 = 400_000_000
 // the calendar time fixed at `time` where given, with the descriptors `ttys` marks (bit `fd`) told they
 // are terminals; with `merged`, stderr's bytes join stdout's in the order they were written and `out16`
 // and `out32` are both together; the files its root starts with and those it must hold afterwards,
-// each path under the root; or, at a width `refuse16` or `refuse32` marks, only that compiling it fails.
+// each path under the root; or, at a width `refuse16` or `refuse32` marks, only that compiling it fails;
+// over each library build `builds` marks (a bit each, `MICA_BUILDS`); with `narrow`, with a binary32
+// `double` alone.
 struct MicaTest
     name: string
     text: string
@@ -51,6 +55,8 @@ struct MicaTest
     merged: bool
     inputs: Buf[Embedded]
     after: Buf[Embedded]
+    builds: u8 = 1
+    narrow: bool = false
 
     // Whether compiling it must fail at some width.
     nocompile -> bool = self.refuse16 || self.refuse32
@@ -107,6 +113,34 @@ private ttys_of(text: string, path: string) -> Result[u8, string]
     Ok(bits)
 end ttys_of
 
+// The library builds a `.build` file may name, each a line, with its bit (`tests/README.md`): the
+// library as the port builds it; the portable library, the core's own C for every member the port
+// supplies in its own way; the small math tier (`math = small`).
+val MICA_BUILDS = [("default", 1u8), ("portable", 2), ("math-small", 4)]
+
+// The builds `text` (a `.build` file) names, one bit each, or what is wrong with it: a name of no
+// build, a name given twice, or no name at all.
+private builds_of(text: string, path: string) -> Result[u8, string]
+    var bits: u8 = 0
+
+    for line in text.split("\n")
+        if line == "" then continue
+
+        var bit: u8 = 0
+
+        for (n, b) in MICA_BUILDS
+            if n == line then bit = b
+
+        if bit == 0 then return Err(s"${path} names '${line}', not default, portable or math-small")
+        if bits & bit != 0 then return Err(s"${path} names '${line}' twice")
+
+        bits = bits | bit
+
+    if bits == 0 then return Err(s"${path} names no build")
+
+    Ok(bits)
+end builds_of
+
 // The number `text` holds, a line of decimal digits.
 private number_of(text: string, path: string) -> Result[i64, string]
     var n: i64 = 0
@@ -124,7 +158,7 @@ end number_of
 
 // Every expectation a test may have, as the suffix after its name, each before any suffix of it.
 val MICA_SUFFIXES = [".int16.out", ".int32.out", ".double32.out", ".signed-char.out", ".merged.out", ".out", ".exit", ".in",
-    ".time", ".err", ".int16.nocompile", ".int32.nocompile", ".nocompile", ".ttys"]
+    ".time", ".err", ".int16.nocompile", ".int32.nocompile", ".nocompile", ".ttys", ".build"]
 
 // The two directories a test may have beside it: the files its root starts with, and those it must
 // hold when the program has ended.
@@ -143,7 +177,9 @@ private beneath(files: []const Embedded, dir: string) -> Buf[Embedded]
 // or what is wrong with the suite: a program with no expected output, a plain `.out` (or
 // `.merged.out`) beside a width's own `.out` or `.nocompile`, one width's without the other's, a
 // width's `.out` beside its own `.nocompile`, an expected output beside a `.nocompile`, a
-// `.merged.out` beside an `.out` or an `.err`, a `.ttys` naming no standard stream, an expectation or
+// `.merged.out` beside an `.out` or an `.err`, a `.ttys` naming no standard stream, a `.build` naming no
+// build, a name of none or one twice, `math-small` beside a `.double32.out`, a `.signed-char.out`
+// beside a `.double32.out` alone (a program only a binary32 `double` runs), an expectation or
 // a `.files/` or `.after/` with no program beside it, a file of no kind the format knows. `gen/` holds
 // the oracles that write expected outputs, and is not read.
 discover(files: []const Embedded, prefix: string = "") -> Result[Buf[MicaTest], string]
@@ -180,6 +216,11 @@ discover(files: []const Embedded, prefix: string = "") -> Result[Buf[MicaTest], 
             val n16 = text_at(files, s"${name}.int16.nocompile").is_some()
             val n32 = text_at(files, s"${name}.int32.nocompile").is_some()
             val err = text_at(files, s"${name}.err")
+            val d32 = text_at(files, s"${name}.double32.out")
+            val signed = text_at(files, s"${name}.signed-char.out")
+            val builds = text_at(files, s"${name}.build") match
+                Some(t) -> builds_of(t, s"${name}.build")?
+                None -> 1
 
             if merged.is_some() && (out.is_some() || err.is_some()) then
                 return Err(s"${p}: ${name}.merged.out beside its .out or .err")
@@ -187,6 +228,10 @@ discover(files: []const Embedded, prefix: string = "") -> Result[Buf[MicaTest], 
             val plain = if merged.is_some() then merged else out
             val has16 = o16.is_some() || n16
             val has32 = o32.is_some() || n32
+            val narrow = !nocompile && plain.is_none() && !has16 && !has32 && d32.is_some()
+
+            if narrow && signed.is_some() then return Err(s"${p}: ${name}.signed-char.out beside a .double32.out alone")
+            if d32.is_some() && builds & 4 != 0 then return Err(s"${p}: math-small beside ${name}.double32.out")
 
             if nocompile
                 if plain.is_some() || has16 || has32 then return Err(s"${p}: an expected output beside ${name}.nocompile")
@@ -195,7 +240,7 @@ discover(files: []const Embedded, prefix: string = "") -> Result[Buf[MicaTest], 
                 if (o16.is_some() && n16) || (o32.is_some() && n32) then
                     return Err(s"${p}: a width's .out beside its own .nocompile")
                 if has16 != has32 then return Err(s"${p}: one width's .out without the other's")
-                if plain.is_none() && !has16 then return Err(s"${p}: no ${name}.out")
+                if plain.is_none() && !has16 && !narrow then return Err(s"${p}: no ${name}.out")
 
             val ttys = text_at(files, s"${name}.ttys") match
                 Some(t) -> ttys_of(t, s"${name}.ttys")?
@@ -210,9 +255,8 @@ discover(files: []const Embedded, prefix: string = "") -> Result[Buf[MicaTest], 
 
             tests.push(MicaTest(prefix + name, from_utf8_unchecked(f.bytes), plain.unwrap_or(o16.unwrap_or("")),
                 plain.unwrap_or(o32.unwrap_or("")), u16(exit), text_at(files, s"${name}.in").unwrap_or(""),
-                text_at(files, s"${name}.double32.out"), text_at(files, s"${name}.signed-char.out"), time,
-                err.unwrap_or(""), nocompile || n16, nocompile || n32, ttys, merged.is_some(),
-                beneath(files, s"${name}.files/"), beneath(files, s"${name}.after/")))
+                d32, signed, time, err.unwrap_or(""), nocompile || n16, nocompile || n32, ttys, merged.is_some(),
+                beneath(files, s"${name}.files/"), beneath(files, s"${name}.after/"), builds, narrow))
             continue
 
         var known = false
@@ -270,9 +314,11 @@ struct MicaVariant
             s"${if self.signed_char then "signed" else "unsigned"}, peephole pass ${self.optimize}"
 
 // What `t` must print and answer in `v`, or None where it does not run in `v`; a program that must
-// not compile is compiled in the four variants of `expect_run`.
+// not compile is compiled in the four variants of `expect_run`, and one only a binary32 `double` runs
+// (`narrow`) runs in the four with it alone.
 mica_wanted(t: MicaTest, v: MicaVariant) -> Option[string] =
-    if v.double_size == 4 then t.d32 elif v.signed_char then t.signed elif v.int_size == 2 then Some(t.out16) else Some(t.out32)
+    if v.double_size == 4 then t.d32 elif t.narrow then None elif v.signed_char then t.signed
+    elif v.int_size == 2 then Some(t.out16) else Some(t.out32)
 
 // Every variant: the four of `expect_run`, then the four with a binary32 `double`, then the four with
 // plain `char` signed.
@@ -359,44 +405,57 @@ private mica_run(t: MicaTest, files: TestFiles, members: Buf[AsmFile], v: MicaVa
         shown(left))
 end mica_run
 
-// Each of `tests` run in every variant it runs in, over `headers`: the failures, each naming its file
-// and showing how it ended and how it was to end, and how many runs there were.
+// The library build of `MICA_BUILDS`' bit `build` for `target` (made for that build), with the
+// peephole pass when `optimize`: the whole of `libc.b8a`; the same with the core's own C in place of
+// each member the port supplies; or the small math tier's.
+private build_members(build: u8, optimize: bool, target: Target) -> Buf[AsmFile] =
+    if build == 2 then libc_members(optimize, target, overrides = false) else library_members(Library.Whole, optimize, target)
+
+// Each of `tests` run in every variant it runs in, over each library build it names, over `headers`:
+// the failures, each naming its file, the variant and any build but the default, and showing how it
+// ended and how it was to end, and how many runs there were. Each build is made once a variant, and
+// only where a program runs over it.
 run_mica(tests: Buf[MicaTest], headers: TestFiles) -> (Buf[string], u64)
     var failures: Buf[string] = buf()
     var runs: u64 = 0
 
-    for v in mica_variants()
-        var members: Option[Buf[AsmFile]] = None
-        val target = variant_target(v.int_size, v.signed_char, v.double_size)
+    for (build, bit) in MICA_BUILDS
+        for v in mica_variants()
+            var members: Option[Buf[AsmFile]] = None
+            val plain = variant_target(v.int_size, v.signed_char, v.double_size)
+            val target = if bit == 4 then small_math_target(plain) else plain
+            val label = if bit == 1 then v.show() else s"${v.show()}, library ${build}"
 
-        for t in tests
-            val want = mica_wanted(t, v) match
-                Some(w) -> w
-                None -> continue
+            for t in tests
+                if t.builds & bit == 0 then continue
 
-            var files = test_files()
+                val want = mica_wanted(t, v) match
+                    Some(w) -> w
+                    None -> continue
 
-            files.add(t.file, t.text)
+                var files = test_files()
 
-            for i in 0..<headers.names.len() do files.add(headers.names[i], headers.texts[i])
+                files.add(t.file, t.text)
 
-            runs += 1
+                for i in 0..<headers.names.len() do files.add(headers.names[i], headers.texts[i])
 
-            if (v.int_size == 2 && t.refuse16) || (v.int_size == 4 && t.refuse32)
-                if !refused(files, t.file, v.optimize, target) then
-                    failures.push(s"${t.name}.c, ${v.show()}: compiled, but a .nocompile says it must not")
-                continue
+                runs += 1
 
-            if members.is_none() then members = Some(library_members(Library.Whole, v.optimize, target))
+                if (v.int_size == 2 && t.refuse16) || (v.int_size == 4 && t.refuse32)
+                    if !refused(files, t.file, v.optimize, target) then
+                        failures.push(s"${t.name}.c, ${label}: compiled, but a .nocompile says it must not")
+                    continue
 
-            val got = mica_run(t, files, members.unwrap(), v, target)
-            var after: Buf[(string, string)] = buf()
+                if members.is_none() then members = Some(build_members(bit, v.optimize, target))
 
-            for f in t.after do after.push((f.path, from_utf8_unchecked(f.bytes)))
+                val got = mica_run(t, files, members.unwrap(), v, target)
+                var after: Buf[(string, string)] = buf()
 
-            val wanted = MicaOutcome(want, t.err, t.exit, shown(after))
+                for f in t.after do after.push((f.path, from_utf8_unchecked(f.bytes)))
 
-            if got != wanted then failures.push(s"${t.name}.c, ${v.show()}:\n  got:  ${got.legible()}\n  want: ${wanted.legible()}")
+                val wanted = MicaOutcome(want, t.err, t.exit, shown(after))
+
+                if got != wanted then failures.push(s"${t.name}.c, ${label}:\n  got:  ${got.legible()}\n  want: ${wanted.legible()}")
 
     (failures, runs)
 end run_mica

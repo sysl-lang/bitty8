@@ -101,19 +101,6 @@ scn_without_the_conversions_a_floating_conversion_fails()
 
     assert_eq(r.text(), "1 7 0 ")
 
-// Over the core's own C for the members the port supplies (`Library.Portable`) scanf reads the same.
-@test
-scn_the_portable_core_reads_the_same()
-    scan_expect(raw"""
-        int main(void) {
-            float f = 0;
-            double d = 0;
-            int a = 0;
-            pd(sscanf("-12 0x1.8p1 2.5e-3 x", "%d%f%lf", &a, &f, &d)); pd(a); fbits(f); dbits(d); nl();
-            return 0;
-        }
-        """, "3 -12 40400000 3f647ae147ae147b \n", library = Library.Portable)
-
 // What a program reading one value links of the two archives and runs, at either width of `int`,
 // printed for `docs/libc.md` § Size budget. The library's text each links is held within about a tenth
 // of what it is: with a 16-bit `int`, `sscanf` of an `int` 2880 bytes, of a float 12160 (strtod's
