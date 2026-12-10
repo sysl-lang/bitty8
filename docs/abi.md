@@ -290,20 +290,51 @@ Any other bit is EINVAL. `SEEK_SET`, `SEEK_CUR` and `SEEK_END` are 0, 1 and 2.
 
 | errno | Value | errno | Value |
 | --- | --- | --- | --- |
-| `EPERM` | 1 | `ENOTTY` | 25 |
-| `ENOENT` | 2 | `ENOSPC` | 28 |
-| `EIO` | 5 | `ESPIPE` | 29 |
-| `EBADF` | 9 | `EDOM` | 33 |
-| `ENOMEM` | 12 | `ERANGE` | 34 |
-| `EACCES` | 13 | `ENAMETOOLONG` | 36 |
-| `EEXIST` | 17 | `ENOSYS` | 38 |
-| `ENOTDIR` | 20 | `ENOTEMPTY` | 39 |
-| `EISDIR` | 21 | `EOVERFLOW` | 75 |
-| `EINVAL` | 22 | `EILSEQ` | 84 |
-| `EMFILE` | 24 | `EAFNOSUPPORT` | 97 |
+| `EPERM` | 1 | `ENOENT` | 2 |
+| `ESRCH` | 3 | `EINTR` | 4 |
+| `EIO` | 5 | `ENXIO` | 6 |
+| `E2BIG` | 7 | `ENOEXEC` | 8 |
+| `EBADF` | 9 | `ECHILD` | 10 |
+| `EAGAIN` | 11 | `EWOULDBLOCK` | 11 |
+| `ENOMEM` | 12 | `EACCES` | 13 |
+| `EFAULT` | 14 | `EBUSY` | 16 |
+| `EEXIST` | 17 | `EXDEV` | 18 |
+| `ENODEV` | 19 | `ENOTDIR` | 20 |
+| `EISDIR` | 21 | `EINVAL` | 22 |
+| `ENFILE` | 23 | `EMFILE` | 24 |
+| `ENOTTY` | 25 | `ETXTBSY` | 26 |
+| `EFBIG` | 27 | `ENOSPC` | 28 |
+| `ESPIPE` | 29 | `EROFS` | 30 |
+| `EMLINK` | 31 | `EPIPE` | 32 |
+| `EDOM` | 33 | `ERANGE` | 34 |
+| `EDEADLK` | 35 | `ENAMETOOLONG` | 36 |
+| `ENOLCK` | 37 | `ENOSYS` | 38 |
+| `ENOTEMPTY` | 39 | `ELOOP` | 40 |
+| `ENOMSG` | 42 | `EIDRM` | 43 |
+| `ENOLINK` | 67 | `EPROTO` | 71 |
+| `EMULTIHOP` | 72 | `EBADMSG` | 74 |
+| `EOVERFLOW` | 75 | `EILSEQ` | 84 |
+| `ENOTSOCK` | 88 | `EDESTADDRREQ` | 89 |
+| `EMSGSIZE` | 90 | `EPROTOTYPE` | 91 |
+| `ENOPROTOOPT` | 92 | `EPROTONOSUPPORT` | 93 |
+| `ESOCKTNOSUPPORT` | 94 | `EOPNOTSUPP` | 95 |
+| `ENOTSUP` | 95 | `EAFNOSUPPORT` | 97 |
+| `EADDRINUSE` | 98 | `EADDRNOTAVAIL` | 99 |
+| `ENETDOWN` | 100 | `ENETUNREACH` | 101 |
+| `ENETRESET` | 102 | `ECONNABORTED` | 103 |
+| `ECONNRESET` | 104 | `ENOBUFS` | 105 |
+| `EISCONN` | 106 | `ENOTCONN` | 107 |
+| `ETIMEDOUT` | 110 | `ECONNREFUSED` | 111 |
+| `EHOSTUNREACH` | 113 | `EALREADY` | 114 |
+| `EINPROGRESS` | 115 | `ESTALE` | 116 |
+| `EDQUOT` | 122 | `ECANCELED` | 125 |
+| `EOWNERDEAD` | 130 | `ENOTRECOVERABLE` | 131 |
 
-They are Bitty8's own numbers, chosen to be the traditional Unix ones (Version 7's, 1 to 34) and,
-past those, Linux's, all below 128. A host failure none of them names is EIO. EDOM, ERANGE and
+The table is every name POSIX.1-2024's `<errno.h>` defines, with Linux's numbers (the traditional
+Unix ones, Version 7's, 1 to 34, agree). EWOULDBLOCK is EAGAIN's number and ENOTSUP EOPNOTSUPP's, as
+POSIX allows and Linux has them. The STREAMS names POSIX.1-2024 dropped (ENODATA, ENOSR, ENOSTR,
+ETIME) and Linux's EDEADLOCK are not defined. The services answer only the few they need (below);
+the rest are for the C library's and a port's own use. A host failure none of them names is EIO. EDOM, ERANGE and
 EILSEQ are the C library's alone, the three C99 §7.5 requires (ERANGE: `strtol` and `strtoul` out
 of range; nothing in the library answers EDOM or EILSEQ, which name a math function's domain and a
 multibyte character); no service answers them. EOVERFLOW (`getdelim` past `SSIZE_MAX`) and

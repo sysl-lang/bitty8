@@ -96,7 +96,7 @@ libc_errno_h_numbers_are_the_abi_table()
     var calls = ""
     var expected = ""
 
-    assert_eq(table.len(), 22)
+    assert_eq(table.len(), 78)
 
     for e in table
         sysl.text.parse_int(e.value).unwrap()

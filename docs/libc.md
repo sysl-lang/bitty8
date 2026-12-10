@@ -413,18 +413,24 @@ tree is listed in the same change.
 `errno.h`'s `errno` is `__b8_errno`, the word a failing stub stores its error number in (`abi.md`
 § Stubs), so it is a modifiable `int` lvalue, as C99 §7.5 asks, and a stub that succeeds leaves it
 alone. `errno.h` is the port's header (§ Porting), since the word and the numbers are the stubs'. Its
-`E` macros are exactly the table of `abi.md` § System calls, Bitty8's own numbers: a
-host's differ (macOS's `ENOTEMPTY` is 66), so the test holds `errno.h` to that table, read from the
-document itself, not to host clang.
+`E` macros are exactly the table of `abi.md` § System calls: every name POSIX.1-2024's `<errno.h>`
+defines (78), with Linux's numbers. EWOULDBLOCK is EAGAIN's (11) and ENOTSUP EOPNOTSUPP's (95), the
+sharing POSIX allows and Linux has; the STREAMS names POSIX.1-2024 dropped (ENODATA, ENOSR, ENOSTR,
+ETIME) and EDEADLOCK are not defined. A host's numbers differ (macOS's `ENOTEMPTY` is 66), so the
+test holds `errno.h` to that table, read from the document itself, not to host clang, and mica's
+`tests/posix_errno/` prints each name's value.
 
 `sys/b8stubs.h` declares the stubs and `_open`'s `O_` flags. It is Bitty8's own header rather than
 a `unistd.h`, because the stubs are not POSIX's functions: they take the underscore names a target
 supplies, `_isatty` answers 0 on failure, and `_sbrk` is the allocator's.
 
 `string.h`'s `strerror(n)` answers a message for each number of `errno.h`, in the words of the host C
-library (macOS's) for the same name — `strerror(ENOENT)` is "No such file or directory" — and
-"Unknown error" for any other number, 0 and negative ones among them. The messages are one table of
-`.rodata`, each after a byte of its number, walked from the first. `stdio.h`'s `perror(s)` writes `s`,
+library (glibc's wording) for the same name — `strerror(ENOENT)` is "No such file or directory" —
+and "Unknown error" for any other number, 0, negative ones and 255 and up among them. The messages
+are one table of `.rodata` (76 of them, 1830 bytes with the answer for the rest; 541 before the
+full POSIX set, a growth of 1289 bytes that only a program calling `strerror`, `strerror_r` or
+`perror` links, the code unchanged), each after a byte of its number (every number is below 255),
+walked from the first. `stdio.h`'s `perror(s)` writes `s`,
 a colon and a space — none of them when `s` is null or empty — then `strerror(errno)` and a newline,
 on `stderr`. Two numbers serve POSIX's functions alone: EOVERFLOW ("Value too large to be stored in
 data type"), which `getline` and `getdelim` set for a line longer than `SSIZE_MAX`, and EAFNOSUPPORT
@@ -2515,7 +2521,8 @@ word through a single helper. A program calling `printf` also links the runtime'
 which hands a value of 32 bits to the 32-bit one.
 
 **`string.h`** comes to 1204 bytes of its 1324 (1703 without the pass): the memory and string
-functions are 1158 and `strerror`, whose messages are `.rodata` and not counted, 46. `strtok` calls
+functions are 1158 and `strerror`, whose messages are `.rodata` and not counted (1830 bytes of them
+since the full POSIX errno set, 541 before), 46. `strtok` calls
 `strspn` and `strcspn`, and `strcoll` `strcmp`, so a program using them links those too.
 
 `atoi` calls `isspace` and `isdigit`, and `qsort` and `bsearch` call the runtime's multiply (`rand`'s
