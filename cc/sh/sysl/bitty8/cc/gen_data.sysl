@@ -640,6 +640,7 @@ impl Gen
                     offset += if op == "+" then step else -step
                     at = p
                 CompoundLit(_, _) -> return offset_by(self.lvalue_const(at), offset)
+                Generic(_, _) -> at = self.c.checker.selected(at)
                 _ -> return None
     end addr_const
 
@@ -680,6 +681,7 @@ impl Gen
                 self.strings += 1
                 self.static_object(l, self.type_of(e), Some(init), false)
                 Some((l, 0))
+            Generic(_, _) -> self.lvalue_const(self.c.checker.selected(e))
             _ -> None
     end lvalue_const
 end Gen
