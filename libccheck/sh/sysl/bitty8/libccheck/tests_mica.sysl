@@ -11,8 +11,8 @@ import cc.sh.sysl.bitty8.cc.test_files
 // How many programs mica's suite holds and how many runs they make: a program that disappears from
 // `libc/tests/`, or an expectation that does, moves one of them.
 val MICA_PROGRAMS: usize = 610
-val MICA_PORT_PROGRAMS: usize = 48
-val MICA_RUNS: u64 = 2788
+val MICA_PORT_PROGRAMS: usize = 49
+val MICA_RUNS: u64 = 2792
 
 // How many of the programs are of each kind: with a `.files/` or an `.after/`, with an `.err`, with a
 // `.nocompile` (plain or a width's), with a `.ttys`, with a `.merged.out`, with a `.build` (over a

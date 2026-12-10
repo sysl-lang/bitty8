@@ -338,8 +338,10 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do print(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     print(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
-    // 189221 and 73618 from 167289 and 51686 when mica took `regex.h` (`regcomp`, `regexec`,
-    // `regerror`, `regfree`, `__mica_re_vm`, `__mica_re_bt`: 21932 bytes without the pass).
+    // 189293 and 73690 from 189221 and 73618 when `__mica_re_vm` came to refuse tables a 16-bit size_t
+    // cannot count (72 bytes without the pass). 189221 and 73618 from 167289 and 51686 when mica took
+    // `regex.h` (`regcomp`, `regexec`, `regerror`, `regfree`, `__mica_re_vm`, `__mica_re_bt`: 21932
+    // bytes without the pass).
     // 167289 and 51686 from 160644 and 45041 when mica took the rest of POSIX.1-2024's functions that
     // need no system (`libgen.h`, `search.h`, `fnmatch`, `getopt`, `gmtime_r`, `localtime_r`, `timegm`,
     // `strptime`).
@@ -355,8 +357,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 189221)
-    assert_eq(off_int, 73618)
+    assert_eq(off, 189293)
+    assert_eq(off_int, 73690)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
