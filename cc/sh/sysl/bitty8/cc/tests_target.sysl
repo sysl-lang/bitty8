@@ -203,7 +203,12 @@ end target_a_refused_target_compiles_nothing
 // them — `wchar_t` `unsigned int` where clang has `unsigned short`, the same 16 bits beside a 16-bit
 // `int`, and `wint_t` `unsigned int` where clang has `int` (`__WINT_MAX__ 65535U`, `__WINT_UNSIGNED__`)
 // — in the order `char_type_macros` writes them.
-private val stdc_macros = "#define __STDC__ 1\n#define __STDC_VERSION__ 199901L\n#define __STDC_HOSTED__ 0\n" +
+private val stdc_macros = "#define __STDC__ 1\n#define __STDC_VERSION__ 201710L\n#define __STDC_HOSTED__ 0\n" +
+    "#define __DATE__ \"Jan  1 1970\"\n#define __TIME__ \"00:00:00\"\n" +
+    "#define __STDC_NO_ATOMICS__ 1\n#define __STDC_NO_COMPLEX__ 1\n#define __STDC_NO_THREADS__ 1\n"
+
+// The same under `-std=c99`: C99's version, and no conditional-feature macro.
+private val stdc99_macros = "#define __STDC__ 1\n#define __STDC_VERSION__ 199901L\n#define __STDC_HOSTED__ 0\n" +
     "#define __DATE__ \"Jan  1 1970\"\n#define __TIME__ \"00:00:00\"\n"
 
 private val msp430_macros = raw"""
@@ -296,6 +301,9 @@ target_predefined_macros_are_clangs()
     assert_eq(with_char(true).predefined(), stdc_macros + msp430_macros)
     assert_eq(with_char(false).predefined(), stdc_macros + "#define __CHAR_UNSIGNED__ 1\n" + msp430_macros)
     assert_eq(msp430_macros.split("\n").len, 79)
+    assert_eq(with_std(with_char(false), CStd.C99).predefined(), stdc99_macros + "#define __CHAR_UNSIGNED__ 1\n" + msp430_macros)
+    assert_eq(with_std(with_char(false), CStd.C11).predefined(), "#define __STDC__ 1\n#define __STDC_VERSION__ 201112L\n" +
+        stdc_macros[stdc_macros.index_of("#define __STDC_HOSTED__").unwrap()..] + "#define __CHAR_UNSIGNED__ 1\n" + msp430_macros)
 end target_predefined_macros_are_clangs
 
 // The lines of `clang --target=avr -mdouble=32 -dM -E -x c /dev/null` that name `double` or `long

@@ -1,6 +1,6 @@
 # The Bitty8 C compiler
 
-`cc/` is the C compiler, module `sh.sysl.bitty8.cc`: C99 source to a syntax tree with a span on
+`cc/` is the C compiler, module `sh.sysl.bitty8.cc`: C17 source (C99 with `-std=c99`, § C17) to a syntax tree with a span on
 every node, a type for every declaration and expression, a report of every error, and Bitty8
 assembly (`asm.md`) that follows the ABI (`abi.md`). Its command, `bin/b8cc.sysl`, is a driver like
 `cc`: it compiles, assembles and links (§ The driver).
@@ -15,7 +15,7 @@ b8emu prog.bin
 
 ```
 b8cc [-c|-S|-E] [-o out] [-I dir] [-D name[=value]] [-U name] [-O0|-O1] [-g]
-     [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64]
+     [-std=c99|-std=c11|-std=c17] [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64]
      [-mmath=small|-mmath=exact] [-T map] [--base] [-nostdlib] [--sysroot dir] [-v] file…
 b8cc --make-sysroot dir [--config file] [-D key=value] [--host emu|none] [-O0|-O1]
      [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64]
@@ -45,6 +45,7 @@ information, as `b8ld` does (`object-format.md` § Outputs).
 | `-U name` | `#undef name`, in its place among the `-D`s |
 | `-O1`, `-O0` | the peephole pass on (the default) or off (§ The peephole pass), which is also `compile_file(…, optimize = false)` in the library; for `--make-sysroot`, the `-O` of `libc.b8a` |
 | `-g` | line entries and function ranges for every `.c` input (§ Debug information), which `-S` shows as directives, `-c` keeps in the object's debug section and a link gathers into `prog.dbg`; the instructions are the same as without it. `.s` inputs keep whatever `.loc` directives they hold. `--make-sysroot` builds `libc.b8a` without it |
+| `-std=e` | the edition of C every `.c` input is read as: `c17` (the default; also `c18`, `iso9899:2017`, `iso9899:2018`), `c11` (`iso9899:2011`) or `c99` (`iso9899:1999`); the last of them wins (§ C17). Any other value — a GNU dialect among them — is an error naming those taken. `--make-sysroot` takes none: it builds the library as C17 |
 | `-fsigned-char`, `-funsigned-char` | plain `char` signed, or unsigned (the default), for every `.c` input (§ The target); the last of them wins. `--make-sysroot` builds `libc.b8a` with it |
 | `-mint32`, `-mint16` | `int` 32 bits, with `size_t` and `ptrdiff_t` `unsigned short` and `short`, or 16 (the default), for every `.c` input (§ The target, `abi.md` § The 32-bit int); the last of them wins. `--make-sysroot` builds its whole library for it, and the sysroot must then be one built with the same option |
 | `-mdouble=32`, `-mdouble=64` | `double` and `long double` binary32, four bytes, or binary64 (the default), for every `.c` input (§ The 32-bit double, `abi.md` § The 32-bit double); the last of them wins, and it composes with `-mint32`. `--make-sysroot` builds its whole library for it (`libc.md` § The 32-bit double), and the sysroot must then be one built with the same option |
@@ -309,15 +310,15 @@ the fifteen `__FLT_MANT_DIG__` … `__FLT_HAS_QUIET_NAN__` (`_DIG`, `_DECIMAL_DI
 keeps it as a built-in macro that `-dM` does not list, and `clang --target=msp430 -E` expands it to
 0. Before the target there were none (`__FILE__` and `__LINE__` are the preprocessor's own).
 
-**The macros of C99 §6.10.8** come first in the target's list: `__STDC__` 1, `__STDC_VERSION__`
-199901L, **`__STDC_HOSTED__` 0** — b8cc claims a conforming *freestanding* implementation, not a hosted
+**The macros of §6.10.8** come first in the target's list: `__STDC__` 1, `__STDC_VERSION__`
+201710L (201112L under `-std=c11`, 199901L under `-std=c99`), **`__STDC_HOSTED__` 0** — b8cc claims a conforming *freestanding* implementation, not a hosted
 one — and `__DATE__` (`"Mmm dd yyyy"`, the day padded with a space) and `__TIME__` (`"hh:mm:ss"`) of
 the translation's start, `Target.epoch` in seconds since 1970-01-01 UTC. The driver sets it from
 `SOURCE_DATE_EPOCH` in the environment when that is set (UTC; a value that is not a count of seconds
 is refused), so a build is reproducible, and from the clock otherwise; every other target says the
 epoch itself. A source file or header may not `#define` or `#undef` any of the five (`'__STDC__'
-cannot be defined as a macro`, `'__STDC__' cannot be undefined`, C99 §6.10.8 p4); `-D` and `-U` may,
-as they may every predefined macro. `limits.h` gives `CHAR_MIN` and `CHAR_MAX` by `__CHAR_UNSIGNED__`, and `float.h` every
+cannot be defined as a macro`, `'__STDC__' cannot be undefined`, C99 §6.10.8 p4), nor from C11 on a conditional-feature macro, defined or not (§ C17); `-D` and `-U`
+may, as they may every predefined macro. `limits.h` gives `CHAR_MIN` and `CHAR_MAX` by `__CHAR_UNSIGNED__`, and `float.h` every
 characteristic from the floating macros (`libc.md` § float.h).
 
 **The C library is built for the sysroot's target and is right under either `char`.** The members
@@ -350,7 +351,7 @@ plain `char`.
 
 ## The accepted language
 
-C99, all of it, except what is listed below. In particular: declarators of any nesting, abstract
+C99, all of it, and of C17 what § C17 lists, except what is listed below. In particular: declarators of any nesting, abstract
 declarators in casts, `sizeof` and compound literals, typedef names in their scope and hidden by an
 inner object, parameter or enumerator of the same name (`typedef int T; void f(void) { int T; T * x;
 }` multiplies), struct, union and
@@ -359,6 +360,69 @@ enum definitions and forward declarations, bit-fields, initializer lists nested 
 `...`, array parameters with `static` and qualifiers, every statement, every operator, the floating
 types and constants (§ Floating types). One builtin is read beside C99: `__builtin_offsetof`,
 which `stddef.h`'s `offsetof` is (§ The type checker).
+
+### C17
+
+A unit is read as C17 (ISO/IEC 9899:2018) unless `-std=` says C11 or C99 (`Target.std`). C17 is C11
+with its defect reports resolved and nothing added, so `-std=c11` differs from it in
+`__STDC_VERSION__` alone. What the edition changes:
+
+| | `-std=c17` | `-std=c11` | `-std=c99` |
+| --- | --- | --- | --- |
+| `__STDC_VERSION__` | `201710L` | `201112L` | `199901L` |
+| `__STDC_NO_ATOMICS__`, `__STDC_NO_COMPLEX__`, `__STDC_NO_THREADS__` | 1 | 1 | not defined |
+| defining or undefining a conditional-feature macro of §6.10.8.3 (or `__STDC_ISO_10646__`, `__STDC_UTF_16__` …) | an error | an error | allowed |
+| a typedef redefined as the same type | allowed | allowed | `redefinition of the typedef 'T'` |
+| an unnamed struct or union member | `anonymous structures and unions are not supported yet` | the same | `… is not C99: give it a name` |
+
+The three `__STDC_NO_*__` macros say what b8cc does not have yet; `__STDC_NO_VLA__`, the Unicode
+macros and the IEC 60559 ones are not defined. C11's seven keywords — `_Alignas`, `_Alignof`,
+`_Atomic`, `_Generic`, `_Noreturn`, `_Static_assert`, `_Thread_local` — are keywords in every edition:
+C99 reserves them already (§7.1.3), and clang takes them there.
+
+- **`_Static_assert(e, "message");`** (§6.7.10) is a declaration at file scope, in a block, as the
+  first clause of a `for`, and among a struct's members, where it is no member (a struct of
+  assertions alone has none). `e` is an integer constant expression; when it is 0 the error is
+  clang's `static assertion failed: message`, at `e`, the message's characters quoted as they are (a
+  wide one's read as UTF-16). The message must be written: only C23 makes it optional. Every edition
+  takes it.
+- **`_Noreturn`** (§6.7.4) is a function specifier and specifies nothing else: on an object, a typedef
+  or a parameter it is clang's `'_Noreturn' can only appear on functions`, and on `main` clang's
+  `'main' is not allowed to be declared _Noreturn`, as `inline` is. A function any declaration of
+  which says it draws clang's warnings: `function 'f' declared 'noreturn' should not return` at each
+  `return`, and `function declared 'noreturn' should not return` at the closing brace when the end can
+  be reached. Reaching is judged as clang's flow graph judges it: a constant condition decides a
+  branch or a loop, a label, `case` or `default` can be jumped to, a `switch` without `default` can be
+  passed, and a call of a `_Noreturn` function (cast to `void` or not) does not come back. The code is
+  the same as without the specifier.
+- **`_Alignof(type)`** (§6.5.3.4) is a `size_t` integer constant expression, of a variable-length
+  array type too, whose sizes it does not evaluate. Every alignment of the target is 1, so it is 1 for
+  every complete object type (an array's is its element's). Of a function type or an incomplete one
+  it is an error; of an expression it is GNU's form, refused as clang's `-pedantic-errors` refuses it.
+- **`_Alignas(type)` and `_Alignas(constant)`** (§6.7.5) may stand among the specifiers of an object
+  or a member. `_Alignof(max_align_t)` is 1, so every alignment past 1 is extended (§6.2.8p3), which
+  b8cc does not support yet: `an alignment of 2 bytes is not supported yet: every object is aligned to
+  1`. 1, 0 (which specifies nothing, p6) and any complete object type are accepted and change nothing;
+  a value that is not a power of two, or not an integer constant expression, is an error. On a
+  typedef, a bit-field, a function, a parameter or a `register` object it is clang's error at the
+  specifier; in a type name clang's warning that it is ignored. An object some declaration of which
+  has one must have one on its definition (p7) — the definition with an initializer, or the last
+  tentative one — clang's `'_Alignas' must be specified on definition if it is specified on any
+  declaration`. As no type is aligned past 1, no specifier asks for less than its object's (p4).
+- **A typedef may be redefined** in its scope as the same type (§6.7p3): the same type however
+  spelled, qualifiers included, a function's parameters compared without their own qualifiers.
+  Another type is clang's `typedef redefinition with different types ('long' vs 'int')`, the new type
+  first; a variably modified one is clang's `redefinition of typedef for variably-modified type`.
+
+C17's corrections met: DR 411 (`__STDC_VERSION__`), DR 412 (`#elif` in a group already taken), DR 448
+(an unknown directive in a skipped group is skipped), DR 464 (`#line`), DR 466 (a `for` clause's
+declarations, `_Static_assert` among them), DR 489 (`sizeof` and `_Alignof` of a non-VLA operand in an
+integer constant expression). DR 483 leaves the line `__LINE__` gives inside a macro invocation spread
+over lines unspecified: b8cc's is the line of the macro's name, clang's that of the closing
+parenthesis. The rest of C11 is refused, each where it is written: `_Atomic` (`'_Atomic' is not
+supported yet`), `_Thread_local`, `_Generic`, `_Complex` types and anonymous structures and unions;
+`_Imaginary` is not supported at all (Annex G is optional). Unicode literals (`u8"…"`, `u"…"`,
+`U'…'`) are not read yet: `u"x"` is the identifier `u` before a string.
 
 ### Characters and constants
 
@@ -1191,7 +1255,11 @@ Each of these is a diagnostic, never a misreading.
 | Construct | Diagnostic |
 | --- | --- |
 | an unknown directive (`#warning`, `# 33 "x.c"`) | `unknown preprocessing directive '#warning'` |
-| `_Complex`, `_Imaginary` | `'_Complex' types are not supported` |
+| `_Complex` (not yet), `_Imaginary` (not at all: Annex G is optional) | `'_Complex' types are not supported yet`, `'_Imaginary' types are not supported` |
+| `_Atomic` as a qualifier or a specifier, `_Thread_local`, `_Generic` | `'_Atomic' is not supported yet` |
+| an anonymous structure or union (C11 §6.7.2.1p13) | `anonymous structures and unions are not supported yet` |
+| an alignment past 1 (an extended one, C11 §6.2.8p3) | `an alignment of 2 bytes is not supported yet: every object is aligned to 1` |
+| `_Alignof` of an expression (GNU's form, which `-pedantic-errors` refuses) | `'_Alignof' applied to an expression is a GNU extension` |
 | the GNU designator range `[a ... b] =` | `designator ranges '[a ... b]' are not supported` |
 | the GNU case range `case a ... b:` | `case ranges 'case a ... b:' are not supported` |
 | an empty struct, enum or initializer list (C99 has none) | `a struct needs at least one member`, `an enum needs at least one enumerator`, `an initializer list needs at least one item` |
@@ -1201,7 +1269,7 @@ Each of these is a diagnostic, never a misreading.
 | a bit-field of `long long` or `unsigned long long` (C99 §6.7.2.1p4 leaves every type past `_Bool`, `int` and `unsigned int` to the implementation; this one takes every integer type up to `long`) | `bit-field 'b' has the type 'long long', and a bit-field's type is at most 32 bits wide` |
 | a subscript in `__builtin_offsetof` that is not a constant, `c[i]` (clang's extension; C99 §7.17 asks for an address constant) | `a subscript in '__builtin_offsetof' must be an integer constant expression` |
 
-The rest of what the checker reports is C99's own rules, which clang refuses too.
+The rest of what the checker reports is C99's or C17's own rules, which clang refuses too.
 
 ## Testing
 
@@ -1212,7 +1280,8 @@ behind `crt0.b8o` with `libc.b8a`'s members, `libb8host.b8a` and `libb8rt.b8a`, 
 emulator.
 
 - **`expect_run(text, out, exit = 0, out32 = None, exit32 = None, input = "", library = Core,
-  signed_char = false, warned = false, steps)`** runs `text` as `t.c` with `int` 16 bits and 32
+  signed_char = false, warned = false, steps, std = C17)`** runs `text` as `t.c`, read as the edition
+  `std` (the library is built as C17 either way), with `int` 16 bits and 32
   (`-mint32`), each with the peephole pass on and off over a library built the same way — `library`
   is `Console` (the console members alone), `Core` (every member but the transcendental functions)
   or `Whole` — and with plain `char` signed when `signed_char`. Every run must print `out` and exit
@@ -1256,7 +1325,9 @@ what clang said, captured once and written in:
   `clang --target=msp430 -funsigned-char -std=c99 -fsyntax-only -pedantic-errors` with
   `-Werror=incompatible-pointer-types`, `-Werror=int-conversion`,
   `-Werror=incompatible-pointer-types-discards-qualifiers` and `-Werror=pointer-sign`, `-std=c11` for a
-  `_Static_assert` or `_Generic` probe — is recorded by the helper a test calls: `assert_checks` (clang
+  `_Static_assert` or `_Generic` probe, `-std=c17` for what C17 itself asks (`tests_c17.sysl`, whose
+  `diagnostics_in(std, text)` checks under an edition and holds every diagnostic, and whose
+  `-std=c99` lines keep C99's answers) — is recorded by the helper a test calls: `assert_checks` (clang
   accepts it), `assert_check_error` (clang refuses it too), `assert_bitty8_refuses` (clang accepts it;
   the refusal is Bitty8 C's own) and `assert_varargs_error` (accepted, but flagged under
   `-Werror=varargs`). `assert_type`, `assert_value` and `assert_offset` hold the checker to the type,

@@ -28,7 +28,7 @@ import sh.sysl.parsing.source_of
 // `-E`), and only once every stage has succeeded, so an error leaves nothing behind.
 
 val USAGE = "usage: b8cc [-c|-S|-E] [-o <out>] [-I <dir>] [-D <name>[=<value>]] [-U <name>] [-O0|-O1] [-g]\n" +
-    "            [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64]\n" +
+    "            [-std=c99|-std=c11|-std=c17] [-fsigned-char|-funsigned-char] [-mint16|-mint32] [-mdouble=32|-mdouble=64]\n" +
     "            [-mmath=small|-mmath=exact] [-T <map>] [--base] [-nostdlib] [--sysroot <dir>] [-v]\n" +
     "            <file.c|file.s|file.b8o|file.b8a>...\n" +
     "       b8cc --make-sysroot <dir> [--config <file>] [-D <key>=<value>] [--host emu|none] [-O0|-O1]\n" +
@@ -176,6 +176,14 @@ parse_args(args: []const string) -> Result[Invocation, string]
         elif a == "-mmath=small" || a == "-mmath=exact"
             inv.target.small_math = a == "-mmath=small"
             inv.settings.push(Setting(a, "math", a[7..]))
+        elif a.starts_with("-std=")
+            val value = a[5..]
+
+            inv.target.std = std_of(value) match
+                Some(s) -> s
+                None -> return Err(s"invalid value '${value}' in '${a}': b8cc takes ${STD_VALUES}")
+
+            inv.settings.push(Setting("-std", "std", value))
         elif a == "-v"
             inv.verbose = true
         elif a == "-h" || a == "--help"
@@ -592,6 +600,9 @@ sysroot_config_of(inv: Invocation) -> Result[SysrootConfig, string]
         val s = inv.settings[k]
         var key = s.key
         var value = s.value
+
+        if s.option == "-std" then
+            return Err(s"'-std=${value}' is an option of a compile: --make-sysroot builds the library as C17")
 
         if s.option == "-D" then
             s.key.index_of("=") match

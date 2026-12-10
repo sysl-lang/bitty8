@@ -1,0 +1,608 @@
+module sh.sysl.bitty8.cc
+@tests
+
+import sysl.buf.{Buf, buf}
+import sysl.fs.remove_dir_all
+import sysl.text.str_builder
+
+// C17 (ISO/IEC 9899:2018) beside C99: the editions `-std=` names, `__STDC_VERSION__` and the
+// conditional-feature macros, C11's seven keywords in every edition, `_Static_assert`, `_Noreturn`,
+// `_Alignas` and `_Alignof` at the target's one alignment, and a typedef redefined. Each diagnostic
+// is held to its words and place as `clang --target=msp430 -std=c17 -funsigned-char -fsyntax-only
+// -pedantic-errors` gave them, or as Bitty8 C's own where the test says so; `-std=c99` is held to C99's
+// answers, captured with `-std=c99`.
+
+// -- what the tests share -------------------------------------------------------------------------
+
+// Every diagnostic of checking `text` as `t.c` read as the edition `std`, the parser's and the
+// checker's, each as `place: message`, one to a line.
+diagnostics_in(std: CStd, text: string) -> string
+    val c = check_text("t.c", text, with_std(default_target(), std))
+    val r = c.report()
+    var b = str_builder()
+
+    for i in 0..<r.len()
+        b.push(s"${c.parsed.sources.set.where(r.at(i).span.start)}: ${r.at(i).message}\n")
+
+    b.finish()
+end diagnostics_in
+
+// The checker reports `want` among its diagnostics of `text` read as `std`.
+assert_check_error_in(std: CStd, text: string, want: string)
+    var got: Buf[string] = buf()
+    val all = diagnostics_in(std, text).split("\n")
+
+    for i in 0..<all.len do got.push(all[i])
+
+    assert_reported(got, want)
+end assert_check_error_in
+
+// `text` read as C17 draws exactly the diagnostics `want`, one to a line.
+private c17(text: string, want: string) = assert_eq(diagnostics_in(CStd.C17, text), want)
+
+// The same read as C99.
+private c99(text: string, want: string) = assert_eq(diagnostics_in(CStd.C99, text), want)
+
+// The `-std=` an invocation parses to.
+private std_of_args(args: []const string) -> CStd = parse_args(args).unwrap().target.std
+
+// What `b8cc -E` with the extra options `opts` makes of `text`, as its output spells it.
+private preprocessed(opts: []const string, text: string) -> string
+    val dir = scratch()
+
+    put(dir, "t.c", text)
+
+    var args: Buf[string] = buf()
+
+    for o in opts do args.push(o)
+
+    args.push("-E")
+    args.push(s"${dir}/t.c")
+
+    val d = b8cc_ok(args.view(), epoch = "0")
+
+    remove_dir_all(dir).unwrap()
+    d.out.trim()
+end preprocessed
+
+// -- -std= ----------------------------------------------------------------------------------------
+
+// C17 by default; each name of an edition clang takes, the last of several winning.
+@test
+c17_std_names_each_edition()
+    assert(std_of_args(["b8cc", "t.c"]) == CStd.C17)
+
+    for v in ["c99", "iso9899:1999"] do assert(std_of_args(["b8cc", s"-std=${v}", "t.c"]) == CStd.C99)
+
+    for v in ["c11", "iso9899:2011"] do assert(std_of_args(["b8cc", s"-std=${v}", "t.c"]) == CStd.C11)
+
+    for v in ["c17", "c18", "iso9899:2017", "iso9899:2018"] do assert(std_of_args(["b8cc", s"-std=${v}", "t.c"]) == CStd.C17)
+
+    assert(std_of_args(["b8cc", "-std=c99", "-std=c11", "t.c"]) == CStd.C11)
+    assert(std_of_args(["b8cc", "-std=c17", "-std=c99", "t.c"]) == CStd.C99)
+    assert_eq(parse_args(["b8cc", "-std=c17", "t.c"]).unwrap().target, default_target())
+end c17_std_names_each_edition
+
+// A GNU dialect, an edition b8cc does not have, an empty value and a value as the next argument are
+// refused, naming what is taken.
+@test
+c17_std_refuses_what_it_does_not_take()
+    val taken = "b8cc takes c99, c11, c17, c18, iso9899:1999, iso9899:2011, iso9899:2017 and iso9899:2018"
+
+    for v in ["gnu99", "gnu11", "gnu17", "c89", "c90", "iso9899:199409", "c2x", "c23", "C17", "c1x", ""]
+        assert_eq(refusal(["b8cc", s"-std=${v}", "t.c"]), s"invalid value '${v}' in '-std=${v}': ${taken}")
+
+    assert_eq(refusal(["b8cc", "-std", "c99", "t.c"]), "unknown option '-std'")
+    assert_eq(refusal(["b8cc", "--std=c99", "t.c"]), "unknown option '--std=c99'")
+
+    val d = b8cc(["-std=gnu11", "t.c"])
+
+    assert_eq(d.status, 1)
+    assert_eq(d.err, s"b8cc: invalid value 'gnu11' in '-std=gnu11': ${taken}\n${USAGE}\n")
+end c17_std_refuses_what_it_does_not_take
+
+// `--make-sysroot` builds its library as C17 and takes no `-std=`.
+@test
+c17_std_is_not_a_setting_of_the_sysroot()
+    val dir = scratch()
+    val d = b8cc(["--make-sysroot", s"${dir}/root", "-std=c99"])
+
+    assert_eq(d.status, 1)
+    assert_eq(d.err, "b8cc: '-std=c99' is an option of a compile: --make-sysroot builds the library as C17\n")
+    remove_dir_all(dir).unwrap()
+end c17_std_is_not_a_setting_of_the_sysroot
+
+// -- the predefined macros ------------------------------------------------------------------------
+
+// `__STDC_VERSION__` is each edition's (C17's from DR 411), and from C11 on the conditional-feature
+// macros say what b8cc does not have yet: atomics, complex types and threads (§6.10.8.3). Those it
+// has or does not claim (`__STDC_NO_VLA__`, the Unicode and IEC 60559 macros) are not defined.
+@test
+c17_the_version_and_the_feature_macros_follow_the_edition()
+    val probe = "__STDC_VERSION__ __STDC_NO_ATOMICS__ __STDC_NO_COMPLEX__ __STDC_NO_THREADS__ __STDC_NO_VLA__ " +
+        "__STDC_IEC_559__ __STDC_IEC_559_COMPLEX__ __STDC_ISO_10646__ __STDC_LIB_EXT1__ __STDC_ANALYZABLE__\n"
+    val none = "__STDC_NO_VLA__ __STDC_IEC_559__ __STDC_IEC_559_COMPLEX__ __STDC_ISO_10646__ __STDC_LIB_EXT1__ __STDC_ANALYZABLE__"
+
+    assert_eq(preprocessed([], probe), s"201710L 1 1 1 ${none}")
+    assert_eq(preprocessed(["-std=c17"], probe), s"201710L 1 1 1 ${none}")
+    assert_eq(preprocessed(["-std=c18"], probe), s"201710L 1 1 1 ${none}")
+    assert_eq(preprocessed(["-std=c11"], probe), s"201112L 1 1 1 ${none}")
+    assert_eq(preprocessed(["-std=c99"], probe),
+        s"199901L __STDC_NO_ATOMICS__ __STDC_NO_COMPLEX__ __STDC_NO_THREADS__ ${none}")
+end c17_the_version_and_the_feature_macros_follow_the_edition
+
+// C11 §6.10.8p2 forbids defining or undefining a conditional-feature macro, defined or not; C99 has
+// none, so `-std=c99` lets a program use the names.
+@test
+c17_the_feature_macros_cannot_be_defined_or_undefined()
+    for name in ["__STDC_NO_ATOMICS__", "__STDC_NO_COMPLEX__", "__STDC_NO_THREADS__", "__STDC_NO_VLA__", "__STDC_IEC_559__",
+            "__STDC_UTF_16__", "__STDC_ISO_10646__"]
+        assert_pp_error(s"#define ${name} 3\n", s"t.c:1:9: '${name}' cannot be defined as a macro")
+        assert_pp_error(s"#undef ${name}\n", s"t.c:1:8: '${name}' cannot be undefined")
+
+        val pre = preprocess_text("t.c", s"#define ${name} 3\n${name}\n#undef ${name}\n${name}\n",
+            with_std(default_target(), CStd.C99))
+
+        assert(!pre.report.has_errors())
+        assert_eq(spell(pre.tokens), s"3 ${name}")
+
+    // The command line may, as it may `__STDC_HOSTED__`.
+    assert_eq(preprocessed(["-U__STDC_NO_THREADS__"], "__STDC_NO_THREADS__\n"), "__STDC_NO_THREADS__")
+end c17_the_feature_macros_cannot_be_defined_or_undefined
+
+// In a program, under each edition.
+@test
+c17_conditions_on_the_version_take_the_right_branch()
+    val text = prelude + raw"""
+        int main(void) {
+        #if __STDC_VERSION__ >= 201112L
+            ps("c11 ");
+        #endif
+        #if __STDC_VERSION__ == 201710L
+            ps("c17 ");
+        #endif
+        #ifdef __STDC_NO_ATOMICS__
+            ps("no-atomics ");
+        #endif
+            pd(__STDC_VERSION__ % 1000);
+            nl();
+            return 0;
+        }
+        """
+
+    expect_run(text, "c11 c17 no-atomics 710 \n", library = Library.Console)
+    expect_run(text, "c11 no-atomics 112 \n", library = Library.Console, std = CStd.C11)
+    expect_run(text, "901 \n", library = Library.Console, std = CStd.C99)
+end c17_conditions_on_the_version_take_the_right_branch
+
+// -- the keywords ---------------------------------------------------------------------------------
+
+// C11's keywords are keywords in every edition (they are reserved in C99, §7.1.3p1, and clang takes
+// them there): none names an object, even under `-std=c99`.
+@test
+c17_the_new_keywords_are_keywords_in_every_edition()
+    for kw in ["_Alignas", "_Alignof", "_Atomic", "_Generic", "_Noreturn", "_Static_assert", "_Thread_local"]
+        val a = diagnostics_in(CStd.C17, s"int ${kw};\n")
+        val b = diagnostics_in(CStd.C99, s"int ${kw};\n")
+
+        assert(a != "")
+        assert_eq(a, b)
+
+    assert_eq(spellings("_Alignas _Alignof _Atomic _Generic _Noreturn _Static_assert _Thread_local"),
+        "_Alignas _Alignof _Atomic _Generic _Noreturn _Static_assert _Thread_local")
+end c17_the_new_keywords_are_keywords_in_every_edition
+
+// What b8cc does not have yet is refused where it is written, in every edition: `_Atomic` as a
+// qualifier and as a specifier, `_Thread_local`, `_Generic` and `_Complex`. `_Imaginary` is out
+// (Annex G is optional).
+@test
+c17_what_is_not_supported_yet_is_refused()
+    for std in [CStd.C17, CStd.C99]
+        assert_eq(diagnostics_in(std, "_Atomic int x;\n"), "t.c:1:1: '_Atomic' is not supported yet\n")
+        assert_eq(diagnostics_in(std, "_Atomic(int) x;\n"), "t.c:1:1: '_Atomic' is not supported yet\n")
+        assert_eq(diagnostics_in(std, "int f(void) { return (_Atomic int)1; }\n"), "t.c:1:23: '_Atomic' is not supported yet\n")
+        assert_eq(diagnostics_in(std, "_Thread_local int x;\n"), "t.c:1:1: '_Thread_local' is not supported yet\n")
+        assert_eq(diagnostics_in(std, "void f(void) { static _Thread_local int x; }\n"),
+            "t.c:1:23: '_Thread_local' is not supported yet\n")
+        assert_eq(diagnostics_in(std, "int x = _Generic(1, int: 2, default: 3);\n"), "t.c:1:9: '_Generic' is not supported yet\n")
+        assert_eq(diagnostics_in(std, "_Complex double z;\n"), "t.c:1:1: '_Complex' types are not supported yet\n")
+        assert_eq(diagnostics_in(std, "double _Imaginary z;\n"), "t.c:1:8: '_Imaginary' types are not supported\n")
+end c17_what_is_not_supported_yet_is_refused
+
+// An unnamed struct member is C11's anonymous structure, which part of C17 b8cc does not have yet;
+// C99 has none.
+@test
+c17_an_anonymous_structure_is_not_supported_yet()
+    c17("struct s { struct { int a; }; int b; };", "t.c:1:12: anonymous structures and unions are not supported yet\n")
+    c99("struct s { struct { int a; }; int b; };", "t.c:1:12: an unnamed struct or union member is not C99: give it a name\n")
+end c17_an_anonymous_structure_is_not_supported_yet
+
+// -- _Static_assert -------------------------------------------------------------------------------
+
+// A true assertion is a declaration that declares nothing, at file scope, in a block, in the first
+// clause of a `for` (DR 466) and among a struct's members (§6.7.2.1p1), in every edition.
+@test
+c17_a_true_static_assertion_is_accepted_everywhere_it_may_be()
+    val text = raw"""
+        _Static_assert(1, "file");
+        _Static_assert(sizeof(int) == 2, "int");
+        struct s { int a; _Static_assert(sizeof(struct s *) == 2, "member"); char b; };
+        _Static_assert(sizeof(struct s) == 3, "after");
+        int f(int n) {
+            _Static_assert(1 + 1 == 2, "block");
+            int k = 0;
+            for (_Static_assert(1, "for"); k < n; k++) {
+                _Static_assert(-1 < 0, "in the loop");
+            }
+            for (int i = 0, j = sizeof i; i < j; i++) { _Static_assert('a' == 97, "after a declaration"); }
+            return k;
+        }
+        """
+
+    c17(text, "")
+    c99(text, "")
+    // A declaration, so not a statement: no loop's body.
+    c17("void f(void) { for (;;) _Static_assert(1, \"x\"); }\n",
+        "t.c:1:25: a declaration is not a statement: put it in braces or after a ';'\n")
+end c17_a_true_static_assertion_is_accepted_everywhere_it_may_be
+
+// A false one is an error quoting its message (§6.7.10p2) at the expression, as clang words it,
+// wherever it is: in a struct, in a block never run, in a `for`.
+@test
+c17_a_false_static_assertion_quotes_its_message()
+    c17("_Static_assert(0, \"boom\");\n", "t.c:1:16: static assertion failed: boom\n")
+    c17("struct s { int a; _Static_assert(0, \"in struct\"); int b; };\n", "t.c:1:34: static assertion failed: in struct\n")
+    c17("void f(void) {\n    _Static_assert(0, \"block\");\n}\n", "t.c:2:20: static assertion failed: block\n")
+    c17("void f(void) {\n    for (_Static_assert(0, \"for\"); ; ) break;\n}\n", "t.c:2:25: static assertion failed: for\n")
+    c17("void f(void) { if (0) { _Static_assert(0, \"dead\"); } }\n", "t.c:1:40: static assertion failed: dead\n")
+    c17("_Static_assert(0, \"a\" \"b\");\n", "t.c:1:16: static assertion failed: ab\n")
+    c17("_Static_assert(0, \"esc\\n\\\"q\\\"\");\n", "t.c:1:16: static assertion failed: esc\n\"q\"\n")
+    c17("_Static_assert(0, \"\");\n", "t.c:1:16: static assertion failed: \n")
+    c99("_Static_assert(0, \"boom\");\n", "t.c:1:16: static assertion failed: boom\n")
+end c17_a_false_static_assertion_quotes_its_message
+
+// The message may be wide; it is quoted as its characters (clang also warns that the prefix has no
+// effect, which b8cc does not).
+@test
+c17_a_wide_message_is_quoted_as_its_characters()
+    c17("_Static_assert(0, L\"wide\");\n", "t.c:1:16: static assertion failed: wide\n")
+    c17("_Static_assert(0, L\"\\u00e9\\U0001F600\");\n", "t.c:1:16: static assertion failed: é😀\n")
+end c17_a_wide_message_is_quoted_as_its_characters
+
+// The expression is an integer constant expression (§6.7.10p3): an object, a floating constant, a
+// pointer and an unevaluated non-constant are refused. Its value counts as any integer's does: 2 - 2
+// fails, -1 passes.
+@test
+c17_the_assertion_is_an_integer_constant_expression()
+    c17("int x;\n_Static_assert(x, \"nonconst\");\n", "t.c:2:16: the expression of a '_Static_assert' must be an integer constant expression\n")
+    c17("_Static_assert(1.0, \"float\");\n",
+        "t.c:1:16: the expression of a '_Static_assert' has the type 'double', which is not an integer type\n")
+    c17("_Static_assert((void *)0, \"ptr\");\n",
+        "t.c:1:16: the expression of a '_Static_assert' has the type 'void *', which is not an integer type\n")
+    c17("_Static_assert((int)1.5, \"cast\");\n", "")
+    c17("_Static_assert(2 - 2, \"two minus two\");\n", "t.c:1:16: static assertion failed: two minus two\n")
+    c17("_Static_assert(-1, \"minus one\");\n_Static_assert(0x8000u, \"high bit\");\n", "")
+    c17("int x;\n_Static_assert(sizeof x == 2, \"sizeof\");\n", "")
+    c17("void f(int n) { _Static_assert(sizeof(int[n]) == 2, \"vla\"); }\n",
+        "t.c:1:32: the expression of a '_Static_assert' must be an integer constant expression\n")
+end c17_the_assertion_is_an_integer_constant_expression
+
+// C17 asks for the message, which only C23 makes optional; and it must be a string literal.
+@test
+c17_the_message_is_a_string_literal()
+    c17("_Static_assert(1);\n", "t.c:1:17: '_Static_assert' with no message is a C23 extension\n")
+    c17("int x;\n_Static_assert(0, x);\n", "t.c:2:19: expected string literal for diagnostic message in static_assert\n")
+    c17("_Static_assert 1, \"m\";\n", "t.c:1:16: expected '(' after '_Static_assert', found '1'\n")
+    c17("_Static_assert(1, \"m\")\nint x;\n", "t.c:2:1: expected ';' after '_Static_assert', found 'int'\n")
+end c17_the_message_is_a_string_literal
+
+// A struct whose only member declarations are assertions has no member: C17 has no empty struct.
+@test
+c17_an_assertion_is_no_member()
+    c17("struct t { _Static_assert(1, \"only\"); };\n", "t.c:1:1: a struct needs at least one member\n")
+end c17_an_assertion_is_no_member
+
+// What the parser read prints back.
+@test
+c17_an_assertion_prints_as_written()
+    assert_eq(show_unit(parse_text("t.c", "_Static_assert(1 + 1, \"m\");\nstruct s { int a; _Static_assert(1, \"n\"); };\n").unit),
+        "_Static_assert((1 + 1), \"m\");\n\nstruct s {\n    int a;\n    _Static_assert(1, \"n\");\n};\n")
+end c17_an_assertion_prints_as_written
+
+// -- _Alignof -------------------------------------------------------------------------------------
+
+// Every alignment of the target is 1 (`docs/abi.md`), so `_Alignof` of every complete object type is 1,
+// at a 16-bit `int` and a 32-bit one and a binary32 `double` alike; an array's is its element's
+// (§6.5.3.4p3). It is a `size_t` integer constant expression, a variable-length array's too (C11
+// §6.6p6, DR 489), which nothing evaluates.
+@test
+c17_alignof_is_one_for_every_type()
+    val types = ["char", "signed char", "unsigned char", "_Bool", "short", "unsigned short", "int", "unsigned", "long",
+        "unsigned long", "long long", "unsigned long long", "float", "double", "long double", "void *", "int (*)(void)",
+        "struct s", "union u", "enum e", "int [3]", "char [2][5]", "struct s [4]", "const volatile int"]
+    val decls = "struct s { char c; long l; double d; };\nunion u { char c; long long l; };\nenum e { E };\n"
+
+    for t in types do assert_value(decls, s"_Alignof(${t})", 1)
+
+    assert_type(decls, "_Alignof(int)", "unsigned int")
+    assert_value(s"${decls}void g(int n) {\n    int k = _Alignof(int [n]);\n    (void)k;\n}\n", "_Alignof(int [2][3])", 1)
+
+    val text = prelude + raw"""
+        struct s { char c; long l; double d; };
+        enum { A = _Alignof(struct s) + 1 };
+        static const unsigned stat = _Alignof(double) * 10;
+        int main(void) {
+            int n = 4, evaluated = 0;
+            char a[_Alignof(long long)];
+            struct { unsigned w : _Alignof(int); } b = { 1 };
+            switch (2) { case _Alignof(char) + 1: ps("case "); break; }
+            pu(sizeof a); pu(A); pu(stat); pu(b.w); pu(sizeof _Alignof(int));
+            pu(_Alignof(int [++n])); pu(n); pu(_Alignof(char [evaluated++ + 3]));
+            pu(evaluated);
+            nl();
+            return 0;
+        }
+        """
+
+    expect_run(text, "case 1 2 10 1 2 1 4 1 0 \n", library = Library.Console, d32 = Some("case 1 2 10 1 2 1 4 1 0 \n"))
+end c17_alignof_is_one_for_every_type
+
+// Of a function type or an incomplete one there is no alignment (§6.5.3.4p1); of an expression it is
+// GNU's form, which clang's `-pedantic-errors` refuses.
+@test
+c17_alignof_needs_a_complete_object_type()
+    c17("int a = _Alignof(void);\n", "t.c:1:9: '_Alignof' of the incomplete type 'void'\n")
+    c17("int a = _Alignof(void (void));\n", "t.c:1:9: '_Alignof' of the function type 'void (void)'\n")
+    c17("int a = _Alignof(struct inc);\n", "t.c:1:9: '_Alignof' of the incomplete type 'struct inc'\n")
+    c17("int a = _Alignof(int []);\n", "t.c:1:9: '_Alignof' of the incomplete type 'int []'\n")
+    c17("int b;\nint a = _Alignof(b);\n", "t.c:2:9: '_Alignof' applied to an expression is a GNU extension\n")
+    c17("int b;\nint a = _Alignof b;\n", "t.c:2:9: '_Alignof' applied to an expression is a GNU extension\n")
+end c17_alignof_needs_a_complete_object_type
+
+// -- _Alignas -------------------------------------------------------------------------------------
+
+// The alignments every object already has are accepted: 1, `_Alignas` of any complete object type,
+// and 0, which specifies nothing (§6.7.5p6); several at once take the strictest (p6), here 1. An
+// object, a member and a block-scope object, static or not, may have one, and the object is laid out
+// as without it.
+@test
+c17_alignas_of_the_one_alignment_is_accepted()
+    val text = prelude + raw"""
+        _Alignas(1) char a;
+        _Alignas(0) char b;
+        _Alignas(long double) char c[3];
+        _Alignas(1) _Alignas(int) _Alignas(0) unsigned long many = 7;
+        extern _Alignas(int [3]) int e;
+        _Alignas(int [3]) int e = 5;
+        struct s { char x; _Alignas(long) char y; _Alignas(0) int z; };
+        int main(void) {
+            _Alignas(double) char local = 'q';
+            static _Alignas(1) int kept = 3;
+            struct s v = { 1, 2, 3 };
+            pu(sizeof a); pu(sizeof c); pu(sizeof many); pu(sizeof(struct s)); pu(__builtin_offsetof(struct s, z));
+            pu(many); pu(e); pu(local); pu(kept); pu(v.x + v.y + v.z);
+            nl();
+            return 0;
+        }
+        """
+
+    expect_run(text, "1 3 4 4 2 7 5 113 3 6 \n", out32 = Some("1 3 4 6 2 7 5 113 3 6 \n"), library = Library.Console)
+end c17_alignas_of_the_one_alignment_is_accepted
+
+// An alignment past 1 is extended (§6.2.8p3), since `_Alignof(max_align_t)` is 1 here, and b8cc does
+// not support one yet; a value not a power of two is refused (§6.2.8p4), and so is one that is not an
+// integer constant expression.
+@test
+c17_alignas_refuses_what_it_cannot_honour()
+    // Bitty8 C's own refusal: clang lays msp430's objects out at 2 and takes these.
+    c17("_Alignas(2) char d;\n", "t.c:1:1: an alignment of 2 bytes is not supported yet: every object is aligned to 1\n")
+    c17("struct s { _Alignas(16) char m; };\n", "t.c:1:12: an alignment of 16 bytes is not supported yet: every object is aligned to 1\n")
+    c17("_Alignas(65536) char big;\n", "t.c:1:1: an alignment of 65536 bytes is not supported yet: every object is aligned to 1\n")
+    c17("_Alignas(3) char d;\n", "t.c:1:1: requested alignment is not a power of 2\n")
+    c17("_Alignas(-1) char e;\n", "t.c:1:1: requested alignment is not a power of 2\n")
+    c17("int x;\n_Alignas(x) char n;\n", "t.c:2:10: an alignment must be an integer constant expression\n")
+    c17("_Alignas(1.0) char f;\n", "t.c:1:10: an alignment has the type 'double', which is not an integer type\n")
+    c17("_Alignas(void) char v;\n", "t.c:1:10: '_Alignas' of the incomplete type 'void'\n")
+    c17("_Alignas(struct inc) char i;\n", "t.c:1:10: '_Alignas' of the incomplete type 'struct inc'\n")
+    c17("_Alignas(void (void)) char fv;\n", "t.c:1:10: '_Alignas' of the function type 'void (void)'\n")
+end c17_alignas_refuses_what_it_cannot_honour
+
+// No alignment specifier on a typedef, a bit-field, a function or a parameter, nor an object declared
+// `register` (§6.7.5p2); clang's texts, at the specifier.
+@test
+c17_alignas_only_aligns_objects()
+    c17("_Alignas(1) typedef char T;\n", "t.c:1:1: '_Alignas' attribute only applies to variables and fields\n")
+    c17("struct s { _Alignas(1) char m; _Alignas(1) unsigned f : 3; };\n", "t.c:1:32: '_Alignas' attribute cannot be applied to a bit-field\n")
+    c17("_Alignas(1) void fn(void);\n", "t.c:1:1: '_Alignas' attribute only applies to variables and fields\n")
+    c17("_Alignas(1) void fn(void) { }\n", "t.c:1:1: '_Alignas' attribute only applies to variables and fields\n")
+    c17("void g(_Alignas(1) char p);\n", "t.c:1:8: '_Alignas' attribute cannot be applied to a function parameter\n")
+    c17("void g(p) _Alignas(1) char p; { }\n", "t.c:1:11: '_Alignas' attribute cannot be applied to a function parameter\n" +
+        "t.c:1:6: a function definition without a prototype is deprecated in all versions of C and is not supported in C23\n")
+    c17("void h(void) { _Alignas(1) register char r = 0; (void)r; }\n",
+        "t.c:1:16: '_Alignas' attribute cannot be applied to a variable with 'register' storage class\n")
+    // A type name declares no object: clang's warning, and the specifier is not read.
+    c17("int a = sizeof(char _Alignas(1));\n", "t.c:1:21: '_Alignas' attribute ignored when parsing type\n")
+    c17("int a = sizeof(_Alignas(1) char);\n", "t.c:1:16: expected an expression, found '_Alignas'\n")
+end c17_alignas_only_aligns_objects
+
+// The definition of an object some declaration of which has an alignment specifier has one too
+// (§6.7.5p7): clang's error, at the definition — the one with an initializer, or the last tentative
+// one. `_Alignas(0)` is a specifier.
+@test
+c17_alignas_on_a_declaration_needs_it_on_the_definition()
+    val e = "'_Alignas' must be specified on definition if it is specified on any declaration"
+
+    c17("extern _Alignas(1) char x;\nchar x;\n", s"t.c:2:6: ${e}\n")
+    c17("char w = 0;\nextern _Alignas(1) char w;\n", s"t.c:1:6: ${e}\n")
+    c17("_Alignas(1) char t;\nchar t;\n", s"t.c:2:6: ${e}\n")
+    c17("extern _Alignas(1) char v;\nchar v = 1;\n", s"t.c:2:6: ${e}\n")
+    c17("_Alignas(1) char y;\nextern char y;\nchar u;\n_Alignas(1) char u;\nextern char z;\n_Alignas(1) char z;\n", "")
+    c17("extern _Alignas(1) char q;\n_Alignas(0) char q = 1;\n", "")
+    c17("extern _Alignas(1) char only;\nint f(void) { return only; }\n", "")
+end c17_alignas_on_a_declaration_needs_it_on_the_definition
+
+// -- _Noreturn ------------------------------------------------------------------------------------
+
+// A function that does not come back draws nothing: a loop no condition ends, a call of a `_Noreturn`
+// function, a `goto` back, a `switch` whose `default` loops.
+@test
+c17_a_noreturn_function_that_does_not_return_is_quiet()
+    val text = raw"""
+        _Noreturn void die(void);
+        _Noreturn void a1(void) { for (;;) ; }
+        _Noreturn void a2(void) { while (1) ; }
+        _Noreturn void a3(void) { do ; while (1); }
+        _Noreturn void a4(void) { die(); }
+        _Noreturn void a5(void) { (void)die(); }
+        _Noreturn void a6(void) { L: goto L; }
+        _Noreturn void a7(int x) { switch (x) { default: for (;;) ; } }
+        _Noreturn void a8(int x) { if (x) die(); else for (;;) ; }
+        _Noreturn void a9(void) { for (;;) { switch (1) { default: break; } } }
+        _Noreturn void a10(void) { while (0) { } die(); }
+        _Noreturn static inline void a11(void) { if (1) die(); }
+        """
+
+    c17(text, "")
+    c99(text, "")
+end c17_a_noreturn_function_that_does_not_return_is_quiet
+
+// One whose end can be reached, or that says `return`, draws clang's warnings (C11 §6.7.4p8): at the
+// closing brace, and at each `return`. A declaration with `_Noreturn` makes the function so for a
+// definition without it.
+@test
+c17_a_noreturn_function_that_returns_is_warned_of()
+    val text = raw"""
+        _Noreturn void f(void) { return; }
+        _Noreturn void g(void) { }
+        _Noreturn int h(void) { return 1; }
+        _Noreturn void die(void);
+        _Noreturn void b1(int x) { for (;;) { if (x) break; } }
+        _Noreturn void b2(int x) { switch (x) { case 1: for (;;) ; } }
+        _Noreturn void b3(int x) { while (x) ; }
+        _Noreturn void b4(int x) { if (x) die(); }
+        _Noreturn void b5(int x) { do { if (x) continue; die(); } while (x); }
+        void b6(void);
+        _Noreturn void b6(void);
+        void b6(void) { }
+        _Noreturn void b7(int x) { if (x) return; die(); }
+        _Noreturn void inl(int x) { if (x) return; for(;;); }
+        """
+
+    c17(text, "t.c:1:26: function 'f' declared 'noreturn' should not return\n" +
+        "t.c:2:26: function declared 'noreturn' should not return\n" +
+        "t.c:3:25: function 'h' declared 'noreturn' should not return\n" +
+        "t.c:5:55: function declared 'noreturn' should not return\n" +
+        "t.c:6:62: function declared 'noreturn' should not return\n" +
+        "t.c:7:40: function declared 'noreturn' should not return\n" +
+        "t.c:8:42: function declared 'noreturn' should not return\n" +
+        "t.c:9:70: function declared 'noreturn' should not return\n" +
+        "t.c:12:17: function declared 'noreturn' should not return\n" +
+        "t.c:13:35: function 'b7' declared 'noreturn' should not return\n" +
+        "t.c:14:36: function 'inl' declared 'noreturn' should not return\n")
+end c17_a_noreturn_function_that_returns_is_warned_of
+
+// `_Noreturn` is a function specifier (§6.7.4p8): on an object, a typedef, a parameter, a member or in
+// a type name it is an error; on `main` it is clang's error (§6.7.4p4 in a hosted unit), as `inline` is.
+// Twice is once (§6.7.4p6).
+@test
+c17_noreturn_only_specifies_functions()
+    c17("_Noreturn int obj;\n", "t.c:1:1: '_Noreturn' can only appear on functions\n")
+    c17("_Noreturn typedef void T(void);\n", "t.c:1:1: '_Noreturn' can only appear on functions\n")
+    c17("_Noreturn struct s { int a; };\n", "t.c:1:1: '_Noreturn' can only appear on functions\n")
+    c17("void f(void), _Noreturn g(void);\n", "t.c:1:15: expected a name to declare, found '_Noreturn'\n")
+    c17("_Noreturn void k(void), *p;\n", "t.c:1:1: '_Noreturn' can only appear on functions\n")
+    c17("void p(_Noreturn int q);\n", "t.c:1:8: '_Noreturn' can only appear on functions\n")
+    c17("struct s { _Noreturn int m; };\n", "t.c:1:12: '_Noreturn' cannot appear in a member declaration\n")
+    c17("int sz = sizeof(_Noreturn int);\n", "t.c:1:17: expected an expression, found '_Noreturn'\n")
+    c17("_Noreturn int main(void) { for (;;) ; }\n", "t.c:1:1: 'main' is not allowed to be declared _Noreturn\n")
+    c17("_Noreturn _Noreturn void twice(void);\ninline _Noreturn void both(void) { for (;;) ; }\n", "")
+end c17_noreturn_only_specifies_functions
+
+// The code is what it is without the specifier: no epilogue is dropped, no call changes.
+@test
+c17_noreturn_changes_no_code()
+    val rest = "int use(void) { quit(3); return 1; }\n"
+    val plain = b8_compile(prelude + "void stop(int *p) { for (;;) ++*p; }\nvoid quit(int c) { exit(c); }\n" + rest).text
+    val marked = b8_compile_named(test_file(prelude + "_Noreturn void stop(int *p) { for (;;) ++*p; }\n" +
+        "_Noreturn void quit(int c) { exit(c); }\n" + rest), "t.c", warned = true).text
+
+    assert_eq(marked, plain)
+    expect_run(prelude + "_Noreturn void quit(int c) { exit(c); }\nint main(void) { quit(42); }\n", "", exit = 42,
+        library = Library.Core, warned = true)
+end c17_noreturn_changes_no_code
+
+// -- typedef redefinition -------------------------------------------------------------------------
+
+// From C11 a typedef may be redefined in its scope as the same type (§6.7p3): the same type however it
+// is spelled, a function's parameters named or not and their own qualifiers aside. A typedef of an
+// inner scope hides one of an outer, as before.
+@test
+c17_a_typedef_may_be_redefined_as_the_same_type()
+    val text = raw"""
+        typedef int A;
+        typedef int A;
+        typedef signed int A;
+        typedef int R[];
+        typedef int R[];
+        typedef int Q[3];
+        typedef int Q[3];
+        typedef void F(int);
+        typedef void F(int x);
+        typedef void F(const int);
+        struct s;
+        typedef struct s S;
+        typedef struct s S;
+        typedef char *P;
+        typedef char *P;
+        typedef int A2, A2;
+        typedef const volatile char *CV;
+        typedef volatile const char *CV;
+        typedef int (*FP)(void);
+        typedef int (*FP)(void);
+        void f(int n) {
+            typedef int L;
+            typedef int L;
+            { typedef long L; L x = 1; (void)x; }
+            (void)n;
+        }
+        A a = 1;
+        Q q = { 1, 2, 3 };
+        S *sp;
+        """
+
+    c17(text, "")
+    assert_eq(diagnostics_in(CStd.C11, text), "")
+end c17_a_typedef_may_be_redefined_as_the_same_type
+
+// A different type is clang's error, naming the new type and then the one before; so is a variably
+// modified one (§6.7p3), and so is every redefinition under `-std=c99`.
+@test
+c17_a_typedef_redefined_as_another_type_is_refused()
+    c17("typedef int A;\ntypedef long A;\n", "t.c:2:14: typedef redefinition with different types ('long' vs 'int')\n")
+    c17("typedef const int C;\ntypedef int C;\n", "t.c:2:13: typedef redefinition with different types ('int' vs 'const int')\n")
+    c17("typedef int R[];\ntypedef int R[3];\n", "t.c:2:13: typedef redefinition with different types ('int [3]' vs 'int []')\n")
+    c17("enum E { e0 };\ntypedef enum E EE;\ntypedef unsigned int EE;\n",
+        "t.c:3:22: typedef redefinition with different types ('unsigned int' vs 'enum E')\n")
+    c17("typedef void F(int);\ntypedef void F(long);\n", "t.c:2:14: typedef redefinition with different types ('void (long)' vs 'void (int)')\n")
+    c17("typedef void F(int);\ntypedef void F(int, ...);\n",
+        "t.c:2:14: typedef redefinition with different types ('void (int, ...)' vs 'void (int)')\n")
+    c17("typedef char *P;\ntypedef const char *P;\n", "t.c:2:21: typedef redefinition with different types ('const char *' vs 'char *')\n")
+    c17("void f(int n) {\n    typedef int V[n];\n    typedef int V[n];\n}\n",
+        "t.c:3:17: redefinition of typedef for variably-modified type 'int [n]'\n")
+    c17("int obj;\ntypedef int obj;\n", "t.c:2:13: 'obj' is already declared in this scope as an ordinary identifier\n")
+    c99("typedef int A;\ntypedef int A;\n", "t.c:2:13: redefinition of the typedef 'A'\n")
+    c99("typedef int A;\ntypedef long A;\n", "t.c:2:14: redefinition of the typedef 'A'\n")
+end c17_a_typedef_redefined_as_another_type_is_refused
+
+// -- C17's corrections ----------------------------------------------------------------------------
+
+// DR 448: in a group being skipped, a `#` followed by a name that is no directive is skipped too;
+// taken, it is the error it was. DR 483: the line `__LINE__` gives inside a macro invocation spread
+// over lines is unspecified; b8cc's is the line of the macro's name (2 here), where clang's is that of
+// the closing parenthesis (4).
+@test
+c17_the_preprocessor_meets_drs_448_and_483()
+    assert_eq(spell(preprocess_text("t.c", "#if 0\n#foo bar\n#elif nonsense (\n#else\nok\n#endif\n").tokens), "ok")
+    assert_pp_error("#foo bar\n", "t.c:1:2: unknown preprocessing directive '#foo'")
+    assert_eq(spell(preprocess_text("t.c", "#define F(x) x __LINE__\nF(\n1\n)\nF(a)\n#define G __LINE__\nG\n").tokens), "1 2 a 5 7")
+end c17_the_preprocessor_meets_drs_448_and_483
