@@ -228,12 +228,41 @@ bytes. The number of programs, of runs and of each kind is pinned (`tests_mica.s
 vanishes from `libc/tests/` fails the suite, as does a file the format does not know, a program with
 no `.out` and an expectation with no program.
 
+A program may also name the library builds it runs over (`<name>.build`: `default`, `portable` — the
+core's own C in place of every member the port supplies its own way — and `math-small`, the small math
+tier), each built once a variant; and a `.double32.out` with no other output marks a program only a
+binary32 `double` runs as it means, run that way alone.
+
 What stays in Bitty8, as sysl in `libccheck/`, is what is the toolchain's rather than the library's
-output: sizes, budgets, steps, archive bytes and the members a program links; the run's whole 16-bit
-status word; `b8cc`'s wide literals; where the link puts `__heap_start`; `mica`'s `errno.h` held to
-`docs/abi.md`; a library built another way than the whole of `libc.b8a` — the portable core
-(`Library.Portable`), the small math tier (`-mmath=small`, `tests_libc_small.sysl`) and a binary32
-`double`'s library text; and the hosted tests.
+output, each test for the reason given:
+
+- **what a program links** — the members, and the bytes a program not using a thing still links:
+  `pio_`, `ptime_`, `wide_` and `wio_a_program_links_only_what_it_calls`,
+  `pff_a_program_printing_no_float_links_no_float_code`,
+  `scn_a_program_reading_no_float_links_no_float_code`, `c99s_a_program_without_tmpfile_links_none_of_it`,
+  `posix_a_program_of_none_of_them_links_what_it_did`, `time_only_difftime_links_floating_point`,
+  `trnf_float_functions_link_no_double_arithmetic`, `trnf_float_programs_link_no_double_runtime`,
+  `d32_a_program_of_doubles_links_no_binary64_code`, `sm_programs_link_none_of_the_exact_cores`,
+  `pff_the_portable_core_links_the_formatter_with_any_printf`, and `pff_`, `scn_` and
+  `wio_the_units_that_import_…`;
+- **sizes, costs and budgets**: `lib_function_sizes_and_the_budgets`,
+  `lib_the_peephole_pass_shrinks_the_library`, `assert_cost_per_assertion`, `scn_what_reading_a_value_costs`,
+  `stdio_what_writing_an_int_costs`, `trnf_costs_on_the_narrow_helpers`, `jmp_setjmp_and_longjmp_sizes`,
+  `d32_sizes_and_costs_against_the_default`, `sm_sizes_and_costs_against_the_exact_tier`;
+- **the archive and the library's text**: `lib_archive_has_one_member_per_function`,
+  `libc_archive_holds_no_trap`, `libc_trap_scan_finds_the_stubs_traps`,
+  `d32_the_library_aliases_its_double_functions` (the `-mdouble=32` library's text),
+  `port_a_port_member_takes_the_place_of_the_cores` (how the library is composed);
+- **`b8cc`'s output and reading**: `pff_without_the_formatter_a_floating_conversion_is_written_as_it_stands`
+  and `scn_without_the_conversions_a_floating_conversion_fails` (each edits the import marking `b8cc`
+  emits), `jmp_the_peephole_pass_treats_setjmp_as_any_call`, `wide_wide_literals_round_trip` (`b8cc`'s
+  16-bit wide literals), `lib_headers_values_as_this_compiler_reads_them`;
+- **the ABI, the link and the emulator**: `libc_exit_hands_the_whole_word_to_the_emulator` (the run's
+  whole 16-bit status word), `libc_errno_h_numbers_are_the_abi_table` (`errno.h` held to
+  `docs/abi.md`), `lib_malloc_evens_an_odd_heap_start` (where the link puts `__heap_start`),
+  `jmp_longjmp_gives_back_y` (Bitty8 assembly, holding `b8cc`'s register convention),
+  `lib_localeconv_follows_the_units_char` (it mixes two configurations, a property of `b8cc`'s sysroot);
+- **the hosted tests** (`tests_hosted.sysl`), and the runner's own (`mica_…`, `tests_mica.sysl`).
 
 The tests in `libccheck/` are their own workspace member (module
 `sh.sysl.bitty8.libccheck`), apart from the compiler's in `cc/`. They build `libc.b8a` from every
@@ -253,9 +282,8 @@ is one of three things:
   (`%p`, `(null)`, a NaN's sign, errno, `abort` not flushing, the heap's layout);
 - **captured once** from host clang: a throwaway program built by host clang over the host's C
   library and run, its output pasted into the oracle's tables (`libc/tests/gen/math.sysl`,
-  `printf_float.sysl`, `strtod.sysl`), each output as an array of its lines; the tables the portable
-  core's tests use stay beside them here (`tests_libc_printf_float_vectors.sysl`,
-  `tests_libc_strtod_vectors.sysl`). A test whose value is captured is backed by one that checks the
+  `printf_float.sysl`, `strtod.sysl`), each output as an array of its lines. A test whose value is
+  captured is backed by one that checks the
   same functions against digits computed independently (`pff_correctly_rounded_against_exact_digits`,
   `std_correctly_rounded_against_exact_decimals`). A new captured value is made the same way: write
   the program, build it with host clang, run it, paste what it printed.
@@ -267,12 +295,10 @@ programs check themselves and print a report, which mica's `transcend/` holds wh
 `libc/tests/gen/transcend.sysl`). That a program of float functions links no double arithmetic is
 checked on the linked program itself.
 
-The portable core is tested alone as well (§ Porting): `Library.Portable` is the library with the
-core's own C in place of every member the Bitty8 port supplies its own way, and
-`pff_the_portable_core_prints_the_same` and `std_the_portable_core_reads_the_same` run the hardest
-printf and strtod programs over it, held to the same expected output; `tests_libc_port.sysl` holds
-which members the port replaces and runs each inner loop, C and assembly, against values worked by
-hand.
+The portable core is tested alone as well (§ Porting): the hardest printf and strtod programs, and
+mica's `arch/bitty8/tests/port/` program running each inner loop against values worked by hand, name
+the `portable` build too, and are held to the same expected output over it; `tests_libc_port.sysl`
+holds which members the port replaces.
 
 ## Porting
 
@@ -1262,7 +1288,8 @@ relative and so up to twice as many ulps of a result whose significand lies near
 the contract is 2.5, not 2, for that.
 
 The suite holds fixed vectors — the exact tier's own edges and hard cases, the tier's switch points
-and a sample from a fixed seed, 2292 in all — to the contract (`tests_libc_small_vectors.sysl`); sin,
+and a sample from a fixed seed, 2292 in all — to the contract (`libc/tests/gen/small.sysl`, which
+writes mica's `tests/small/`); sin,
 cos and tan's include the large arguments: the twelve doubles nearest a multiple of π/2 (found by the
 continued fractions of 2^e · 2/π for every exponent; 6381956970095103 · 2^797, within 2^-60.9 of one,
 is the nearest of all binary64), the edges of the two reductions and of the range, and a sample across
