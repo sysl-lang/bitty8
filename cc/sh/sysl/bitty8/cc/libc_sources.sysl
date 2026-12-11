@@ -114,7 +114,7 @@ private header_name(path: string) -> string = path[path.index_of("include/").unw
 // The library's public headers for a sysroot configured by `c`, by their names under `include/`: the
 // core's (`libc/include/`) and the port's (`libc/arch/bitty8/include/`: `errno.h`, `setjmp.h`,
 // `fcntl.h` and `sys/b8stubs.h`, whose values are Bitty8's; the core's `sys/stat.h` beside `fcntl.h`). `limits.h`, `stdint.h`, `inttypes.h`, `stddef.h`,
-// `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h`, `strings.h`, `search.h`, `unistd.h`, `regex.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
+// `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h`, `strings.h`, `search.h`, `unistd.h`, `regex.h`, `uchar.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
 // (`header_values`), and `b8config.h` is `c` itself (`config_header`); the rest are as they are in the
 // tree. The library is compiled over the same headers it is installed with (`libc_compiled`).
 libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
@@ -159,6 +159,7 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/sys/stat.h"))
     h.push(header("include/stdalign.h"))
     h.push(header("include/stdnoreturn.h"))
+    h.push(template("include/uchar.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -446,7 +447,7 @@ end libc_c_sources
 // `wchar.h`'s conversions between the two, its wide string functions, its integer conversions, its wide
 // input and output with the two families' wide conversions beneath them, and `wcsftime`, `inttypes.h`'s
 // `wcstoimax` and `wcstoumax`, and `wctype.h`'s functions (`docs/libc.md` § Multibyte and wide
-// characters).
+// characters), and `uchar.h`'s four conversions over `wchar.h`'s (§ Unicode characters).
 libc_multibyte_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
@@ -472,6 +473,8 @@ libc_multibyte_sources() -> Buf[CSource]
     for name in ["iswalnum", "iswalpha", "iswblank", "iswcntrl", "iswdigit", "iswgraph", "iswlower", "iswprint", "iswpunct",
             "iswspace", "iswupper", "iswxdigit", "iswctype", "wctype", "towlower", "towupper", "towctrans", "wctrans"]
         b.push(core(s"src/wctype/${name}.c"))
+
+    for name in ["mbrtoc16", "c16rtomb", "mbrtoc32", "c32rtomb"] do b.push(core(s"src/uchar/${name}.c"))
 
     b
 end libc_multibyte_sources

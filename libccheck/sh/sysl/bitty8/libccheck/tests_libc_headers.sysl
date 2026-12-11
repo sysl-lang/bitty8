@@ -54,7 +54,7 @@ lib_headers_values_as_this_compiler_reads_them()
 // every program links — the console members, `raise` with `abort` — within its 1136, and the allocator — `malloc`, `free`,
 // `calloc` and `realloc` — within its 768, `time.h` — its eleven members — within its 9856, of which
 // `strftime` within 3392, the multibyte and wide characters — `libc_multibyte_sources` with `wcstod` and
-// `wcstof`, their 62 members, the cores they share with strtol and strtod apart — within 4352, of which
+// `wcstof`, their 66 members, `uchar.h`'s four among them, the cores they share with strtol and strtod apart — within 4352, of which
 // `mbrtowc` within 384, the wide input and output — the wide stream functions, the two wide families, the
 // wide builds of `__format`, `__mica_scan` and `__mica_scan_float`, the wide conversions and their hooks —
 // within 7808, `wcsftime` within `strftime`'s 3392, POSIX.1-2024's functions that need no system —
@@ -359,6 +359,8 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do println(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     println(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
+    // 193424 and 77821 from 193118 and 77515 when mica took `uchar.h` (`mbrtoc16`, `c16rtomb`,
+    // `mbrtoc32` and `c32rtomb`: 306 bytes without the pass).
     // 193118 and 77515 from 192926 and 77323 when mica took C11's additions (`aligned_alloc`,
     // `at_quick_exit`, `quick_exit` and `fopen`'s `x`: 192 bytes without the pass).
     // 192926 and 77323 from 192415 and 76812 when mica took `sys/stat.h` (`__mica_fstat`, `fstat`,
@@ -388,8 +390,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 193118)
-    assert_eq(off_int, 77515)
+    assert_eq(off, 193424)
+    assert_eq(off_int, 77821)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
@@ -443,6 +445,7 @@ lib_archive_has_one_member_per_function()
         "__mica_format_wide.s __mica_scan_wide.s __mica_wformat.s __mica_wscan.s wcsftime.s wcstoimax.s wcstoumax.s " +
         "iswalnum.s iswalpha.s iswblank.s iswcntrl.s iswdigit.s iswgraph.s iswlower.s iswprint.s iswpunct.s " +
         "iswspace.s iswupper.s iswxdigit.s iswctype.s wctype.s towlower.s towupper.s towctrans.s wctrans.s " +
+        "mbrtoc16.s c16rtomb.s mbrtoc32.s c32rtomb.s " +
         "memccpy.s memmem.s stpcpy.s stpncpy.s strdup.s strndup.s strerror_r.s strlcat.s strlcpy.s strnlen.s strtok_r.s " +
         "ffs.s ffsl.s ffsll.s strcasecmp.s strncasecmp.s setenv.s unsetenv.s rand_r.s __mica_rand48.s drand48.s erand48.s " +
         "lrand48.s nrand48.s mrand48.s jrand48.s srand48.s seed48.s lcong48.s posix_memalign.s reallocarray.s qsort_r.s " +
@@ -481,7 +484,7 @@ lib_archive_has_one_member_per_function()
         "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +
         "log10l.s log1pl.s powl.s cbrtl.s hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s " +
         "coshl.s tanhl.s asinhl.s acoshl.s atanhl.s erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 588)
+    assert_eq(m.len(), 592)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

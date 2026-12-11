@@ -56,6 +56,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `stddef.h` | `size_t`, `ptrdiff_t`, `wchar_t` (the unsigned type 16 bits wide, `abi.md` § Data types), `NULL`, `offsetof`; C11's `max_align_t` (§ C11's additions) |
 | `stdalign.h` | C11's `alignas`, `alignof`, `__alignas_is_defined`, `__alignof_is_defined` (§ C11's additions) |
 | `stdnoreturn.h` | C11's `noreturn` (§ C11's additions) |
+| `uchar.h` | C11's `char16_t`, `char32_t`, `size_t`, `mbstate_t`, `mbrtoc16`, `c16rtomb`, `mbrtoc32`, `c32rtomb` (§ Unicode characters) |
 | `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically, as `signal.h` declares it; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int`, as `wchar.h` and `wctype.h` declare it), `INT8_C` … `UINTMAX_C` |
 | `inttypes.h` | `stdint.h`, the `PRI` and `SCN` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax`, `wcstoimax`, `wcstoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
@@ -318,7 +319,7 @@ through one internal header, `__port.h`, and the public header templates' `@NAME
 | Directory | What is in it |
 | --- | --- |
 | `libc/include/` | the public headers, as templates: a `@NAME@` is written in by the port's sysroot builder (`b8cc --make-sysroot`, `header_values`) — `int`'s width, the types of `size_t`, `intptr_t` and `int16_t`, the limits that go with them, `BUFSIZ`, `FOPEN_MAX`, `FILENAME_MAX`, and `@CONFIG_HEADER@`, the port's configuration header that each written-in header includes |
-| `libc/src/<header>/` | `ctype/`, `string/`, `strings/`, `stdlib/`, `stdio/`, `assert/`, `inttypes/`, `math/`, `signal/`, `locale/`, `time/`, `wchar/`, `wctype/`, `endian/`, `arpa/`, `netinet/`, `libgen/`, `search/`, `fnmatch/`, `regex/`, `unistd/`, `fcntl/`, `sys/` (`sys/stat.h`'s): the functions of that header, one to a file, with the internals only it uses (`stdlib/__heap.h` and strtod's core and loops, `signal/__signal.h`, `time/__time.h` with the calendar's core and the names, `stdio/`'s stream core, formatter and its loops, `math/__math.h` and the transcendental kernels) |
+| `libc/src/<header>/` | `ctype/`, `string/`, `strings/`, `stdlib/`, `stdio/`, `assert/`, `inttypes/`, `math/`, `signal/`, `locale/`, `time/`, `wchar/`, `wctype/`, `uchar/`, `endian/`, `arpa/`, `netinet/`, `libgen/`, `search/`, `fnmatch/`, `regex/`, `unistd/`, `fcntl/`, `sys/` (`sys/stat.h`'s): the functions of that header, one to a file, with the internals only it uses (`stdlib/__heap.h` and strtod's core and loops, `signal/__signal.h`, `time/__time.h` with the calendar's core and the names, `stdio/`'s stream core, formatter and its loops, `math/__math.h` and the transcendental kernels) |
 | `libc/src/internal/` | what several headers share: `__fp.h` (a double's and a float's bits, the work area, the structs of the inner loops), `__stdio.h` (the stream flags, the sink, the formatter's hook), `__mica_pack.c`, `__mica_unpack.c` and `__mica_fpwork.c` |
 | `libc/arch/bitty8/` | the Bitty8 port: `include/` (`errno.h`, `fcntl.h`, `setjmp.h`, `sys/b8stubs.h`), `src/__port.h`, the assembly members in `src/`, and `src/int32/`, the members a 32-bit `int` needs instead |
 
@@ -2360,6 +2361,39 @@ built as C17 either way, and its members are the same whichever edition reads th
 They are tested in mica's `tests/c11/` at C17, and in `tests_libc_c11.sysl` under `-std=c99` and for
 the warnings the `_Noreturn` declarations keep away.
 
+## Unicode characters
+
+C11's `uchar.h` (§7.28) converts between the multibyte encoding and UTF-16 (`char16_t`) and UTF-32
+(`char32_t`). `char16_t` is `uint_least16_t` and `char32_t` `uint_least32_t` (§7.28p2), written in the
+header as `stdint.h` writes them, so that `uchar.h` declares none of `stdint.h`'s names; `size_t` and
+`mbstate_t` are `wchar.h`'s, guarded so that either header, and `stdio.h`, may come first. The header
+asks nothing of the compiler: no `__CHAR16_TYPE__`, no `u""` literals, and `__STDC_UTF_16__` and
+`__STDC_UTF_32__` are left undefined (§6.10.8.2: they are the compiler's).
+
+The multibyte encoding is § Multibyte and wide characters' UTF-8 of one to three bytes, U+0000 to
+U+FFFF but the surrogates, and the four functions are members of their own over `wchar.h`'s, so there
+is one decoder and one encoder:
+
+- **`mbrtoc16`** and **`mbrtoc32`** are `mbrtowc` with the character stored as a `char16_t` or a
+  `char32_t`: the same answers (0 for a null character, the bytes read, `(size_t)-2` for a character
+  cut short, kept in `*ps`, `(size_t)-1` with EILSEQ for bytes that are no character), nothing stored
+  through a null pointer or for a null `s`, and a state of each function's own for a null `ps`. Every
+  character the encoding has is one `char16_t`, so `mbrtoc16` never answers `(size_t)-3`, and a
+  four-byte sequence, F0-F4, is EILSEQ as it is to `mbrtowc`.
+- **`c32rtomb`** is `wcrtomb` for a `char32_t` below U+10000; a surrogate and anything past U+FFFF are
+  EILSEQ, nothing written. A null `s` answers 1, whatever the character.
+- **`c16rtomb`** takes a high surrogate D800-DBFF as C17's DR 488 reads §7.28.1.2: a `char16_t` that
+  completes no character stores nothing and answers 0, the surrogate marked in `*ps` (which `mbsinit`
+  then reports not initial). What follows it is EILSEQ and leaves `*ps` initial: its low partner
+  would complete a character past U+FFFF, which the encoding does not have, and anything else leaves
+  it unpaired. A low surrogate with no high one before it is EILSEQ. A null `s` is a null character:
+  1 from the initial state, EILSEQ after a high surrogate. A null `ps` is the function's own state.
+
+A program using none of the four links the same bytes as before. They are tested in mica's
+`tests/uchar/`: each length at its ends and either side of the surrogates, the ill-formed sequences,
+characters cut across calls, the null pointers, the functions' own states, every surrogate through
+`c16rtomb`, and every value below U+10000 round-tripped both ways.
+
 ## Configuration
 
 A sysroot is built for one **configuration** (`cc.md` § The sysroot): the target's `int`, `double`
@@ -2667,7 +2701,9 @@ Most of it is 64-bit arithmetic, inline or in the runtime's helpers: a program c
 | **total** | **945 (1140)** | **total** | **1054 (1479)** | **total** | **1208 (1317)** |
 
 The multibyte and wide characters come to 3207 bytes (3936), and `wcstod` and `wcstof` to 122 more
-(the floating conversions' table), held together under 4352 and `mbrtowc` under 384. Their numeric
+(the floating conversions' table), held together under 4352 and `mbrtowc` under 384. `uchar.h`'s
+four (§ Unicode characters) are among them, 260 bytes (306 without the pass): `mbrtoc16` 57,
+`c16rtomb` 81, `mbrtoc32` 68 and `c32rtomb` 54, the whole now 3590. Their numeric
 conversions share `strtol`'s and `strtod`'s cores, which reading a wide string made 124 bytes larger
 each for `__mica_strto` and `__mica_strtoll` and 226 for `__mica_strtod`.
 
