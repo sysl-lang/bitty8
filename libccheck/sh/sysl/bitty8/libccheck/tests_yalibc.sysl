@@ -54,8 +54,9 @@ yalibc_every_program_prints_what_its_files_say()
 
 // How many programs yalibc's host runner runs (`libc/tests/host/run.sysl`, `libc/tests/README.md` § The
 // host runner): those of the areas needing what b8cc lacks, compiled by the host's clang over yalibc's
-// own headers and members and run natively, and mathhost/'s float members at a 64-bit long.
-val YALIBC_HOST_PROGRAMS: usize = 26
+// own headers and members and run natively, mathhost/'s float members at a 64-bit long, and stdinthost/'s
+// 32-bit types at a 64-bit long.
+val YALIBC_HOST_PROGRAMS: usize = 27
 
 // The host runner, run from yalibc's root as a person runs it, passes every program, and runs as many
 // as it did.
