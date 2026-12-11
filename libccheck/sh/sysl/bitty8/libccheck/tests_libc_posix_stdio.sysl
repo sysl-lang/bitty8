@@ -38,7 +38,8 @@ import e2e.sh.sysl.bitty8.e2e.linked_program
 // members of their own, `aligned_alloc`, `at_quick_exit` and `quick_exit`, touching no old one, but
 // `fopen`, whose `x` modes C11 asks for: the sixth program links 24 bytes more of it with a 16-bit
 // `int` and 109 with a 32-bit one (1453/265/1294 and 3425/265/2823 before), the other seven the same
-// bytes as before.
+// bytes as before. `threads.h`'s functions (`docs/libc.md` § Threads) are members of their own,
+// touching no old one, so the eight link the same bytes with them and without.
 @test
 posix_a_program_of_none_of_them_links_what_it_did()
     val decls = "#include <time.h>\n#include <fnmatch.h>\n#include <unistd.h>\nvolatile int a = -1234;\nchar s[8] = \"42\";\nint v;\ntime_t t = 1709210096;\n"

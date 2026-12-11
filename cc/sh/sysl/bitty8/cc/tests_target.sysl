@@ -702,10 +702,11 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by `uchar.h` (`docs/libc.md` § Unicode characters): 4
-// new members — `mbrtoc16`, `c16rtomb`, `mbrtoc32` and `c32rtomb` — and none of the old ones changed
-// (with the four left out the library is the one pinned before, 16750280810269551676 and
-// 10763530503710119809). Before that, by C11's library additions (`docs/libc.md` § C11's
+// numbers, made on purpose. Each was last moved by `uchar.h` (`docs/libc.md` § Unicode characters) and
+// `threads.h` (`docs/libc.md` § Threads) together: 4 new members — `mbrtoc16`, `c16rtomb`, `mbrtoc32`
+// and `c32rtomb` — and 26 — the 25 functions and `__mica_tss`, the table the `tss_` ones share — and
+// none of the old ones changed (with the 30 left out the library is the one pinned before,
+// 16750280810269551676 and 10763530503710119809). Before that, by C11's library additions (`docs/libc.md` § C11's
 // additions): 3 new members — `aligned_alloc`, `at_quick_exit` and `quick_exit` — and of the old ones
 // `fopen` alone changed, for its `x` modes (with the three left out and `fopen` without its `x`, the
 // library is the one pinned before, 10955612654446017563 and 2638969363957396478: the `_Noreturn` the
@@ -773,8 +774,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__mica_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 3383601087537467168)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 1241479836914359580)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 9206301169774466694)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 51889559521309324)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain

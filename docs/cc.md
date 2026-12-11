@@ -375,7 +375,9 @@ with its defect reports resolved and nothing added, so `-std=c11` differs from i
 | a typedef redefined as the same type | allowed | allowed | `redefinition of the typedef 'T'` |
 | an unnamed struct or union member | an anonymous structure or union | the same | `… is not C99: give it a name` |
 
-The three `__STDC_NO_*__` macros say what b8cc does not have yet; `__STDC_NO_VLA__`, the Unicode
+The three `__STDC_NO_*__` macros say what b8cc does not have yet (`__STDC_NO_THREADS__` stays while
+`_Thread_local` is refused, though the library's `threads.h` is there and usable: `docs/libc.md`
+§ Threads); `__STDC_NO_VLA__`, the Unicode
 macros and the IEC 60559 ones are not defined. C11's seven keywords — `_Alignas`, `_Alignof`,
 `_Atomic`, `_Generic`, `_Noreturn`, `_Static_assert`, `_Thread_local` — are keywords in every edition:
 C99 reserves them already (§7.1.3), and clang takes them there.

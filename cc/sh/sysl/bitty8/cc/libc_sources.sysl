@@ -160,6 +160,7 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/stdalign.h"))
     h.push(header("include/stdnoreturn.h"))
     h.push(template("include/uchar.h"))
+    h.push(header("include/threads.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -418,6 +419,8 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
 
     for s in libc_posix_sources() do all.push(s)
 
+    for s in libc_threads_sources() do all.push(s)
+
     for s in libc_float_sources() do all.push(s)
 
     for s in libc_math_sources() do all.push(s)
@@ -545,6 +548,20 @@ libc_posix_sources() -> Buf[CSource]
 
     b
 end libc_posix_sources
+
+// `threads.h`'s 25 functions over the one thread (docs/libc.md § Threads), and the table of
+// thread-specific storage the `tss_` functions share (`__mica_tss`).
+libc_threads_sources() -> Buf[CSource]
+    var b: Buf[CSource] = buf()
+
+    for name in ["thrd_create", "thrd_current", "thrd_detach", "thrd_equal", "thrd_exit", "thrd_join", "thrd_sleep",
+            "thrd_yield", "call_once", "mtx_init", "mtx_destroy", "mtx_lock", "mtx_timedlock", "mtx_trylock", "mtx_unlock",
+            "cnd_init", "cnd_destroy", "cnd_signal", "cnd_broadcast", "cnd_wait", "cnd_timedwait", "__mica_tss", "tss_create",
+            "tss_delete", "tss_get", "tss_set"]
+        b.push(core(s"src/threads/${name}.c"))
+
+    b
+end libc_threads_sources
 
 // The floating conversions: printf's formatter, scanf's and wscanf's, the work area the formatter shares with
 // strtod, the unpacking and the rounding cores every exact computation starts and ends in,
@@ -962,11 +979,11 @@ alias_member(name: string, target: string) -> AsmFile =
 
 // The internal headers a library source includes by their bare names, by their paths under `libc/`:
 // the core's `internal/__stdio.h`, `stdlib/__heap.h`, `internal/__fp.h`, `math/__math.h`,
-// `signal/__signal.h`, `time/__time.h`, `stdlib/__rand48.h`, `search/__search.h` and `regex/__regex.h`, and
-// the port's `__port.h`.
+// `signal/__signal.h`, `time/__time.h`, `stdlib/__rand48.h`, `search/__search.h`, `regex/__regex.h` and
+// `threads/__tss.h`, and the port's `__port.h`.
 val LIBC_INTERNAL_HEADERS = ["src/internal/__stdio.h", "src/stdlib/__heap.h", "src/internal/__fp.h", "src/math/__math.h",
     "src/signal/__signal.h", "src/time/__time.h", "src/stdlib/__rand48.h", "src/search/__search.h", "src/regex/__regex.h",
-    "arch/bitty8/src/__port.h"]
+    "src/threads/__tss.h", "arch/bitty8/src/__port.h"]
 
 // What the compiler makes of the library source `s`, with the library's headers as `<…>` and the
 // internal headers beside it (`LIBC_INTERNAL_HEADERS`), as a build of the tree finds them on its
