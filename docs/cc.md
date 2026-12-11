@@ -373,7 +373,7 @@ with its defect reports resolved and nothing added, so `-std=c11` differs from i
 | `__STDC_NO_ATOMICS__`, `__STDC_NO_COMPLEX__`, `__STDC_NO_THREADS__` | 1 | 1 | not defined |
 | defining or undefining a conditional-feature macro of §6.10.8.3 (or `__STDC_ISO_10646__`, `__STDC_UTF_16__` …) | an error | an error | allowed |
 | a typedef redefined as the same type | allowed | allowed | `redefinition of the typedef 'T'` |
-| an unnamed struct or union member | `anonymous structures and unions are not supported yet` | the same | `… is not C99: give it a name` |
+| an unnamed struct or union member | an anonymous structure or union | the same | `… is not C99: give it a name` |
 
 The three `__STDC_NO_*__` macros say what b8cc does not have yet; `__STDC_NO_VLA__`, the Unicode
 macros and the IEC 60559 ones are not defined. C11's seven keywords — `_Alignas`, `_Alignof`,
@@ -413,14 +413,36 @@ C99 reserves them already (§7.1.3), and clang takes them there.
   spelled, qualifiers included, a function's parameters compared without their own qualifiers.
   Another type is clang's `typedef redefinition with different types ('long' vs 'int')`, the new type
   first; a variably modified one is clang's `redefinition of typedef for variably-modified type`.
+- **Anonymous structures and unions** (§6.7.2.1p13): a struct or union member whose specifier is an
+  untagged `struct { … }` or `union { … }` and which has no declarator. It is laid out where a named
+  member of its type would be (packed, starting at a byte; a union's at 0), and its members are found
+  as the enclosing record's, through any depth (`TypeTables.find_member`): `.`, `->`, `offsetof`'s
+  designator (with `.m` and `[i]` after it, DR 496) and an initializer's `.m` reach through it. A
+  member reached through a qualified one is qualified too (`const struct { int a; };` makes `v.a`
+  `const`), which clang does not do. In a union an anonymous struct's members overlap each other in
+  no byte (DR 499). A name declared twice across the levels is clang's `member of anonymous struct
+  redeclares 'a'` (or `union`) at the inner one, `duplicate member 'a'` at an outer one after it. A
+  tagged struct (DR 492: no member, a constraint) or a typedef name with no declarator declares
+  nothing: clang's warning `declaration does not declare anything`, and no member. **A flexible
+  array member may end an anonymous struct**, even as its only member, when that struct ends the
+  enclosing struct and the enclosing struct has another named member (WG14's answer to DR 502); clang
+  refuses these as GNU extensions under `-pedantic-errors`, Bitty8 C follows the committee. An
+  anonymous struct ending in one elsewhere, or in a union, is `an anonymous struct ending in a
+  flexible array member must be the last member of a struct`; one that would be the enclosing
+  struct's only named member is `the flexible array member 'd' is the struct's only named member`.
+  In an initializer an anonymous member is a subaggregate filled in its turn, braced or with its
+  braces left out (§6.7.9p20), and a `.m` reaching into it goes on, for the items after it, from the
+  member after `m` (§6.7.9p17 — as `.in.x = 1, 2` goes on with `in.y`, in every edition).
 
 C17's corrections met: DR 411 (`__STDC_VERSION__`), DR 412 (`#elif` in a group already taken), DR 448
 (an unknown directive in a skipped group is skipped), DR 464 (`#line`), DR 466 (a `for` clause's
 declarations, `_Static_assert` among them), DR 489 (`sizeof` and `_Alignof` of a non-VLA operand in an
-integer constant expression). DR 483 leaves the line `__LINE__` gives inside a macro invocation spread
+integer constant expression), DR 413 (`.t = x, .t.l = 41` keeps the rest of `x` in `t`: implicit
+initialization overrides no explicit one), DR 492, 496, 499 and 502 (anonymous members, above).
+DR 483 leaves the line `__LINE__` gives inside a macro invocation spread
 over lines unspecified: b8cc's is the line of the macro's name, clang's that of the closing
 parenthesis. The rest of C11 is refused, each where it is written: `_Atomic` (`'_Atomic' is not
-supported yet`), `_Thread_local`, `_Generic`, `_Complex` types and anonymous structures and unions;
+supported yet`), `_Thread_local`, `_Generic` and `_Complex` types;
 `_Imaginary` is not supported at all (Annex G is optional). Unicode literals (`u8"…"`, `u"…"`,
 `U'…'`) are not read yet: `u"x"` is the identifier `u` before a string.
 
@@ -734,7 +756,10 @@ is, as with clang.
   `-Wvarargs` (a `va_start` naming another parameter, a `va_arg` of an array type) are errors here.
 - **Initializers**: designators (`.f`, `[i]`, chains), brace elision, a string for a `char` array
   (whose NUL may be left out when the array is exactly as long), array sizes from the initializer,
-  and excess elements refused.
+  and excess elements refused. The items after a designated one go on from the subobject after the
+  one it reached, at that depth, before rising (§6.7.9p17: `{ .in.x = 1, 2, 3 }` gives `in.y` 2 and
+  the member after `in` 3; `{ [0][1] = 1, 2, 3 }` gives `[0][2]` 2 and `[1][0]` 3); a designated
+  aggregate whose initializer is not braced takes its items with its braces left out (`.in = 1, 2`).
 - **Layout**: members in order with no padding. Bit-fields take the bits after the last one and may
   cross bytes; a zero-width bit-field moves to the next multiple of its type's size, and a member
   that is not a bit-field starts at the next byte — what clang does under `#pragma pack(1)`. A
@@ -1257,7 +1282,7 @@ Each of these is a diagnostic, never a misreading.
 | an unknown directive (`#warning`, `# 33 "x.c"`) | `unknown preprocessing directive '#warning'` |
 | `_Complex` (not yet), `_Imaginary` (not at all: Annex G is optional) | `'_Complex' types are not supported yet`, `'_Imaginary' types are not supported` |
 | `_Atomic` as a qualifier or a specifier, `_Thread_local`, `_Generic` | `'_Atomic' is not supported yet` |
-| an anonymous structure or union (C11 §6.7.2.1p13) | `anonymous structures and unions are not supported yet` |
+| an anonymous struct ending in a flexible array member inside a union (which clang takes) | `an anonymous struct ending in a flexible array member must be the last member of a struct` |
 | an alignment past 1 (an extended one, C11 §6.2.8p3) | `an alignment of 2 bytes is not supported yet: every object is aligned to 1` |
 | `_Alignof` of an expression (GNU's form, which `-pedantic-errors` refuses) | `'_Alignof' applied to an expression is a GNU extension` |
 | the GNU designator range `[a ... b] =` | `designator ranges '[a ... b]' are not supported` |
