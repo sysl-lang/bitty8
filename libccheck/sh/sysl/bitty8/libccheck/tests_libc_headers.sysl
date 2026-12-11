@@ -68,7 +68,8 @@ lib_headers_values_as_this_compiler_reads_them()
 // `fdopen`, apart from the rest of POSIX's — within 768, the clocks and sleeps — `__mica_clock`,
 // `clock_gettime`, `clock_getres`, `__mica_wait_until`, `clock_nanosleep`, `nanosleep`, `timespec_get`
 // and `sleep`, apart from the rest of POSIX's — within 2432, the file status functions — `__mica_fstat`,
-// `fstat`, `stat` and `lstat`, apart from the rest of POSIX's — within 576, and of the transcendental functions' C, exp — `exp`,
+// `fstat`, `stat` and `lstat`, apart from the rest of POSIX's — within 576, `threads.h`'s 25 functions
+// and `__mica_tss` (`libc_threads_sources`) within 768, and of the transcendental functions' C, exp — `exp`,
 // `__mica_expk`, `__mica_poly`, `__mica_scaled` and `__mica_scale2` — within its 2752, sin — `sin`,
 // `__mica_rem_pio2`, the two kernels, `__mica_mul_dd`, `__mica_poly` and `__mica_tiny` — within its 7680, pow —
 // `pow`, `__mica_log_dd`, `__mica_logk`, `__mica_expk`, `__mica_mul_dd`, `__mica_poly`, `__mica_scaled` and `__mica_scale2`
@@ -143,6 +144,11 @@ lib_function_sizes_and_the_budgets()
         "nanosleep.c", "timespec_get.c", "sleep.c"]
     var stat_total: i64 = 0
     val stat_set = ["__mica_fstat.c", "fstat.c", "stat.c", "lstat.c"]
+    var threads_total: i64 = 0
+    var threads_set: Buf[string] = buf()
+
+    for s in libc_threads_sources() do threads_set.push(s.name)
+
     val regex_set = ["regcomp.c", "regexec.c", "regerror.c", "regfree.c", "__mica_re_vm.c", "__mica_re_bt.c"]
     val search_set = ["hcreate.c", "hsearch.c", "hdestroy.c", "lfind.c", "lsearch.c", "tsearch.c", "tfind.c", "tdelete.c", "twalk.c",
         "insque.c", "remque.c"]
@@ -209,6 +215,8 @@ lib_function_sizes_and_the_budgets()
 
         if stat_set.contains(name) then stat_total += n
 
+        if threads_set.contains(name) then threads_total += n
+
         if i < console.len() then core_total += n
 
         if name == "malloc.c" || name == "free.c" || name == "calloc.c" || name == "realloc.c" then heap_total += n
@@ -231,7 +239,8 @@ lib_function_sizes_and_the_budgets()
             if !is_float_member(name) then trans_total += n
         elif i >= sources.len() - trans_count - math_count then
             math_total += n
-        elif regex_set.contains(name) || desc_set.contains(name) || clock_set.contains(name) || stat_set.contains(name) then
+        elif regex_set.contains(name) || desc_set.contains(name) || clock_set.contains(name) || stat_set.contains(name) ||
+                threads_set.contains(name) then
             ()
         elif posix_names.contains(name) then
             posix_total += n
@@ -279,7 +288,7 @@ lib_function_sizes_and_the_budgets()
     println(s"libc size: the multibyte and wide characters ${wide_total} bytes, mbrtowc ${mbrtowc_total} bytes")
     println(s"libc size: the wide input and output ${wio_total} bytes, wcsftime ${wcsftime_total} bytes")
     println(s"libc size: POSIX's ${posix_total} bytes, the memory streams ${memstream_total} bytes, inet_pton and inet_ntop ${inet_total} bytes, the 48-bit generator ${rand48_total} bytes, getdelim ${getdelim_total} bytes")
-    println(s"libc size: libgen.h ${libgen_total} bytes, search.h ${search_total} bytes, fnmatch ${fnmatch_total} bytes, getopt ${getopt_total} bytes, strptime ${strptime_total} bytes, regex.h ${regex_total} bytes, the descriptor functions ${desc_total} bytes, the clocks and sleeps ${clock_total} bytes, the file status functions ${stat_total} bytes")
+    println(s"libc size: libgen.h ${libgen_total} bytes, search.h ${search_total} bytes, fnmatch ${fnmatch_total} bytes, getopt ${getopt_total} bytes, strptime ${strptime_total} bytes, regex.h ${regex_total} bytes, the descriptor functions ${desc_total} bytes, the clocks and sleeps ${clock_total} bytes, the file status functions ${stat_total} bytes, threads.h ${threads_total} bytes")
     println(s"libc size: math.h ${math_total} bytes, printf with floating conversions ${float_printf} bytes, strtod ${float_strtod} bytes")
     println(s"libc size: the transcendental functions ${trans_total} bytes, exp ${exp_total} bytes, sin ${sin_total} bytes, pow ${pow_total} bytes")
     println(s"libc size: the float members ${floats_total} bytes, expf ${expf_total} bytes, sinf ${sinf_total} bytes, powf ${powf_total} bytes")
@@ -319,6 +328,7 @@ lib_function_sizes_and_the_budgets()
     assert(desc_total < 768)
     assert(clock_total < 2432)
     assert(stat_total < 576)
+    assert(threads_total < 768)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
@@ -359,6 +369,8 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do println(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     println(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
+    // 194054 and 78451 from 193118 and 77515 when mica took `threads.h` (26 members, 710 bytes with the
+    // pass, 936 without).
     // 193118 and 77515 from 192926 and 77323 when mica took C11's additions (`aligned_alloc`,
     // `at_quick_exit`, `quick_exit` and `fopen`'s `x`: 192 bytes without the pass).
     // 192926 and 77323 from 192415 and 76812 when mica took `sys/stat.h` (`__mica_fstat`, `fstat`,
@@ -388,8 +400,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 193118)
-    assert_eq(off_int, 77515)
+    assert_eq(off, 194054)
+    assert_eq(off_int, 78451)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
@@ -453,6 +465,10 @@ lib_archive_has_one_member_per_function()
         "close.s lseek.s isatty.s unlink.s open.s creat.s fileno.s fdopen.s __mica_clock.s clock_gettime.s clock_getres.s " +
         "__mica_wait_until.s clock_nanosleep.s nanosleep.s timespec_get.s sleep.s __mica_fstat.s fstat.s stat.s lstat.s gmtime_r.s " +
         "localtime_r.s timegm.s strptime.s regcomp.s regexec.s regerror.s regfree.s __mica_re_vm.s __mica_re_bt.s " +
+        "thrd_create.s thrd_current.s thrd_detach.s thrd_equal.s thrd_exit.s thrd_join.s thrd_sleep.s thrd_yield.s " +
+        "call_once.s mtx_init.s mtx_destroy.s mtx_lock.s mtx_timedlock.s mtx_trylock.s mtx_unlock.s cnd_init.s " +
+        "cnd_destroy.s cnd_signal.s cnd_broadcast.s cnd_wait.s cnd_timedwait.s __mica_tss.s tss_create.s tss_delete.s " +
+        "tss_get.s tss_set.s " +
         "__mica_format_float.s __mica_scan_float.s __mica_wscan_float.s __mica_fpwork.s __mica_unpack.s __mica_pack.s " +
         "__mica_strtod.s strtod.s strtof.s atof.s wcstod.s wcstof.s __mica_integral.s __mica_remainder.s __mica_fma.s " +
         "__mica_fpclassify.s __mica_fpclassifyf.s __mica_signbit.s __mica_signbitf.s __mica_islessgreater.s " +
@@ -481,7 +497,7 @@ lib_archive_has_one_member_per_function()
         "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +
         "log10l.s log1pl.s powl.s cbrtl.s hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s " +
         "coshl.s tanhl.s asinhl.s acoshl.s atanhl.s erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 588)
+    assert_eq(m.len(), 614)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

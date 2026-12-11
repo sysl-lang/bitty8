@@ -702,7 +702,9 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by C11's library additions (`docs/libc.md` § C11's
+// numbers, made on purpose. Each was last moved by `threads.h` (`docs/libc.md` § Threads): 26 new
+// members — the 25 functions and `__mica_tss`, the table the `tss_` ones share — and none of the old
+// ones changed. Before that, by C11's library additions (`docs/libc.md` § C11's
 // additions): 3 new members — `aligned_alloc`, `at_quick_exit` and `quick_exit` — and of the old ones
 // `fopen` alone changed, for its `x` modes (with the three left out and `fopen` without its `x`, the
 // library is the one pinned before, 10955612654446017563 and 2638969363957396478: the `_Noreturn` the
@@ -770,8 +772,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__mica_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 16750280810269551676)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 10763530503710119809)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 10025210711624062453)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 9836648467659275536)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain

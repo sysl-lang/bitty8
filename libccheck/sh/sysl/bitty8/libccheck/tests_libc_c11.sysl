@@ -73,6 +73,23 @@ c11_the_functions_that_do_not_return_are_declared_so()
         "t.c:11:36: function declared 'noreturn' should not return\n")
 end c11_the_functions_that_do_not_return_are_declared_so
 
+// `threads.h`'s `thrd_exit` does not return either (C17 §7.26.5.5; `docs/libc.md` § Threads): a
+// `_Noreturn` function ending in it draws no warning at C17, and the program ends with status 0
+// whatever the argument; at `-std=c99` the header spells no `_Noreturn` and the function draws the
+// warning.
+@test
+c11_thrd_exit_is_declared_so()
+    val text = raw"""
+        #include <threads.h>
+        _Noreturn void h(int s) { thrd_exit(s); }
+        int main(void) { h(5); }
+        """
+
+    assert_eq(diagnostics_as(CStd.C17, text), "")
+    expect_run(text, "", exit = 0, library = Library.Core)
+    assert_eq(diagnostics_as(CStd.C99, text), "t.c:2:41: function declared 'noreturn' should not return\n")
+end c11_thrd_exit_is_declared_so
+
 // A program read as C99 sees the headers as C99 wrote them: `gets` is declared and reads a line, and
 // none of C11's names is — `static_assert`, `max_align_t`, `aligned_alloc`, `at_quick_exit`,
 // `quick_exit` and float.h's nine are the program's own to use, here as variables. stdalign.h and

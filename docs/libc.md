@@ -56,6 +56,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `stddef.h` | `size_t`, `ptrdiff_t`, `wchar_t` (the unsigned type 16 bits wide, `abi.md` § Data types), `NULL`, `offsetof`; C11's `max_align_t` (§ C11's additions) |
 | `stdalign.h` | C11's `alignas`, `alignof`, `__alignas_is_defined`, `__alignof_is_defined` (§ C11's additions) |
 | `stdnoreturn.h` | C11's `noreturn` (§ C11's additions) |
+| `threads.h` | C11's threads over the one thread a program has: `thrd_`, `mtx_`, `cnd_`, `tss_` and `call_once`, `thread_local`, `ONCE_FLAG_INIT`, `TSS_DTOR_ITERATIONS` (§ Threads) |
 | `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically, as `signal.h` declares it; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int`, as `wchar.h` and `wctype.h` declare it), `INT8_C` … `UINTMAX_C` |
 | `inttypes.h` | `stdint.h`, the `PRI` and `SCN` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax`, `wcstoimax`, `wcstoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
@@ -2360,6 +2361,57 @@ built as C17 either way, and its members are the same whichever edition reads th
 They are tested in mica's `tests/c11/` at C17, and in `tests_libc_c11.sysl` under `-std=c99` and for
 the warnings the `_Noreturn` declarations keep away.
 
+## Threads
+
+`threads.h` (C11 §7.26, as C17 words it) serves the one thread a Bitty8 program has. No function
+starts another, so whatever needs a second thread to happen never does, and each function answers
+as C asks where the caller is the only thread there will ever be. Each of the 25 functions is its
+own member; a program calling none links none. The header includes `time.h` and is usable as
+`__STDC_NO_THREADS__` stands (b8cc still defines it, `docs/cc.md` § C17; nothing in the header reads
+it).
+
+- **Types.** `thrd_t`, `tss_t` and `cnd_t` are `unsigned char`; `mtx_t` is a structure of its type
+  and a lock count (`unsigned int`); `once_flag` a structure of one byte, `ONCE_FLAG_INIT` `{ 0 }`.
+  `thrd_success` 0, `thrd_busy` 1, `thrd_error` 2, `thrd_nomem` 3, `thrd_timedout` 4; `mtx_plain` 0,
+  `mtx_recursive` 1, `mtx_timed` 2. `TSS_DTOR_ITERATIONS` is 4. `thread_local` is `_Thread_local`,
+  which b8cc does not yet take: no member uses it, and a program that does is refused by the
+  compiler, not the header.
+- **Threads.** `thrd_create` answers `thrd_error` (not `thrd_nomem`: memory is not the reason), its
+  function never called. `thrd_current` answers 1, `thrd_equal` compares. `thrd_join` and
+  `thrd_detach` answer `thrd_error` for any id. `thrd_yield` returns. `thrd_sleep` is
+  `clock_nanosleep`'s wait on `CLOCK_MONOTONIC` (§ Clocks and sleeping): 0, or -2 for a duration it
+  refuses; nothing interrupts it, so -1 never comes and `*remaining` is never written. `errno` is
+  left alone.
+- **`thrd_exit(res)`** runs the destructors of thread-specific storage and ends the program as
+  `exit(EXIT_SUCCESS)` does: C17 §7.26.5.5p4 makes the end of the last thread such an exit, so the
+  status is 0 whatever `res` is, the `atexit` functions run and the streams are flushed. `exit` and
+  a return from `main` run no destructor.
+- **Mutexes.** `mtx_init` takes the four types C names and refuses any other with `thrd_error`. A
+  mutex its thread holds is locked again only if it is recursive, a step of its count (`thrd_error`
+  past `UINT_MAX`); one not recursive can never be unlocked by anyone else, so `mtx_lock` answers
+  `thrd_error` at once (C leaves the relock undefined) and `mtx_trylock` `thrd_busy`. `mtx_timedlock`
+  on such a mutex waits for the `TIME_UTC` time (`clock_nanosleep` on `CLOCK_REALTIME`, whole
+  seconds; a time passed returns at once) and answers `thrd_timedout`; it refuses a type without
+  `mtx_timed` with `thrd_error`. `mtx_unlock` of a mutex not locked answers `thrd_error`.
+  `mtx_destroy` leaves the mutex unlocked.
+- **Condition variables.** `cnd_init`, `cnd_signal` and `cnd_broadcast` answer `thrd_success`: no
+  thread waits. `cnd_wait` answers `thrd_error` at once, the mutex as it was: no other thread could
+  ever signal. `cnd_timedwait` unlocks the mutex however many times it is held, waits for the time as
+  `mtx_timedlock` does, holds it as many times again and answers `thrd_timedout`; a mutex not locked
+  or a time `clock_nanosleep` refuses answers `thrd_error`.
+- **`call_once`** marks the flag and then calls the function, so a call with the same flag from
+  within it calls nothing.
+- **Thread-specific storage.** 8 keys at once, in the table `__mica_tss` (a value and a destructor
+  each); `tss_create` makes the lowest free one and refuses a ninth with `thrd_error`. `tss_delete`
+  drops a key and its value, the destructor not called; `tss_get` of a key that does not exist
+  answers null and `tss_set` `thrd_error`. At `thrd_exit` each key with a destructor and a non-null
+  value, lowest first, has its value made null and its destructor called with the old one, in rounds
+  while any is called, 4 at most. The first key made hands `thrd_exit` the rounds through a hook, so
+  a program calling `thrd_exit` without making a key links no table.
+
+They are tested in mica's `tests/threads/` (9 programs). `thread_local` there is tested by its
+spelling; an object declared with it was compiled and run with host clang against this header.
+
 ## Configuration
 
 A sysroot is built for one **configuration** (`cc.md` § The sysroot): the target's `int`, `double`
@@ -2625,6 +2677,21 @@ runtime's helpers. A program calling `time` and `clock` links none of them (§ C
 
 `__mica_fstat` links `memset`. A program calling `isatty`, `lseek` and `close` links none of the four
 (§ File status).
+
+| `threads.h` | bytes | | bytes | | bytes |
+| --- | --- | --- | --- | --- | --- |
+| `thrd_create`, `thrd_detach`, `thrd_join` | 4 each | `mtx_init` | 28 | `cnd_init` | 8 |
+| `thrd_current` | 6 | `mtx_destroy` | 9 | `cnd_destroy` | 1 |
+| `thrd_equal` | 20 | `mtx_lock` | 23 | `cnd_signal`, `cnd_broadcast` | 2 each |
+| `thrd_exit` | 16 | `mtx_timedlock` | 59 | `cnd_wait` | 4 |
+| `thrd_sleep` | 25 | `mtx_trylock` | 49 | `cnd_timedwait` | 65 |
+| `thrd_yield` | 1 | `mtx_unlock` | 29 | `tss_create` (with the destructors' rounds) | 216 |
+| `call_once` | 17 | `__mica_tss` (the table, `.bss`) | 0 | `tss_delete`, `tss_get`, `tss_set` | 48, 23, 47 |
+| **total** | **710 (936 without the peephole pass)** | | | | |
+
+`__mica_tss` is 33 bytes of `.bss`, linked by a program that makes a key. `thrd_sleep`,
+`mtx_timedlock` and `cnd_timedwait` link `clock_nanosleep` (§ Clocks and sleeping); `thrd_exit` links
+`exit`.
 
 `tmpfile`'s table of each stream's name is `FOPEN_MAX` shorts of `.bss`, and the hook through which
 `fclose` and `exit` remove one two bytes beside `exit`.
