@@ -7,7 +7,7 @@ import e2e.sh.sysl.bitty8.e2e.{AsmFile, linked_program}
 
 // The small math tier (`docs/libc.md` § The small math tier) as Bitty8 builds and links it: what a
 // program links of a library built with `-mmath=small`, and its sizes and costs against the exact
-// tier. What the tier's functions answer is mica's own suite (`libc/tests/small/`, written by its
+// tier. What the tier's functions answer is yalibc's own suite (`libc/tests/small/`, written by its
 // oracle `libc/tests/gen/small.sysl`, run over the `math-small` build).
 
 // The small tier's library for `target`: the members of `-mmath=small`.
@@ -17,10 +17,10 @@ private sm_members(optimize: bool, target: Target) -> Buf[AsmFile] = libc_member
 
 // The exact tier's cores: the arithmetic of pairs, its exponential and logarithm cores, Payne and
 // Hanek's reduction, its kernels; and binary64's packing, which its scaling and sqrt reach.
-private val EXACT_CORES = ["__mica_mul_dd.s", "__mica_div_dd.s", "__mica_scaled.s", "__mica_expk.s", "__mica_logk.s", "__mica_log_dd.s",
-    "__mica_rem_pio2.s", "__mica_sin_k.s", "__mica_cos_k.s", "__mica_atan_k.s", "__mica_asin_k.s", "__mica_sqrt_dd.s", "__mica_ehalf.s",
-    "__mica_log_root.s", "__mica_erf_small.s", "__mica_erfc_core.s", "__mica_rgam.s", "__mica_gamma_small.s", "__mica_lgamma_big.s",
-    "__mica_sinpi.s", "__mica_lgamma_neg.s", "__mica_pack.s", "__mica_unpack.s", "sqrt.s"]
+private val EXACT_CORES = ["__yalibc_mul_dd.s", "__yalibc_div_dd.s", "__yalibc_scaled.s", "__yalibc_expk.s", "__yalibc_logk.s", "__yalibc_log_dd.s",
+    "__yalibc_rem_pio2.s", "__yalibc_sin_k.s", "__yalibc_cos_k.s", "__yalibc_atan_k.s", "__yalibc_asin_k.s", "__yalibc_sqrt_dd.s", "__yalibc_ehalf.s",
+    "__yalibc_log_root.s", "__yalibc_erf_small.s", "__yalibc_erfc_core.s", "__yalibc_rgam.s", "__yalibc_gamma_small.s", "__yalibc_lgamma_big.s",
+    "__yalibc_sinpi.s", "__yalibc_lgamma_neg.s", "__yalibc_pack.s", "__yalibc_unpack.s", "sqrt.s"]
 
 // The members of `libc.b8a` a program doing `call` over `members` links, in the link's order.
 private members_of(call: string, members: Buf[AsmFile], target: Target) -> Buf[string]
@@ -53,14 +53,14 @@ end linked_members
 // tier's own Payne and Hanek in bytes), the two kernels, Horner's rule and the tiny result — not the
 // exact tier's reduction, no pair arithmetic, no binary64 packing, no exact scaling; exp, pow and the
 // rest link none of the exact tier's cores either, and none links sqrt or the packing: the small tier's
-// functions take their square roots by `__mica_small_sqrt`.
+// functions take their square roots by `__yalibc_small_sqrt`.
 @test
 sm_programs_link_none_of_the_exact_cores()
     val small = small_math_target()
     val members = sm_members(true, default_target())
 
     assert_eq(linked_members("r = sin(x);", members, small),
-        "sin __mica_tiny __mica_small_rem_pio2 __mica_small_rem_big __mica_small_sin_k __mica_small_cos_k __mica_poly")
+        "sin __yalibc_tiny __yalibc_small_rem_pio2 __yalibc_small_rem_big __yalibc_small_sin_k __yalibc_small_cos_k __yalibc_poly")
     println(s"small tier: exp links ${linked_members("r = exp(x);", members, small)}")
 
     val calls = ["r = exp(x) + exp2(x) + expm1(x) + log(y) + log2(y) + log10(y) + log1p(x) + pow(y, x) + cbrt(x);",
@@ -108,8 +108,8 @@ sm_sizes_and_costs_against_the_exact_tier()
         val s = cost_of(decls, s"r = ${call};", small, small_math_target())
         val n = cost_of(decls, s"r = ${call};", narrow, double32_target())
 
-        println(s"small cost: ${name}: exact ${e.bytes} bytes (mica .text ${e.text}), ${e.steps} instructions; " +
-            s"small ${s.bytes} bytes (mica .text ${s.text}), ${s.steps} instructions; -mdouble=32 ${n.bytes} bytes, ${n.steps} instructions")
+        println(s"small cost: ${name}: exact ${e.bytes} bytes (yalibc .text ${e.text}), ${e.steps} instructions; " +
+            s"small ${s.bytes} bytes (yalibc .text ${s.text}), ${s.steps} instructions; -mdouble=32 ${n.bytes} bytes, ${n.steps} instructions")
 
         if name.starts_with("cbrt") then
             if s.bytes != e.bytes then over = over + s" ${name}"

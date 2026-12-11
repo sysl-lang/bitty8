@@ -7,7 +7,7 @@ import cc.sh.sysl.bitty8.cc.{Library, Target, TestFiles, b8_compile_named, compi
     library_members, pieces_with, small_math_target, test_files, variant_target}
 import e2e.sh.sysl.bitty8.e2e.{AsmFile, run_program}
 
-// mica's own suite (`libc/tests/README.md`): a C program `tests/<area>/<name>.c` and the files beside it
+// yalibc's own suite (`libc/tests/README.md`): a C program `tests/<area>/<name>.c` and the files beside it
 // that say what it must print, read into the binary while it is compiled, and the same beneath
 // `arch/bitty8/tests/` for what is the Bitty8 port's own. Bitty8 runs each program as `expect_run` runs
 // one, linked over the whole of `libc.b8a` — `int` 16 bits and 32, the peephole pass on and off — then
@@ -17,28 +17,28 @@ import e2e.sh.sysl.bitty8.e2e.{AsmFile, run_program}
 // A program with a `.files/` or an `.after/` runs with a fresh root directory
 // holding its `.files/`, which must hold exactly its `.after/` when it ends; any other runs with no
 // root, its file paths refused.
-val MICA_TESTS = embed_dir("../../../../../libc/tests")
+val YALIBC_TESTS = embed_dir("../../../../../libc/tests")
 
-// Every port's directory under mica's `arch/`; Bitty8 reads its own port's `tests/` alone (`port_tests`).
-val MICA_ARCH = embed_dir("../../../../../libc/arch")
+// Every port's directory under yalibc's `arch/`; Bitty8 reads its own port's `tests/` alone (`port_tests`).
+val YALIBC_ARCH = embed_dir("../../../../../libc/arch")
 
 // The port this toolchain is.
-val MICA_PORT = "bitty8"
+val YALIBC_PORT = "bitty8"
 
-// The instruction budget of one run of a mica test: the most any of them takes, the decimal
+// The instruction budget of one run of a yalibc test: the most any of them takes, the decimal
 // conversions over a binary64 `double` at a 32-bit `int`, with room.
-val MICA_STEPS: u64 = 400_000_000
+val YALIBC_STEPS: u64 = 400_000_000
 
-// One program of mica's suite: its path without `.c` (under `tests/`, or `arch/<port>/tests/` for a
+// One program of yalibc's suite: its path without `.c` (under `tests/`, or `arch/<port>/tests/` for a
 // port's), its text, and what it must print and answer at a 16- and a 32-bit `int`, with a binary32
 // `double` and with plain `char` signed (where given), what it must write on stderr, reading `input`,
 // the calendar time fixed at `time` where given, with the descriptors `ttys` marks (bit `fd`) told they
 // are terminals; with `merged`, stderr's bytes join stdout's in the order they were written and `out16`
 // and `out32` are both together; the files its root starts with and those it must hold afterwards,
 // each path under the root; or, at a width `refuse16` or `refuse32` marks, only that compiling it fails;
-// over each library build `builds` marks (a bit each, `MICA_BUILDS`); with `narrow`, with a binary32
+// over each library build `builds` marks (a bit each, `YALIBC_BUILDS`); with `narrow`, with a binary32
 // `double` alone.
-struct MicaTest
+struct YalibcTest
     name: string
     text: string
     out16: string
@@ -92,7 +92,7 @@ private legible(s: string) -> string
 end legible
 
 // The standard streams a `.ttys` file may name, each a line, with the bit of its descriptor.
-val MICA_STREAMS = [("stdin", 1u8), ("stdout", 2), ("stderr", 4)]
+val YALIBC_STREAMS = [("stdin", 1u8), ("stdout", 2), ("stderr", 4)]
 
 // The descriptors `text` (a `.ttys` file) marks terminals, one bit each, or what is wrong with it.
 private ttys_of(text: string, path: string) -> Result[u8, string]
@@ -103,7 +103,7 @@ private ttys_of(text: string, path: string) -> Result[u8, string]
 
         var known = false
 
-        for (n, bit) in MICA_STREAMS
+        for (n, bit) in YALIBC_STREAMS
             if n == line
                 bits = bits | bit
                 known = true
@@ -116,7 +116,7 @@ end ttys_of
 // The library builds a `.build` file may name, each a line, with its bit (`tests/README.md`): the
 // library as the port builds it; the portable library, the core's own C for every member the port
 // supplies in its own way; the small math tier (`math = small`).
-val MICA_BUILDS = [("default", 1u8), ("portable", 2), ("math-small", 4)]
+val YALIBC_BUILDS = [("default", 1u8), ("portable", 2), ("math-small", 4)]
 
 // The builds `text` (a `.build` file) names, one bit each, or what is wrong with it: a name of no
 // build, a name given twice, or no name at all.
@@ -128,7 +128,7 @@ private builds_of(text: string, path: string) -> Result[u8, string]
 
         var bit: u8 = 0
 
-        for (n, b) in MICA_BUILDS
+        for (n, b) in YALIBC_BUILDS
             if n == line then bit = b
 
         if bit == 0 then return Err(s"${path} names '${line}', not default, portable or math-small")
@@ -157,12 +157,12 @@ private number_of(text: string, path: string) -> Result[i64, string]
 end number_of
 
 // Every expectation a test may have, as the suffix after its name, each before any suffix of it.
-val MICA_SUFFIXES = [".int16.out", ".int32.out", ".double32.out", ".signed-char.out", ".merged.out", ".host.out", ".out", ".exit", ".in",
+val YALIBC_SUFFIXES = [".int16.out", ".int32.out", ".double32.out", ".signed-char.out", ".merged.out", ".host.out", ".out", ".exit", ".in",
     ".time", ".err", ".int16.nocompile", ".int32.nocompile", ".nocompile", ".ttys", ".build"]
 
 // The two directories a test may have beside it: the files its root starts with, and those it must
 // hold when the program has ended.
-val MICA_DIRS = [".files/", ".after/"]
+val YALIBC_DIRS = [".files/", ".after/"]
 
 // The files among `files` beneath `dir`, each with its path under it.
 private beneath(files: []const Embedded, dir: string) -> Buf[Embedded]
@@ -184,8 +184,8 @@ private beneath(files: []const Embedded, dir: string) -> Buf[Embedded]
 // the oracles that write expected outputs, `host/` the host runner, and an area with a `host-links` is
 // the host runner's alone (it needs what b8cc lacks, such as complex types): none of them is read. A
 // `.host.out` is the host runner's expectation, and Bitty8's runner leaves it alone.
-discover(files: []const Embedded, prefix: string = "") -> Result[Buf[MicaTest], string]
-    var tests: Buf[MicaTest] = buf()
+discover(files: []const Embedded, prefix: string = "") -> Result[Buf[YalibcTest], string]
+    var tests: Buf[YalibcTest] = buf()
     var host: Buf[string] = buf()
 
     for f in files
@@ -209,7 +209,7 @@ discover(files: []const Embedded, prefix: string = "") -> Result[Buf[MicaTest], 
 
         var in_dir = false
 
-        for d in MICA_DIRS
+        for d in YALIBC_DIRS
             p.index_of(d) match
                 Some(i) ->
                     if files.find(s"${p[0..<i]}.c").is_none() then return Err(s"${p}: no program beside it")
@@ -266,7 +266,7 @@ discover(files: []const Embedded, prefix: string = "") -> Result[Buf[MicaTest], 
                 Some(t) -> Some(number_of(t, s"${name}.time")?)
                 None -> None
 
-            tests.push(MicaTest(prefix + name, from_utf8_unchecked(f.bytes), plain.unwrap_or(o16.unwrap_or("")),
+            tests.push(YalibcTest(prefix + name, from_utf8_unchecked(f.bytes), plain.unwrap_or(o16.unwrap_or("")),
                 plain.unwrap_or(o32.unwrap_or("")), u16(exit), text_at(files, s"${name}.in").unwrap_or(""),
                 d32, signed, time, err.unwrap_or(""), nocompile || n16, nocompile || n32, ttys, merged.is_some(),
                 beneath(files, s"${name}.files/"), beneath(files, s"${name}.after/"), builds, narrow))
@@ -274,7 +274,7 @@ discover(files: []const Embedded, prefix: string = "") -> Result[Buf[MicaTest], 
 
         var known = false
 
-        for s in MICA_SUFFIXES
+        for s in YALIBC_SUFFIXES
             if p.ends_with(s)
                 known = true
                 if files.find(s"${p[0..<p.len - s.len]}.c").is_none() then return Err(s"${p}: no program beside it")
@@ -285,38 +285,38 @@ discover(files: []const Embedded, prefix: string = "") -> Result[Buf[MicaTest], 
     Ok(tests)
 end discover
 
-// The files of `port`'s own tests among `arch` (paths under mica's `arch/`), each with its path under
+// The files of `port`'s own tests among `arch` (paths under yalibc's `arch/`), each with its path under
 // `arch/<port>/tests/`; another port's are not read.
 port_tests(arch: []const Embedded, port: string) -> Buf[Embedded] = beneath(arch, s"${port}/tests/")
 
 // The headers at the top of `files` (`test.h` and the preludes), which every program may include.
-mica_headers(files: []const Embedded) -> TestFiles
+yalibc_headers(files: []const Embedded) -> TestFiles
     var t = test_files()
 
-    mica_headers_into(&t, files)
+    yalibc_headers_into(&t, files)
     t
 
 // The same, added to `t`.
-mica_headers_into(t: *TestFiles, files: []const Embedded)
+yalibc_headers_into(t: *TestFiles, files: []const Embedded)
     for f in files
         if !f.path.contains("/") && f.path.ends_with(".h") then t.add(f.path, from_utf8_unchecked(f.bytes))
 
-// Every program of mica's suite that Bitty8 runs, the common ones then its port's, and the headers
+// Every program of yalibc's suite that Bitty8 runs, the common ones then its port's, and the headers
 // they may include: the common ones and the port's own.
-mica_suite() -> Result[(Buf[MicaTest], TestFiles), string]
-    val port = port_tests(MICA_ARCH, MICA_PORT)
-    var tests = discover(MICA_TESTS)?
+yalibc_suite() -> Result[(Buf[YalibcTest], TestFiles), string]
+    val port = port_tests(YALIBC_ARCH, YALIBC_PORT)
+    var tests = discover(YALIBC_TESTS)?
 
-    for t in discover(port.view(), s"arch/${MICA_PORT}/tests/")? do tests.push(t)
+    for t in discover(port.view(), s"arch/${YALIBC_PORT}/tests/")? do tests.push(t)
 
-    var headers = mica_headers(MICA_TESTS)
+    var headers = yalibc_headers(YALIBC_TESTS)
 
-    mica_headers_into(&headers, port.view())
+    yalibc_headers_into(&headers, port.view())
     Ok((tests, headers))
 
 // One way of building and running a program: `int`'s and `double`'s bytes and whether plain `char` is
 // signed, with the peephole pass or without.
-struct MicaVariant
+struct YalibcVariant
     int_size: u64
     double_size: u64
     signed_char: bool
@@ -329,33 +329,33 @@ struct MicaVariant
 // What `t` must print and answer in `v`, or None where it does not run in `v`; a program that must
 // not compile is compiled in the four variants of `expect_run`, and one only a binary32 `double` runs
 // (`narrow`) runs in the four with it alone.
-mica_wanted(t: MicaTest, v: MicaVariant) -> Option[string] =
+yalibc_wanted(t: YalibcTest, v: YalibcVariant) -> Option[string] =
     if v.double_size == 4 then t.d32 elif t.narrow then None elif v.signed_char then t.signed
     elif v.int_size == 2 then Some(t.out16) else Some(t.out32)
 
 // Every variant: the four of `expect_run`, then the four with a binary32 `double`, then the four with
 // plain `char` signed.
-mica_variants() -> Buf[MicaVariant]
-    var vs: Buf[MicaVariant] = buf()
+yalibc_variants() -> Buf[YalibcVariant]
+    var vs: Buf[YalibcVariant] = buf()
 
     for (d, s) in [(8u64, false), (4, false), (8, true)]
         for i in [2u64, 4]
-            for o in [true, false] do vs.push(MicaVariant(i, d, s, o))
+            for o in [true, false] do vs.push(YalibcVariant(i, d, s, o))
 
     vs
 
-// How a run of a mica program ended: what it wrote on stdout and stderr, its status, and each file
+// How a run of a yalibc program ended: what it wrote on stdout and stderr, its status, and each file
 // beneath its root afterwards as `path: text` on a line, in the paths' order.
-struct MicaOutcome derives Eq, Display
+struct YalibcOutcome derives Eq, Display
     output: string
     errors: string
     status: u16
     files: string
 
     // The same, each part as a failure shows it (`escaped`).
-    legible(self) -> MicaOutcome = MicaOutcome(legible(self.output), legible(self.errors), self.status, legible(self.files))
+    legible(self) -> YalibcOutcome = YalibcOutcome(legible(self.output), legible(self.errors), self.status, legible(self.files))
 
-// `files` as `MicaOutcome` shows them.
+// `files` as `YalibcOutcome` shows them.
 private shown(files: Buf[(string, string)]) -> string
     var lines: Buf[string] = buf()
 
@@ -392,10 +392,10 @@ end refused
 
 // `t` built in `v` over `members` and run, with a fresh root holding its `.files/` where it has a
 // `.files/` or an `.after/`: how it ended.
-private mica_run(t: MicaTest, files: TestFiles, members: Buf[AsmFile], v: MicaVariant, target: Target) -> MicaOutcome
+private yalibc_run(t: YalibcTest, files: TestFiles, members: Buf[AsmFile], v: YalibcVariant, target: Target) -> YalibcOutcome
     val g = b8_compile_named(files, t.file, v.optimize, target)
     val rooted = !t.inputs.is_empty() || !t.after.is_empty()
-    val dir = make_temp_dir("mica").unwrap()
+    val dir = make_temp_dir("yalibc").unwrap()
 
     for f in t.inputs
         val p = s"${dir}/${f.path}"
@@ -405,7 +405,7 @@ private mica_run(t: MicaTest, files: TestFiles, members: Buf[AsmFile], v: MicaVa
             None -> ()
         write_bytes(p, f.bytes).unwrap()
 
-    val r = run_program(pieces_with(g.text, members, target).view(), MICA_STEPS, t.input.bytes, if rooted then Some(dir) else None,
+    val r = run_program(pieces_with(g.text, members, target).view(), YALIBC_STEPS, t.input.bytes, if rooted then Some(dir) else None,
             t.ttys, t.merged, t.time) match
         Ok(r) -> r
         Err(f) -> panic(s"the ${f.stage} stage failed:\n${f.message}\n${g.text}")
@@ -414,11 +414,11 @@ private mica_run(t: MicaTest, files: TestFiles, members: Buf[AsmFile], v: MicaVa
     files_beneath(dir, "", left)
 
     remove_dir_all(dir).unwrap()
-    MicaOutcome(from_utf8_unchecked(r.output.view()), from_utf8_unchecked(r.errors.view()), if r.aborted then 134 else r.status & 0xFF,
+    YalibcOutcome(from_utf8_unchecked(r.output.view()), from_utf8_unchecked(r.errors.view()), if r.aborted then 134 else r.status & 0xFF,
         shown(left))
-end mica_run
+end yalibc_run
 
-// The library build of `MICA_BUILDS`' bit `build` for `target` (made for that build), with the
+// The library build of `YALIBC_BUILDS`' bit `build` for `target` (made for that build), with the
 // peephole pass when `optimize`: the whole of `libc.b8a`; the same with the core's own C in place of
 // each member the port supplies; or the small math tier's.
 private build_members(build: u8, optimize: bool, target: Target) -> Buf[AsmFile] =
@@ -428,12 +428,12 @@ private build_members(build: u8, optimize: bool, target: Target) -> Buf[AsmFile]
 // the failures, each naming its file, the variant and any build but the default, and showing how it
 // ended and how it was to end, and how many runs there were. Each build is made once a variant, and
 // only where a program runs over it.
-run_mica(tests: Buf[MicaTest], headers: TestFiles) -> (Buf[string], u64)
+run_yalibc(tests: Buf[YalibcTest], headers: TestFiles) -> (Buf[string], u64)
     var failures: Buf[string] = buf()
     var runs: u64 = 0
 
-    for (build, bit) in MICA_BUILDS
-        for v in mica_variants()
+    for (build, bit) in YALIBC_BUILDS
+        for v in yalibc_variants()
             var members: Option[Buf[AsmFile]] = None
             val plain = variant_target(v.int_size, v.signed_char, v.double_size)
             val target = if bit == 4 then small_math_target(plain) else plain
@@ -442,7 +442,7 @@ run_mica(tests: Buf[MicaTest], headers: TestFiles) -> (Buf[string], u64)
             for t in tests
                 if t.builds & bit == 0 then continue
 
-                val want = mica_wanted(t, v) match
+                val want = yalibc_wanted(t, v) match
                     Some(w) -> w
                     None -> continue
 
@@ -461,14 +461,14 @@ run_mica(tests: Buf[MicaTest], headers: TestFiles) -> (Buf[string], u64)
 
                 if members.is_none() then members = Some(build_members(bit, v.optimize, target))
 
-                val got = mica_run(t, files, members.unwrap(), v, target)
+                val got = yalibc_run(t, files, members.unwrap(), v, target)
                 var after: Buf[(string, string)] = buf()
 
                 for f in t.after do after.push((f.path, from_utf8_unchecked(f.bytes)))
 
-                val wanted = MicaOutcome(want, t.err, t.exit, shown(after))
+                val wanted = YalibcOutcome(want, t.err, t.exit, shown(after))
 
                 if got != wanted then failures.push(s"${t.name}.c, ${label}:\n  got:  ${got.legible()}\n  want: ${wanted.legible()}")
 
     (failures, runs)
-end run_mica
+end run_yalibc

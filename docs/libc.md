@@ -1,9 +1,9 @@
-# mica, the Bitty8 C library
+# yalibc, the Bitty8 C library
 
-**mica** is a small freestanding-plus C library: enough for the test corpus, small programs and
+**yalibc** is a small freestanding-plus C library: enough for the test corpus, small programs and
 games. It is a portable core of plain C99 with a port for each target (§ Porting); Bitty8's port
-follows `abi.md`, and this document describes the library as Bitty8 builds it. mica's sources are a
-repository of their own, [`edadma/mica`](https://github.com/edadma/mica) (ISC license), which Bitty8
+follows `abi.md`, and this document describes the library as Bitty8 builds it. yalibc's sources are a
+repository of their own, [`edadma/yalibc`](https://github.com/edadma/yalibc) (ISC license), which Bitty8
 carries as the git submodule `libc/`, pinned at the commit it builds and tests (`README.md` § Getting
 the source); this document stays with Bitty8. Three archives ship:
 
@@ -56,7 +56,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `stddef.h` | `size_t`, `ptrdiff_t`, `wchar_t` (the unsigned type 16 bits wide, `abi.md` § Data types), `NULL`, `offsetof`; C11's `max_align_t` (§ C11's additions) |
 | `stdalign.h` | C11's `alignas`, `alignof`, `__alignas_is_defined`, `__alignof_is_defined` (§ C11's additions) |
 | `stdnoreturn.h` | C11's `noreturn` (§ C11's additions) |
-| `complex.h` | **not installed.** mica has it (C11 §7.3), but b8cc has no complex types and defines `__STDC_NO_COMPLEX__`, which lets an implementation leave the header out (§6.10.8.3); none of its functions is a member of `libc.b8a`. mica tests it with host clang (§ Testing) |
+| `complex.h` | **not installed.** yalibc has it (C11 §7.3), but b8cc has no complex types and defines `__STDC_NO_COMPLEX__`, which lets an implementation leave the header out (§6.10.8.3); none of its functions is a member of `libc.b8a`. yalibc tests it with host clang (§ Testing) |
 | `uchar.h` | C11's `char16_t`, `char32_t`, `size_t`, `mbstate_t`, `mbrtoc16`, `c16rtomb`, `mbrtoc32`, `c32rtomb` (§ Unicode characters) |
 | `threads.h` | C11's threads over the one thread a program has: `thrd_`, `mtx_`, `cnd_`, `tss_` and `call_once`, `thread_local`, `ONCE_FLAG_INIT`, `TSS_DTOR_ITERATIONS` (§ Threads) |
 | `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically, as `signal.h` declares it; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int`, as `wchar.h` and `wctype.h` declare it), `INT8_C` … `UINTMAX_C` |
@@ -164,7 +164,7 @@ compiled either way: the comparisons are of `unsigned char`, `strchr` and `strrc
 with `char`, and a negative value given to a ctype function (a plain `char` from 0x80 up, passed
 without the `unsigned char` cast C asks for) is in no class, as the byte is.
 
-`stdlib.h` has `NULL`, `size_t`, `wchar_t` (the type `stddef.h` names, each header guarded by `__MICA_WCHAR_T` so both may be included, C99 §7.20p2), `div_t`, `ldiv_t`, `lldiv_t`, `EXIT_SUCCESS` (0), `EXIT_FAILURE` (1), `RAND_MAX`
+`stdlib.h` has `NULL`, `size_t`, `wchar_t` (the type `stddef.h` names, each header guarded by `__YALIBC_WCHAR_T` so both may be included, C99 §7.20p2), `div_t`, `ldiv_t`, `lldiv_t`, `EXIT_SUCCESS` (0), `EXIT_FAILURE` (1), `RAND_MAX`
 (32767) and `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`,
 `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`,
 `free`, `calloc`, `realloc` (§ Memory allocation), `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`,
@@ -175,12 +175,12 @@ leaving `errno` alone (§7.20.4.6 leaves that value to the implementation). `ato
 `atol` and `atoll` skip `isspace` bytes, take one `+` or `-`, and read decimal digits up to the first byte that
 is not one; no digits give 0, and a value outside `int` (`long`, `long long`) is undefined (C99 §7.20.1).
 `strtoll` and `strtoull` read as `strtol` and `strtoul` do, in 64 bits, through their own core,
-`__mica_strtoll`, so a program converting to `long` links no 64-bit code; out of range they answer
+`__yalibc_strtoll`, so a program converting to `long` links no 64-bit code; out of range they answer
 `LLONG_MAX` or `LLONG_MIN` and `ULLONG_MAX`. `inttypes.h`'s `strtoimax` and `strtoumax` are calls of
 them, and `imaxabs` and `imaxdiv` are `llabs` and `lldiv` over `intmax_t`, each its own member. Both
 cores, and `strtod`'s, also read a wide string for `wchar.h`'s `wcstol` and its fellows (§ Multibyte
 and wide characters).
-`strtol` and `strtoul` share one internal member, `__mica_strto`, which reads C99 §7.20.1.4's subject
+`strtol` and `strtoul` share one internal member, `__yalibc_strto`, which reads C99 §7.20.1.4's subject
 sequence: white space, a sign, then digits of the base — base 0 reads `0x` or `0X` as 16, a leading
 `0` as 8, else 10, and base 16 may begin with `0x` — where a `0x` with no hexadecimal digit after it
 is the subject `0`. The end pointer, when given, is left past the subject, or at the string itself
@@ -193,7 +193,7 @@ numerator's sign. `qsort` is a heapsort — O(n log n)
 comparisons on any input, no recursion, no memory beyond its frame — so equal elements may end in
 any order; `bsearch` passes the key as the first argument of every comparison (C99 §7.20.5.1).
 
-**POSIX.1-2024.** Beside C99, mica has the functions of POSIX.1-2024 that need no system (§ POSIX
+**POSIX.1-2024.** Beside C99, yalibc has the functions of POSIX.1-2024 that need no system (§ POSIX
 strings, § The environment, § Memory streams, § POSIX input and output, § Byte order, § Internet
 addresses, § Path names, § Search tables, § Pattern matching, § Regular expressions, § Command
 options, § Descriptors, § Clocks and sleeping, § File status, and the additions to
@@ -201,7 +201,7 @@ options, § Descriptors, § Clocks and sleeping, § File status, and the additio
 strict-ISO mode, so their declarations are not hidden behind a feature-test macro: a C99 header
 declares them always, as glibc's does by default. Each is its own member, so a program calling none
 of them links what it linked before them, but for the memory streams' door into the stream core
-(§ Memory streams), one byte of `.text` in each of `__mica_flush` and `__mica_get`.
+(§ Memory streams), one byte of `.text` in each of `__yalibc_flush` and `__yalibc_get`.
 
 Not provided: `fenv.h` and any locale but "C"; of POSIX, everything that needs a system no stub
 serves (sockets, processes, and of `unistd.h` and `fcntl.h` all but § Descriptors' functions and
@@ -214,7 +214,7 @@ are absent too.
 
 ## Testing
 
-The library's tests are in two places. **mica's own suite is in mica's repository**, under
+The library's tests are in two places. **yalibc's own suite is in yalibc's repository**, under
 `libc/tests/` (`libc/tests/README.md`): a C program `tests/<area>/<name>.c` and beside it the exact
 stdout it must print (`<name>.out`, or `<name>.int16.out` and `<name>.int32.out` where the widths of
 `int` differ), its exit status (`.exit`, 134 for an abort), its stdin (`.in`), its stderr (`.err`,
@@ -224,24 +224,24 @@ its root starts with and ends with (`<name>.files/`, `<name>.after/`), a refusal
 plain `char` (`.signed-char.out`) where it is run that way too, and the calendar time it runs at
 (`.time`); the headers at the top of `tests/` (`test.h`, the `*_prelude.h` files) are the programs'
 helpers. An area with a `host-links` file (`complex/`, which needs what b8cc lacks, and `mathhost/`, the
-float members at an LP64 host's 64-bit `long`, its `.out` files what Bitty8 prints) is mica's **host
-runner**'s alone (`libc/tests/README.md` § The host runner): host clang compiles it over mica's own
-headers and members and runs it natively; Bitty8's runner skips it, and `tests_mica.sysl`'s
-`mica_the_host_runner_passes_every_program` runs the host runner and pins its count of programs
-(`MICA_HOST_PROGRAMS`). Nothing in `tests/` names Bitty8, so another toolchain can run the same suite with a runner
+float members at an LP64 host's 64-bit `long`, its `.out` files what Bitty8 prints) is yalibc's **host
+runner**'s alone (`libc/tests/README.md` § The host runner): host clang compiles it over yalibc's own
+headers and members and runs it natively; Bitty8's runner skips it, and `tests_yalibc.sysl`'s
+`yalibc_the_host_runner_passes_every_program` runs the host runner and pins its count of programs
+(`YALIBC_HOST_PROGRAMS`). Nothing in `tests/` names Bitty8, so another toolchain can run the same suite with a runner
 of its own; what is the Bitty8 port's — its stubs, its heap's layout over `_sbrk`, its console, its
 sandbox, its headers' values — is in `libc/arch/bitty8/tests/`, in the same format. Expected values
 the tests used to compute in sysl — `ctype.h`'s classes, the `rand_r` and `drand48` sequences, the
-printf, strtod, `math.h` and transcendental vectors — are computed by mica's oracles, the sysl
+printf, strtod, `math.h` and transcendental vectors — are computed by yalibc's oracles, the sysl
 programs of `libc/tests/gen/`, and committed as `.out` files (`libc/tests/README.md` § The oracles).
 
-Bitty8's runner is `libccheck/…/mica_tests.sysl`: the files are read into the test binary while it
-is compiled (`embed_dir`, which `libc_sources.sysl` keeps out of the toolchain's own copy of mica),
+Bitty8's runner is `libccheck/…/yalibc_tests.sysl`: the files are read into the test binary while it
+is compiled (`embed_dir`, which `libc_sources.sysl` keeps out of the toolchain's own copy of yalibc),
 `tests/` and `arch/bitty8/tests/` alone of `arch/`; each program is compiled by `cc` under its own
 name and run over the whole of `libc.b8a` in every variant below, each library built once for all of
 them, beneath a fresh root holding its `.files/` where it has one, and every program whose stdout,
 stderr, status or files differ is named with what it did beside what it was to do, compared as
-bytes. The number of programs, of runs and of each kind is pinned (`tests_mica.sysl`), so a test that
+bytes. The number of programs, of runs and of each kind is pinned (`tests_yalibc.sysl`), so a test that
 vanishes from `libc/tests/` fails the suite, as does a file the format does not know, a program with
 no `.out` and an expectation with no program.
 
@@ -279,7 +279,7 @@ output, each test for the reason given:
   `docs/abi.md`), `lib_malloc_evens_an_odd_heap_start` (where the link puts `__heap_start`),
   `jmp_longjmp_gives_back_y` (Bitty8 assembly, holding `b8cc`'s register convention),
   `lib_localeconv_follows_the_units_char` (it mixes two configurations, a property of `b8cc`'s sysroot);
-- **the hosted tests** (`tests_hosted.sysl`), and the runner's own (`mica_…`, `tests_mica.sysl`).
+- **the hosted tests** (`tests_hosted.sysl`), and the runner's own (`yalibc_…`, `tests_yalibc.sysl`).
 
 The tests in `libccheck/` are their own workspace member (module
 `sh.sysl.bitty8.libccheck`), apart from the compiler's in `cc/`. They build `libc.b8a` from every
@@ -308,18 +308,18 @@ is one of three things:
 The transcendental functions are held to fixed vectors of their own (§ Transcendental functions), the
 float ones also to vectors of their own methods (§ The float forms): each expected result the
 correctly rounded float, from a reference computed once far beyond a float's halfway points. The
-programs check themselves and print a report, which mica's `transcend/` holds whole (written by
+programs check themselves and print a report, which yalibc's `transcend/` holds whole (written by
 `libc/tests/gen/transcend.sysl`). That a program of float functions links no double arithmetic is
 checked on the linked program itself.
 
 The portable core is tested alone as well (§ Porting): the hardest printf and strtod programs, and
-mica's `arch/bitty8/tests/port/` program running each inner loop against values worked by hand, name
+yalibc's `arch/bitty8/tests/port/` program running each inner loop against values worked by hand, name
 the `portable` build too, and are held to the same expected output over it; `tests_libc_port.sysl`
 holds which members the port replaces.
 
 ## Porting
 
-mica is a portable core and a port for each target. The core is plain C99 and reads nothing of its
+yalibc is a portable core and a port for each target. The core is plain C99 and reads nothing of its
 target but the headers and the compiler's predefined macros; every port-specific fact reaches it
 through one internal header, `__port.h`, and the public header templates' `@NAME@`s.
 
@@ -327,13 +327,13 @@ through one internal header, `__port.h`, and the public header templates' `@NAME
 | --- | --- |
 | `libc/include/` | the public headers, as templates: a `@NAME@` is written in by the port's sysroot builder (`b8cc --make-sysroot`, `header_values`) — `int`'s width, the types of `size_t`, `intptr_t` and `int16_t`, the limits that go with them, `BUFSIZ`, `FOPEN_MAX`, `FILENAME_MAX`, and `@CONFIG_HEADER@`, the port's configuration header that each written-in header includes |
 | `libc/src/<header>/` | `ctype/`, `string/`, `strings/`, `stdlib/`, `stdio/`, `assert/`, `inttypes/`, `math/`, `signal/`, `locale/`, `time/`, `wchar/`, `wctype/`, `uchar/`, `endian/`, `arpa/`, `netinet/`, `libgen/`, `search/`, `fnmatch/`, `regex/`, `unistd/`, `fcntl/`, `sys/` (`sys/stat.h`'s): the functions of that header, one to a file, with the internals only it uses (`stdlib/__heap.h` and strtod's core and loops, `signal/__signal.h`, `time/__time.h` with the calendar's core and the names, `stdio/`'s stream core, formatter and its loops, `math/__math.h` and the transcendental kernels) |
-| `libc/src/internal/` | what several headers share: `__fp.h` (a double's and a float's bits, the work area, the structs of the inner loops), `__stdio.h` (the stream flags, the sink, the formatter's hook), `__mica_pack.c`, `__mica_unpack.c` and `__mica_fpwork.c` |
+| `libc/src/internal/` | what several headers share: `__fp.h` (a double's and a float's bits, the work area, the structs of the inner loops), `__stdio.h` (the stream flags, the sink, the formatter's hook), `__yalibc_pack.c`, `__yalibc_unpack.c` and `__yalibc_fpwork.c` |
 | `libc/arch/bitty8/` | the Bitty8 port: `include/` (`errno.h`, `fcntl.h`, `setjmp.h`, `sys/b8stubs.h`), `src/__port.h`, the assembly members in `src/`, and `src/int32/`, the members a 32-bit `int` needs instead |
 
 A core source includes the public headers as `<…>` and the internal ones by name (`"__fp.h"`,
 `"__stdio.h"`, `"__heap.h"`, `"__math.h"`, `"__signal.h"`, `"__time.h"`, `"__port.h"`), found beside it or on the include path, so
 a build compiles each source with `libc/src/internal/`, the header's own directory and the port's
-`src/` on that path. Every internal name of the core begins `__mica_` (`__MICA_` for a macro); a
+`src/` on that path. Every internal name of the core begins `__yalibc_` (`__YALIBC_` for a macro); a
 port's own names keep its prefix — Bitty8's are `__b8_` (`__b8_errno`, `__b8_word`, `__b8_abi_int32`).
 
 The core assumes what C99 lets it vary: `char` is 8 bits, an integer is two's complement, `long long`
@@ -344,10 +344,10 @@ either (§ Configuration), and `int` 16 or 32 bits.
 **What a port supplies.** Newlib's syscall layer is the model:
 
 1. **`__port.h`**, which the core includes and no other header of the port's: the system stubs'
-   declarations and `_open`'s `O_` flags, and three macros, `__MICA_CONFIG_STREAM_BUFFER` (the bytes of
+   declarations and `_open`'s `O_` flags, and three macros, `__YALIBC_CONFIG_STREAM_BUFFER` (the bytes of
    stdin's and stdout's static buffers and of a buffer `fopen` takes from `malloc`),
-   `__MICA_CONFIG_SINK_BUFFER` (the bytes printf gathers before putting them on the stream) and
-   `__MICA_CYCLES_PER_SECOND` (what `_clock` counts in a second, a multiple of `CLOCKS_PER_SEC`, 1000,
+   `__YALIBC_CONFIG_SINK_BUFFER` (the bytes printf gathers before putting them on the stream) and
+   `__YALIBC_CYCLES_PER_SECOND` (what `_clock` counts in a second, a multiple of `CLOCKS_PER_SEC`, 1000,
    and at most 18,446,744,073, so that `clock_gettime`'s nanoseconds are exact, § Clocks and sleeping).
    Bitty8's includes `sys/b8stubs.h`, maps the first two onto `b8config.h`'s tunables and gives the
    nominal clock, 300,000 (`bitty8.md` §5, Timing).
@@ -358,9 +358,9 @@ either (§ Configuration), and `int` 16 or 32 bits.
    sleeping EINVAL). Bitty8 supplies them in an archive of
    their own (`libb8host.b8a`, from `sys/hosted/`, or `sys/none/`'s for a sysroot with no host).
    The stream core calls `_write`, `_read`, `_lseek` and `_close` through four pointers,
-   `__mica_write`, `__mica_read`, `__mica_lseek` and `__mica_close`, each set to its stub statically,
-   which the memory streams replace (§ Memory streams); `__port.h`'s `__MICA_SYS_INT` and
-   `__MICA_SYS_UINT` name the stubs' word types, so the core can declare the pointers. `_exit` takes
+   `__yalibc_write`, `__yalibc_read`, `__yalibc_lseek` and `__yalibc_close`, each set to its stub statically,
+   which the memory streams replace (§ Memory streams); `__port.h`'s `__YALIBC_SYS_INT` and
+   `__YALIBC_SYS_UINT` name the stubs' word types, so the core can declare the pointers. `_exit` takes
    an `int`, as POSIX's `unistd.h` declares it, the one stub that is also a POSIX function
    (§ Descriptors).
 3. **`errno.h`**: `errno` as a modifiable `int` lvalue the stubs store into, and the `E` numbers the
@@ -379,26 +379,26 @@ either (§ Configuration), and `int` 16 or 32 bits.
 the build leaves the core's source out (`libc_c_sources`, `libc_port_overrides`). The core's own C
 for each is in `libc_replaceable_sources`:
 
-- **`__mica_float_hook`**, the pointer through which `__format` reaches the floating formatter. The
+- **`__yalibc_float_hook`**, the pointer through which `__format` reaches the floating formatter. The
   core's is an ordinary reference, so a program that links `__format` links the formatter too. A port
   whose linker has weak imports defines it as a weak reference instead, and has its compiler import
-  `__mica_format_float` into a unit that may print a floating value; a program printing only integers
-  then links none of the formatter (Bitty8's `__mica_float_hook.s`, § Floating conversions).
-- **`__mica_scan_hook`**, the same for the scanf family: the pointer through which `__mica_scan`
-  reaches `__mica_scan_float`, the floating conversions, which a compiler imports into a unit that may
-  read a floating value (Bitty8's `__mica_scan_hook.s`, § Formatted input). **`__mica_wscan_hook`**
-  is the same for the wscanf family's `__mica_wscan_float`.
-- **`__mica_wide_hook`** and **`__mica_scan_wide_hook`**, the same for the printf family's `%lc` and
-  `%ls` (`__mica_format_wide`) and the scanf family's `%lc`, `%ls` and `%l[` (`__mica_scan_wide`): a
+  `__yalibc_format_float` into a unit that may print a floating value; a program printing only integers
+  then links none of the formatter (Bitty8's `__yalibc_float_hook.s`, § Floating conversions).
+- **`__yalibc_scan_hook`**, the same for the scanf family: the pointer through which `__yalibc_scan`
+  reaches `__yalibc_scan_float`, the floating conversions, which a compiler imports into a unit that may
+  read a floating value (Bitty8's `__yalibc_scan_hook.s`, § Formatted input). **`__yalibc_wscan_hook`**
+  is the same for the wscanf family's `__yalibc_wscan_float`.
+- **`__yalibc_wide_hook`** and **`__yalibc_scan_wide_hook`**, the same for the printf family's `%lc` and
+  `%ls` (`__yalibc_format_wide`) and the scanf family's `%lc`, `%ls` and `%l[` (`__yalibc_scan_wide`): a
   compiler imports each into a unit that may reach such a conversion, and a program converting no wide
-  character links neither (Bitty8's `__mica_wide_hook.s` and `__mica_scan_wide_hook.s`, § Formatted
+  character links neither (Bitty8's `__yalibc_wide_hook.s` and `__yalibc_scan_wide_hook.s`, § Formatted
   output, § Formatted input). The wide functions call them directly.
-- **The inner loops** `__mica_halve12` and `__mica_quadruple` (the formatter's) and
-  `__mica_big_mul10`, `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half` (strtod's), each
+- **The inner loops** `__yalibc_halve12` and `__yalibc_quadruple` (the formatter's) and
+  `__yalibc_big_mul10`, `__yalibc_big_mul125`, `__yalibc_big_sub` and `__yalibc_big_half` (strtod's), each
   with the contract its C states, over the structs of `__fp.h`. Bitty8's are assembly, because at a
   32-bit `int` the C does every step in 32-bit arithmetic, some five times slower.
-- **`__mica_wait_until`**, the wait `clock_nanosleep`, `nanosleep` and `sleep` make (§ Clocks and
-  sleeping): `int __mica_wait_until(clockid_t clock_id, const struct timespec *until)` returns once
+- **`__yalibc_wait_until`**, the wait `clock_nanosleep`, `nanosleep` and `sleep` make (§ Clocks and
+  sleeping): `int __yalibc_wait_until(clockid_t clock_id, const struct timespec *until)` returns once
   `clock_id`, `CLOCK_REALTIME` or `CLOCK_MONOTONIC`, reads `*until` or later — an absolute time,
   `tv_sec` 0 or more and `tv_nsec` within [0, 1e9), a relative request arriving as the clock's reading
   plus the interval — answering 0, or an error number, which `clock_nanosleep` answers (EINVAL where
@@ -406,25 +406,25 @@ for each is in `libc_replaceable_sources`:
   the whole wait; a port's may be a sleep of its system's or a low-power wait. Bitty8 builds the
   core's (an ordinary member, not in `libc_replaceable_sources`), and a program may define its own,
   which then takes the member's place as any program's definition does.
-- **`__mica_fstat`**, the status `fstat`, `stat` and `lstat` give (§ File status):
-  `int __mica_fstat(int fd, struct stat *st)` writes `*st` with the status of the file open at `fd`
+- **`__yalibc_fstat`**, the status `fstat`, `stat` and `lstat` give (§ File status):
+  `int __yalibc_fstat(int fd, struct stat *st)` writes `*st` with the status of the file open at `fd`
   and answers 0, or answers an error number (EBADF for an fd that is not open) with `*st` untouched;
   it may change `errno`, which `fstat` restores on success and sets to the error number on failure.
   The core's learns what `_isatty` and `_lseek` can say — a terminal, a pipe, or a regular file and its
   size, the offset set back — and gives fixed values for the rest; a port whose system keeps its
-  files' status supplies its own. Bitty8 builds the core's, as for `__mica_wait_until`, and a program
+  files' status supplies its own. Bitty8 builds the core's, as for `__yalibc_wait_until`, and a program
   may define its own.
 
 **Sources built twice.** The formatted functions' cores serve both widths from one text: `__format.c`,
-`__mica_scan.c` and `__mica_scan_float.c` are written over the names `__stdio.h` gives a source built
-twice — `__MICA_CHAR` (a format's character), `__MICA_UCHAR`, `__MICA_SINK`, `__MICA_SCAN` and the
-functions' names — and compiled a second time with `__MICA_WIDE_BUILD` defined, into members of their
-own: `__mica_wformat`, `__mica_wscan` and `__mica_wscan_float`, the wprintf and wscanf families' cores,
-which read a wide format, write wide characters (`struct __mica_wsink`, through `fputwc` for a stream)
-and read them (`struct __mica_wscan`, through `fgetwc` and `ungetwc`). `strftime.c` is built twice the
+`__yalibc_scan.c` and `__yalibc_scan_float.c` are written over the names `__stdio.h` gives a source built
+twice — `__YALIBC_CHAR` (a format's character), `__YALIBC_UCHAR`, `__YALIBC_SINK`, `__YALIBC_SCAN` and the
+functions' names — and compiled a second time with `__YALIBC_WIDE_BUILD` defined, into members of their
+own: `__yalibc_wformat`, `__yalibc_wscan` and `__yalibc_wscan_float`, the wprintf and wscanf families' cores,
+which read a wide format, write wide characters (`struct __yalibc_wsink`, through `fputwc` for a stream)
+and read them (`struct __yalibc_wscan`, through `fgetwc` and `ungetwc`). `strftime.c` is built twice the
 same way, its second build `wcsftime`, over names of its own (`CHAR`, `T`, `STRFTIME`). Where the builds differ the text
-says so under `#ifdef __MICA_WIDE_BUILD`: the sink's `put`, the wide build's c and s, which it always
-hands to `__mica_format_wide`, and the scanf store. The narrow members are compiled as before the wide
+says so under `#ifdef __YALIBC_WIDE_BUILD`: the sink's `put`, the wide build's c and s, which it always
+hands to `__yalibc_format_wide`, and the scanf store. The narrow members are compiled as before the wide
 build existed, so a program of the narrow functions links none of the wide code. The build names each
 second build as a source of its own with its defines (`variant` in `libc_sources.sysl`: the path it is
 read from, the member's name, the names defined, as `-D` defines them); a port's build does the same
@@ -440,7 +440,7 @@ header, each C source with whether it is binary64-only, the internal headers and
 in member order, which is not the order of the paths (`libc_include`, `libc_c_sources` and the lists
 under it, `LIBC_INTERNAL_HEADERS`, `libc_port_required_paths`, `libc_port_override_paths`); a source
 built twice is named once for each member. The bytes
-come from `libc/`'s directories read whole while the compiler is compiled (`MICA`, an `embed_dir`), a
+come from `libc/`'s directories read whole while the compiler is compiled (`YALIBC`, an `embed_dir`), a
 name with no file panicking with its path. The suite holds every file under them to being read by
 some configuration of the library, and read once (`tests_libc_files.sysl`), so a source added to the
 tree is listed in the same change.
@@ -454,7 +454,7 @@ alone. `errno.h` is the port's header (§ Porting), since the word and the numbe
 defines (78), with Linux's numbers. EWOULDBLOCK is EAGAIN's (11) and ENOTSUP EOPNOTSUPP's (95), the
 sharing POSIX allows and Linux has; the STREAMS names POSIX.1-2024 dropped (ENODATA, ENOSR, ENOSTR,
 ETIME) and EDEADLOCK are not defined. A host's numbers differ (macOS's `ENOTEMPTY` is 66), so the
-test holds `errno.h` to that table, read from the document itself, not to host clang, and mica's
+test holds `errno.h` to that table, read from the document itself, not to host clang, and yalibc's
 `tests/posix_errno/` prints each name's value.
 
 `sys/b8stubs.h` declares the stubs and `_open`'s `O_` flags. It is Bitty8's own header rather than
@@ -478,7 +478,7 @@ and EAFNOSUPPORT ("Address family not supported by protocol family", 97), which 
 
 ## Streams
 
-`stdio.h`'s streams are C over the stubs: a `FILE` is a slot of one static table, `__mica_files`, of
+`stdio.h`'s streams are C over the stubs: a `FILE` is a slot of one static table, `__yalibc_files`, of
 `FOPEN_MAX` (8 by default) slots, the emulator's number of descriptors (`abi.md` § System calls),
 since every stream holds one. `stdin`, `stdout` and `stderr` are its first three slots, open on fds
 0, 1 and 2 from the start; no `FILE` is ever allocated. `BUFSIZ` is 256 by default, C99's least
@@ -539,10 +539,10 @@ families' — wide-oriented. The other kind then fails on it: a wide operation o
 byte one on a wide stream, answers its failure (`EOF`, `WEOF`, a null pointer or a negative value),
 sets the error indicator and EBADF, and moves nothing. `fwide(f, mode)` asks with 0, and with a
 positive or a negative mode orients a stream that has none; it never changes an orientation. Only
-`freopen` clears one (its `fopen` starts the slot afresh). The two flags are `__MICA_BYTE` and
-`__MICA_WIDE`, which `__mica_put` and `__mica_in`, the byte paths every byte operation goes through,
-test and set; a wide operation clears `__MICA_WIDE` while it runs, so those paths serve it, and sets
-it again after (`__mica_wide`, `__MICA_WIDE_END`). A wide stream reads and writes the "C" locale's
+`freopen` clears one (its `fopen` starts the slot afresh). The two flags are `__YALIBC_BYTE` and
+`__YALIBC_WIDE`, which `__yalibc_put` and `__yalibc_in`, the byte paths every byte operation goes through,
+test and set; a wide operation clears `__YALIBC_WIDE` while it runs, so those paths serve it, and sets
+it again after (`__yalibc_wide`, `__YALIBC_WIDE_END`). A wide stream reads and writes the "C" locale's
 UTF-8 a byte at a time through `mbrtowc` and `wcrtomb`, with its own `mbstate_t`, the `state` every
 `FILE` holds (3 bytes): a character the buffer cuts, in either direction, is read or written whole,
 and one a failed read leaves unfinished waits in the state for the next call. An encoding error — a
@@ -572,7 +572,7 @@ with `main`'s result, so returning from `main` flushes too (`runtime.md` § Star
 flushing it calls the functions **`atexit`** registered, the last registered first (§7.20.4.3), so
 what they write is flushed with the rest; one registered while they run is called next. `atexit`
 takes 32, the least C99 allows (§7.20.4.2), and refuses a 33rd with −1; its table and count are its
-own member's, which hands `exit` the loop through the pointer `__mica_exit_hook` at the first
+own member's, which hands `exit` the loop through the pointer `__yalibc_exit_hook` at the first
 registration, so a program that registers nothing carries only `exit`'s test of that pointer.
 **`abort`** raises SIGABRT, whose default action calls `_abort` (§ Signals), and **`_Exit`** and
 **`_exit`** end the program at once: none of them calls a registered function or flushes, so
@@ -657,9 +657,9 @@ stopped, round again — with `O_CREAT | O_EXCL`, so the file is never one that 
 as `fopen` does with `wb+`. The file is removed when its stream is closed: by `fclose`, by `freopen`,
 and by `exit` for one still open; an abnormal end (`abort`, `_Exit`) leaves it. It answers the stream,
 or a null pointer with EEXIST when all 1000 names are taken, or with the error of any other refusal
-(EACCES with no root, EMFILE). The stream's slot is marked `__MICA_TMP` and its file's number kept in
+(EACCES with no root, EMFILE). The stream's slot is marked `__YALIBC_TMP` and its file's number kept in
 `tmpfile`'s own member, which hands `fclose` and `exit` the removal through the pointer
-`__mica_close_hook` at its first call, as `atexit` hands `exit` its loop: a program that makes no
+`__yalibc_close_hook` at its first call, as `atexit` hands `exit` its loop: a program that makes no
 temporary file links none of it, and `fclose` and `exit` only test the mark.
 
 ### Formatted output
@@ -672,14 +672,14 @@ stream's error indicator while it runs, so only its own call's failure counts, t
 it was set. `sprintf`, `snprintf` and their `v` forms answer the bytes produced — for `snprintf` and
 `vsnprintf`, the number that would have been with room enough.
 
-`stdio.h` declares the `v` forms over `__mica_va_list`, a `char *` like `stdarg.h`'s `va_list`,
+`stdio.h` declares the `v` forms over `__yalibc_va_list`, a `char *` like `stdarg.h`'s `va_list`,
 because C99 §7.19.1 forbids `stdio.h` to define `va_list` itself. The family is written in C under
 `libc/src/stdio/` — one function to a file, all over one formatting core, `__format.c`, which writes into a
 *sink* (`__stdio.h`): a buffer and the room left in it, and for a stream the stream to put a full
 buffer on.
 
-The streams sit on five internal members, `__mica_files` (the table and the console buffers),
-`__mica_flush`, `__mica_put` (every write, and the buffering modes), `__mica_in` and `__mica_get` (every
+The streams sit on five internal members, `__yalibc_files` (the table and the console buffers),
+`__yalibc_flush`, `__yalibc_put` (every write, and the buffering modes), `__yalibc_in` and `__yalibc_get` (every
 read). The tests hold what is portable — every mode, missing files, reading back, append, truncation,
 the counts at the end of a file, `fgets` across the buffer's edge, `ungetc`, the indicators,
 `fflush(NULL)`, `exit`'s flush, `remove`, `rename`, `perror` and `strerror` — to what host clang over
@@ -713,8 +713,8 @@ root, `abort` — to this section.
   part of a character, and the width counts bytes; `%lc` writes its `wint_t` as `%ls` writes a string
   of that one character, so `%lc` of 0 writes nothing. A character `wcrtomb` refuses — a surrogate —
   is an encoding error: nothing more of the conversion is written, `errno` is EILSEQ, and the call
-  answers a negative value, the rest of its output written. They are `__mica_format_wide`'s, which
-  `__format` reaches through `__mica_wide_hook` as it reaches the floating formatter (§ Porting): b8cc
+  answers a negative value, the rest of its output written. They are `__yalibc_format_wide`'s, which
+  `__format` reaches through `__yalibc_wide_hook` as it reaches the floating formatter (§ Porting): b8cc
   imports it into a unit that may reach one (`cc.md` § The printf family's floating conversions), so a
   program with neither links none of it, nor `wcrtomb`.
 - **A null `%s`** is undefined in C; this library writes `(null)`, cut by a precision like any other
@@ -739,7 +739,7 @@ above.
 ### Formatted input
 
 `fscanf`, `scanf` (on `stdin`), `sscanf` and their `v` forms (C99 §7.19.6.2) are one core,
-`__mica_scan`, over an input that is a stream, read through its buffer as `fgetc` reads it, or a string,
+`__yalibc_scan`, over an input that is a stream, read through its buffer as `fgetc` reads it, or a string,
 whose NUL is its end of file. They answer the number of input items assigned, or `EOF` when an input
 failure — the end of the input, or a failed read — comes before the first conversion. A conversion
 suppressed with `*` is a conversion, `%n` and `%%` are not, so `sscanf("5", "%*d%d", &x)` answers 0
@@ -774,29 +774,29 @@ assigned before it, 0 included.
   fewer characters than its width before the end is a matching failure as well. macOS's sscanf backs up
   over a string as far as it likes (`0x` under `%x` is 0 there); the tests hold this text.
 - **Floating values** are rounded once, as strtod rounds them, by strtod's own core taking the item's
-  characters one at a time as they are read (`__mica_fpbegin`, `__mica_fpdigit` and `__mica_fpend` in
-  `__mica_strtod.c`), so every digit counts however many there are, and `%f` rounds the decimal to a
+  characters one at a time as they are read (`__yalibc_fpbegin`, `__yalibc_fpdigit` and `__yalibc_fpend` in
+  `__yalibc_strtod.c`), so every digit counts however many there are, and `%f` rounds the decimal to a
   float itself, never through a double. Beside a binary32 `double` (`-mdouble=32`) `%lf` and `%Lf` store
   a float.
 - **`%lc`, `%ls` and `%l[`** (§7.19.6.2p12) read multibyte characters, gathered a byte at a time as
   `mbrtowc` reads them, and store each as its wide character, `%ls` and `%l[` a null wide character
   after them; the width counts bytes, so `%5lc` of `é€` stores two. A byte no character begins or
   continues, and a character the width or the end of the input cuts, is an encoding error, which is an
-  input failure (§7.19.6.2p4) with EILSEQ. They are `__mica_scan_wide`'s, reached through
-  `__mica_scan_wide_hook`, which b8cc imports for a unit that may reach one; without it they are matching
+  input failure (§7.19.6.2p4) with EILSEQ. They are `__yalibc_scan_wide`'s, reached through
+  `__yalibc_scan_wide_hook`, which b8cc imports for a unit that may reach one; without it they are matching
   failures.
 - **Absent**: `L` before an integer
   conversion stores a `long long`. A scan list with no closing `]`, or a conversion outside the set, is
   a matching failure (C99 leaves both undefined).
 
-**What a program pays.** `__mica_scan` reaches the floating conversions, `__mica_scan_float`, only
-through `__mica_scan_hook`, a 2-byte assembly member holding `.word __mica_scan_float` behind a weak
+**What a program pays.** `__yalibc_scan` reaches the floating conversions, `__yalibc_scan_float`, only
+through `__yalibc_scan_hook`, a 2-byte assembly member holding `.word __yalibc_scan_float` behind a weak
 import, as `__format` reaches printf's (§ Floating conversions; the core's own definition, for a port
-without weak imports, is an ordinary reference, § Porting). b8cc imports `__mica_scan_float` into a unit
+without weak imports, is an ordinary reference, § Porting). b8cc imports `__yalibc_scan_float` into a unit
 that may reach one (`cc.md` § The printf family's floating conversions), which pulls in strtod's core,
 its work area and its rounding. A program reading only integers, strings and scan sets links none of
 them, and a floating conversion in it — possible only through a call the compiler did not see — is a
-matching failure. The same holds for `%lc`, `%ls` and `%l[`, which pull in `__mica_scan_wide` and
+matching failure. The same holds for `%lc`, `%ls` and `%l[`, which pull in `__yalibc_scan_wide` and
 `mbrtowc`. With a 16-bit `int`, a program calling `sscanf("-1234", "%d", &a)` links 2615 bytes
 of the library's `.text` and runs 2192 instructions; `sscanf("1.25", "%f", &f)` links 10985 (strtod's
 core with it) and runs 21229; `scanf("%d", &a)` links 2612. With a 32-bit `int` they are 6066 bytes
@@ -813,12 +813,12 @@ Every floating member works on bits: a double is binary64 and a float binary32 (
 types), and `long double` is binary64 too, so each `l` function and `strtold` is its double function
 under a second name, an assembly member of one `JMP` (`libc_sources.sysl`'s `ALIASES`), passed and
 returned exactly as a double is. Two internal members carry what the exact computations share:
-`__mica_unpack` writes a finite nonzero double as m · 2^e with m's bit 52 set, a subnormal normalized,
-and `__mica_pack` rounds an exact value q · 2^e — q a 64-bit integer with any bits below it jammed into
+`__yalibc_unpack` writes a finite nonzero double as m · 2^e with m's bit 52 set, a subnormal normalized,
+and `__yalibc_pack` rounds an exact value q · 2^e — q a 64-bit integer with any bits below it jammed into
 its last — once, to nearest with ties to even, into binary64 or binary32, the subnormals included,
 and sets errno by § Range errors. strtod, strtof, fma, sqrt and scalbn end in it, so each rounds once.
 The float functions have twins of their own in 32-bit integers, which link nothing of a double:
-`__mica_unpackf` writes a finite nonzero float as m · 2^e with m's bit 23 set, and `__mica_packf`
+`__yalibc_unpackf` writes a finite nonzero float as m · 2^e with m's bit 23 set, and `__yalibc_packf`
 rounds q · 2^e, q a 32-bit integer, once into binary32 with the same errors; fmaf, sqrtf, scalbnf and
 the float functions' scalings end in it (§ The float forms).
 
@@ -853,13 +853,13 @@ digit its top four bits and the remainder its low twelve, all within 16 bits; th
 exactly twelve more digits, which the same loop writes after twelve zero digits put after the
 number. A quotient digit is never written after the digit it came from, so the work is in place,
 and leading zeros move the point. A final division by what is left of 2^-e (1 to 11 bits) finishes it.
-The two inner loops — `__mica_halve12` and `__mica_quadruple` — take a pointer to a struct of
+The two inner loops — `__yalibc_halve12` and `__yalibc_quadruple` — take a pointer to a struct of
 pointers and shorts (`libc/src/internal/__fp.h`). The core has them in C (`libc/src/stdio/`), and the
 Bitty8 port supplies them in assembly (§ Porting), so they run alike at either width of `int`; in C, a
 32-bit `int` makes every step 32-bit arithmetic, some five times slower.
 
 **Memory.** A double's expansion has at most 767 significant digits (the subnormal just below
-`DBL_MIN`), and an integer part at most 309, so the digits fit `__mica_fpwork`, a 784-byte array in
+`DBL_MIN`), and an integer part at most 309, so the digits fit `__yalibc_fpwork`, a 784-byte array in
 `.bss` (a member of its own, shared with strtod and linked only with one of them), with a division's
 twelve digits in hand; the limbs lie in its upper half. The formatter's own frame is 88 bytes and its
 deepest call, through a division, about 120 bytes of stack below `__format`'s. Its static state is
@@ -869,12 +869,12 @@ ten bytes.
 of `int`; `DBL_MAX`, the extreme integer, about 700 000; the largest subnormal, the longest
 expansion, about 1.2 million.
 
-**What a program pays.** `__format` reaches the formatter only through `__mica_float_hook`, which
-the Bitty8 port supplies as a 2-byte assembly member holding `.word __mica_format_float` behind a
+**What a program pays.** `__format` reaches the formatter only through `__yalibc_float_hook`, which
+the Bitty8 port supplies as a 2-byte assembly member holding `.word __yalibc_format_float` behind a
 weak import (`object-format.md` § Linking; the core's own definition, for a port without weak
 imports, is an ordinary reference, § Porting): the import pulls nothing, and is 0 when no unit of the program imports the formatter. b8cc
-writes `.global __mica_format_float` into a unit that may reach a floating conversion (`cc.md` § The
-printf family's floating conversions), and that import pulls the formatter, `__mica_unpack`, the two
+writes `.global __yalibc_format_float` into a unit that may reach a floating conversion (`cc.md` § The
+printf family's floating conversions), and that import pulls the formatter, `__yalibc_unpack`, the two
 loops and the work area. A program printing only integers links none of them — `__format` and the
 2-byte word, nothing more — and a floating conversion in such a program, possible only through a call
 the compiler did not see (an assembly caller), is written as it stands, as a sequence outside the set
@@ -897,19 +897,19 @@ point between two as it was, since each of those has at most 767 significant dig
 value is the integer N · 5^d · 2^d, whose top 64 bits, the rest jammed into the last, are packed. With
 d < 0 it is (N · 2^s / 5^-d) · 2^(d-s): s is chosen so the quotient has 63 or 64 bits, the quotient is
 found by long division one bit at a time, and the remainder's being nonzero is jammed below it.
-`__mica_pack` rounds the result once, so strtof rounds the decimal itself, not a double
+`__yalibc_pack` rounds the result once, so strtof rounds the decimal itself, not a double
 (`1.00000005960464477539062500000000001` is 1.0000001f, where through a double it would be 1.0f).
 Past `10^310` the value overflows and below `10^-325` it is zero, decided before any arithmetic. A
 hexadecimal keeps its first 15 significant digits, 60 bits, jamming the rest.
 
-The two big integers live in `__mica_fpwork`, 392 bytes each; their inner loops — times 10 plus a digit,
-times 125, subtraction and halving — are the assembly members `__mica_big_mul10`, `__mica_big_mul125`,
-`__mica_big_sub` and `__mica_big_half`. strtod's frame is 56 bytes, about 80 at its deepest. An ordinary
+The two big integers live in `__yalibc_fpwork`, 392 bytes each; their inner loops — times 10 plus a digit,
+times 125, subtraction and halving — are the assembly members `__yalibc_big_mul10`, `__yalibc_big_mul125`,
+`__yalibc_big_sub` and `__yalibc_big_half`. strtod's frame is 56 bytes, about 80 at its deepest. An ordinary
 decimal takes 150 000 to 350 000 instructions; one of 800 digits about 4 million.
 
-The number is taken one character at a time: `__mica_fpbegin` starts a decimal or a hexadecimal,
-`__mica_fpdigit` takes each digit and the point, and `__mica_fpend` applies the exponent, the sign and
-the rounding (`__mica_fpspecial` makes a zero, an infinity or the NaN). strtod is a front over these,
+The number is taken one character at a time: `__yalibc_fpbegin` starts a decimal or a hexadecimal,
+`__yalibc_fpdigit` takes each digit and the point, and `__yalibc_fpend` applies the exponent, the sign and
+the rounding (`__yalibc_fpspecial` makes a zero, an infinity or the NaN). strtod is a front over these,
 reading the subject sequence from its string; scanf's floating conversions are another, reading from
 the stream with one character of look-ahead (§ Formatted input), so both round alike and neither holds
 the digits. The state is static: one number at a time.
@@ -932,23 +932,23 @@ The functions whose results C99 defines exactly or as correctly rounded, each in
 | exponents | `frexp`, `ldexp`, `scalbn`, `scalbln`, `ilogb`, `logb`, `modf` |
 | signs and neighbours | `copysign`, `nan`, `nextafter`, `nexttoward`, `fdim`, `fmax`, `fmin` |
 
-- **Rounding to integers** works on the bits (`__mica_integral`), so it is exact and keeps a zero's
+- **Rounding to integers** works on the bits (`__yalibc_integral`), so it is exact and keeps a zero's
   sign; `rint` and `nearbyint` round to nearest with ties to even, the one mode there is, and are one
   function (neither can raise anything, there being no floating-point environment). The integer
   forms convert the rounded value: out of the type's range the answer is the compiler's conversion's,
   saturated, with ERANGE, and a NaN gives 0 with EDOM.
 - **Remainders** find the quotient bit by bit over the exponents' difference on the 53-bit
-  significands (`__mica_remainder`), so they are exact at any distance; `remainder`'s quotient rounds to
+  significands (`__yalibc_remainder`), so they are exact at any distance; `remainder`'s quotient rounds to
   even, and `remquo` stores the low 15 bits of its magnitude with its sign.
 - **sqrt** finds the 55-bit integer root of m · 2^56 two radicand bits at a time with its remainder,
   jams the remainder's being nonzero, and packs. **fma** places the 106-bit product and the addend in
   128 bits with their tops at bit 125, shifts the smaller right with its lost bits jammed, adds or
-  subtracts, and packs the top 64 bits once (`__mica_fma`). An exact zero sum is +0.
+  subtracts, and packs the top 64 bits once (`__yalibc_fma`). An exact zero sum is +0.
 - **The float forms** work on the float's own bits in 32-bit integers, each the double one's method at
-  binary32's width, and link nothing of a double: `__mica_integralf` rounds to integers,
-  `__mica_remainderf` finds the quotient on the 24-bit significands, `sqrtf` the 25-bit integer root of
+  binary32's width, and link nothing of a double: `__yalibc_integralf` rounds to integers,
+  `__yalibc_remainderf` finds the quotient on the 24-bit significands, `sqrtf` the 25-bit integer root of
   m · 2^25 or m · 2^26 with its remainder jammed, `frexpf`, `ilogbf`, `logbf` and `scalblnf` read and
-  write the fields through `__mica_unpackf` and `__mica_packf`, and `fdimf`, the sign and the neighbour
+  write the fields through `__yalibc_unpackf` and `__yalibc_packf`, and `fdimf`, the sign and the neighbour
   functions work in float. **fmaf** is the one wider: the 48-bit product of the significands and the
   addend's 24 bits meet in a 64-bit integer, tops at bit 61, the smaller shifted right with its lost
   bits jammed, and the top 32 bits, the rest jammed, are packed once — the runtime's 64-bit integer
@@ -996,23 +996,23 @@ what the classic libraries (fdlibm and its descendants) give for most functions,
 Measured over each function's edges, hard cases and a few thousand random samples against a
 correctly rounded reference, the largest error found was 0.72 ulp (`erfc` near 0.58; `tan` 0.68,
 `expm1` 0.61, every other under 0.6), and `lgamma` near its zeros 2^-57 absolutely; the suite holds
-fixed vectors of these to the contract (mica's `tests/transcend/`, written by `tests/gen/transcend.sysl`).
+fixed vectors of these to the contract (yalibc's `tests/transcend/`, written by `tests/gen/transcend.sysl`).
 
 **How.** Every function reduces its argument exactly or far beyond a double's precision,
 approximates on a small interval with a polynomial or rational function whose coefficients were
 fitted for this library by the Remez algorithm (minimax, relative or absolute as the use needs; each
 member states its error), and carries the leading terms as pairs hi + lo, so the one rounding at the
 end is the only large one. A product is made exact without fma by splitting each factor into its top
-21 bits and the rest (`__mica_mul_dd`); a quotient is a pair after one correction (`__mica_div_dd`).
+21 bits and the rest (`__yalibc_mul_dd`); a quotient is a pair after one correction (`__yalibc_div_dd`).
 
 - **exp, exp2, expm1** — Tang's table method: x = k · log 2/32 + r, log 2/32 split Cody–Waite style
   so k times its high part is exact, e^r - 1 a minimax polynomial of degree 6 on |r| <= 0.0112, and
-  2^(j/32) from a table of 32 pairs (`__mica_expk`). exp2 multiplies by log 2 as a pair; an integer x is
+  2^(j/32) from a table of 32 pairs (`__yalibc_expk`). exp2 multiplies by log 2 as a pair; an integer x is
   exact. expm1 sums y · 2^n - 1 exactly, so near 0 the result is the polynomial itself.
 - **log, log2, log10, log1p** — Tang's method for logarithms: z = x · 2^-m in [0.75, 1.5), c a 13-bit
   reciprocal of z's nearest point 1 + i/64 (49 entries, c = 1 for z near 1), u = z c - 1 exact as a
   pair, log(1 + u) = u - u^2/2 + u^3 P(u) with u^2/2's top exact, and -log c from the table as a
-  multiple of 2^-42 plus the rest; the sum keeps 2^-66 of the value (`__mica_logk`). log2 and log10
+  multiple of 2^-42 plus the rest; the sum keeps 2^-66 of the value (`__yalibc_logk`). log2 and log10
   multiply by 1/log 2 and 1/log 10 as pairs and add m (m · log10 2) last, so log2 of a power of two is
   exact. log1p takes 1 + x as an exact pair.
 - **pow** — e^(y · log |x|) with log |x| a pair to 2^-66 and the product a pair, so an error 745 times
@@ -1024,7 +1024,7 @@ end is the only large one. A product is made exact without fma by splitting each
   double there lies nearer a multiple of π/2 than 2^-60.5, at 45.553093477052); beyond, Payne and
   Hanek's in integers — a 192-bit window of 2/π's bits (146 bytes of them) times the 53-bit
   significand, exact, with the fraction to 2^-130 — for every finite argument up to `DBL_MAX`. Then
-  minimax kernels for sin and cos in r^2 (`__mica_sin_k`, `__mica_cos_k`), each a pair, and tan their
+  minimax kernels for sin and cos in r^2 (`__yalibc_sin_k`, `__yalibc_cos_k`), each a pair, and tan their
   quotient as a pair.
 - **asin, acos** — x + x^3 P(x^2) to 1/2; beyond, from s = sqrt((1 - |x|)/2) as a pair, π/2 - 2 asin s
   or 2 asin s, the differences from π/2 and π summed exactly.
@@ -1043,7 +1043,7 @@ end is the only large one. A product is made exact without fma by splitting each
   γ t + c2 t^2 + t^3 Q(t) on |t| <= 1/2 (γ and c2 as pairs: 1/Γ is entire), all as pairs, so lgamma near
   1 and 2 keeps its relative precision; from 8, Stirling's series with its remainder a minimax
   polynomial in 1/x^2, and tgamma = e^lgamma as pairs; below -8, the reflection formula with
-  |sin π x| to the last bit (`__mica_sinpi`).
+  |sin π x| to the last bit (`__yalibc_sinpi`).
 
 **Special values and errors** are Annex F's, through errno (§ Range errors): **EDOM** and a NaN for
 log of a negative, log1p below -1, pow of a negative finite x to a finite non-integer, sin, cos and tan
@@ -1066,8 +1066,8 @@ written in assembly. A program calling all 27 functions does not fit the 64 KB m
 ### The float forms
 
 Every `f` function of `math.h` is its own binary32 implementation, done in float arithmetic and 32-bit
-integers (`libc/src/math/`, the cores `__mica_…f`, `__mica_…f_k` and `__mica_…_ff`), so a program that
-uses only floats calls no double arithmetic: no double member of mica is linked and no linked member
+integers (`libc/src/math/`, the cores `__yalibc_…f`, `__yalibc_…f_k` and `__yalibc_…_ff`), so a program that
+uses only floats calls no double arithmetic: no double member of yalibc is linked and no linked member
 calls a binary64 helper of the runtime (`trnf_float_functions_link_no_double_arithmetic`). The
 runtime's float helpers are members of their own over a narrow core of their own (`sfadd`, `sfmul`,
 `sfdiv`, `sfcmp`, `sffloat` and `sffix` over `sfcore`, `runtime.md` § Soft float), so such a program
@@ -1104,27 +1104,27 @@ reference far more precise than a float's halfway points, the largest errors wer
 
 and no result that is a float came out as any other; `lgammaf` near its zeros, 2^-28.3 absolutely.
 The suite holds fixed vectors of each function's switch points, hard cases, worst arguments and a
-sample to the contract (mica's `tests/transcend/trnf_*`, from `tests/gen/transcend.sysl`'s `tvf_` tables).
+sample to the contract (yalibc's `tests/transcend/trnf_*`, from `tests/gen/transcend.sysl`'s `tvf_` tables).
 
 **How.** A value carried beyond a float's 24 bits is a pair hi + lo of floats. A product is made exact
 by splitting each factor into its top 12 bits and the rest, every partial product then exact
-(`__mica_mul_ff`, six multiplications); a quotient is a pair after one correction by the exact
-remainder (`__mica_div_ff`), and a square root likewise from `sqrtf`'s correctly rounded root
-(`__mica_sqrt_ff`). Every coefficient below was fitted for this library by the Remez algorithm, in
+(`__yalibc_mul_ff`, six multiplications); a quotient is a pair after one correction by the exact
+remainder (`__yalibc_div_ff`), and a square root likewise from `sqrtf`'s correctly rounded root
+(`__yalibc_sqrt_ff`). Every coefficient below was fitted for this library by the Remez algorithm, in
 high precision, each member stating its error; none is copied.
 
 - **expf, exp2f, expm1f** — Tang's method at an eighth: x = k · log 2/8 + r, log 2/8 in a 12-bit part
   and the rest, so k times the first and its difference from x are exact; e^r - 1 = r + r^2 (1/2 +
   r (c3 + r c4)) on |r| <= 0.0435 (2^-32.3), and 2^(j/8) from a table of 8 pairs, 64 bytes
-  (`__mica_expf_k`). exp2f multiplies by log 2 as a pair, x split to 12 bits; an integer x is exact.
+  (`__yalibc_expf_k`). exp2f multiplies by log 2 as a pair, x split to 12 bits; an integer x is exact.
   expm1f below log 2/2 is x + x^2/2 + x^3 Q(x) (degree 4, 2^-29.7), beyond y · 2^n - 1 summed exactly.
-  The result is scaled by 2^n and rounded once by `__mica_scaledf` through `__mica_packf`, the pair's
+  The result is scaled by 2^n and rounded once by `__yalibc_scaledf` through `__yalibc_packf`, the pair's
   remainder deciding a rounding into the subnormals.
 - **logf, log2f, log10f, log1pf** — Tang's method: z = x · 2^-m in [0.75, 1.5), c = C/128 an 8-bit
   reciprocal of the nearest 32nd (25 entries, c = 1 near 1), u = z c - 1 found exactly as the 32-bit
   integer product of z's significand and C, split into a float and the float of the rest; log(1 + u)
   = u - u^2/2 + u^3 Q(u) with u^2/2's leading part exact (Q degree 3, 2^-37.5 of the logarithm), and
-  -log c from a table of pairs; the sum keeps some 2^-36 of the value (`__mica_logf_k`, 225 bytes of
+  -log c from a table of pairs; the sum keeps some 2^-36 of the value (`__yalibc_logf_k`, 225 bytes of
   table). log2f and log10f multiply by 1/log 2 and 1/log 10 as pairs, so log2f of a power of two is
   exact; log1pf takes 1 + x as an exact pair.
 - **powf** — e^(y log |x|) with log |x| a pair and the product a pair, its leading part exact, so an
@@ -1135,40 +1135,40 @@ high precision, each member stating its error; none is copied.
 - **hypotf** — both scaled so the larger is in [1, 2), a^2 + b^2 an exact pair, its correctly rounded
   root corrected once by the remainder; exact when the remainder is 0.
 - **sinf, cosf, tanf** — every argument past π/4 is reduced by Payne and Hanek's method in bytes
-  (`__mica_rem_pio2f`): the 24-bit significand times a 104-bit window of 2/π's first 200 bits (25 bytes),
+  (`__yalibc_rem_pio2f`): the 24-bit significand times a 104-bit window of 2/π's first 200 bits (25 bytes),
   starting at the byte that holds the bit worth 2^1 against it, 39 byte products, the quadrant and 64
   bits of fraction, rounded to the nearest integer and made a pair times π/2. No float lies nearer a
   multiple of π/2 than 2^-29.2 (0x1.f37c8ap+95, found by a search over every float), so the fraction
   keeps at least 34 bits of r. Then sin r = r + r^3 S(r^2) (degree 3, 2^-29.3) and cos r = 1 - r^2/2 +
-  r^4 C(r^2) with the half square of r's top 12 bits exact (degree 2, 2^-31.6) (`__mica_sinf_k`,
-  `__mica_cosf_k`); tanf divides the pairs, and past π/8 takes tan(±π/4 + s) = (±1 + t)/(1 ∓ t), t =
+  r^4 C(r^2) with the half square of r's top 12 bits exact (degree 2, 2^-31.6) (`__yalibc_sinf_k`,
+  `__yalibc_cosf_k`); tanf divides the pairs, and past π/8 takes tan(±π/4 + s) = (±1 + t)/(1 ∓ t), t =
   tan s, so the sine's correction stays small.
-- **asinf, acosf** — x + x^3 P(x^2) to 1/2 (degree 5, 2^-29.4, `__mica_asinf_k`); beyond, from
+- **asinf, acosf** — x + x^3 P(x^2) to 1/2 (degree 5, 2^-29.4, `__yalibc_asinf_k`); beyond, from
   s = sqrt((1 - |x|)/2) as a pair, π/2 - 2 asin s, 2 asin s or π - 2 asin s, summed exactly.
 - **atanf, atan2f** — atan(a/b) = atan c + atan u with c the nearest of 0, 1/2, 1, 2 and ∞, chosen by
   comparing a with b times the tangents of the midpoints, and u = (a - c b)/(b + c a), numerator and
   denominator exact pairs, so |u| <= 0.2361 and no quotient a/b is ever rounded alone; atan u = u +
-  u^3 A(u^2) (degree 3, 2^-30.4) and atan c from 5 pairs (`__mica_atanf_k`). atan2f scales its two
+  u^3 A(u^2) (degree 3, 2^-30.4) and atan c from 5 pairs (`__yalibc_atanf_k`). atan2f scales its two
   magnitudes and takes π - θ for a negative x as pairs.
 - **sinhf, coshf, tanhf** — sinhf below 0.5 is x + x^3 S(x^2) (degree 2, 2^-32.8); to 10.5,
-  e^a/2 ± e^-a/2 with e^a a pair and e^-a = 1/e^a a pair too (`__mica_ehalff`), beyond e^a/2 scaled
+  e^a/2 ± e^-a/2 with e^a a pair and e^-a = 1/e^a a pair too (`__yalibc_ehalff`), beyond e^a/2 scaled
   once; tanhf below 0.25 is x + x^3 T(x^2) (degree 3, 2^-31.4), to 9.1 1 - 2/(e^2a + 1) as pairs, beyond
   ±1.
 - **asinhf, acoshf, atanhf** — log(a + sqrt(a^2 ± 1)) with every step a pair, from 2^-12 up, so no
-  polynomial is needed: the logarithm of the pair keeps the small part whole (`__mica_log_rootf`); past
+  polynomial is needed: the logarithm of the pair keeps the small part whole (`__yalibc_log_rootf`); past
   2^12, log a + log 2. atanhf is log((1 + a)/(1 - a))/2 with the quotient a pair.
-- **erff, erfcf** — below 0.5, x + x R(x^2) (degree 5, 2^-30.1, `__mica_erff_k`); from 0.5,
+- **erff, erfcf** — below 0.5, x + x R(x^2) (degree 5, 2^-30.1, `__yalibc_erff_k`); from 0.5,
   erfc = e^-x^2 g(x) with x^2 an exact pair and g = t Q(t), t = 1/(1 + x/2) a pair and Q of degree 10
   in t - 31/64, one fit over [0.5, 10.1] (2^-32.7); Q being the bulk of the value, its last three
-  steps of Horner's rule are pairs, the coefficients there pairs too (`__mica_erfcf_k`). erff is
+  steps of Horner's rule are pairs, the coefficients there pairs too (`__yalibc_erfcf_k`). erff is
   1 - erfc to 4, ±1 beyond; erfcf is 2 - erfc |x| for a negative x.
 - **lgammaf, tgammaf** — 1/Γ(1 + t) = 1 + t (γ + t (c2 + t P(t))) on |t| <= 1/2, P of degree 7
-  (2^-31.7), γ and c2 pairs and the last four steps of Horner's rule pairs (`__mica_rgamf`); between -8
-  and 8, Γ(x) from it and the exact factors x + j as pairs and one quotient (`__mica_gammaf_small`);
+  (2^-31.7), γ and c2 pairs and the last four steps of Horner's rule pairs (`__yalibc_rgamf`); between -8
+  and 8, Γ(x) from it and the exact factors x + j as pairs and one quotient (`__yalibc_gammaf_small`);
   lgammaf near 1 and 2 takes the logarithms of 1/Γ(1 + t) and of 1 + t, each 1 plus a small part kept
   whole. From 8, Stirling's series with its remainder S(1/x^2)/x (degree 2, 2^-36.8 absolutely) as
-  pairs (`__mica_lgammaf_big`), and tgammaf = e^lgamma; below -8, the reflection formula, |sin π x|
-  from the kernels at the exact fraction (`__mica_lgammaf_neg`).
+  pairs (`__yalibc_lgammaf_big`), and tgammaf = e^lgamma; below -8, the reflection formula, |sin π x|
+  from the kernels at the exact fraction (`__yalibc_lgammaf_neg`).
 
 **Special values and errors** are the double functions' (§ Transcendental functions, § Range errors),
 with one difference: e^+∞ is +∞ with no error (Annex F), from expf and expm1f alike. A tiny result
@@ -1178,7 +1178,7 @@ sets ERANGE but where it is exact — exp2f of an integer, powf of ±2^k to a po
 **Cost.** A float multiplication takes some 450 instructions, an addition 200, a division 690, on
 the runtime's narrow float helpers (`runtime.md` § Soft float); a double multiplication takes 4300.
 The table is one call at the argument shown, at a 16-bit `int` with the peephole pass, on the current
-runtime, in instructions, and the bytes of mica's `.text` the call adds to a program; in parentheses
+runtime, in instructions, and the bytes of yalibc's `.text` the call adds to a program; in parentheses
 the same call made through the double function and narrowed (`(float)sin(a)`), measured the same way
 (`trnf_costs_on_the_narrow_helpers` prints every row and holds each float form to be cheaper).
 
@@ -1215,14 +1215,14 @@ one of them linked before they were written in float arithmetic.
 which `b8config.h` refuses a unit compiled for the other `double` and whose member `__b8_double32.s`
 defines the symbol every `-mdouble=32` unit imports. It composes with `-mint32`. Programs that matter
 for size — a `printf("%f")`, an `atof`, a `sin` — then link no binary64 code at all: no double member
-of mica, no `df*` or `sfdf` member of the runtime, no binary64 entry point in the link map
+of yalibc, no `df*` or `sfdf` member of the runtime, no binary64 entry point in the link map
 (`d32_a_program_of_doubles_links_no_binary64_code`).
 
 - **math.h.** No double function or core is compiled (each source marked binary64 in
   `libc_sources.sysl` is left out). Each double function is its float one under a second name, a
   one-instruction jump as `ALIASES` writes the long double forms (`sin` is `sinf`, `modf` is `modff`),
   each `l` function too (`sinl` is `sinf`), and `nexttowardf`, `nexttoward`, `ldexp`, `nearbyint` and the
-  classification cores `__mica_fpclassify` and `__mica_signbit` likewise (`double32_aliases`). A double
+  classification cores `__yalibc_fpclassify` and `__yalibc_signbit` likewise (`double32_aliases`). A double
   function therefore answers exactly what the float one does, bits and errno
   (`d32_transcendental_functions_are_their_float_ones`, `d32_exact_functions_are_their_float_ones`).
   `HUGE_VAL` and `HUGE_VALL` are binary32's infinity; `double_t` is the four-byte `double`, and
@@ -1231,17 +1231,17 @@ of mica, no `df*` or `sfdf` member of the runtime, no binary64 entry point in th
 - **printf.** The floating conversions read a four-byte argument and expand a binary32 exactly, the
   same code as § Floating conversions configured by `__SIZEOF_DOUBLE__`: the significand is 32 bits,
   `%a` writes the 23 fraction bits and a zero as six hexadecimal digits (as a float widened to a double
-  prints), and `__mica_fpwork` is 128 bytes instead of 784 — at most 112 significant digits
+  prints), and `__yalibc_fpwork` is 128 bytes instead of 784 — at most 112 significant digits
   (2^-149 · (2^23 - 1)) and twelve in hand, the limbs past an integer's 39 digits. The weak hook is
   unchanged, so a program printing no floating value links none of it. Every binary32 edge prints as
   under the default (`d32_printf_binary32_edges` runs one program both ways against host printf).
 - **strtod.** `strtod` and `strtold` are `strtof`; `atof` is its own member calling strtod. The core
   keeps 120 significant digits (a float or a halfway point between two has at most 113), gathers a
   32-bit significand — the quotient's 31 or 32 bits, eight hexadecimal digits — and rounds it once
-  with `__mica_packf`, so the decimal conversion does no 64-bit arithmetic; the subject sequence is
+  with `__yalibc_packf`, so the decimal conversion does no 64-bit arithmetic; the subject sequence is
   C99's as before (`d32_strtod_reads_binary32`, `d32_strtod_past_the_digits_it_keeps`).
 - **Everything else** compiles at four bytes as it is; nothing outside math.h and the conversions read a
-  double's bytes. `__mica_unpack` and `__mica_pack`, binary64's, are left out.
+  double's bytes. `__yalibc_unpack` and `__yalibc_pack`, binary64's, are left out.
 
 **Sizes and costs**, the default against `-mdouble=32`, at a 16-bit `int` with the peephole pass: what
 a program calling the one thing links of `libc.b8a` and `libb8rt.b8a` (code, read-only and initialized
@@ -1266,7 +1266,7 @@ Budgets: printf("%f") within 8192 bytes, strtod 7680, sin 5888, exp 4480, pow 96
 
 `b8cc --make-sysroot -mmath=small` (`math = small`) builds the library with a second, smaller form of
 the 27 double transcendental functions, for a program that keeps binary64 doubles but cannot spend
-seven kilobytes on a sine: a program calling `sin` links 3600 bytes of mica's `.text` where the exact
+seven kilobytes on a sine: a program calling `sin` links 3600 bytes of yalibc's `.text` where the exact
 tier's (§ Transcendental functions) links 7061, and the 27 functions with their cores come to 38 837
 bytes of `.text` against 63 139. Units are compiled with `-mmath=small` too (`cc.md` § The driver): the
 option predefines `__B8_MATH_SMALL__`, which the tier's `b8config.h` requires, and imports
@@ -1277,8 +1277,8 @@ its float one already, which is smaller still. The exact tier stays the default,
 byte for byte what they were before the tier existed.
 
 The tier's sources are `libc/src/math/small/`: a member for each function, named as the exact tier's
-(`sin.c` is `sin`), and cores named `__mica_small_…`; Horner's rule (`__mica_poly`), the exact scaling
-(`__mica_scale2`), the tiny result (`__mica_tiny`) and `cbrt`, which use no pair, are both tiers'
+(`sin.c` is `sin`), and cores named `__yalibc_small_…`; Horner's rule (`__yalibc_poly`), the exact scaling
+(`__yalibc_scale2`), the tiny result (`__yalibc_tiny`) and `cbrt`, which use no pair, are both tiers'
 members. Nothing else of the library changes, the float forms included.
 
 **The contract.** A result within **2 ulps** of the exact value — **4** for `erfc` and `lgamma`, **2.5**
@@ -1336,7 +1336,7 @@ the contract is 2.5, not 2, for that.
 
 The suite holds fixed vectors — the exact tier's own edges and hard cases, the tier's switch points
 and a sample from a fixed seed, 2292 in all — to the contract (`libc/tests/gen/small.sysl`, which
-writes mica's `tests/small/`); sin,
+writes yalibc's `tests/small/`); sin,
 cos and tan's include the large arguments: the twelve doubles nearest a multiple of π/2 (found by the
 continued fractions of 2^e · 2/π for every exponent; 6381956970095103 · 2^797, within 2^-60.9 of one,
 is the nearest of all binary64), the edges of the two reductions and of the range, and a sample across
@@ -1352,22 +1352,22 @@ large trigonometric arguments need, no pair arithmetic but where the exponent of
 be exact to 2^-65, in the trigonometric reductions' remainder, and in tgamma's products and quotient.
 
 - **exp, exp2, expm1** — x = n log 2 + r, log 2 in two parts (42 bits, so n times it and x less it are
-  exact), |r| <= 0.347, e^r - 1 = r + r^2 P(r) of degree 10 (2^-58.6, `__mica_small_em1`,
-  `__mica_small_expk`); scaled once by `__mica_small_scaled`, which rounds a subnormal result by one
+  exact), |r| <= 0.347, e^r - 1 = r + r^2 P(r) of degree 10 (2^-58.6, `__yalibc_small_em1`,
+  `__yalibc_small_expk`); scaled once by `__yalibc_small_scaled`, which rounds a subnormal result by one
   multiplication from an exact one. exp2 takes the integer part apart; expm1 sums (2^n - 1) + 2^n e.
 - **log, log2, log10, log1p** — z = x 2^-m in [√½, √2), f = z - 1 exact, s = f/(2 + f), log(1 + f) =
-  f - s (f - s^2 W(s^2)) with W of degree 6 (2^-59.3, `__mica_small_logk`), subtracted last with the
+  f - s (f - s^2 W(s^2)) with W of degree 6 (2^-59.3, `__yalibc_small_logk`), subtracted last with the
   caller's small terms. log2 and log10 multiply by 1/log 2 or 1/log 10 split at 21 bits, so the first
   product is exact; log1p takes the rounding of 1 + x in as e/u.
-- **pow** — e^(y log |x|) with y log x a pair (`__mica_small_ylogx`): Tang's method with sixteen 21-bit
+- **pow** — e^(y log |x|) with y log x a pair (`__yalibc_small_ylogx`): Tang's method with sixteen 21-bit
   reciprocals and their logarithms as pairs, u = z c - 1 exact from z's 21-bit split, log(1 + u) with
   its leading terms exact and P of degree 8, the sum carried to 2^-65 and multiplied by y split; then
-  `__mica_small_expk` of the pair. A power of two to an integer power comes out exact because the pair
+  `__yalibc_small_expk` of the pair. A power of two to an integer power comes out exact because the pair
   then lies within 2^-55 of n log 2.
 - **sin, cos, tan** — Cody and Waite's reduction below 2^20 · π/2 with π/2 in four parts, three of 33
   bits, so q times each and x less the first are exact and the rest is kept as a pair
-  (`__mica_small_rem_pio2`). From the bound on, Payne and Hanek's method in bytes
-  (`__mica_small_rem_big`, 1030 bytes of code and 162 of tables): x = m 2^e with m 2^(e mod 8) eight
+  (`__yalibc_small_rem_pio2`). From the bound on, Payne and Hanek's method in bytes
+  (`__yalibc_small_rem_big`, 1030 bytes of code and 162 of tables): x = m 2^e with m 2^(e mod 8) eight
   bytes, so 2/π's bytes whose weight makes the product a multiple of 256 are skipped, and the next 25
   of a 145-byte table of 2/π times those eight, modulo 256^25, is x · 2/π mod 256 to 2^-132 — exact
   byte products, one routine for every multiplication; the fraction rounded to the nearest quadrant,
@@ -1381,7 +1381,7 @@ be exact to 2^-65, in the trigonometric reductions' remainder, and in tgamma's p
   its top 21 bits and an exact remainder, π/2 - 2 asin s with π/2 - 2f exact.
 - **atan, atan2** — atan(n/d) without rounding n/d alone: below tan(π/8) t = n/d, to tan(3π/8) π/4 +
   atan((n - d)/(n + d)), beyond π/2 + atan(-d/n), atan t = t + t^3 T(t^2) of degree 10 (2^-59.3,
-  `__mica_small_atan`); atan2 passes |y| and |x| themselves, scaled at the extremes.
+  `__yalibc_small_atan`); atan2 passes |y| and |x| themselves, scaled at the extremes.
 - **sinh, cosh, tanh** — sinh below 1 a polynomial of degree 6 in x^2 (2^-61.2), tanh below 0.55 one
   of degree 10 (2^-60.4); to 22, (e ∓ 1/e)/2 from e^|x| and E/(E + 2) from E = expm1(2|x|); beyond, e^|x|/2
   scaled once, or ±1.
@@ -1389,13 +1389,13 @@ be exact to 2^-65, in the trigonometric reductions' remainder, and in tgamma's p
   to 2^28, log a + log 2 beyond; acosh likewise from t = x - 1; atanh log1p(2a/(1 - a))/2.
 - **erf, erfc** — erf below 0.75 x + x E(x^2) (degree 10, 2^-56.1); from 0.75, erfc = e^-x^2 t Q(t -
   0.4) with t = 1/(1 + x/2), Q one polynomial of degree 21 over [0.75, 27.3] (2^-54.2,
-  `__mica_small_erfc_k`), x^2 an exact pair for the exponential, t's rounding taken in at first order.
+  `__yalibc_small_erfc_k`), x^2 an exact pair for the exponential, t's rounding taken in at first order.
 - **lgamma, tgamma** — 1/Γ(1 + t) = 1 + t (γ + t P(t)) (degree 15) and 1/Γ(2 + t) = 1 + t V(t) (degree
-  16) on |t| <= 1/2 (`__mica_small_rgam`): near 1 and 2 lgamma is -log1p of the small part, so it
+  16) on |t| <= 1/2 (`__yalibc_small_rgam`): near 1 and 2 lgamma is -log1p of the small part, so it
   keeps its relative precision at the zeros; between them and -8 the few factors x + j; from 3,
   Stirling's series as a pair with its remainder a polynomial of degree 11 in 1/x^2 (2^-59.7 absolutely,
-  `__mica_small_lgamma_big`), and tgamma its exponential; below, the reflection formula with
-  `__mica_small_sinpi`, which carries π a as a pair (π's top 21 bits times a's two parts exact, the
+  `__yalibc_small_lgamma_big`), and tgamma its exponential; below, the reflection formula with
+  `__yalibc_small_sinpi`, which carries π a as a pair (π's top 21 bits times a's two parts exact, the
   rest some 2^-20 of the product). tgamma below 3 is a quotient of two pairs rounded once: t w with
   w = γ_hi + (γ_lo + t P(t)) is an exact product, 1 + t w a pair, each factor t + j exact and
   multiplied in as a pair, and below -3 |x| · |sin π x| · (1 + e) likewise, with π a pair over it —
@@ -1403,7 +1403,7 @@ be exact to 2^-65, in the trigonometric reductions' remainder, and in tgamma's p
   whole (a_h, b_h the top 21 bits); the quotient q of the leading parts is corrected once by
   (u - q d)/d, q d again an exact product.
 
-Square roots are `__mica_small_sqrt`: three Newton steps from a quadratic, then f + (w - f^2)/(s + f)
+Square roots are `__yalibc_small_sqrt`: three Newton steps from a quadratic, then f + (w - f^2)/(s + f)
 with f the estimate's top 21 bits, correctly rounded but in the rarest cases — `sqrt` itself is
 integer arithmetic over binary64's packing, 4.6 kilobytes with it.
 
@@ -1442,14 +1442,14 @@ call, in the exact tier, the small tier, and under `-mdouble=32` (`sm_sizes_and_
 | `lgamma(2.5)` | 19 614 | 12 899 | 12 889 | 279 886 → 211 550 |
 | `tgamma(2.5)` | 21 315 | 12 738 | 12 489 | 173 274 → 135 889 |
 
-Of those bytes some 3000 to 6000 are the runtime's binary64 helpers; mica's own `.text` goes from 5390
+Of those bytes some 3000 to 6000 are the runtime's binary64 helpers; yalibc's own `.text` goes from 5390
 to 3089 for sin, 3944 to 1648 for exp and 8670 to 5024 for pow. Of sin's, cos's
 and tan's, about 1100 bytes of code (the large-argument reduction and Cody and Waite's test of the
 bound), its 162 bytes of tables and the runtime's byte multiplication are what every finite
 argument costs: some 1300 bytes a program. The small tier is not faster: its polynomials are longer than
 the exact tier's table-driven ones, and on soft float a multiplication costs some 4000 instructions
 either way. tgamma's pairs cost some 1500 bytes a program: tgamma's own code, the sine's pair
-(`__mica_small_sinpi`, which lgamma links too) and 1/Γ's third form (`__mica_small_rgam`); tgamma(2.5)
+(`__yalibc_small_sinpi`, which lgamma links too) and 1/Γ's third form (`__yalibc_small_rgam`); tgamma(2.5)
 takes 135 889 instructions where it took about 99 600 without them. Budgets (bytes as in the table): exp 5120, log 4608, pow 10 240,
 sin 6912, tan 7168 (5632 and 5888 before the large-argument reduction, which they now hold), atan2
 6144, erfc 8448, tgamma 14 336 (13 312 before its pairs, which it now holds), every function below
@@ -1503,13 +1503,13 @@ calls down and a hundred in a row leaving SP where it was, several buffers at on
 
 `assert.h` has no include guard: each inclusion undefines `assert` and defines it again by whether
 `NDEBUG` is defined at that point (C99 §7.2p1). With `NDEBUG` it is `((void)0)` and its argument is
-never evaluated. Without, `assert(e)` is `((e) ? (void)0 : __mica_assert(#e, __FILE__, __LINE__,
+never evaluated. Without, `assert(e)` is `((e) ? (void)0 : __yalibc_assert(#e, __FILE__, __LINE__,
 __func__))`, one test and one call where it is written: 26 bytes for `assert(x)`, of which the four
 pushed arguments, the call and the test make most, plus whatever evaluating `e` takes. The
 expression's text is the preprocessor's `#e`, with white space between tokens made one space and
 macros in it unexpanded.
 
-`__mica_assert(expr, file, line, func)`, its own member of 230 bytes, writes on `stderr`
+`__yalibc_assert(expr, file, line, func)`, its own member of 230 bytes, writes on `stderr`
 
 ```
 t.c:5: main: assertion failed: x == 1
@@ -1540,7 +1540,7 @@ set, defined by `raise`'s member; `signal` and `raise` share it through `src/sig
   nothing (§7.14.1.1p8).
 - **`raise(sig)`** of a number that is no signal answers −1. At `SIG_IGN` it answers 0 and does
   nothing. At a function it first sets the handling back to `SIG_DFL` and then calls the function with
-  `sig` — §7.14.1.1p3 lets the implementation reset or block, and mica resets, for `SIGILL` too — and
+  `sig` — §7.14.1.1p3 lets the implementation reset or block, and yalibc resets, for `SIGILL` too — and
   answers 0 when it returns; a handler that should stay calls `signal` again.
 - **The default action** ends the program abnormally, calling no `atexit` function and flushing
   nothing: `SIGABRT` through the `_abort` stub, as `abort` always has (`b8emu` exits 134), and any
@@ -1552,7 +1552,7 @@ a SIGABRT handler does not return (`longjmp`, or `exit`, which then calls the re
 flushes as it always does). A handler that returns, or `SIG_IGN`, still ends in `_abort`. The cost is
 `raise` and the table in every program that links `abort` — `assert` among them — where `abort` was
 the one call of `_abort` (§ Size budget). PDCLib's `abort`, which this follows, calls `exit` after
-`raise`, which would flush and call the registered functions; mica does not.
+`raise`, which would flush and call the registered functions; yalibc does not.
 
 ## Locales
 
@@ -1570,14 +1570,14 @@ members are in the order PDCLib's `locale.h` gives them (C99 allows any), the `c
 together, so `sizeof (struct lconv)` is 34. `CHAR_MAX` is the unit's: 255 where its plain `char` is
 unsigned and 127 where it is signed, and a unit may be compiled either way over one library
 (§ Configuration). So `localeconv()` is also a macro (§7.1.4) passing the unit's `CHAR_MAX` to
-`__mica_localeconv`, which writes it into the fourteen members on each call; the function itself, as
+`__yalibc_localeconv`, which writes it into the fourteen members on each call; the function itself, as
 `(localeconv)()` or through a pointer, gives the library's, which a unit of the other `char` reads as
 −1 or 127 against its own 127 or 255.
 
 ## Multibyte and wide characters
 
 `stdlib.h`'s multibyte functions (C99 §7.20.7-8), `wchar.h` (§7.24) and `wctype.h` (§7.25) are
-mica's own, written from C99's text alone, one function to a member (`libc/src/wchar/`,
+yalibc's own, written from C99's text alone, one function to a member (`libc/src/wchar/`,
 `libc/src/wctype/`, and `stdlib/`, `inttypes/` and `stdio/` for theirs).
 
 **The encoding.** The "C" locale's multibyte characters are UTF-8, and a wide character is one
@@ -1633,7 +1633,7 @@ takes C99's third argument and keeps its place there, so two strings may be spli
 
 **The numeric conversions.** `wcstol`, `wcstoul`, `wcstoll`, `wcstoull`, `wcstoimax`, `wcstoumax`,
 `wcstod`, `wcstof` and `wcstold` read the subject sequences of their narrow fellows through the same
-cores — `__mica_strto`, `__mica_strtoll` and `__mica_strtod`, each told whether its string is of
+cores — `__yalibc_strto`, `__yalibc_strtoll` and `__yalibc_strtod`, each told whether its string is of
 `wchar_t` — so they read, round and set ERANGE exactly as `strtol` and `strtod` do (§ strtod). A wide
 character past the basic character set is in no class there either, whatever its low byte: U+0131 is
 no digit 1 and U+0120 no space. `wcstold` is `wcstod` under a second name, and with a binary32
@@ -1650,8 +1650,8 @@ describes: each is a function, none a macro, and each is a wide operation. A wid
 their `v` forms write wide characters, each through `fputwc` for a stream, and `fwscanf`, `wscanf`,
 `swscanf` and theirs read them, from a stream through `fgetwc`, the one read past an item pushed back
 with `ungetwc`, or from a wide string, whose null wide character or U+FFFF (`WEOF`) is its end. Their
-cores are the narrow ones compiled a second time over `wchar_t` (§ Porting: `__mica_wformat`,
-`__mica_wscan`, `__mica_wscan_float`), so they parse, convert, round and fail exactly as the narrow
+cores are the narrow ones compiled a second time over `wchar_t` (§ Porting: `__yalibc_wformat`,
+`__yalibc_wscan`, `__yalibc_wscan_float`), so they parse, convert, round and fail exactly as the narrow
 ones do. What converts between the widths:
 
 - **Output.** `%c` writes its `int` as `btowc` makes it a wide character — a byte from 0x80 up, which
@@ -1667,7 +1667,7 @@ ones do. What converts between the widths:
   error, an input failure with EILSEQ.
 
 The narrow families' `%lc`, `%ls` and `%l[` and the wide families' `c`, `s` and `[` share their
-conversions, `__mica_format_wide` and `__mica_scan_wide`. A program of the wide functions links the
+conversions, `__yalibc_format_wide` and `__yalibc_scan_wide`. A program of the wide functions links the
 floating formatter or reader only when b8cc imports it, as a narrow one does: `wprintf(L"%d", n)`
 links none of the floating code.
 
@@ -1678,7 +1678,7 @@ written as `strftime` writes it; output and its null wide character that do not 
 
 ## Time
 
-`time.h` (C99 §7.23) is mica's own, written from C99 alone, its POSIX.1-2024 and C23 additions from
+`time.h` (C99 §7.23) is yalibc's own, written from C99 alone, its POSIX.1-2024 and C23 additions from
 those texts alone. **`time_t` is a signed 64-bit `long
 long`** of seconds since 1970-01-01 00:00:00 UTC, leap seconds not counted, so it has no year-2038
 limit and reaches back before 1970; **`clock_t` is `unsigned long`** and **`CLOCKS_PER_SEC` 1000**.
@@ -1723,13 +1723,13 @@ limit and reaches back before 1970; **`clock_t` is `unsigned long`** and **`CLOC
   `maxsize` is 0. `wcsftime` is the same text compiled over wide characters (§ Multibyte and wide
   characters).
 - **`gmtime_r` and `localtime_r`** (POSIX.1-2024) break a time down into the caller's structure
-  and answer it, through `gmtime`'s own `__mica_tm`, so a program calling `gmtime` links neither and
+  and answer it, through `gmtime`'s own `__yalibc_tm`, so a program calling `gmtime` links neither and
   one calling `gmtime_r` links not `gmtime`'s static structure; where the year does not fit `tm_year`
   they answer `NULL` with EOVERFLOW, the structure untouched. `localtime_r` is `gmtime_r`.
   **`timegm`** (C23 §7.29.2.4; POSIX.1-2024 does not have it) reads its structure as UTC and
   normalizes it as `mktime` does — it is a call of `mktime`, UTC being the one zone. `gmtime` itself
   still sets no `errno` where it answers `NULL`, which would cost every program calling it the store.
-  POSIX.1-2024 removed `asctime_r` and `ctime_r` (Austin Group Defect 1410), so mica has neither.
+  POSIX.1-2024 removed `asctime_r` and `ctime_r` (Austin Group Defect 1410), so yalibc has neither.
   POSIX.1-2024's `tm_gmtoff` and `tm_zone` members of `struct tm` are not provided: `struct tm` is
   C99's nine `int`s, and setting two more would grow `gmtime`.
 - **`strptime`** (POSIX.1-2024) reads a string by a format into the fields its conversions name and
@@ -1752,9 +1752,9 @@ limit and reaches back before 1970; **`clock_t` is `unsigned long`** and **`CLOC
   and ignored where POSIX names them, the "C" locale having no alternative forms, and refuse the string
   elsewhere (`%EH`), as does a conversion POSIX does not name.
 
-The calendar's arithmetic is `__mica_tm` (time to fields, which `gmtime`, `gmtime_r`, `mktime` and `strptime`'s `%s` share; days
+The calendar's arithmetic is `__yalibc_tm` (time to fields, which `gmtime`, `gmtime_r`, `mktime` and `strptime`'s `%s` share; days
 counted from 0000-03-01 in 400-year eras of 146097 days, so a leap day ends its year), and the names
-are `__mica_time_names` (the days, then the months), the abbreviations being their first three
+are `__yalibc_time_names` (the days, then the months), the abbreviations being their first three
 letters.
 
 ## Pseudo-random numbers
@@ -1777,7 +1777,7 @@ standard's example generator needs a 32-bit `long` of state, which the compiler 
 POSIX's **`rand_r(seed)`** steps the same generator over the caller's `unsigned`, so its sequence from
 a seed is `srand`'s from that seed. The **`drand48` family** is POSIX.1-2024's exact 48-bit generator,
 X' = (aX + c) mod 2⁴⁸ with a = 0x5DEECE66D and c = 0xB, kept as three `unsigned short`s and stepped in
-`__mica_rand48` by 16-bit pieces, so it needs no 64-bit arithmetic. `drand48` and `erand48` answer
+`__yalibc_rand48` by 16-bit pieces, so it needs no 64-bit arithmetic. `drand48` and `erand48` answer
 X / 2⁴⁸ exactly (with `-mdouble=32`, the top 24 bits), `lrand48` and `nrand48` the top 31 bits,
 `mrand48` and `jrand48` the top 32 bits as a signed `long`; the `e`, `n` and `j` forms step the
 caller's X. `srand48(v)` sets X to v's low 32 bits and 0x330E below them, `seed48` sets all 48 bits and
@@ -1869,7 +1869,7 @@ char`, the "C" locale's.
 ## The environment
 
 A Bitty8 program starts with no environment; it holds what **`setenv`** puts in it, and **`getenv`**
-reads that. The environment is `__mica_env`, null until the first `setenv`: an array from `malloc` of
+reads that. The environment is `__yalibc_env`, null until the first `setenv`: an array from `malloc` of
 "name=value" strings, each from `malloc`, ended by a null pointer — `getenv`'s member, so a program
 calling `getenv` alone links it, `strncmp` and `strcspn`, and no allocator. **`setenv(name, value, overwrite)`** copies
 both strings into one; a variable already there keeps its value when overwrite is 0 and otherwise gets
@@ -1885,8 +1885,8 @@ no `environ` and no `putenv`, whose caller-owned strings the allocation design d
 **`open_memstream(bufp, sizep)`** one that writes into memory it takes from `malloc` and grows
 (POSIX.1-2024). A memory stream is a slot of the stream table like any other, so `FOPEN_MAX` counts it
 and a full table is EMFILE; its fd is −1 − its slot. The stream core reaches every file through four
-pointers (§ Porting), set to the stubs statically; the first memory stream puts `__mica_mem_open`'s
-four in their place, which serve a negative fd from the slot's memory (`__mica_mems`, `FOPEN_MAX`
+pointers (§ Porting), set to the stubs statically; the first memory stream puts `__yalibc_mem_open`'s
+four in their place, which serve a negative fd from the slot's memory (`__yalibc_mems`, `FOPEN_MAX`
 entries of `.bss`) as the stubs serve a file and hand any other fd to the stub. So
 `ftell`, `fseek`, `ungetc`, the update rules, `setvbuf` and the formatted functions are the core's own,
 and a program that never opens a memory stream links none of it: the pointers cost the core 2 bytes of
@@ -1934,20 +1934,20 @@ answer −1, ENOMEM, and set the pointer to NULL, as POSIX.1-2024 has it.
 ## Byte order
 
 `endian.h`'s `htobe16`, `htole16`, `be16toh`, `le16toh` and their 32- and 64-bit forms are macros —
-POSIX allows them to be — over three members, `__mica_bswap16`, `__mica_bswap32` and
-`__mica_bswap64`, called only by the big-endian forms; Bitty8 is little-endian, so the `le` forms are
+POSIX allows them to be — over three members, `__yalibc_bswap16`, `__yalibc_bswap32` and
+`__yalibc_bswap64`, called only by the big-endian forms; Bitty8 is little-endian, so the `le` forms are
 the value cast to the width. Each macro reads its argument once. `BYTE_ORDER` is `LITTLE_ENDIAN`
 (1234); `BIG_ENDIAN` is 4321.
 
 ## Internet addresses
 
 POSIX puts AF_INET in `sys/socket.h` and the address types in `netinet/in.h`, which `arpa/inet.h`
-includes. mica gives the part of each that needs no system: **`sys/socket.h`** has `sa_family_t`
+includes. yalibc gives the part of each that needs no system: **`sys/socket.h`** has `sa_family_t`
 (`unsigned short`), `socklen_t` (`uint32_t`, at least 32 bits as POSIX asks), `struct sockaddr`,
 `struct sockaddr_storage` and AF_UNSPEC 0, AF_UNIX 1, AF_INET 2 and AF_INET6 10, Linux's numbers;
 **`netinet/in.h`** the types, structures and macros of the table above, `in6addr_any` and
 `in6addr_loopback` as members of their own, the `IN6_IS_ADDR_` tests as calls of one member,
-`__mica_in6_is`, so each reads its argument once, and the byte-order functions; **`arpa/inet.h`**
+`__yalibc_in6_is`, so each reads its argument once, and the byte-order functions; **`arpa/inet.h`**
 `inet_pton` and `inet_ntop`. `htonl`, `htons`, `ntohl` and `ntohs` are functions, each a member.
 
 **`inet_pton(af, src, dst)`** answers 1 having stored the address in network byte order, 0 for a text
@@ -1965,12 +1965,12 @@ EAFNOSUPPORT for another family. `INET_ADDRSTRLEN` (16) and `INET6_ADDRSTRLEN` (
 
 ## Path names
 
-`libgen.h` is mica's own, written from POSIX.1-2024 alone. Both functions take the path as text and
+`libgen.h` is yalibc's own, written from POSIX.1-2024 alone. Both functions take the path as text and
 look at no file; each writes into its argument, as POSIX allows, and answers a pointer into it or to
 a constant string.
 
 - **`basename(path)`** answers the last component with its trailing '/'s overwritten by a NUL:
-  `usr/` is `usr`, `a//b//` is `b`. A path of '/'s alone is `/` — `//` too, mica's choice where
+  `usr/` is `usr`, `a//b//` is `b`. A path of '/'s alone is `/` — `//` too, yalibc's choice where
   POSIX leaves it to the implementation — and a null pointer or an empty string `.`.
 - **`dirname(path)`** cuts the path by a NUL after the directory holding the last component, the
   trailing '/'s not counting as part of it and the '/'s before it dropped: `a//b//` is `a`, `/usr/lib`
@@ -1979,7 +1979,7 @@ a constant string.
 
 ## Search tables
 
-`search.h` is mica's own, written from POSIX.1-2024 alone; each function is a member.
+`search.h` is yalibc's own, written from POSIX.1-2024 alone; each function is a member.
 
 - **`hcreate(nel)`** makes the one table, room for exactly `nel` entries (one when `nel` is 0), from
   `calloc`; it answers 0 with ENOMEM when there is no memory, and 0 when a table already exists, which
@@ -2011,7 +2011,7 @@ a constant string.
 
 ## Pattern matching
 
-`fnmatch.h` is mica's own, written from POSIX.1-2024 and its shell's pattern rules (XCU 2.14) alone.
+`fnmatch.h` is yalibc's own, written from POSIX.1-2024 and its shell's pattern rules (XCU 2.14) alone.
 **`fnmatch(pattern, string, flags)`** answers 0 for a match and `FNM_NOMATCH` (1) for none; the flags
 have Linux's values, `FNM_PATHNAME` 1, `FNM_NOESCAPE` 2, `FNM_PERIOD` 4 and `FNM_CASEFOLD` 16, with
 `FNM_IGNORECASE`, which POSIX.1-2024 added beside it, the same. `?` is any one character, `*` any run,
@@ -2053,7 +2053,7 @@ stubs, not these, so they work beneath such a program. **`unistd.h`** has `read`
 `lseek`, `isatty` and `unlink`, `STDIN_FILENO`, `STDOUT_FILENO` and `STDERR_FILENO`, `SEEK_SET`,
 `SEEK_CUR` and `SEEK_END` (stdio.h's values), `ssize_t` (`size_t`'s signed type, as `stdio.h` has
 it), `off_t` and `_exit`. `off_t` is `long`, the offset `_lseek` takes and `fseek` and `ftell` use;
-mica has no `sys/types.h`, so `unistd.h`, `fcntl.h` and `sys/stat.h` define it, each behind the same guard.
+yalibc has no `sys/types.h`, so `unistd.h`, `fcntl.h` and `sys/stat.h` define it, each behind the same guard.
 **`fcntl.h`** is the port's header, as `errno.h` is (§ Porting), since its values are the stubs': `open`
 (its `mode`, a `mode_t` — `unsigned int` — read only with `O_CREAT`), `creat` (`_open` with
 `O_WRONLY | O_CREAT | O_TRUNC`), `mode_t`, `off_t`, the `SEEK_` values, the nine permission bits with
@@ -2103,7 +2103,7 @@ Not provided, since no stub serves them: `dup`, `dup2`, `dup3`, `pipe`, `access`
 `rmdir`, `mkdir`, `link`, `symlink`, `readlink`, `getcwd`, `chdir`, `fchdir`, `fsync`, `fdatasync`,
 `ftruncate`, `truncate`, `pread`, `pwrite`, `openat`, `fcntl` and its `F_` commands, `posix_fadvise`,
 `posix_fallocate`, the process functions (`fork`, `exec`, `getpid`, …) and `pid_t`; no ENOSYS
-stand-in is defined. mica's `tests/posix_fd/` tests them, and the port's `arch/bitty8/tests/posix_fd/`
+stand-in is defined. yalibc's `tests/posix_fd/` tests them, and the port's `arch/bitty8/tests/posix_fd/`
 what is the emulator's own: the refused flags, ESPIPE, a count past one transfer, `_exit`'s status at
 either width and the four headers included together.
 
@@ -2119,7 +2119,7 @@ with `TIME_UTC` 1, which POSIX.1-2024, aligned with C17, requires in `time.h` to
 | clock | reads | resolution (`clock_getres`) |
 | --- | --- | --- |
 | `CLOCK_REALTIME` | `_time`, whole seconds since the Epoch, `tv_nsec` 0 | 1 s |
-| `CLOCK_MONOTONIC` | `_clock`'s cycles since reset over `__MICA_CYCLES_PER_SECOND`, to the nanosecond, rounded down | one cycle, rounded up: 3334 ns on Bitty8 (3333 1/3) |
+| `CLOCK_MONOTONIC` | `_clock`'s cycles since reset over `__YALIBC_CYCLES_PER_SECOND`, to the nanosecond, rounded down | one cycle, rounded up: 3334 ns on Bitty8 (3333 1/3) |
 | `CLOCK_PROCESS_CPUTIME_ID` | the same count, the one process having run since reset | the same |
 
 **The nanoseconds are exact** for any 64-bit count c at a rate r: c = q r + m with m < r, so c 1e9 / r
@@ -2149,7 +2149,7 @@ the clock cannot be read. No signal is delivered while a sleep runs (§ Signals:
 nothing interrupts one, and `*rmtp`, which POSIX has written only on an interruption, is never
 written.
 
-**The wait is a port hook**, `__mica_wait_until` (§ Porting), given the clock and the absolute
+**The wait is a port hook**, `__yalibc_wait_until` (§ Porting), given the clock and the absolute
 deadline. The core's reads the stubs until the deadline: on `CLOCK_REALTIME` until `_time` answers
 the deadline's second with `tv_nsec` 0, or a later second; on `CLOCK_MONOTONIC` it turns the deadline
 once into the first cycle count whose reading is the deadline or later, s r + ⌈ns r / 1e9⌉, and reads
@@ -2160,20 +2160,20 @@ the wait ends only if `_clock` fails, with EINVAL. Measured by `CLOCK_MONOTONIC`
 interval or more and overshoots by its own work — the reading it starts from, the deadline's
 conversion, one call of `_clock` past it — under four readings: on Bitty8 `nanosleep` of 1 ms takes
 about 50 ms. The emulator advances its fixed calendar time by the seconds its cycles make (`abi.md`
-§ Stubs), so with a `.time` the two clocks agree. mica's `tests/posix_time/` tests them over the
-emulator's stubs and over a program's own `_clock`, `_time` and `__mica_wait_until`, the none host's
+§ Stubs), so with a `.time` the two clocks agree. yalibc's `tests/posix_time/` tests them over the
+emulator's stubs and over a program's own `_clock`, `_time` and `__yalibc_wait_until`, the none host's
 failures among them.
 
 ## File status
 
 POSIX.1-2024's `sys/stat.h` is the core's header (`libc/include/sys/stat.h`), its functions C over a
-port hook and the stubs (`abi.md` § Stubs), each its own member: `__mica_fstat`, `fstat`, `stat` and
+port hook and the stubs (`abi.md` § Stubs), each its own member: `__yalibc_fstat`, `fstat`, `stat` and
 `lstat`. It includes `time.h`, as POSIX allows, for `struct timespec` and `time_t`, and defines
 **`struct stat`** with every member POSIX requires — `st_dev`, `st_ino`, `st_mode`, `st_nlink`,
 `st_uid`, `st_gid`, `st_rdev`, `st_size`, `st_atim`, `st_mtim` and `st_ctim` (each a `struct
 timespec`; `st_atime`, `st_mtime` and `st_ctime` name their seconds), `st_blksize`, `st_blocks` —
 and their types, each behind a guard of its own as `unistd.h` and `fcntl.h` guard `off_t` and
-`mode_t` (mica has no `sys/types.h`):
+`mode_t` (yalibc has no `sys/types.h`):
 
 | type | is | bytes, `int` 16 / 32 |
 | --- | --- | --- |
@@ -2192,7 +2192,7 @@ order, and `S_ISUID` 04000, `S_ISGID` 02000 and `S_ISVTX` 01000, which no file h
 
 **`fstat(fd, buf)`** answers 0 with `*buf` written and `errno` as it was, or −1 with `errno` set and
 `*buf` untouched: EBADF for an fd that is not open (one past the stubs' word among them). It calls
-`__mica_fstat`, whose core member learns what the stubs can say:
+`__yalibc_fstat`, whose core member learns what the stubs can say:
 
 | the fd | `st_mode` | `st_size` |
 | --- | --- | --- |
@@ -2217,7 +2217,7 @@ opened for reading has no status here, and a **directory** has none: the open se
 with EISDIR, the root itself (`"."`) among them. **`lstat`** is `stat`: no stub makes or reads a
 symbolic link, and the sandbox follows one that stays beneath the root.
 
-**The status is a port hook**, `__mica_fstat(int fd, struct stat *st)` (§ Porting): it writes `*st`
+**The status is a port hook**, `__yalibc_fstat(int fd, struct stat *st)` (§ Porting): it writes `*st`
 and answers 0, or answers an error number with `*st` untouched, and may change `errno`, which `fstat`
 restores on success and sets to the error number on failure. A port whose system knows its files'
 status supplies its own member of the name, which takes the core's place, and `fstat`, `stat` and
@@ -2225,7 +2225,7 @@ status supplies its own member of the name, which takes the core's place, and `f
 
 Not provided, since no stub serves them: `chmod`, `fchmod`, `fchmodat`, `mkdir`, `mkdirat`,
 `mkfifo`, `mkfifoat`, `mknod`, `mknodat`, `umask`, `futimens`, `utimensat`, `fstatat` and the
-`UTIME_NOW` and `UTIME_OMIT` they take; no ENOSYS stand-in is defined. mica's `tests/posix_stat/`
+`UTIME_NOW` and `UTIME_OMIT` they take; no ENOSYS stand-in is defined. yalibc's `tests/posix_stat/`
 tests them (the headers together at both widths, each `S_IS` macro on each type, a terminal, files
 open for reading, writing and appending, a stream's fd, bad fds, `stat` and `lstat`, a program's
 own hook), and the port's `arch/bitty8/tests/posix_stat/` what is the emulator's own (the console a
@@ -2233,13 +2233,13 @@ pipe, the sandbox's refusals and directories) and the hook over a program's own 
 
 ## Regular expressions
 
-`regex.h` is mica's own, written from POSIX.1-2024 alone (XBD Chapter 9 and the `regcomp` page). The
+`regex.h` is yalibc's own, written from POSIX.1-2024 alone (XBD Chapter 9 and the `regcomp` page). The
 flags and error codes have Linux's values (`REG_EXTENDED` 1, `REG_ICASE` 2, `REG_NEWLINE` 4,
 `REG_NOSUB` 8; `REG_NOTBOL` 1, `REG_NOTEOL` 2; `REG_NOMATCH` 1 to `REG_BADRPT` 13), and
 `REG_MINIMAL`, which POSIX.1-2024 added and Linux lacks, takes the next bit, 16. `regoff_t` is
 `ssize_t`'s type, `regex_t` holds `re_nsub` and a pointer to the compiled program, and `limits.h`
 gains `RE_DUP_MAX`, 255. `regcomp`, `regexec`, `regerror` and `regfree` are each a member, over two
-internal ones, `__mica_re_vm` and `__mica_re_bt` (the two matchers below); `regcomp` links `ctype.h`,
+internal ones, `__yalibc_re_vm` and `__yalibc_re_bt` (the two matchers below); `regcomp` links `ctype.h`,
 `wctype` and the allocator, so a program calling none of them links what it did before them.
 
 **`regcomp(preg, pattern, cflags)`** compiles a basic regular expression (BRE) or, with
@@ -2289,11 +2289,11 @@ Both matchers compare matches by one list of keys `regcomp` makes from the patte
 explains it): each names a record — a subexpression, a repetition's span, the body of a repetition —
 and compares its start, its end, its span or its iterations' history.
 
-**Two matchers.** A pattern without a back-reference runs on a **state machine** (`__mica_re_vm`): every
+**Two matchers.** A pattern without a back-reference runs on a **state machine** (`__yalibc_re_vm`): every
 way through the program followed at once, a byte at a time, one partial match a state, the better of
 two kept when they meet (the key list guarantees the better now is the better whatever follows), so its
 time is linear in the string's length. A pattern with a back-reference runs on a **backtracker**
-(`__mica_re_bt`): every match from each starting position in turn, the best kept, over an explicit
+(`__yalibc_re_bt`): every match from each starting position in turn, the best kept, over an explicit
 stack, so the C stack holds one fixed frame however long the pattern or the string. Neither recurses.
 Both answer the same for every pattern the state machine can run, and the state machine hands a
 pattern too big for its tables to the backtracker.
@@ -2317,7 +2317,7 @@ bytes per state, and under the mirror rule the tables of order and a copy of the
 ended at one position; for the backtracker its stack and the histories' nodes, no more of them than
 the stack's entries.
 
-**Undefined forms**, as mica reads them: `a**` and `a{1}{2}` repeat the repetition; an ERE repetition
+**Undefined forms**, as yalibc reads them: `a**` and `a{1}{2}` repeat the repetition; an ERE repetition
 first, or after `(`, `|`, `^` or `$`, is `REG_BADRPT`; a BRE `*` first, or after `\(`, `^` or `\|`, is
 the character, and a BRE `\{` there is `REG_BADRPT`; `a{,2}` and `a{3,2}` are `REG_BADBR`; a BRE `^` is
 an anchor only at a branch's start and `$` only at its end, else the character, and an ERE `a^b` is
@@ -2365,7 +2365,7 @@ built as C17 either way, and its members are the same whichever edition reads th
   runs, no stream is flushed or closed, and the status is `status`'s. A program that registers nothing
   links neither list.
 
-They are tested in mica's `tests/c11/` at C17, and in `tests_libc_c11.sysl` under `-std=c99` and for
+They are tested in yalibc's `tests/c11/` at C17, and in `tests_libc_c11.sysl` under `-std=c99` and for
 the warnings the `_Noreturn` declarations keep away.
 
 ## Unicode characters
@@ -2396,7 +2396,7 @@ is one decoder and one encoder:
   it unpaired. A low surrogate with no high one before it is EILSEQ. A null `s` is a null character:
   1 from the initial state, EILSEQ after a high surrogate. A null `ps` is the function's own state.
 
-A program using none of the four links the same bytes as before. They are tested in mica's
+A program using none of the four links the same bytes as before. They are tested in yalibc's
 `tests/uchar/`: each length at its ends and either side of the surrogates, the ill-formed sequences,
 characters cut across calls, the null pointers, the functions' own states, every surrogate through
 `c16rtomb`, and every value below U+10000 round-tripped both ways.
@@ -2441,7 +2441,7 @@ it).
   or a time `clock_nanosleep` refuses answers `thrd_error`.
 - **`call_once`** marks the flag and then calls the function, so a call with the same flag from
   within it calls nothing.
-- **Thread-specific storage.** 8 keys at once, in the table `__mica_tss` (a value and a destructor
+- **Thread-specific storage.** 8 keys at once, in the table `__yalibc_tss` (a value and a destructor
   each); `tss_create` makes the lowest free one and refuses a ninth with `thrd_error`. `tss_delete`
   drops a key and its value, the destructor not called; `tss_get` of a key that does not exist
   answers null and `tss_set` `thrd_error`. At `thrd_exit` each key with a destructor and a non-null
@@ -2449,7 +2449,7 @@ it).
   while any is called, 4 at most. The first key made hands `thrd_exit` the rounds through a hook, so
   a program calling `thrd_exit` without making a key links no table.
 
-They are tested in mica's `tests/threads/` (9 programs). `thread_local` there is tested by its
+They are tested in yalibc's `tests/threads/` (9 programs). `thread_local` there is tested by its
 spelling; an object declared with it was compiled and run with host clang against this header.
 
 ## Configuration
@@ -2551,27 +2551,27 @@ a fix.
 Measured, as bytes of `.text` with the peephole pass (`cc.md` § The peephole pass), and in brackets
 without it, `b8cc -O0` (the test `lib_function_sizes_and_the_budgets` holds `string.h` under its
 1324, `printf` — `printf`, `vfprintf` and `__format`, the C of its own a program calling `printf`
-links — under its 2176, `printf` with floating conversions — those, `__mica_format_float`,
-`__mica_unpack`, `__mica_halve12` and `__mica_quadruple` — under its 8128, strtod — `strtod`,
-`__mica_strtod`, `__mica_pack` and the four `__mica_big_` loops — under its 8064, `sscanf` — `sscanf`,
-`vsscanf` and `__mica_scan` — under its 2496, `__mica_scan_float` under its 1088, the stream core — the
+links — under its 2176, `printf` with floating conversions — those, `__yalibc_format_float`,
+`__yalibc_unpack`, `__yalibc_halve12` and `__yalibc_quadruple` — under its 8128, strtod — `strtod`,
+`__yalibc_strtod`, `__yalibc_pack` and the four `__yalibc_big_` loops — under its 8064, `sscanf` — `sscanf`,
+`vsscanf` and `__yalibc_scan` — under its 2496, `__yalibc_scan_float` under its 1088, the stream core — the
 members every program can reach through `putchar`, `getchar`, `exit` and `abort` — under its 1136, and the
 allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, POSIX's — `libc_posix_sources`,
-74 members besides `regex.h`'s — under its 13824, the memory streams — `__mica_mem_open`, `fmemopen` and `open_memstream` —
-under 2048, `inet_pton` and `inet_ntop` under 1792, the 48-bit generator — `__mica_rand48` and the ten
+74 members besides `regex.h`'s — under its 13824, the memory streams — `__yalibc_mem_open`, `fmemopen` and `open_memstream` —
+under 2048, `inet_pton` and `inet_ntop` under 1792, the 48-bit generator — `__yalibc_rand48` and the ten
 functions over it — under 960, `getdelim` under 320, `libgen.h`'s two under 320, `search.h`'s eleven under
 1152, `fnmatch` under 1152, `getopt` under 512 and `strptime` under 3072, `regex.h`'s six — `regcomp`,
 `regexec`, `regerror`, `regfree` and the two matchers — under 20096, the ten functions over the stubs
 — `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `open`, `creat`, `fileno` and `fdopen` —
-under 768, the eight of the clocks and sleeps — `__mica_clock`, `clock_gettime`, `clock_getres`,
-`__mica_wait_until`, `clock_nanosleep`, `nanosleep`, `timespec_get` and `sleep` — under 2432, the four
-of the file status — `__mica_fstat`, `fstat`, `stat` and `lstat` — under 576, and the
+under 768, the eight of the clocks and sleeps — `__yalibc_clock`, `clock_gettime`, `clock_getres`,
+`__yalibc_wait_until`, `clock_nanosleep`, `nanosleep`, `timespec_get` and `sleep` — under 2432, the four
+of the file status — `__yalibc_fstat`, `fstat`, `stat` and `lstat` — under 576, and the
 transcendental budgets
 below their table; `lib_the_peephole_pass_shrinks_the_library` holds every member to no more than its size without the
 pass). The tables are measured from code written with the instruction set's second revision (the
 operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`; `cc.md` § Code generation), the
 hand-written members using them too. A program writing one `int` with `printf` links 1816 bytes of
-mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
+yalibc's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 
 | `string.h` | bytes | `ctype.h` | bytes | `stdlib.h`, `inttypes.h` | bytes |
 | --- | --- | --- | --- | --- | --- |
@@ -2580,13 +2580,13 @@ mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 | `memset` | 32 (46) | `isalnum` | 48 (51) | `ldiv` | 77 (79) |
 | `memcmp` | 67 (88) | `isspace` | 27 (30) | `atoi` | 126 (150) |
 | `strlen` | 23 (41) | `isupper` | 20 (23) | `atol` | 184 (201) |
-| `strcpy` | 32 (46) | `islower` | 20 (23) | `__mica_strto` | 562 (608) |
+| `strcpy` | 32 (46) | `islower` | 20 (23) | `__yalibc_strto` | 562 (608) |
 | `strncpy` | 65 (98) | `isxdigit` | 48 (51) | `strtol` | 133 (143) |
 | `strcat` | 44 (66) | `ispunct` | 62 (65) | `strtoul` | 84 (90) |
 | `strcmp` | 60 (80) | `toupper` | 23 (26) | `llabs`, `imaxabs` | 77 (82) each |
 | `strncmp` | 72 (97) | `tolower` | 23 (26) | `lldiv`, `imaxdiv` | 109 (115) each |
 | `strchr` | 43 (56) | `isblank` | 20 (23) | `atoll` | 306 (326) |
-| `strrchr` | 48 (60) | `iscntrl` | 24 (29) | `__mica_strtoll` | 767 (820) |
+| `strrchr` | 48 (60) | `iscntrl` | 24 (29) | `__yalibc_strtoll` | 767 (820) |
 | `strstr` | 70 (98) | `isgraph` | 20 (23) | `strtoll` | 244 (257) |
 | `strerror` | 44 (63) | `isprint` | 20 (23) | `strtoull` | 172 (180) |
 | `memchr` | 43 (59) | | | `strtoimax`, `strtoumax` | 43 (45) each |
@@ -2607,16 +2607,16 @@ mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 
 | `stdio.h`: streams | bytes | `stdio.h`: formatting | bytes | `stdio.h`: the rest | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_files` | 0 (0) | `__format` | 1675 (1917) | `fopen` | 339 (389) |
-| `__mica_flush` | 116 (147) | `printf` | 26 (32) | `fclose` | 75 (98) |
-| `__mica_put` | 233 (267) | `vprintf` | 15 (17) | `fflush` | 70 (86) |
-| `__mica_in` | 90 (115) | `fprintf` | 24 (30) | `setvbuf` | 128 (147) |
-| `__mica_get` | 265 (333) | `vfprintf` | 115 (139) | `setbuf` | 26 (27) |
+| `__yalibc_files` | 0 (0) | `__format` | 1675 (1917) | `fopen` | 339 (389) |
+| `__yalibc_flush` | 116 (147) | `printf` | 26 (32) | `fclose` | 75 (98) |
+| `__yalibc_put` | 233 (267) | `vprintf` | 15 (17) | `fflush` | 70 (86) |
+| `__yalibc_in` | 90 (115) | `fprintf` | 24 (30) | `setvbuf` | 128 (147) |
+| `__yalibc_get` | 265 (333) | `vfprintf` | 115 (139) | `setbuf` | 26 (27) |
 | `fputc` | 37 (43) | `sprintf` | 24 (30) | `fgets` | 84 (112) |
 | `fgetc` | 33 (37) | `vsprintf` | 46 (54) | `fputs` | 36 (42) |
 | `putchar` | 12 (14) | `snprintf` | 26 (32) | `puts` | 38 (41) |
 | `getchar` | 9 (11) | `vsnprintf` | 57 (64) | `fread` | 36 (41) |
-| `putc` | 10 (12) | `__mica_scan` | 2014 (2270) | `fwrite` | 36 (41) |
+| `putc` | 10 (12) | `__yalibc_scan` | 2014 (2270) | `fwrite` | 36 (41) |
 | `getc` | 7 (9) | `scanf` | 26 (32) | `ungetc` | 63 (82) |
 | | | `vscanf` | 15 (17) | `feof`, `ferror` | 9 (15) each |
 | | | `fscanf` | 24 (30) | `clearerr` | 18 (23) |
@@ -2628,24 +2628,24 @@ mica's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 | | | | | `fgetpos`, `fsetpos` | 61 (74), 19 (22) |
 | | | | | `gets` | 71 (97) |
 | | | | | `freopen` | 112 (134) |
-| | | | | `tmpnam`, `__mica_tmpname` | 96 (110), 163 (187) |
+| | | | | `tmpnam`, `__yalibc_tmpname` | 96 (110), 163 (187) |
 | | | | | `tmpfile` | 324 (358) |
 | **total** | **812 (988)** | **total** | **4172 (4755)** | **total** | **2334 (2731)** |
 
 POSIX.1-2024's functions that need no system (§ POSIX strings and the sections after it), 13289 bytes
-(15507) in all, 7591 (8862) in this table and 5698 (6645) in the next; `__mica_lseek`, `in6addr_any`,
+(15507) in all, 7591 (8862) in this table and 5698 (6645) in the next; `__yalibc_lseek`, `in6addr_any`,
 `in6addr_loopback`, `optarg`, `optind`, `opterr` and `optopt` are data alone:
 
 | strings | bytes | `stdlib.h` | bytes | `stdio.h` | bytes | addresses | bytes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `memccpy` | 59 (72) | `setenv` | 246 (295) | `getdelim` | 248 (305) | `__mica_bswap16` | 17 (19) |
-| `memmem` | 69 (89) | `unsetenv` | 90 (115) | `getline` | 17 (19) | `__mica_bswap32` | 164 (170) |
-| `stpcpy` | 28 (38) | `rand_r` | 48 (58) | `asprintf` | 24 (30) | `__mica_bswap64` | 258 (268) |
-| `stpncpy` | 65 (96) | `__mica_rand48` | 455 (474) | `vasprintf` | 112 (122) | `htonl`, `ntohl` | 164 (170) each |
-| `strnlen` | 29 (48) | `drand48` | 40 (42) | `__mica_mem_open` | 1183 (1440) | `htons`, `ntohs` | 17 (19) each |
+| `memccpy` | 59 (72) | `setenv` | 246 (295) | `getdelim` | 248 (305) | `__yalibc_bswap16` | 17 (19) |
+| `memmem` | 69 (89) | `unsetenv` | 90 (115) | `getline` | 17 (19) | `__yalibc_bswap32` | 164 (170) |
+| `stpcpy` | 28 (38) | `rand_r` | 48 (58) | `asprintf` | 24 (30) | `__yalibc_bswap64` | 258 (268) |
+| `stpncpy` | 65 (96) | `__yalibc_rand48` | 455 (474) | `vasprintf` | 112 (122) | `htonl`, `ntohl` | 164 (170) each |
+| `strnlen` | 29 (48) | `drand48` | 40 (42) | `__yalibc_mem_open` | 1183 (1440) | `htons`, `ntohs` | 17 (19) each |
 | `strdup` | 42 (48) | `erand48` | 88 (91) | `fmemopen` | 384 (436) | `inet_pton` | 714 (814) |
 | `strndup` | 52 (65) | `lrand48`, `mrand48` | 11 (13) each | `open_memstream` | 211 (235) | `inet_ntop` | 819 (944) |
-| `strlcpy` | 57 (70) | `nrand48`, `jrand48` | 28 (30) each | | | `__mica_in6_is` | 324 (377) |
+| `strlcpy` | 57 (70) | `nrand48`, `jrand48` | 28 (30) each | | | `__yalibc_in6_is` | 324 (377) |
 | `strlcat` | 34 (50) | `srand48` | 21 (28) | | | | |
 | `strtok_r` | 86 (120) | `seed48` | 63 (89) | | | | |
 | `strerror_r` | 71 (76) | `lcong48` | 66 (94) | | | | |
@@ -2677,8 +2677,8 @@ POSIX.1-2024's functions that need no system (§ POSIX strings and the sections 
 | `regexec` | 847 (1068) |
 | `regerror` | 115 (141) |
 | `regfree` | 70 (83) |
-| `__mica_re_vm` (the state machine) | 7315 (8950) |
-| `__mica_re_bt` (the backtracker) | 3403 (4299) |
+| `__yalibc_re_vm` (the state machine) | 7315 (8950) |
+| `__yalibc_re_bt` (the backtracker) | 3403 (4299) |
 | **total** | **17918 (22004)** |
 
 | `unistd.h`, `fcntl.h` | bytes | `stdio.h` | bytes |
@@ -2698,10 +2698,10 @@ links 5 bytes more of `exit` than before the descriptor functions came (§ Descr
 
 | the clocks and sleeps | bytes | | bytes |
 | --- | --- | --- | --- |
-| `__mica_clock` | 495 (519) | `clock_nanosleep` | 541 (563) |
+| `__yalibc_clock` | 495 (519) | `clock_nanosleep` | 541 (563) |
 | `clock_gettime` | 28 (36) | `nanosleep` | 35 (43) |
 | `clock_getres` | 201 (219) | `timespec_get` | 162 (173) |
-| `__mica_wait_until` | 731 (752) | `sleep` | 77 (79) |
+| `__yalibc_wait_until` | 731 (752) | `sleep` | 77 (79) |
 | **total** | **1455 (1526)** | **total** | **815 (858)** |
 
 Most of it is 64-bit arithmetic on `time_t` and the cycle count; the divisions themselves are the
@@ -2709,13 +2709,13 @@ runtime's helpers. A program calling `time` and `clock` links none of them (§ C
 
 | `sys/stat.h` | bytes |
 | --- | --- |
-| `__mica_fstat` | 357 |
+| `__yalibc_fstat` | 357 |
 | `fstat` | 40 |
 | `stat` | 74 |
 | `lstat` | 10 |
 | **total** | **481 (511 without the peephole pass)** |
 
-`__mica_fstat` links `memset`. A program calling `isatty`, `lseek` and `close` links none of the four
+`__yalibc_fstat` links `memset`. A program calling `isatty`, `lseek` and `close` links none of the four
 (§ File status).
 
 | `threads.h` | bytes | | bytes | | bytes |
@@ -2726,10 +2726,10 @@ runtime's helpers. A program calling `time` and `clock` links none of them (§ C
 | `thrd_exit` | 16 | `mtx_timedlock` | 59 | `cnd_wait` | 4 |
 | `thrd_sleep` | 25 | `mtx_trylock` | 49 | `cnd_timedwait` | 65 |
 | `thrd_yield` | 1 | `mtx_unlock` | 29 | `tss_create` (with the destructors' rounds) | 216 |
-| `call_once` | 17 | `__mica_tss` (the table, `.bss`) | 0 | `tss_delete`, `tss_get`, `tss_set` | 48, 23, 47 |
+| `call_once` | 17 | `__yalibc_tss` (the table, `.bss`) | 0 | `tss_delete`, `tss_get`, `tss_set` | 48, 23, 47 |
 | **total** | **710 (936 without the peephole pass)** | | | | |
 
-`__mica_tss` is 33 bytes of `.bss`, linked by a program that makes a key. `thrd_sleep`,
+`__yalibc_tss` is 33 bytes of `.bss`, linked by a program that makes a key. `thrd_sleep`,
 `mtx_timedlock` and `cnd_timedwait` link `clock_nanosleep` (§ Clocks and sleeping); `thrd_exit` links
 `exit`.
 
@@ -2738,9 +2738,9 @@ runtime's helpers. A program calling `time` and `clock` links none of them (§ C
 
 | `assert.h` | bytes | `setjmp.h` (assembly) | bytes | `signal.h` | bytes | `locale.h` | bytes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `__mica_assert` | 230 (238) | `setjmp` | 14 | `raise` | 86 (115) | `setlocale` | 40 (56) |
+| `__yalibc_assert` | 230 (238) | `setjmp` | 14 | `raise` | 86 (115) | `setlocale` | 40 (56) |
 | | | `longjmp` | 17 | `signal` | 66 (87) | `localeconv` | 9 (11) |
-| | | | | | | `__mica_localeconv` | 43 (56) |
+| | | | | | | `__yalibc_localeconv` | 43 (56) |
 | | | | | **total** | **152 (202)** | **total** | **92 (123)** |
 
 `signal.h`'s table is 32 bytes of `.bss` beside `raise`; `atexit`'s 64 bytes and a count beside it, and
@@ -2748,11 +2748,11 @@ runtime's helpers. A program calling `time` and `clock` links none of them (§ C
 
 | `time.h` | bytes | `time.h` | bytes |
 | --- | --- | --- | --- |
-| `time` | 120 (126) | `__mica_tm` | 1716 (1757) |
+| `time` | 120 (126) | `__yalibc_tm` | 1716 (1757) |
 | `clock` | 115 (119) | `gmtime`, `localtime` | 29 (34), 7 (9) |
 | `difftime` | 183 (192) | `asctime`, `ctime` | 646 (802), 23 (31) |
 | `mktime` | 1452 (1503) | `strftime` | 2484 (2702) |
-| | | `__mica_time_names` | 0 (the names in `.rodata`) |
+| | | `__yalibc_time_names` | 0 (the names in `.rodata`) |
 | | | **total** | **6764 (7260)** |
 
 Most of it is 64-bit arithmetic, inline or in the runtime's helpers: a program calling `time` links
@@ -2778,106 +2778,106 @@ The multibyte and wide characters come to 3207 bytes (3936), and `wcstod` and `w
 four (§ Unicode characters) are among them, 260 bytes (306 without the pass): `mbrtoc16` 57,
 `c16rtomb` 81, `mbrtoc32` 68 and `c32rtomb` 54, the whole now 3590. Their numeric
 conversions share `strtol`'s and `strtod`'s cores, which reading a wide string made 124 bytes larger
-each for `__mica_strto` and `__mica_strtoll` and 226 for `__mica_strtod`.
+each for `__yalibc_strto` and `__yalibc_strtoll` and 226 for `__yalibc_strtod`.
 
 | wide streams | bytes | wide families | bytes | built twice, conversions | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_wide` | 75 (92) | `fwprintf`, `wprintf`, `swprintf` | 24 (30), 26 (32), 26 (32) | `__mica_wformat` | 1609 (1814) |
-| `fgetwc`, `getwc`, `getwchar` | 217 (269), 7 (9), 9 (11) | `vfwprintf`, `vwprintf`, `vswprintf` | 59 (65), 15 (17), 70 (78) | `__mica_wscan` | 1887 (2123) |
-| `fputwc`, `putwc`, `putwchar` | 114 (127), 10 (12), 12 (14) | `fwscanf`, `wscanf`, `swscanf` | 24 (30), 26 (32), 24 (30) | `__mica_wscan_float` | 824 (870) |
-| `ungetwc` | 110 (133) | `vfwscanf`, `vwscanf`, `vswscanf` | 59 (65), 15 (17), 31 (33) | `__mica_format_wide` | 457 (521) |
-| `fgetws`, `fputws` | 113 (142), 66 (78) | | | `__mica_scan_wide` | 188 (223) |
+| `__yalibc_wide` | 75 (92) | `fwprintf`, `wprintf`, `swprintf` | 24 (30), 26 (32), 26 (32) | `__yalibc_wformat` | 1609 (1814) |
+| `fgetwc`, `getwc`, `getwchar` | 217 (269), 7 (9), 9 (11) | `vfwprintf`, `vwprintf`, `vswprintf` | 59 (65), 15 (17), 70 (78) | `__yalibc_wscan` | 1887 (2123) |
+| `fputwc`, `putwc`, `putwchar` | 114 (127), 10 (12), 12 (14) | `fwscanf`, `wscanf`, `swscanf` | 24 (30), 26 (32), 24 (30) | `__yalibc_wscan_float` | 824 (870) |
+| `ungetwc` | 110 (133) | `vfwscanf`, `vwscanf`, `vswscanf` | 59 (65), 15 (17), 31 (33) | `__yalibc_format_wide` | 457 (521) |
+| `fgetws`, `fputws` | 113 (142), 66 (78) | | | `__yalibc_scan_wide` | 188 (223) |
 | `fwide` | 86 (122) | | | | |
 | **total** | **819 (1009)** | **total** | **399 (461)** | **total** | **4967 (5549)** |
 
 The wide input and output come to 6185 bytes (7019) and are held under 7808 (the three hooks, each two
 bytes of `.rodata`, apart); `wcsftime`, `strftime.c` built wide, is 2466 (2679), held under
-`strftime`'s 3392. `__mica_wformat`, `__mica_wscan` and `__mica_wscan_float` are `__format`,
-`__mica_scan` and `__mica_scan_float` built a second time (§ Porting), within a few bytes of them.
-A program calling `wprintf("%d")` links 3233 bytes of mica's `.text` (7267 with `-mint32`) and one
+`strftime`'s 3392. `__yalibc_wformat`, `__yalibc_wscan` and `__yalibc_wscan_float` are `__format`,
+`__yalibc_scan` and `__yalibc_scan_float` built a second time (§ Porting), within a few bytes of them.
+A program calling `wprintf("%d")` links 3233 bytes of yalibc's `.text` (7267 with `-mint32`) and one
 calling `swscanf("%d")` 3546 (7708), against 2252 and 2626 for `printf` and `sscanf` (4764 and 5147).
 
 | floating conversions | bytes | assembly | bytes |
 | --- | --- | --- | --- |
-| `__mica_format_float` | 3955 (4501) | `__mica_halve12` | 113 |
-| `__mica_unpack` | 383 (396) | `__mica_quadruple` | 71 |
-| `__mica_pack` | 1551 (1618) | `__mica_big_mul10` | 66 |
-| `__mica_strtod` | 4160 (4602) | `__mica_big_mul125` | 76 |
-| `strtod`, `strtof`, `atof` | 78 (81), 40 (45), 41 (43) | `__mica_big_sub` | 61 |
-| `__mica_fpwork` | 0 (784 bytes of `.bss`) | `__mica_big_half` | 21 |
-| `__mica_scan_float` | 824 (870) | `__mica_float_hook` | 0 (2 bytes of `.rodata`) |
-| | | `__mica_scan_hook` | 0 (2 bytes of `.rodata`) |
-| | | `__mica_wide_hook`, `__mica_scan_wide_hook`, `__mica_wscan_hook` | 0 (2 bytes of `.rodata`) each |
+| `__yalibc_format_float` | 3955 (4501) | `__yalibc_halve12` | 113 |
+| `__yalibc_unpack` | 383 (396) | `__yalibc_quadruple` | 71 |
+| `__yalibc_pack` | 1551 (1618) | `__yalibc_big_mul10` | 66 |
+| `__yalibc_strtod` | 4160 (4602) | `__yalibc_big_mul125` | 76 |
+| `strtod`, `strtof`, `atof` | 78 (81), 40 (45), 41 (43) | `__yalibc_big_sub` | 61 |
+| `__yalibc_fpwork` | 0 (784 bytes of `.bss`) | `__yalibc_big_half` | 21 |
+| `__yalibc_scan_float` | 824 (870) | `__yalibc_float_hook` | 0 (2 bytes of `.rodata`) |
+| | | `__yalibc_scan_hook` | 0 (2 bytes of `.rodata`) |
+| | | `__yalibc_wide_hook`, `__yalibc_scan_wide_hook`, `__yalibc_wscan_hook` | 0 (2 bytes of `.rodata`) each |
 | | | each alias (`fabsl`, …) | 3 |
 | `wcstod`, `wcstof` | 80 (83), 42 (47) | | |
 | **total** | **11152 (12288)** | **total** | **408, and 192 of aliases** |
 
-The assembly loops were 127, 79, 74, 84 and 63 bytes from `__mica_halve12` to `__mica_big_sub` before
+The assembly loops were 127, 79, 74, 84 and 63 bytes from `__yalibc_halve12` to `__yalibc_big_sub` before
 they used the operations on D (`SHL D`, `ADD D`, `CMP D`, `SUB D`, `DEC [SP+o]`).
 
 | `math.h`: cores | bytes | `math.h`: double | bytes | `math.h`: float | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_integral` | 1203 (1242) | `fabs`, `copysign` | 71 (81), 108 (123) | `fabsf`, `copysignf` | 24 (33), 43 (55) |
-| `__mica_remainder` | 1508 (1605) | `floor` … `rint` | 47–49 (50–52) each | `floorf` … `rintf` | 15–17 (17–19) each |
-| `__mica_fma` | 4367 (4560) | `lround`, `lrint` | 153 (161) each | `lroundf`, `lrintf` | 116 (121) each |
-| `__mica_fpclassify`, `…f` | 199 (208), 167 (171) | `llround`, `llrint` | 173 (181) each | `llroundf`, `llrintf` | 140 (146) each |
-| `__mica_signbit`, `…f` | 45 (48), 24 (28) | `fmod`, `remainder`, `remquo` | 61 (69), 63 (71), 59 (63) | `fmodf`, `remainderf`, `remquof` | 29 (33), 31 (35), 25 (27) |
-| `__mica_islessgreater` | 58 (65) | `sqrt` | 1466 (1532) | `sqrtf` | 661 (695) |
-| `__mica_isunordered` | 58 (65) | `frexp`, `modf` | 424 (436), 302 (317) | `frexpf`, `modff` | 224 (232), 146 (163) |
-| `__mica_integralf` | 652 (674) | `scalbln`, `scalbn` | 332 (346), 50 (53) | `scalblnf`, `scalbnf` | 190 (199), 18 (20) |
-| `__mica_remainderf` | 824 (881) | `ilogb`, `logb` | 215 (224), 297 (307) | `ilogbf`, `logbf` | 158 (162), 159 (163) |
-| `__mica_packf` | 622 (643) | `nan`, `nextafter` | 65 (70), 675 (702) | `nanf`, `nextafterf`, `nexttowardf` | 16 (23), 401 (405), 1015 (1043) |
-| `__mica_unpackf` | 205 (214) | `fdim`, `fmax`, `fmin` | 343 (361), 252 (273) each | `fdimf`, `fmaxf`, `fminf` | 251 (254), 130 (138) each |
+| `__yalibc_integral` | 1203 (1242) | `fabs`, `copysign` | 71 (81), 108 (123) | `fabsf`, `copysignf` | 24 (33), 43 (55) |
+| `__yalibc_remainder` | 1508 (1605) | `floor` … `rint` | 47–49 (50–52) each | `floorf` … `rintf` | 15–17 (17–19) each |
+| `__yalibc_fma` | 4367 (4560) | `lround`, `lrint` | 153 (161) each | `lroundf`, `lrintf` | 116 (121) each |
+| `__yalibc_fpclassify`, `…f` | 199 (208), 167 (171) | `llround`, `llrint` | 173 (181) each | `llroundf`, `llrintf` | 140 (146) each |
+| `__yalibc_signbit`, `…f` | 45 (48), 24 (28) | `fmod`, `remainder`, `remquo` | 61 (69), 63 (71), 59 (63) | `fmodf`, `remainderf`, `remquof` | 29 (33), 31 (35), 25 (27) |
+| `__yalibc_islessgreater` | 58 (65) | `sqrt` | 1466 (1532) | `sqrtf` | 661 (695) |
+| `__yalibc_isunordered` | 58 (65) | `frexp`, `modf` | 424 (436), 302 (317) | `frexpf`, `modff` | 224 (232), 146 (163) |
+| `__yalibc_integralf` | 652 (674) | `scalbln`, `scalbn` | 332 (346), 50 (53) | `scalblnf`, `scalbnf` | 190 (199), 18 (20) |
+| `__yalibc_remainderf` | 824 (881) | `ilogb`, `logb` | 215 (224), 297 (307) | `ilogbf`, `logbf` | 158 (162), 159 (163) |
+| `__yalibc_packf` | 622 (643) | `nan`, `nextafter` | 65 (70), 675 (702) | `nanf`, `nextafterf`, `nexttowardf` | 16 (23), 401 (405), 1015 (1043) |
+| `__yalibc_unpackf` | 205 (214) | `fdim`, `fmax`, `fmin` | 343 (361), 252 (273) each | `fdimf`, `fmaxf`, `fminf` | 251 (254), 130 (138) each |
 | | | `fma` | 96 (102) | `fmaf` | 1531 (1599) |
 | **total** | | | | | **21735 (22793)** |
 
 The double transcendental functions, with the pass (`lib_the_peephole_pass_shrinks_the_library` prints
 each without it; together 49351 bytes, so the pass takes some 4.6%), `.text` only — their tables, in
-`.rodata`, are `__mica_expk`'s 512 bytes, `__mica_logk`'s 980, `__mica_rem_pio2`'s 146, `__mica_atan_k`'s 400
+`.rodata`, are `__yalibc_expk`'s 512 bytes, `__yalibc_logk`'s 980, `__yalibc_rem_pio2`'s 146, `__yalibc_atan_k`'s 400
 and the polynomials' coefficients, 8 bytes each:
 
 | cores | bytes | double | bytes | long double | bytes |
 | --- | --- | --- | --- | --- | --- |
-| `__mica_mul_dd`, `__mica_div_dd` | 475, 527 | `exp`, `exp2`, `expm1` | 462, 701, 683 | each `…l` (aliases) | 3 |
-| `__mica_poly`, `__mica_scale2` | 156, 186 | `log`, `log2`, `log10`, `log1p` | 300, 706, 817, 628 | | |
-| `__mica_scaled`, `__mica_tiny` | 358, 106 | `pow`, `cbrt`, `hypot` | 2372, 1025, 1799 | | |
-| `__mica_expk`, `__mica_logk`, `__mica_log_dd` | 848, 1811, 530 | `sin`, `cos`, `tan` | 562, 558, 705 | | |
-| `__mica_rem_pio2` | 2972 | `asin`, `acos`, `atan`, `atan2` | 936, 1281, 508, 2994 | | |
-| `__mica_sin_k`, `__mica_cos_k` | 323, 610 | `sinh`, `cosh`, `tanh` | 734, 1113, 1260 | | |
-| `__mica_atan_k`, `__mica_asin_k` | 2345, 81 | `asinh`, `acosh`, `atanh` | 762, 685, 1089 | | |
-| `__mica_sqrt_dd`, `__mica_ehalf`, `__mica_log_root` | 268, 650, 973 | `erf`, `erfc` | 823, 1447 | | |
-| `__mica_erf_small`, `__mica_erfc_core` | 373, 1172 | `lgamma`, `tgamma` | 1241, 1276 | | |
-| `__mica_rgam`, `__mica_gamma_small` | 1042, 1047 | | | | |
-| `__mica_lgamma_big`, `__mica_sinpi`, `__mica_lgamma_neg` | 1058, 618, 1086 | | | | |
+| `__yalibc_mul_dd`, `__yalibc_div_dd` | 475, 527 | `exp`, `exp2`, `expm1` | 462, 701, 683 | each `…l` (aliases) | 3 |
+| `__yalibc_poly`, `__yalibc_scale2` | 156, 186 | `log`, `log2`, `log10`, `log1p` | 300, 706, 817, 628 | | |
+| `__yalibc_scaled`, `__yalibc_tiny` | 358, 106 | `pow`, `cbrt`, `hypot` | 2372, 1025, 1799 | | |
+| `__yalibc_expk`, `__yalibc_logk`, `__yalibc_log_dd` | 848, 1811, 530 | `sin`, `cos`, `tan` | 562, 558, 705 | | |
+| `__yalibc_rem_pio2` | 2972 | `asin`, `acos`, `atan`, `atan2` | 936, 1281, 508, 2994 | | |
+| `__yalibc_sin_k`, `__yalibc_cos_k` | 323, 610 | `sinh`, `cosh`, `tanh` | 734, 1113, 1260 | | |
+| `__yalibc_atan_k`, `__yalibc_asin_k` | 2345, 81 | `asinh`, `acosh`, `atanh` | 762, 685, 1089 | | |
+| `__yalibc_sqrt_dd`, `__yalibc_ehalf`, `__yalibc_log_root` | 268, 650, 973 | `erf`, `erfc` | 823, 1447 | | |
+| `__yalibc_erf_small`, `__yalibc_erfc_core` | 373, 1172 | `lgamma`, `tgamma` | 1241, 1276 | | |
+| `__yalibc_rgam`, `__yalibc_gamma_small` | 1042, 1047 | | | | |
+| `__yalibc_lgamma_big`, `__yalibc_sinpi`, `__yalibc_lgamma_neg` | 1058, 618, 1086 | | | | |
 | **total** | | | | | **47082 (49351)** |
 
 A program calling `exp` links 2010 bytes of their C (its budget 2752), `sin` 5204 (7680), `pow` 6736
 (11008), and every one of them, which no single program can — it would not fit the 64 KB machine —
-47082 (73728). Each also links `__mica_pack` and `__mica_unpack` for its scalings and `sqrt` or `floor`
+47082 (73728). Each also links `__yalibc_pack` and `__yalibc_unpack` for its scalings and `sqrt` or `floor`
 where it uses them.
 
 The float transcendental functions (§ The float forms), with the pass and without; their tables, in
-`.rodata`, are `__mica_expf_k`'s 64 bytes, `__mica_logf_k`'s 225, `__mica_rem_pio2f`'s 25, `__mica_atanf_k`'s 40,
-`__mica_erfcf_k`'s 56, `__mica_rgamf`'s 52 and `cbrtf`'s 24, and the polynomials' coefficients, 4 bytes each:
+`.rodata`, are `__yalibc_expf_k`'s 64 bytes, `__yalibc_logf_k`'s 225, `__yalibc_rem_pio2f`'s 25, `__yalibc_atanf_k`'s 40,
+`__yalibc_erfcf_k`'s 56, `__yalibc_rgamf`'s 52 and `cbrtf`'s 24, and the polynomials' coefficients, 4 bytes each:
 
 | cores | bytes | functions | bytes |
 | --- | --- | --- | --- |
-| `__mica_scaledf`, `__mica_tinyf`, `__mica_kindf` | 368 (377), 76 (81), 281 (300) | `expf`, `exp2f`, `expm1f` | 306 (308), 425 (435), 758 (763) |
-| `__mica_mul_ff`, `__mica_div_ff`, `__mica_sqrt_ff` | 269 (287), 441 (443), 310 (312) | `logf`, `log2f`, `log10f`, `log1pf` | 208 (210), 322 (324) each, 391 (395) |
-| `__mica_expf_k`, `__mica_logf_k` | 393 (415), 1520 (1571) | `powf`, `cbrtf`, `hypotf` | 1458 (1476), 808 (842), 1227 (1253) |
-| `__mica_rem_pio2f` | 1333 (1469) | `sinf`, `cosf`, `tanf` | 382 (389), 342 (352), 1195 (1212) |
-| `__mica_sinf_k`, `__mica_cosf_k` | 247 (249), 376 (386) | `asinf`, `acosf`, `atanf`, `atan2f` | 593 (599), 738 (746), 271 (275), 1053 (1079) |
-| `__mica_atanf_k`, `__mica_asinf_k` | 1116 (1134), 185 (187) | `sinhf`, `coshf`, `tanhf` | 404 (408), 191 (195), 863 (873) |
-| `__mica_ehalff`, `__mica_log_rootf` | 416 (425), 649 (655) | `asinhf`, `acoshf`, `atanhf` | 206 (211), 142 (147), 660 (669) |
-| `__mica_erff_k`, `__mica_erfcf_k` | 198 (201), 1259 (1292) | `erff`, `erfcf` | 580 (588), 715 (725) |
-| `__mica_rgamf`, `__mica_gammaf_small` | 487 (508), 744 (766) | `lgammaf`, `tgammaf` | 1706 (1722), 849 (857) |
-| `__mica_lgammaf_big`, `__mica_lgammaf_neg` | 844 (853), 1086 (1099) | | |
+| `__yalibc_scaledf`, `__yalibc_tinyf`, `__yalibc_kindf` | 368 (377), 76 (81), 281 (300) | `expf`, `exp2f`, `expm1f` | 306 (308), 425 (435), 758 (763) |
+| `__yalibc_mul_ff`, `__yalibc_div_ff`, `__yalibc_sqrt_ff` | 269 (287), 441 (443), 310 (312) | `logf`, `log2f`, `log10f`, `log1pf` | 208 (210), 322 (324) each, 391 (395) |
+| `__yalibc_expf_k`, `__yalibc_logf_k` | 393 (415), 1520 (1571) | `powf`, `cbrtf`, `hypotf` | 1458 (1476), 808 (842), 1227 (1253) |
+| `__yalibc_rem_pio2f` | 1333 (1469) | `sinf`, `cosf`, `tanf` | 382 (389), 342 (352), 1195 (1212) |
+| `__yalibc_sinf_k`, `__yalibc_cosf_k` | 247 (249), 376 (386) | `asinf`, `acosf`, `atanf`, `atan2f` | 593 (599), 738 (746), 271 (275), 1053 (1079) |
+| `__yalibc_atanf_k`, `__yalibc_asinf_k` | 1116 (1134), 185 (187) | `sinhf`, `coshf`, `tanhf` | 404 (408), 191 (195), 863 (873) |
+| `__yalibc_ehalff`, `__yalibc_log_rootf` | 416 (425), 649 (655) | `asinhf`, `acoshf`, `atanhf` | 206 (211), 142 (147), 660 (669) |
+| `__yalibc_erff_k`, `__yalibc_erfcf_k` | 198 (201), 1259 (1292) | `erff`, `erfcf` | 580 (588), 715 (725) |
+| `__yalibc_rgamf`, `__yalibc_gammaf_small` | 487 (508), 744 (766) | `lgammaf`, `tgammaf` | 1706 (1722), 849 (857) |
+| `__yalibc_lgammaf_big`, `__yalibc_lgammaf_neg` | 844 (853), 1086 (1099) | | |
 | **total** | | | **29713 (30387)** |
 
 A program calling `expf` links 1689 bytes of the float functions' C (its budget 2304) — `expf`,
-`__mica_expf_k`, `__mica_scaledf` and `__mica_packf` — `sinf` 2683 (3328), `powf` 4911 (6272), and every
+`__yalibc_expf_k`, `__yalibc_scaledf` and `__yalibc_packf` — `sinf` 2683 (3328), `powf` 4911 (6272), and every
 float member of `math.h`, the exact ones of the table above with these, comes to 37984 (45952).
-Each also links `sqrtf`, `__mica_integralf` or `__mica_packf` where it uses them.
+Each also links `sqrtf`, `__yalibc_integralf` or `__yalibc_packf` where it uses them.
 
 The library's C comes to 141937 bytes, 151588 without the pass, and its assembly to 631 more, which
 the pass does not touch (`jmp_setjmp_and_longjmp_sizes` holds `setjmp.h`'s). The C but the floating
@@ -2889,18 +2889,18 @@ reading one links strtod, 6011 of its 8064. `stdio.h` comes to 13776 bytes.
 Positioning — `fseek`, `ftell`, `rewind`, `fgetpos` and `fsetpos` — is 537 of them (611), linked only
 by a program that positions; `ftell` is the largest, its corrections being 32-bit arithmetic on the
 position, and `fopen` carries the marking of an appending stream. Positioning is outside the stream
-core. `__mica_files` is data: the table, 8 slots of 17 bytes in `.data`, and the console buffers, 257
+core. `__yalibc_files` is data: the table, 8 slots of 17 bytes in `.data`, and the console buffers, 257
 bytes of `.bss`.
 
 **Built with `-mint32`** the library's C comes to 189551 bytes with the pass, against 140788 (the
 double transcendental functions change least, being double arithmetic in helper calls: `exp` 482
-against 462, `__mica_rem_pio2`'s integer loops 4879 against 2972; the float members, with more integer
-work, grow more: `expf` 326 against 306, `__mica_rem_pio2f` 2271 against 1333): every
+against 462, `__yalibc_rem_pio2`'s integer loops 4879 against 2972; the float members, with more integer
+work, grow more: `expf` 326 against 306, `__yalibc_rem_pio2f` 2271 against 1333): every
 `int` local, argument and result is four bytes, held in X:D, and multiplication, division and
 variable shifts of an `int` call the 32-bit helpers. `__format` is
-3429 bytes (1676), `__mica_format_float` 7638 (3861), `__mica_strtod` 7381 (4158), `__mica_strto` 1107 (562),
-`__mica_strtoll` 1312 (767), `malloc` 817 (398), `qsort` 607 (255), `fopen` 701 (315), the stream core's
-`__mica_put` 630 (233); the ctype functions grow most for their size
+3429 bytes (1676), `__yalibc_format_float` 7638 (3861), `__yalibc_strtod` 7381 (4158), `__yalibc_strto` 1107 (562),
+`__yalibc_strtoll` 1312 (767), `malloc` 817 (398), `qsort` 607 (255), `fopen` 701 (315), the stream core's
+`__yalibc_put` 630 (233); the ctype functions grow most for their size
 (`isalpha` 118 against 34), each now comparing a 32-bit argument. No budget holds them
 (`int32_library_sizes` prints every member both ways).
 
@@ -2909,17 +2909,17 @@ The stubs these call are `libb8host.b8a`'s, not counted here (`rt_host_library_m
 `_lseek` 21 (its answer read back from its arguments, and −1 in X as well on failure, before the
 same tail), `_isatty` 20, `_exit` 6 and `_abort` 2.
 
-**The stream core** — `putchar`, `getchar`, `fputc`, `fgetc`, the five `__mica_` members, `exit`,
+**The stream core** — `putchar`, `getchar`, `fputc`, `fgetc`, the five `__yalibc_` members, `exit`,
 `abort` and `raise` — comes to 978 bytes of its 1136. Every program carries part of it,
-since `exit` flushes the streams: a program that only writes links `putchar`, `fputc`, `__mica_put`,
-`__mica_flush` and `exit`, 484 bytes (579) — `exit`'s test of the `atexit` hook is some of them — and
+since `exit` flushes the streams: a program that only writes links `putchar`, `fputc`, `__yalibc_put`,
+`__yalibc_flush` and `exit`, 484 bytes (579) — `exit`'s test of the `atexit` hook is some of them — and
 a program that links `abort` (an `assert` does) carries `raise` too: 98 bytes against the 4 `abort`
-was when it called `_abort` alone, and the 32-byte table (§ Signals). Reading adds `fgetc`, `__mica_in` and `__mica_get`, 387
+was when it called `_abort` alone, and the 32-byte table (§ Signals). Reading adds `fgetc`, `__yalibc_in` and `__yalibc_get`, 387
 more (483).
 
 **`printf`** comes to 1816 bytes of its 2176, plus the stream core's writing
 half; about a hundred of them are `__format`'s reading of `L` and its call of a floating conversion through
-`__mica_float_hook`, which every program printing anything carries. `vfprintf` is 115 of them: besides setting up the sink it saves, clears and restores the
+`__yalibc_float_hook`, which every program printing anything carries. `vfprintf` is 115 of them: besides setting up the sink it saves, clears and restores the
 stream's error indicator so that a failed write answers `EOF`, as C99 asks, and `__format` puts each
 full chunk on the stream. The digits are a large part of `__format`: every value is widened to an
 `unsigned long long`, so every digit is a call to `__umod64` and one to `__udiv64` with both
@@ -2939,11 +2939,11 @@ since the full POSIX errno set, 541 before), 46. `strtok` calls
 × 25173 and `atoi`'s × 10 are inline, `cc.md` § Multiplication by a constant),
 so a program using them links those members too; `srand` links `rand`'s, which holds the state.
 The `long` functions are 32-bit code over the runtime's 32-bit helpers: `atol` calls `__mul32`,
-`ldiv` `__div32` and `__mod32`, and `__mica_strto` — 554 bytes, the bulk of `strtol` and `strtoul` —
+`ldiv` `__div32` and `__mod32`, and `__yalibc_strto` — 554 bytes, the bulk of `strtol` and `strtoul` —
 `__udiv32` and `__umod32` once for its overflow bound and `__mul32` per digit, with `isspace`,
 `isdigit`, `isalpha`, `isxdigit` and `tolower`. The `long long` functions are the same over the
 64-bit helpers: `atoll` calls `__mul64`, `lldiv` and `imaxdiv` `__div64` and `__mod64`, and
-`__mica_strtoll` — 834 bytes, the bulk of `strtoll`, `strtoull`, `strtoimax` and `strtoumax` —
+`__yalibc_strtoll` — 834 bytes, the bulk of `strtoll`, `strtoull`, `strtoimax` and `strtoumax` —
 `__udiv64` and `__umod64` once for its overflow bound and `__mul64` per digit; a program converting
 to `long` links none of them.
 

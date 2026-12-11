@@ -6,21 +6,21 @@ import cc.sh.sysl.bitty8.cc.*
 import e2e.sh.sysl.bitty8.e2e.{linked_program, run_program}
 
 // The printf family's floating conversions (`docs/libc.md` § Floating conversions) as Bitty8 builds
-// and links them. What printf prints is mica's own suite (`libc/tests/printf_float/`, written by its
+// and links them. What printf prints is yalibc's own suite (`libc/tests/printf_float/`, written by its
 // oracle `libc/tests/gen/printf_float.sysl`, its hardest programs over the `portable` build as well);
 // here, which members a program links.
 
-// The core's own `__mica_float_hook` is an ordinary reference to the formatter, so over the portable
+// The core's own `__yalibc_float_hook` is an ordinary reference to the formatter, so over the portable
 // library a program printing only integers links the formatter, its loops and its work area as well —
-// what a port whose linker has no weak imports pays. That it still prints its integers is mica's
+// what a port whose linker has no weak imports pays. That it still prints its integers is yalibc's
 // `pff_the_portable_core_prints_integers`.
 @test
 pff_the_portable_core_links_the_formatter_with_any_printf()
     val text = "#include <stdio.h>\nint main(void) { printf(\"%d %s\\n\", 42, \"x\"); return 0; }\n"
     val ints = linked_members(text, overrides = false)
 
-    assert(links(ints, "__format.b8o") && links(ints, "__mica_float_hook.b8o") && links(ints, "__mica_format_float.b8o"))
-    assert(links(ints, "__mica_fpwork.b8o") && links(ints, "__mica_halve12.b8o") && links(ints, "__mica_quadruple.b8o"))
+    assert(links(ints, "__format.b8o") && links(ints, "__yalibc_float_hook.b8o") && links(ints, "__yalibc_format_float.b8o"))
+    assert(links(ints, "__yalibc_fpwork.b8o") && links(ints, "__yalibc_halve12.b8o") && links(ints, "__yalibc_quadruple.b8o"))
 
 // -- the cost to a program that prints no float -------------------------------------------------------
 
@@ -39,7 +39,7 @@ end linked_members
 
 private links(names: Buf[string], member: string) -> bool = names.view().position(n -> n == s"libc.b8a(${member})").is_some()
 
-// The formatter is pulled only by a unit that imports `__mica_format_float`, which b8cc writes for a unit
+// The formatter is pulled only by a unit that imports `__yalibc_format_float`, which b8cc writes for a unit
 // that may reach a floating conversion; `__format` itself reaches it through a weak import. A program
 // printing integers links `__format` and the 2-byte hook, and neither the formatter, its work area nor
 // any soft-float helper; one printing a double links them.
@@ -48,12 +48,12 @@ pff_a_program_printing_no_float_links_no_float_code()
     val ints = linked_members("#include <stdio.h>\nint main(void) { printf(\"%d %s\\n\", 42, \"x\"); return 0; }\n")
     val reals = linked_members("#include <stdio.h>\nint main(void) { printf(\"%g\\n\", 0.5); return 0; }\n")
 
-    assert(links(ints, "__format.b8o") && links(ints, "__mica_float_hook.b8o"))
-    assert(!links(ints, "__mica_format_float.b8o") && !links(ints, "__mica_fpwork.b8o") && !links(ints, "__mica_halve12.b8o"))
-    assert(!links(ints, "__mica_unpack.b8o"))
-    assert(links(reals, "__mica_format_float.b8o") && links(reals, "__mica_fpwork.b8o") && links(reals, "__mica_halve12.b8o"))
+    assert(links(ints, "__format.b8o") && links(ints, "__yalibc_float_hook.b8o"))
+    assert(!links(ints, "__yalibc_format_float.b8o") && !links(ints, "__yalibc_fpwork.b8o") && !links(ints, "__yalibc_halve12.b8o"))
+    assert(!links(ints, "__yalibc_unpack.b8o"))
+    assert(links(reals, "__yalibc_format_float.b8o") && links(reals, "__yalibc_fpwork.b8o") && links(reals, "__yalibc_halve12.b8o"))
     // Printing needs only the unpacking; the rounding core is strtod's and math.h's.
-    assert(links(reals, "__mica_quadruple.b8o") && links(reals, "__mica_unpack.b8o") && !links(reals, "__mica_pack.b8o"))
+    assert(links(reals, "__yalibc_quadruple.b8o") && links(reals, "__yalibc_unpack.b8o") && !links(reals, "__yalibc_pack.b8o"))
 
 // Which units import the formatter (`gen_float.sysl`): a direct call of a printf-family function whose
 // format is a literal free of floating conversions does not, nor a call of a function the unit defines
@@ -62,7 +62,7 @@ pff_a_program_printing_no_float_links_no_float_code()
 // any other use of a family name, which may become a call.
 @test
 pff_the_units_that_import_the_formatter()
-    val mark = "        .global __mica_format_float\n"
+    val mark = "        .global __yalibc_format_float\n"
     val head = "#include <stdio.h>\n#include <stdarg.h>\n"
 
     for body in ["int main(void) { printf(\"%d %5.2s %%f %c\\n\", 1, \"ab\", 'c'); return 0; }",
@@ -87,7 +87,7 @@ pff_the_units_that_import_the_formatter()
 pff_without_the_formatter_a_floating_conversion_is_written_as_it_stands()
     val text = "#include <stdio.h>\nint main(void) { printf(\"[%f][%5.2e][%d]\\n\", 7); return 0; }\n"
     val g = b8_compile(text)
-    val unmarked = g.text.replace_all("        .global __mica_format_float\n", "")
+    val unmarked = g.text.replace_all("        .global __yalibc_format_float\n", "")
 
     assert(unmarked != g.text)
 

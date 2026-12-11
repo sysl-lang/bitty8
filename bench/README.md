@@ -2,7 +2,7 @@
 
 Seven small C programs and a script that compiles each, runs it traced in the emulator and counts the
 instructions it executes, split between compiled C and hand-written assembly (crt0, `libb8rt`,
-`libb8host` and mica's assembly members), with the objects that execute the most. It is the yardstick
+`libb8host` and yalibc's assembly members), with the objects that execute the most. It is the yardstick
 for code generation: a change to the compiler or the runtime is measured by running it before and
 after.
 
@@ -30,7 +30,7 @@ The programs are compiled into a temporary directory; nothing is written into th
 
 ## Baseline
 
-Measured when `bench/` was added, on dev 6611075 with mica at 545a9a9 (ISA revision 2; b8cc with the
+Measured when `bench/` was added, on dev 6611075 with yalibc at 545a9a9 (ISA revision 2; b8cc with the
 revision's instructions, division and multiplication by a constant inline; the runtime helpers
 rewritten on the 16-bit operations on D):
 

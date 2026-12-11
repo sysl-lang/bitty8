@@ -8,11 +8,11 @@ import ld.sh.sysl.bitty8.ld.Linked
 
 // What a program calling `math.h`'s transcendental functions links, and what the float forms cost
 // (`docs/libc.md` § The float forms): properties of the link and of b8cc's output. The functions' values
-// are mica's own tests (`libc/tests/transcend/`, written by `libc/tests/gen/transcend.sysl`).
+// are yalibc's own tests (`libc/tests/transcend/`, written by `libc/tests/gen/transcend.sysl`).
 
 // Every float function of math.h linked into one program, which then holds no double arithmetic: none
-// of `libc.b8a`'s double members (`math.h`'s, the decimal conversions', `__mica_pack` and
-// `__mica_unpack`) is linked, no linked member of `libc.b8a` calls a binary64 helper of the runtime,
+// of `libc.b8a`'s double members (`math.h`'s, the decimal conversions', `__yalibc_pack` and
+// `__yalibc_unpack`) is linked, no linked member of `libc.b8a` calls a binary64 helper of the runtime,
 // and none of the runtime's double members is linked either (`no_double_runtime`); the members linked
 // are printed.
 @test
@@ -156,7 +156,7 @@ trnf_float_programs_link_no_double_runtime()
 end trnf_float_programs_link_no_double_runtime
 
 // What each float function costs on the runtime's narrow helpers, at a 16-bit `int`: one call at an
-// ordinary argument, in instructions, and the bytes of mica's `.text` the call adds to a program,
+// ordinary argument, in instructions, and the bytes of yalibc's `.text` the call adds to a program,
 // against the same call made through the double function and narrowed (`(float)sin(a)`), printed for
 // `docs/libc.md` § The float forms' table. Every float form is cheaper and smaller than the double one.
 @test

@@ -44,10 +44,10 @@ impl Gen
     //
     // The library's formatting cores reach some conversions through a weak import (`HOOKED`), so a
     // program links one only when one of its units imports it (`docs/libc.md` § Floating conversions,
-    // § Formatted input, § Formatted output): `__format` and `__mica_wformat` write a floating
-    // conversion through `FLOAT_FORMAT`; `__mica_scan` reads one through `FLOAT_SCAN` and
-    // `__mica_wscan` through `WIDE_FLOAT_SCAN`; and `__format` writes `%lc` and `%ls` through
-    // `WIDE_FORMAT`, `__mica_scan` reads `%lc`, `%ls` and `%l[` through `WIDE_SCAN`. A unit imports one
+    // § Formatted input, § Formatted output): `__format` and `__yalibc_wformat` write a floating
+    // conversion through `FLOAT_FORMAT`; `__yalibc_scan` reads one through `FLOAT_SCAN` and
+    // `__yalibc_wscan` through `WIDE_FLOAT_SCAN`; and `__format` writes `%lc` and `%ls` through
+    // `WIDE_FORMAT`, `__yalibc_scan` reads `%lc`, `%ls` and `%l[` through `WIDE_SCAN`. A unit imports one
     // when it may reach such a conversion of its family: a direct call of one of the family's functions
     // whose format is not a string literal free of them, any call of a `v` one (its arguments were
     // gathered elsewhere), or any other use of one of their names, which may become a call this unit
@@ -435,19 +435,19 @@ impl Gen
     end float_operand
 end Gen
 
-// The formatter of the printf and wprintf families' floating conversions in mica, the C library
+// The formatter of the printf and wprintf families' floating conversions in yalibc, the C library
 // (`docs/libc.md` § Floating conversions), which a unit that may reach one imports.
-val FLOAT_FORMAT = "__mica_format_float"
+val FLOAT_FORMAT = "__yalibc_format_float"
 
-// The floating conversions of the scanf family in mica (`docs/libc.md` § Formatted input), and of the
+// The floating conversions of the scanf family in yalibc (`docs/libc.md` § Formatted input), and of the
 // wscanf family, which a unit that may reach one imports.
-val FLOAT_SCAN = "__mica_scan_float"
-val WIDE_FLOAT_SCAN = "__mica_wscan_float"
+val FLOAT_SCAN = "__yalibc_scan_float"
+val WIDE_FLOAT_SCAN = "__yalibc_wscan_float"
 
-// The printf family's `%lc` and `%ls` in mica (`docs/libc.md` § Formatted output), and the scanf
+// The printf family's `%lc` and `%ls` in yalibc (`docs/libc.md` § Formatted output), and the scanf
 // family's `%lc`, `%ls` and `%l[` (§ Formatted input), which a unit that may reach one imports.
-val WIDE_FORMAT = "__mica_format_wide"
-val WIDE_SCAN = "__mica_scan_wide"
+val WIDE_FORMAT = "__yalibc_format_wide"
+val WIDE_SCAN = "__yalibc_scan_wide"
 
 // Every hooked conversion, in the order a unit's imports of them are written.
 val HOOKED = [FLOAT_FORMAT, FLOAT_SCAN, WIDE_FLOAT_SCAN, WIDE_FORMAT, WIDE_SCAN]

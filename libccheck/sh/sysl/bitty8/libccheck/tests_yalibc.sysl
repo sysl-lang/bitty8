@@ -1,7 +1,7 @@
 module sh.sysl.bitty8.libccheck
 @tests
 
-// mica's own suite run by Bitty8 (`mica_tests.sysl`, `libc/tests/README.md`), and the runner's edge cases
+// yalibc's own suite run by Bitty8 (`yalibc_tests.sysl`, `libc/tests/README.md`), and the runner's edge cases
 // over suites written here.
 
 import sysl.buf.{Buf, buf}
@@ -10,20 +10,20 @@ import sysl.process.{Status, capture}
 import sysl.text.from_utf8_unchecked
 import cc.sh.sysl.bitty8.cc.test_files
 
-// How many programs mica's suite holds and how many runs they make: a program that disappears from
+// How many programs yalibc's suite holds and how many runs they make: a program that disappears from
 // `libc/tests/`, or an expectation that does, moves one of them.
-val MICA_PROGRAMS: usize = 671
-val MICA_PORT_PROGRAMS: usize = 58
-val MICA_RUNS: u64 = 3096
+val YALIBC_PROGRAMS: usize = 671
+val YALIBC_PORT_PROGRAMS: usize = 58
+val YALIBC_RUNS: u64 = 3096
 
 // How many of the programs are of each kind: with a `.files/` or an `.after/`, with an `.err`, with a
 // `.nocompile` (plain or a width's), with a `.ttys`, with a `.merged.out`, with a `.build` (over a
 // build but the default alone), and with a `.double32.out` alone.
-val MICA_KINDS = "files 64, err 16, nocompile 6, ttys 10, merged 12, build 46, narrow 4"
+val YALIBC_KINDS = "files 64, err 16, nocompile 6, ttys 10, merged 12, build 46, narrow 4"
 
 @test
-mica_every_program_prints_what_its_files_say()
-    val (tests, headers) = mica_suite().unwrap()
+yalibc_every_program_prints_what_its_files_say()
+    val (tests, headers) = yalibc_suite().unwrap()
     var port: usize = 0
     var files = 0
     var err = 0
@@ -43,34 +43,34 @@ mica_every_program_prints_what_its_files_say()
         if t.builds != 1 then build += 1
         if t.narrow then narrow += 1
 
-    assert_eq(s"${tests.len() - port} ${port}", s"${MICA_PROGRAMS} ${MICA_PORT_PROGRAMS}")
+    assert_eq(s"${tests.len() - port} ${port}", s"${YALIBC_PROGRAMS} ${YALIBC_PORT_PROGRAMS}")
     assert_eq(s"files ${files}, err ${err}, nocompile ${nocompile}, ttys ${ttys}, merged ${merged}, build ${build}, narrow ${narrow}",
-        MICA_KINDS)
+        YALIBC_KINDS)
 
-    val (failures, runs) = run_mica(tests, headers)
+    val (failures, runs) = run_yalibc(tests, headers)
 
     assert_eq(failures.join("\n"), "")
-    assert_eq(runs, MICA_RUNS)
+    assert_eq(runs, YALIBC_RUNS)
 
-// How many programs mica's host runner runs (`libc/tests/host/run.sysl`, `libc/tests/README.md` § The
-// host runner): those of the areas needing what b8cc lacks, compiled by the host's clang over mica's
+// How many programs yalibc's host runner runs (`libc/tests/host/run.sysl`, `libc/tests/README.md` § The
+// host runner): those of the areas needing what b8cc lacks, compiled by the host's clang over yalibc's
 // own headers and members and run natively, and mathhost/'s float members at a 64-bit long.
-val MICA_HOST_PROGRAMS: usize = 18
+val YALIBC_HOST_PROGRAMS: usize = 18
 
-// The host runner, run from mica's root as a person runs it, passes every program, and runs as many
+// The host runner, run from yalibc's root as a person runs it, passes every program, and runs as many
 // as it did.
 @test
-mica_the_host_runner_passes_every_program()
+yalibc_the_host_runner_passes_every_program()
     val dir = if exists("../libc/tests/host/run.sysl") then "../libc" else "libc"
     val r = capture("sysl", ["run", "tests/host/run.sysl"], dir = dir, stderr = true).unwrap()
 
-    assert_eq(s"${r.text}${r.err.unwrap_or("")}", s"mica host tests: ${MICA_HOST_PROGRAMS} programs, 0 failed\n")
+    assert_eq(s"${r.text}${r.err.unwrap_or("")}", s"yalibc host tests: ${YALIBC_HOST_PROGRAMS} programs, 0 failed\n")
     assert_eq(r.status, Status.Exited(0))
 
 // An area with a `host-links` is the host runner's, as `host/` is: Bitty8's runner reads neither, nor
 // takes a `.host.out` for a file of no kind.
 @test
-mica_the_host_runners_areas_are_not_read()
+yalibc_the_host_runners_areas_are_not_read()
     val tests = discover(suite([("a/x.c", "X"), ("a/x.host.out", "H"), ("a/x.out", "O"), ("c/host-links", "complex\n"),
         ("c/y.c", "_Complex double z;"), ("c/y.out", ""), ("c/z.txt", ""), ("host/run.sysl", "")]).view()).unwrap()
 
@@ -99,18 +99,18 @@ private refusal(files: []const (string, string)) -> string = discover(suite(file
     Err(m) -> m
 
 @test
-mica_a_program_with_no_out_is_refused()
+yalibc_a_program_with_no_out_is_refused()
     assert_eq(refusal([("a/x.c", "int main(void) { return 0; }\n")]), "a/x.c: no a/x.out")
     assert_eq(refusal([("a/x.c", "int main(void) { return 0; }\n"), ("a/x.int16.out", "")]),
         "a/x.c: one width's .out without the other's")
 
 @test
-mica_a_plain_out_beside_a_widths_own_is_refused()
+yalibc_a_plain_out_beside_a_widths_own_is_refused()
     assert_eq(refusal([("a/x.c", ""), ("a/x.int16.out", ""), ("a/x.int32.out", ""), ("a/x.out", "")]),
         "a/x.c: a/x.out beside a width's own .out")
 
 @test
-mica_an_expectation_with_no_program_is_refused()
+yalibc_an_expectation_with_no_program_is_refused()
     assert_eq(refusal([("a/x.out", "")]), "a/x.out: no program beside it")
     assert_eq(refusal([("a/x.c", ""), ("a/x.out", ""), ("a/y.exit", "1\n")]), "a/y.exit: no program beside it")
     assert_eq(refusal([("a/x.c", ""), ("a/x.exit", "one\n"), ("a/x.out", "")]), "a/x.exit holds 'one', not a number")
@@ -118,7 +118,7 @@ mica_an_expectation_with_no_program_is_refused()
     assert_eq(refusal([("notes.txt", "")]), "notes.txt: a file of no kind the suite knows")
 
 @test
-mica_every_file_is_read_into_its_test()
+yalibc_every_file_is_read_into_its_test()
     val tests = discover(suite([("a/x.c", "C"), ("a/x.double32.out", "D"), ("a/x.exit", "3\n"), ("a/x.in", "I"),
         ("a/x.int16.out", "S"), ("a/x.int32.out", "L"), ("a/x.signed-char.out", "G"), ("a/x.time", "1700000000\n"),
         ("a/y.c", "Y"), ("a/y.out", "P"), ("t.h", "H")]).view()).unwrap()
@@ -133,7 +133,7 @@ mica_every_file_is_read_into_its_test()
 // showing what it printed beside what it was to print, in each variant it fails in; a binary32 `.out`
 // adds four runs.
 @test
-mica_the_runner_holds_each_variant_to_its_out()
+yalibc_the_runner_holds_each_variant_to_its_out()
     val program = "#include \"t.h\"\nint main(void) { p((int)sizeof(int)); p((int)sizeof(double)); return 1; }\n"
     val header = "#include <stdio.h>\nstatic void p(int n) { putchar('0' + n); }\n"
     val doubles = "#include \"t.h\"\nint main(void) { p((int)sizeof(double)); return 0; }\n"
@@ -141,25 +141,25 @@ mica_the_runner_holds_each_variant_to_its_out()
     val good = discover(suite([("a/d.c", doubles), ("a/d.double32.out", "4"), ("a/d.out", "8"), ("a/s.c", chars),
         ("a/s.out", "0"), ("a/s.signed-char.out", "1"), ("a/w.c", program), ("a/w.exit", "1\n"), ("a/w.int16.out", "28"),
         ("a/w.int32.out", "48"), ("t.h", header)]).view()).unwrap()
-    val (none, runs) = run_mica(good, mica_headers(suite([("t.h", header)]).view()))
+    val (none, runs) = run_yalibc(good, yalibc_headers(suite([("t.h", header)]).view()))
 
     assert_eq(none.join("\n"), "")
     assert_eq(runs, 20)
 
     val bad = discover(suite([("a/w.c", program), ("a/w.exit", "1\n"), ("a/w.out", "28"), ("t.h", header)]).view()).unwrap()
-    val (failures, bad_runs) = run_mica(bad, mica_headers(suite([("t.h", header)]).view()))
+    val (failures, bad_runs) = run_yalibc(bad, yalibc_headers(suite([("t.h", header)]).view()))
 
     assert_eq(bad_runs, 4)
     assert_eq(failures.join("\n"),
         "a/w.c, int 32 bits, double 64 bits, plain char unsigned, peephole pass true:\n" +
-        "  got:  MicaOutcome(48, , 1, )\n  want: MicaOutcome(28, , 1, )\n" +
+        "  got:  YalibcOutcome(48, , 1, )\n  want: YalibcOutcome(28, , 1, )\n" +
         "a/w.c, int 32 bits, double 64 bits, plain char unsigned, peephole pass false:\n" +
-        "  got:  MicaOutcome(48, , 1, )\n  want: MicaOutcome(28, , 1, )")
+        "  got:  YalibcOutcome(48, , 1, )\n  want: YalibcOutcome(28, , 1, )")
 
-// The failures of `files` (paths under `tests/`, `t.h` among them) run as mica's suite, and the runs.
+// The failures of `files` (paths under `tests/`, `t.h` among them) run as yalibc's suite, and the runs.
 private ran(files: []const (string, string)) -> (string, u64)
     val s = suite(files)
-    val (failures, runs) = run_mica(discover(s.view()).unwrap(), mica_headers(s.view()))
+    val (failures, runs) = run_yalibc(discover(s.view()).unwrap(), yalibc_headers(s.view()))
 
     (failures.join("\n"), runs)
 
@@ -168,7 +168,7 @@ private val T_H = ("t.h", "#include <stdio.h>\n")
 // A `.files/` or an `.after/` is a program's: one with no program beside it is refused, as an
 // expected output beside a `.nocompile` is.
 @test
-mica_a_files_or_after_directory_with_no_program_is_refused()
+yalibc_a_files_or_after_directory_with_no_program_is_refused()
     assert_eq(refusal([("a/x.c", ""), ("a/x.out", ""), ("a/y.files/f", "F")]), "a/y.files/f: no program beside it")
     assert_eq(refusal([("a/x.c", ""), ("a/x.out", ""), ("a/y.after/d/f", "F")]), "a/y.after/d/f: no program beside it")
     assert_eq(refusal([("a/x.c", ""), ("a/x.nocompile", ""), ("a/x.out", "")]), "a/x.c: an expected output beside a/x.nocompile")
@@ -184,7 +184,7 @@ mica_a_files_or_after_directory_with_no_program_is_refused()
 // fails, as does one left behind that the `.after/` does not name, or one of other bytes; stderr is
 // held to the `.err`.
 @test
-mica_the_root_is_held_to_the_after_directory()
+yalibc_the_root_is_held_to_the_after_directory()
     val program = "#include \"t.h\"\nint main(void) { FILE *f = fopen(\"in\", \"r\"); int c = fgetc(f); fclose(f); f = fopen(\"out\", \"w\"); fputc(c + 1, f); fclose(f); fputs(\"E\", stderr); return 0; }\n"
 
     assert_eq(ran([("a/x.c", program), ("a/x.after/in", "a"), ("a/x.after/out", "b"), ("a/x.err", "E"), ("a/x.files/in", "a"),
@@ -192,27 +192,27 @@ mica_the_root_is_held_to_the_after_directory()
 
     val (left_out, _) = ran([("a/x.c", program), ("a/x.after/out", "b"), ("a/x.err", "E"), ("a/x.files/in", "a"), ("a/x.out", ""), T_H])
 
-    assert(left_out.contains("  got:  MicaOutcome(, E, 0, in: a\nout: b\n)\n  want: MicaOutcome(, E, 0, out: b\n)"))
+    assert(left_out.contains("  got:  YalibcOutcome(, E, 0, in: a\nout: b\n)\n  want: YalibcOutcome(, E, 0, out: b\n)"))
 
     val (missing, _) = ran([("a/x.c", program), ("a/x.after/in", "a"), ("a/x.after/out", "b"), ("a/x.after/gone", "g"),
         ("a/x.err", "E"), ("a/x.files/in", "a"), ("a/x.out", ""), T_H])
 
-    assert(missing.contains("want: MicaOutcome(, E, 0, gone: g\nin: a\nout: b\n)"))
+    assert(missing.contains("want: YalibcOutcome(, E, 0, gone: g\nin: a\nout: b\n)"))
 
     val (bytes, _) = ran([("a/x.c", program), ("a/x.after/in", "a"), ("a/x.after/out", "c"), ("a/x.err", "E"),
         ("a/x.files/in", "a"), ("a/x.out", ""), T_H])
 
-    assert(bytes.contains("got:  MicaOutcome(, E, 0, in: a\nout: b\n)"))
+    assert(bytes.contains("got:  YalibcOutcome(, E, 0, in: a\nout: b\n)"))
 
     val (stderr, _) = ran([("a/x.c", program), ("a/x.after/in", "a"), ("a/x.after/out", "b"), ("a/x.err", "F"),
         ("a/x.files/in", "a"), ("a/x.out", ""), T_H])
 
-    assert(stderr.contains("got:  MicaOutcome(, E, 0, in: a\nout: b\n)\n  want: MicaOutcome(, F, 0, in: a\nout: b\n)"))
+    assert(stderr.contains("got:  YalibcOutcome(, E, 0, in: a\nout: b\n)\n  want: YalibcOutcome(, F, 0, in: a\nout: b\n)"))
 
 // A `.nocompile` program passes where b8cc refuses it, in the four variants of `expect_run`, and fails
 // where b8cc compiles it.
 @test
-mica_a_nocompile_program_must_not_compile()
+yalibc_a_nocompile_program_must_not_compile()
     assert_eq(ran([("a/x.c", "int main(void) { return undeclared; }\n"), ("a/x.nocompile", ""), T_H]), ("", 4))
 
     val (failures, runs) = ran([("a/x.c", "int main(void) { return 0; }\n"), ("a/x.nocompile", ""), T_H])
@@ -226,7 +226,7 @@ mica_a_nocompile_program_must_not_compile()
 // fails in that width's two variants only, and a width's `.out` beside its own `.nocompile`, or one
 // width's `.nocompile` with nothing for the other, is refused.
 @test
-mica_a_widths_own_nocompile_holds_that_width_alone()
+yalibc_a_widths_own_nocompile_holds_that_width_alone()
     val split = "#include \"t.h\"\nextern char w[sizeof(int) == 4 ? 1 : -1];\nint main(void) { putchar('W'); return 0; }\n"
 
     assert_eq(ran([("a/x.c", split), ("a/x.int16.nocompile", ""), ("a/x.int32.out", "W"), T_H]), ("", 4))
@@ -254,7 +254,7 @@ mica_a_widths_own_nocompile_holds_that_width_alone()
 // the order they were written) sees. A name that is no standard stream, or a `.merged.out` beside an
 // `.out` or an `.err`, is refused.
 @test
-mica_ttys_and_merged_out_reproduce_the_terminal_and_the_order()
+yalibc_ttys_and_merged_out_reproduce_the_terminal_and_the_order()
     val program = "#include \"t.h\"\nint main(void) { fputs(\"E\", stderr); printf(\"a\\nb\"); fputs(\"F\", stderr); return 0; }\n"
 
     assert_eq(ran([("a/x.c", program), ("a/x.merged.out", "EFa\nb"), T_H]), ("", 4))
@@ -263,7 +263,7 @@ mica_ttys_and_merged_out_reproduce_the_terminal_and_the_order()
 
     val (failures, _) = ran([("a/x.c", program), ("a/x.merged.out", "EFa\nb"), ("a/x.ttys", "stdout\n"), T_H])
 
-    assert(failures.contains("  got:  MicaOutcome(Ea\nFb, , 0, )\n  want: MicaOutcome(EFa\nb, , 0, )"))
+    assert(failures.contains("  got:  YalibcOutcome(Ea\nFb, , 0, )\n  want: YalibcOutcome(EFa\nb, , 0, )"))
 
     val ttys = discover(suite([("a/x.c", ""), ("a/x.out", ""), ("a/x.ttys", "stdin\nstdout\nstderr\n")]).view()).unwrap()
 
@@ -276,7 +276,7 @@ mica_ttys_and_merged_out_reproduce_the_terminal_and_the_order()
 // UTF-8 sequence fail against another, which a comparison of text read lossily would take as equal,
 // and a failure shows each byte past ASCII as `\xNN`.
 @test
-mica_expectations_are_compared_as_bytes()
+yalibc_expectations_are_compared_as_bytes()
     val program = "#include \"t.h\"\nint main(void) { FILE *f = fopen(\"o\", \"w\"); fputc(0xFF, f); fclose(f); fputc(0xFE, stderr); return 0; }\n"
     val ff = from_utf8_unchecked([0xFFu8][0..<1])
     val fe = from_utf8_unchecked([0xFEu8][0..<1])
@@ -285,16 +285,16 @@ mica_expectations_are_compared_as_bytes()
 
     val (err, _) = ran([("a/x.c", program), ("a/x.after/o", ff), ("a/x.err", ff), ("a/x.out", ""), T_H])
 
-    assert(err.contains("  got:  MicaOutcome(, \\xFE, 0, o: \\xFF\n)\n  want: MicaOutcome(, \\xFF, 0, o: \\xFF\n)"))
+    assert(err.contains("  got:  YalibcOutcome(, \\xFE, 0, o: \\xFF\n)\n  want: YalibcOutcome(, \\xFF, 0, o: \\xFF\n)"))
 
     val (after, _) = ran([("a/x.c", program), ("a/x.after/o", fe), ("a/x.err", fe), ("a/x.out", ""), T_H])
 
-    assert(after.contains("  got:  MicaOutcome(, \\xFE, 0, o: \\xFF\n)\n  want: MicaOutcome(, \\xFE, 0, o: \\xFE\n)"))
+    assert(after.contains("  got:  YalibcOutcome(, \\xFE, 0, o: \\xFF\n)\n  want: YalibcOutcome(, \\xFE, 0, o: \\xFE\n)"))
 
 // A port's tests are its own directory under `arch/`; another port's, and the port's sources, are
 // not read.
 @test
-mica_another_ports_tests_are_not_read()
+yalibc_another_ports_tests_are_not_read()
     val arch = suite([("bitty8/src/z.c", "Z"), ("bitty8/tests/a/x.c", "X"), ("bitty8/tests/a/x.out", ""), ("bitty8/tests/p.h", "H"),
         ("other/tests/a/y.c", "Y")])
     val port = port_tests(arch.view(), "bitty8")
@@ -307,14 +307,14 @@ mica_another_ports_tests_are_not_read()
     val tests = discover(port.view(), "arch/bitty8/tests/").unwrap()
 
     assert_eq(s"${tests.len()} ${tests[0].name}", "1 arch/bitty8/tests/a/x")
-    assert_eq(mica_headers(port.view()).names.join(" "), "p.h")
+    assert_eq(yalibc_headers(port.view()).names.join(" "), "p.h")
 
 // A `.build` names the library builds a program runs over, one a line; one naming a build of no such
 // name, one with no program beside it, one naming none (empty, or blank lines alone), one naming a
 // build twice, and `math-small` beside a `.double32.out` (the small tier has no binary32 form) are
 // refused. With no `.build` a program runs over the default build alone.
 @test
-mica_a_build_file_is_refused_where_it_cannot_hold()
+yalibc_a_build_file_is_refused_where_it_cannot_hold()
     assert_eq(refusal([("a/x.build", "default\nsmall\n"), ("a/x.c", ""), ("a/x.out", "")]),
         "a/x.build names 'small', not default, portable or math-small")
     assert_eq(refusal([("a/x.c", ""), ("a/x.out", ""), ("a/y.build", "portable\n")]), "a/y.build: no program beside it")
@@ -334,7 +334,7 @@ mica_a_build_file_is_refused_where_it_cannot_hold()
 // build made for the variant: `math-small`'s programs are compiled for the small tier (which predefines
 // `__B8_MATH_SMALL__`), the others not; a failure over a build but the default names it.
 @test
-mica_a_program_runs_over_each_build_it_names()
+yalibc_a_program_runs_over_each_build_it_names()
     val program = "#include \"t.h\"\n#include <math.h>\nint main(void) {\n#ifdef __B8_MATH_SMALL__\n    putchar('S');\n#endif\n" +
         "    putchar('0' + (int)sqrt(9.0)); return 0; }\n"
 
@@ -347,13 +347,13 @@ mica_a_program_runs_over_each_build_it_names()
     assert_eq(failures.split("  got:").len, 5)
     assert_eq(failures.split(", library math-small:\n").len, 5)
     assert(failures.starts_with("a/x.c, int 16 bits, double 64 bits, plain char unsigned, peephole pass true, library math-small:\n" +
-        "  got:  MicaOutcome(S3, , 0, )\n  want: MicaOutcome(3, , 0, )"))
+        "  got:  YalibcOutcome(S3, , 0, )\n  want: YalibcOutcome(3, , 0, )"))
 
 // A program giving a `.double32.out` and no other output runs with a binary32 `double` alone, in the
 // four variants of `expect_run`; a `.signed-char.out` beside it, which no run of it could reach, is
 // refused.
 @test
-mica_a_double32_out_alone_runs_with_a_binary32_double_alone()
+yalibc_a_double32_out_alone_runs_with_a_binary32_double_alone()
     val program = "#include \"t.h\"\nint main(void) { putchar('0' + (int)sizeof(double)); return 0; }\n"
 
     assert_eq(ran([("a/x.c", program), ("a/x.double32.out", "4"), T_H]), ("", 4))
@@ -369,7 +369,7 @@ mica_a_double32_out_alone_runs_with_a_binary32_double_alone()
 // diagnostic write, and a program that aborts ends with status 134 (`b8emu`'s, 128 + SIGABRT's 6):
 // an `.exit` of 134 and the `.err` holding the diagnostic pass; without the `.exit` it fails.
 @test
-mica_a_program_is_its_own_file_and_an_abort_is_134()
+yalibc_a_program_is_its_own_file_and_an_abort_is_134()
     val program = "#include <stdio.h>\n#include <assert.h>\nint main(void) { fputs(__FILE__, stderr); fputc(' ', stderr);\n    assert(1 > 2);\n    return 0; }\n"
     val err = "x.c x.c:4: main: assertion failed: 1 > 2\n"
 
@@ -377,4 +377,4 @@ mica_a_program_is_its_own_file_and_an_abort_is_134()
 
     val (failures, _) = ran([("a/b/x.c", program), ("a/b/x.err", err), ("a/b/x.out", "")])
 
-    assert(failures.contains(s"  got:  MicaOutcome(, ${err}, 134, )\n  want: MicaOutcome(, ${err}, 0, )"))
+    assert(failures.contains(s"  got:  YalibcOutcome(, ${err}, 134, )\n  want: YalibcOutcome(, ${err}, 0, )"))

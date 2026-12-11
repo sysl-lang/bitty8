@@ -451,7 +451,7 @@ walk:   LD   X, [X+2]   ; sets Z when the pointer is null
 **Omitted on purpose:** prefix pages, 16-bit logic on D, zero/direct page, divide, read-modify-write on memory but `INC`/`DEC` of a frame byte, auto-increment, register-offset and indirect addressing, banking, undocumented opcodes.
 
 **The second revision and what decided it.** The first page was full, so the second revision traded
-slots, measured twice: against what b8cc makes of mica (the default sysroot's `libc.b8a`: 469
+slots, measured twice: against what b8cc makes of yalibc (the default sysroot's `libc.b8a`: 469
 compiled-C members, 97,412 instructions, static counts), which ranks what makes code small, and
 against seven programs run under `b8emu --trace` (65 million executed instructions: integer and array
 work, an expression interpreter, a hash table of words, 32-bit arithmetic, a float Mandelbrot, a
@@ -467,7 +467,7 @@ disagreed, and the revision takes the top of both.
 | `SAR B` | used nowhere (a value is held in all of D, so a signed shift is `SAR A / ROR B`) |
 | `[Y]` without an offset (20 slots) | 127 compiled uses, 298 executed in the first program traced; `[Y+0]` is one byte more |
 
-| Taken | Static: what it removes from mica | Executed: share removed (each program weighed alike) |
+| Taken | Static: what it removes from yalibc | Executed: share removed (each program weighed alike) |
 | --- | --- | --- |
 | 16-bit `ADD`/`ADC`/`SUB`/`SBC`/`CMP` on D | about 1,550 byte pairs (1.6%) | **6.1%** (1.4–8.9%), the first item in every integer program |
 | `INC`/`DEC [SP+o]` | about 300 (0.3%) | **3.5%** (0–8.8%), loop counters kept in the frame |
@@ -481,7 +481,7 @@ disagreed, and the revision takes the top of both.
 | `SBC r, #n` | back in its field-rule slot: borrow-sense arithmetic with a constant | — |
 | `DAA` (with H) and NMI | every mid-70s microprocessor had them; NMI takes no opcode | — |
 
-The static items remove about 17,500 of mica's 97,412 instructions (18%) before the 16-bit operations
+The static items remove about 17,500 of yalibc's 97,412 instructions (18%) before the 16-bit operations
 on D are counted, the unsigned offset alone about 4,200 with no opcode at all. `JV` and `JNV` stay:
 the 6502 and 6800 had them, b8cc never needs them, and an interpreter's overflow check does. `NOP`
 stays (the one 1-byte instruction that changes nothing), and so does `ADD Y, #nn`, which shifts the
@@ -519,7 +519,7 @@ priced like the 6800 and 8080 rather than the 6502's $25.
 **Revision 2 is frozen** (2026-12-08). Every opcode is assigned and none is spare; the bar is a part
 buildable in NMOS in 1975, each instruction a hardwired sequence over the datapath above. A change to
 the instruction set is a new revision, decided by the same two measurements — what it removes from
-mica's code and from executed code — and by that bar, not an addition made in passing.
+yalibc's code and from executed code — and by that bar, not an addition made in passing.
 
 **Open questions:**
 

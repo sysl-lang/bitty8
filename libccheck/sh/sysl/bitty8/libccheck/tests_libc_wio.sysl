@@ -2,7 +2,7 @@ module sh.sysl.bitty8.libccheck
 @tests
 
 // What the wide input and output (`docs/libc.md` § Multibyte and wide characters) links from
-// `libc.b8a`. How it behaves is mica's own suite's (`libc/tests/wio/`).
+// `libc.b8a`. How it behaves is yalibc's own suite's (`libc/tests/wio/`).
 
 import sysl.buf.{Buf, buf}
 import cc.sh.sysl.bitty8.cc.*
@@ -36,16 +36,16 @@ wio_a_program_links_only_what_it_calls()
     val swscanf_d = linked(head + "int main(void) { return swscanf(w, L\"%d %ls\", &a, w); }\n")
     val swscanf_f = linked(head + "int main(void) { return swscanf(w, L\"%lf\", &d); }\n")
 
-    assert(c(printf_d, "__format") && !c(printf_d, "__mica_format_wide") && !c(printf_d, "wcrtomb") && !c(printf_d, "__mica_wformat"))
-    assert(!c(printf_d, "__mica_format_float") && !c(printf_d, "__mica_wide"))
-    assert(c(printf_ls, "__mica_format_wide") && c(printf_ls, "wcrtomb") && !c(printf_ls, "__mica_format_float"))
-    assert(c(wprintf_d, "__mica_wformat") && c(wprintf_d, "__mica_format_wide") && c(wprintf_d, "fputwc") && !c(wprintf_d, "__format"))
-    assert(!c(wprintf_d, "__mica_format_float") && c(wprintf_f, "__mica_format_float") && !c(wprintf_f, "__format"))
-    assert(c(sscanf_d, "__mica_scan") && !c(sscanf_d, "__mica_scan_wide") && !c(sscanf_d, "mbrtowc") && !c(sscanf_d, "__mica_wscan"))
-    assert(c(sscanf_l, "__mica_scan_wide") && c(sscanf_l, "mbrtowc") && !c(sscanf_l, "__mica_scan_float"))
-    assert(c(swscanf_d, "__mica_wscan") && c(swscanf_d, "__mica_scan_wide") && !c(swscanf_d, "__mica_scan"))
-    assert(!c(swscanf_d, "__mica_wscan_float") && !c(swscanf_d, "__mica_scan_float"))
-    assert(c(swscanf_f, "__mica_wscan_float") && !c(swscanf_f, "__mica_scan_float") && c(swscanf_f, "__mica_strtod"))
+    assert(c(printf_d, "__format") && !c(printf_d, "__yalibc_format_wide") && !c(printf_d, "wcrtomb") && !c(printf_d, "__yalibc_wformat"))
+    assert(!c(printf_d, "__yalibc_format_float") && !c(printf_d, "__yalibc_wide"))
+    assert(c(printf_ls, "__yalibc_format_wide") && c(printf_ls, "wcrtomb") && !c(printf_ls, "__yalibc_format_float"))
+    assert(c(wprintf_d, "__yalibc_wformat") && c(wprintf_d, "__yalibc_format_wide") && c(wprintf_d, "fputwc") && !c(wprintf_d, "__format"))
+    assert(!c(wprintf_d, "__yalibc_format_float") && c(wprintf_f, "__yalibc_format_float") && !c(wprintf_f, "__format"))
+    assert(c(sscanf_d, "__yalibc_scan") && !c(sscanf_d, "__yalibc_scan_wide") && !c(sscanf_d, "mbrtowc") && !c(sscanf_d, "__yalibc_wscan"))
+    assert(c(sscanf_l, "__yalibc_scan_wide") && c(sscanf_l, "mbrtowc") && !c(sscanf_l, "__yalibc_scan_float"))
+    assert(c(swscanf_d, "__yalibc_wscan") && c(swscanf_d, "__yalibc_scan_wide") && !c(swscanf_d, "__yalibc_scan"))
+    assert(!c(swscanf_d, "__yalibc_wscan_float") && !c(swscanf_d, "__yalibc_scan_float"))
+    assert(c(swscanf_f, "__yalibc_wscan_float") && !c(swscanf_f, "__yalibc_scan_float") && c(swscanf_f, "__yalibc_strtod"))
 
 // Which units import the narrow families' %lc, %ls and %l[ (`gen_float.sysl`): a literal format with
 // one — `l` alone before `c`, `s`, or for the scanf family `[` — does, as does a format that is not a
@@ -56,11 +56,11 @@ wio_a_program_links_only_what_it_calls()
 wio_the_units_that_import_the_wide_conversions()
     val head = "#include <stdio.h>\n#include <wchar.h>\n#include <stdarg.h>\nint a; double d; wchar_t w[4]; char s[4];\n"
     val imports = (body: string) -> b8_compile(head + body + "\n").text
-    val format_wide = "        .global __mica_format_wide\n"
-    val scan_wide = "        .global __mica_scan_wide\n"
-    val format_float = "        .global __mica_format_float\n"
-    val scan_float = "        .global __mica_scan_float\n"
-    val wscan_float = "        .global __mica_wscan_float\n"
+    val format_wide = "        .global __yalibc_format_wide\n"
+    val scan_wide = "        .global __yalibc_scan_wide\n"
+    val format_float = "        .global __yalibc_format_float\n"
+    val scan_float = "        .global __yalibc_scan_float\n"
+    val wscan_float = "        .global __yalibc_wscan_float\n"
 
     for body in ["int main(void) { return printf(\"%lld %llc %lls %c %s %%ls\", 1ll, 1, s, 1, s); }",
         "int main(void) { return sscanf(s, \"%[l]%[%ls]%llc\", s, s, s); }", "int main(void) { return wprintf(L\"%ls %lc %s\", w, 1, s); }",

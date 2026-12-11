@@ -5,7 +5,7 @@ usage: python3 bench.py <b8cc> <b8emu> <sysroot> <prog.c>...
 
 Each program is compiled with `<b8cc> --sysroot <sysroot>` into a temporary directory, so the tree is
 left as it was. The link map attributes every executed address to its object: a .c file of the
-program or a C member of libc.b8a counts as compiled C; crt0, libb8rt, libb8host and mica's assembly
+program or a C member of libc.b8a counts as compiled C; crt0, libb8rt, libb8host and yalibc's assembly
 members count as hand-written.
 """
 import os, re, subprocess, sys, tempfile
@@ -16,10 +16,10 @@ if len(sys.argv) < 5:
 b8cc, b8emu, sysroot = sys.argv[1:4]
 progs = sys.argv[4:]
 
-# mica's members written in assembly (libc/arch/bitty8/src/*.s); every other libc member is C.
-HAND_LIBC = {"__mica_big_half", "__mica_big_mul10", "__mica_big_mul125", "__mica_big_sub",
-             "__mica_float_hook", "__mica_halve12", "__mica_quadruple", "__mica_scan_hook",
-             "__mica_scan_wide_hook", "__mica_wide_hook", "__mica_wscan_hook", "setjmp", "longjmp"}
+# yalibc's members written in assembly (libc/arch/bitty8/src/*.s); every other libc member is C.
+HAND_LIBC = {"__yalibc_big_half", "__yalibc_big_mul10", "__yalibc_big_mul125", "__yalibc_big_sub",
+             "__yalibc_float_hook", "__yalibc_halve12", "__yalibc_quadruple", "__yalibc_scan_hook",
+             "__yalibc_scan_wide_hook", "__yalibc_wide_hook", "__yalibc_wscan_hook", "setjmp", "longjmp"}
 
 TRACE = re.compile(r"^([0-9A-F]{4})  ")
 MAP_LINE = re.compile(r"^  0x([0-9A-F]{4}) 0x([0-9A-F]{4}) (.*)$")

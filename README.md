@@ -32,13 +32,13 @@ A sysl workspace of several projects:
 | `objdump/` | the object dumper library; `bin/b8objdump.sysl` is its command, `b8objdump file.b8o\|lib.b8a`; beside it `bin/b8nm.sysl`, `b8nm [-n] [-u] [-g] [-A] file…`, lists symbols as Unix `nm`, and `bin/b8size.sysl`, `b8size [-t] file…`, prints text, data and bss sizes as Berkeley `size` (`docs/object-format.md` § Tools) |
 | `e2e/` | the whole toolchain in-process, from assembly source to a checked run, over `tests/asm/` |
 | `cc/` | the C compiler — lexer, preprocessor, parser to a syntax tree with spans and diagnostics, a printer back to C, the type checker and the code generator to Bitty8 assembly (`docs/cc.md`); `bin/b8cc.sysl` is its command, a driver like `cc` — `b8cc [-c\|-S\|-E] [-o out] file…` compiles `.c`, assembles `.s` and links them with `.b8o` and `.b8a` files against a sysroot that `b8cc --make-sysroot DIR` builds from the sources it carries |
-| `libccheck/` | the C library's tests run on Bitty8: the runner of mica's own suite (`libc/tests/` and the port's `libc/arch/bitty8/tests/`, a C program and its expected stdout, stderr, status and files each, the sweeps' and vectors' expectations computed by mica's oracles in `libc/tests/gen/`), at both widths of `int` with the peephole pass on and off, over each library build a program names (the whole library, the portable core, the small math tier) and with a binary32 `double` where it asks; and the tests that are the toolchain's — sizes, costs, the members a program links, the library's text, what `b8cc` emits — programs over `libc.b8a` run in the emulator through `cc`'s harness (`expect_run`) (`docs/libc.md` § Testing) |
+| `libccheck/` | the C library's tests run on Bitty8: the runner of yalibc's own suite (`libc/tests/` and the port's `libc/arch/bitty8/tests/`, a C program and its expected stdout, stderr, status and files each, the sweeps' and vectors' expectations computed by yalibc's oracles in `libc/tests/gen/`), at both widths of `int` with the peephole pass on and off, over each library build a program names (the whole library, the portable core, the small math tier) and with a binary32 `double` where it asks; and the tests that are the toolchain's — sizes, costs, the members a program links, the library's text, what `b8cc` emits — programs over `libc.b8a` run in the emulator through `cc`'s harness (`expect_run`) (`docs/libc.md` § Testing) |
 | `rt/` | the runtime in assembly: `crt0` and the compiler's helpers, built into `libb8rt.b8a` (`docs/runtime.md`) |
 | `rtcheck/` | builds `libb8rt.b8a` from `rt/` and `libb8host.b8a` from `sys/hosted/` in-process and runs every helper, `crt0` and `_sbrk` in the emulator, each result held to one captured once from host arithmetic — a sample written out case by case, the larger edge sets as digests (`docs/runtime.md` § Testing) |
 | `sys/hosted/` | the emulator's system stubs in assembly — `_read`, `_write`, `_open`, `_close`, `_lseek`, `_isatty`, `_unlink`, `_rename`, `_exit`, `_abort`, `_sbrk` and `__b8_errno` — built into `libb8host.b8a` (`docs/abi.md` § Stubs) |
 | `sys/none/` | the stubs of a machine with no system (`b8cc --make-sysroot --host none`): ENOSYS, a halting `_exit` and `_abort`, and `_sbrk` over a fixed heap (`docs/abi.md` § The none host) |
 | `bench/` | seven C programs and `bench.py`, which counts the instructions each executes in the emulator, split between compiled C and hand-written assembly — the yardstick for code generation, with its baseline (`bench/README.md`) |
-| `libc/` | **mica**, the C library, `libc.b8a` (`docs/libc.md`, `libc/README.md`) — a git submodule, its own repository [`edadma/mica`](https://github.com/edadma/mica) (ISC), pinned at the commit Bitty8 builds; § Getting the source: a portable core — `include/`'s header templates (`stddef.h`, `stdint.h`, `inttypes.h`, `stdbool.h`, `iso646.h`, `limits.h`, `float.h`, `stdarg.h`, `string.h`, `ctype.h`, `stdio.h`, `stdlib.h`, `math.h`, `assert.h`, `strings.h`, `endian.h`, `sys/socket.h`, `netinet/in.h`, `arpa/inet.h`, `libgen.h`, `search.h`, `fnmatch.h`, `regex.h`, `unistd.h`, …) and `src/` with their functions in plain C99, one file each under a directory for each header and `internal/` for what several share, reaching the system only through the port's `__port.h` — and `arch/bitty8/`, the Bitty8 port: `errno.h`, `fcntl.h`, `setjmp.h` and `sys/b8stubs.h`, `setjmp`/`longjmp`, the weak float hook and the decimal conversions' inner loops in assembly (§ Porting); a hosted program links `crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a` |
+| `libc/` | **yalibc**, the C library, `libc.b8a` (`docs/libc.md`, `libc/README.md`) — a git submodule, its own repository [`edadma/yalibc`](https://github.com/edadma/yalibc) (ISC), pinned at the commit Bitty8 builds; § Getting the source: a portable core — `include/`'s header templates (`stddef.h`, `stdint.h`, `inttypes.h`, `stdbool.h`, `iso646.h`, `limits.h`, `float.h`, `stdarg.h`, `string.h`, `ctype.h`, `stdio.h`, `stdlib.h`, `math.h`, `assert.h`, `strings.h`, `endian.h`, `sys/socket.h`, `netinet/in.h`, `arpa/inet.h`, `libgen.h`, `search.h`, `fnmatch.h`, `regex.h`, `unistd.h`, …) and `src/` with their functions in plain C99, one file each under a directory for each header and `internal/` for what several share, reaching the system only through the port's `__port.h` — and `arch/bitty8/`, the Bitty8 port: `errno.h`, `fcntl.h`, `setjmp.h` and `sys/b8stubs.h`, `setjmp`/`longjmp`, the weak float hook and the decimal conversions' inner loops in assembly (§ Porting); a hosted program links `crt0.b8o prog.b8o libc.b8a libb8host.b8a libb8rt.b8a` |
 | `docs/` | the ISA, the C ABI, the object format, the runtime helpers, the C library, the C compiler and the emulator's debugger |
 | `tests/` | `tests/asm/`, assembly programs run end to end by `e2e/`; `tests/c/`, the C corpus, parsed, checked and printed (its prints, which clang accepted, in `tests/c/printed/`) and run behind drivers held to host clang's output, captured once; no test runs host clang (`docs/cc.md` § Testing) |
 
@@ -46,7 +46,7 @@ The parsers are written on [`parsing`](https://github.com/sysl-lang/parsing).
 
 ## Getting the source
 
-`libc/` is a git submodule, [mica](https://github.com/edadma/mica), and `b8cc` reads its files while it
+`libc/` is a git submodule, [yalibc](https://github.com/edadma/yalibc), and `b8cc` reads its files while it
 is compiled, so nothing builds without it. Clone with it:
 
 ```
@@ -62,7 +62,7 @@ git submodule update --init
 Without it the build stops at `libc_sources.sysl` with `'.../libc' holds no file that 'glob = "*/**"'
 matches` — an empty `libc/` is that message, and `git submodule update --init` is the cure.
 
-A newer mica comes in by moving the pin: `git -C libc fetch`, `git -C libc checkout <commit>`, then
+A newer yalibc comes in by moving the pin: `git -C libc fetch`, `git -C libc checkout <commit>`, then
 commit `libc` in Bitty8 with the suite green.
 
 ## Running a program
@@ -135,7 +135,7 @@ b8cc -mdouble=32 --sysroot sysroot-d32 main.c -o prog.bin
 `-mmath=small` keeps `double` binary64 but builds the library with the small math tier: the 27 double
 transcendental functions in plain binary64 arithmetic with short polynomials, within 2 ulps (4 for
 erfc, lgamma and tgamma), 38 837 bytes of code where the exact tier's are 63 139 — a `sin` links 3600
-bytes of mica where it linked 7061, its large arguments reduced to DBL_MAX by a byte-wise Payne and
+bytes of yalibc where it linked 7061, its large arguments reduced to DBL_MAX by a byte-wise Payne and
 Hanek of its own (`docs/libc.md` § The small math tier):
 
 ```
@@ -224,11 +224,11 @@ expressions, POSIX's leftmost-longest matching), `unistd.h`'s `getopt`, `getline
 `strptime` and their fellows, and C23's `timegm` — and those over the system stubs: `unistd.h`'s
 `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` and `sleep`, `fcntl.h`'s `open` and
 `creat`, `fileno` and `fdopen`, and `time.h`'s `clock_gettime`, `clock_getres`, `clock_nanosleep`,
-`nanosleep` and `timespec_get`, and `sys/stat.h`'s `fstat`, `stat` and `lstat`. It is **mica**, a portable core in plain C99 over the system
+`nanosleep` and `timespec_get`, and `sys/stat.h`'s `fstat`, `stat` and `lstat`. It is **yalibc**, a portable core in plain C99 over the system
 stubs with a small porting interface (`docs/libc.md` § Porting); the Bitty8 port adds `setjmp`,
 `longjmp`, the weak float hook and the decimal conversions' inner loops in assembly, and the core's
 own C for those loops is tested alone too. It is compiled by `cc` and checked by `libccheck`, which
-runs mica's own suite — C programs and their expected results, the computed ones written by mica's
+runs yalibc's own suite — C programs and their expected results, the computed ones written by yalibc's
 oracles, many captured once from the host's C library — and the toolchain's own tests.
 
 ## License

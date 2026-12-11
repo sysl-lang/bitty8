@@ -1,14 +1,14 @@
 module sh.sysl.bitty8.libccheck
 @tests
 
-// What `assert.h` (`docs/libc.md` § Diagnostics) costs in b8cc's output. What it does is mica's own
+// What `assert.h` (`docs/libc.md` § Diagnostics) costs in b8cc's output. What it does is yalibc's own
 // suite's (`libc/tests/assert/`).
 
 import cc.sh.sysl.bitty8.cc.*
 
 // What an assertion costs where it is written: the bytes of `.text` a function grows by for each
 // `assert(x)` it holds — the test and branch, the four arguments, the call and giving the arguments
-// back — and what `__mica_assert` costs once, with the peephole pass and without (`docs/libc.md`
+// back — and what `__yalibc_assert` costs once, with the peephole pass and without (`docs/libc.md`
 // § Diagnostics).
 @test
 assert_cost_per_assertion()
@@ -21,7 +21,7 @@ assert_cost_per_assertion()
     assert_eq(one - none, 26)
     assert_eq(two - one, 29)
 
-    val member = CSource("__mica_assert.c", mica_text("src/assert/__mica_assert.c"))
+    val member = CSource("__yalibc_assert.c", yalibc_text("src/assert/__yalibc_assert.c"))
     val on = libc_compiled(member)
     val off = libc_compiled(member, false)
 

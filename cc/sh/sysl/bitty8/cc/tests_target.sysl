@@ -707,7 +707,7 @@ private fingerprint(b: Buf[u8]) -> u64
 // alone changed, each by one test of the larger magnitude against 0 (before it, 9206301169774466694
 // and 51889559521309324). Before that, by `uchar.h` (`docs/libc.md` § Unicode characters) and
 // `threads.h` (`docs/libc.md` § Threads) together: 4 new members — `mbrtoc16`, `c16rtomb`, `mbrtoc32`
-// and `c32rtomb` — and 26 — the 25 functions and `__mica_tss`, the table the `tss_` ones share — and
+// and `c32rtomb` — and 26 — the 25 functions and `__yalibc_tss`, the table the `tss_` ones share — and
 // none of the old ones changed (with the 30 left out the library is the one pinned before,
 // 16750280810269551676 and 10763530503710119809). Before that, by C11's library additions (`docs/libc.md` § C11's
 // additions): 3 new members — `aligned_alloc`, `at_quick_exit` and `quick_exit` — and of the old ones
@@ -715,13 +715,13 @@ private fingerprint(b: Buf[u8]) -> u64
 // library is the one pinned before, 10955612654446017563 and 2638969363957396478: the `_Noreturn` the
 // headers now give `exit`, `_Exit`, `abort`, `longjmp`, `_exit` and `_abort` changed no code). Before
 // that, by `sys/stat.h` (`docs/libc.md` § File status): 4 new
-// members — `__mica_fstat`, `fstat`, `stat` and `lstat` — and none of the old ones changed. Before
-// that, by the clocks and sleeps (`docs/libc.md` § Clocks and sleeping): 8 new members — `__mica_clock`, `clock_gettime`, `clock_getres`, `__mica_wait_until`,
+// members — `__yalibc_fstat`, `fstat`, `stat` and `lstat` — and none of the old ones changed. Before
+// that, by the clocks and sleeps (`docs/libc.md` § Clocks and sleeping): 8 new members — `__yalibc_clock`, `clock_gettime`, `clock_getres`, `__yalibc_wait_until`,
 // `clock_nanosleep`, `nanosleep`, `timespec_get` and `sleep` — and none of the old ones changed (with
 // the eight left out the first library is the one pinned before, 6021018698029884623). Before that, by the
 // full POSIX errno set (`docs/libc.md` § Errors): `strerror` alone changed, for its 56 new messages. Before that, by `regex.h` (`docs/libc.md` § Regular expressions):
 // 6 new members — `regcomp`, `regexec`, `regerror`, `regfree` and the two matchers `regexec` runs,
-// `__mica_re_vm` and `__mica_re_bt` — and none of the old ones changed. Before that, by the rest of
+// `__yalibc_re_vm` and `__yalibc_re_bt` — and none of the old ones changed. Before that, by the rest of
 // POSIX.1-2024's functions over the system stubs (`docs/libc.md` § Descriptors): 10 new members —
 // `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `open`, `creat`, `fileno` and `fdopen` — and
 // none of the old ones changed here; in a 32-bit-`int` library `exit`, `_Exit` and `raise` did, which
@@ -731,20 +731,20 @@ private fingerprint(b: Buf[u8]) -> u64
 // variables, `gmtime_r`, `localtime_r`, `timegm` and `strptime` — and none of the old ones changed.
 // Before that, by POSIX.1-2024's first functions that need no system
 // (`docs/libc.md` § POSIX strings, § Memory streams, § Internet addresses): 52 new members, among them
-// `__mica_lseek`, and of the old ones only `__mica_flush`, `__mica_get`, `fseek`, `ftell` and `fclose`
+// `__yalibc_lseek`, and of the old ones only `__yalibc_flush`, `__yalibc_get`, `fseek`, `ftell` and `fclose`
 // (they reach `_write`, `_read`, `_lseek` and `_close` through a pointer a memory stream replaces),
 // `getenv` (it reads what `setenv` sets) and `strerror` (EOVERFLOW and EAFNOSUPPORT) changed. Before
 // that, by b8cc multiplying by a constant inline
 // (`docs/cc.md` § Multiplication by a constant), the remainder by a constant using it too: `rand`,
-// `atoi`, `__format`, `__mica_scan`, `__mica_strtod`, `__mica_tm`, `mktime`, `strftime`,
-// `__mica_wformat`, `__mica_wscan`, `wcsftime` and `wctype` changed, and none were added or removed.
+// `atoi`, `__format`, `__yalibc_scan`, `__yalibc_strtod`, `__yalibc_tm`, `mktime`, `strftime`,
+// `__yalibc_wformat`, `__yalibc_wscan`, `wcsftime` and `wctype` changed, and none were added or removed.
 // Before that, by b8cc dividing by a constant inline (`docs/cc.md`
 // § Division by a constant): the members whose C divides by a constant other than 0 — the calendar,
-// `cbrt`, `cbrtf`, `sqrt`, `sqrtf`, `__mica_format_float`, the temporary names and `__mica_assert` —
+// `cbrt`, `cbrtf`, `sqrt`, `sqrtf`, `__yalibc_format_float`, the temporary names and `__yalibc_assert` —
 // changed, and none were added or removed. Before that, by the hand-written members using the second
 // revision's operations on D (`docs/runtime.md` § What the helpers say about the ISA): of the
-// default's members only the five assembly loops `__mica_halve12`, `__mica_quadruple`,
-// `__mica_big_mul10`, `__mica_big_mul125` and `__mica_big_sub` changed. Before that, by b8cc writing
+// default's members only the five assembly loops `__yalibc_halve12`, `__yalibc_quadruple`,
+// `__yalibc_big_mul10`, `__yalibc_big_mul125` and `__yalibc_big_sub` changed. Before that, by b8cc writing
 // the instructions the second revision added (`docs/cc.md` § Code generation): the operations on D, `EXT X`, `PUSH M`, `LEA X`,
 // `INC`/`DEC [SP+o]` and offsets from SP to 255, so nearly every member's code changed and none were
 // added or removed. Before that, by the second revision of the instruction set
@@ -753,17 +753,17 @@ private fingerprint(b: Buf[u8]) -> u64
 // arithmetic shift of a byte is `SAR A`, so the members holding any of these changed and none were
 // added or removed. Before that, by the wide input and output (`docs/libc.md`
 // § Multibyte and wide characters, § Streams): 32 new members — four of them the wide builds of
-// `__format.c`, `__mica_scan.c`, `__mica_scan_float.c` and `strftime.c` — and of the old ones
-// `__format` and `__mica_scan` (their `%lc`, `%ls` and `%l[` hooks, and the scan list written anew),
-// `__mica_put` and `__mica_in` (orientation), `__mica_format_float` (it answers an `int`) and, `FILE`
+// `__format.c`, `__yalibc_scan.c`, `__yalibc_scan_float.c` and `strftime.c` — and of the old ones
+// `__format` and `__yalibc_scan` (their `%lc`, `%ls` and `%l[` hooks, and the scan list written anew),
+// `__yalibc_put` and `__yalibc_in` (orientation), `__yalibc_format_float` (it answers an `int`) and, `FILE`
 // three bytes longer for its conversion state, the 13 that reach the table of streams by an offset
 // changed; nothing else, as the ten sysroots built before and after show. Before that, by the
 // multibyte and wide characters: 61 new members, and of the old ones only the three cores that now
-// read a wide string too (`__mica_strto`, `__mica_strtoll`, `__mica_strtod`) and their callers
+// read a wide string too (`__yalibc_strto`, `__yalibc_strtoll`, `__yalibc_strtod`) and their callers
 // (`strtol`, `strtoul`, `strtoll`, `strtoull`, `strtod`, `strtof`) changed. Before that, by `time.h`
 // (`docs/libc.md` § Time): 11 new members, and none of the old ones changed. Before that, by the scanf family and the rest of `stdio.h`
 // (`docs/libc.md` § Formatted input, § Temporary files): 14 new members, and of the old ones only
-// `exit` and `fclose` (they remove a temporary file) and `__mica_strtod` (read a character at a time,
+// `exit` and `fclose` (they remove a temporary file) and `__yalibc_strtod` (read a character at a time,
 // as scanf reads it) changed. Before that, by the rest of C99's small headers (`docs/libc.md`
 // § Headers and scope): 22 new members, and of the old ones only `exit` (it calls the `atexit` functions)
 // and `abort` (it raises SIGABRT) changed, as the sysroots built before and after show. Before that, by
@@ -774,7 +774,7 @@ private fingerprint(b: Buf[u8]) -> u64
 // errno alone at +∞ (C99 Annex F; those two members alone changed). Before that, by the float functions' own binary32 members
 // (`docs/libc.md` § The float forms): every member of the eight sysroots (`-O0` and `-O1`, `-mint16` and
 // `-mint32`, either `char`) was compared with the previous compiler's, byte for byte, and every one but
-// the float functions' 47 is the same, in the same order; `__mica_narrow` went and 25 float cores came.
+// the float functions' 47 is the same, in the same order; `__yalibc_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
     assert_eq(fingerprint(archive_bytes(libc_members(false))), 1829552243813316368)
@@ -789,9 +789,9 @@ end target_the_default_library_is_unchanged
 // way; the floating conversions also order one against an ASCII range ('0'–'9', 'a'–'z'), which a byte
 // from 0x80 up lies outside whichever way it is extended. The comparisons C defines through `unsigned
 // char` (`strcmp`, `strncmp`, `memcmp`) convert first and compile alike. `wcrtomb` and `wcsrtombs`
-// store bytes from 0x80 up into a plain `char` and copy them, as `__mica_scan_wide` does, which
+// store bytes from 0x80 up into a plain `char` and copy them, as `__yalibc_scan_wide` does, which
 // `libccheck`'s `tests_libc_wchar` and `tests_libc_wio` run under a signed `char` too; the wide builds of
-// `__format.c`, `__mica_scan.c`, `strftime.c` and `__mica_scan_float.c` differ where their narrow ones
+// `__format.c`, `__yalibc_scan.c`, `strftime.c` and `__yalibc_scan_float.c` differ where their narrow ones
 // do. Of POSIX's, `getenv`, `setenv` and `unsetenv` compare a name's bytes for equality and with '=',
 // the string functions copy and test against zero, `getdelim` stores a byte read as an `int`,
 // `fmemopen` and `fdopen` read their modes' ASCII letters, and `inet_pton` and `inet_ntop` order a digit against
@@ -808,12 +808,12 @@ target_the_library_differs_only_where_it_loads_plain_char()
     for i in 0..<sources.len()
         if libc_compiled(sources[i]).text != libc_compiled(sources[i], true, false, with_char(true)).text then differ.push(sources[i].name)
 
-    assert_eq(differ.join(" "), "__mica_put.c __mica_get.c strlen.c strcpy.c strncpy.c strcat.c strchr.c strrchr.c strstr.c strncat.c " +
-        "strspn.c strcspn.c strpbrk.c strtok.c strxfrm.c atoi.c atol.c __mica_strto.c atoll.c __mica_strtoll.c getenv.c __format.c vsprintf.c " +
-        "vsnprintf.c fgets.c fopen.c perror.c gets.c __mica_tmpname.c __mica_scan.c __mica_assert.c setlocale.c localeconv.c " +
-        "__mica_localeconv.c asctime.c strftime.c wcrtomb.c wcsrtombs.c __mica_scan_wide.c __mica_wformat.c __mica_wscan.c wcsftime.c " +
+    assert_eq(differ.join(" "), "__yalibc_put.c __yalibc_get.c strlen.c strcpy.c strncpy.c strcat.c strchr.c strrchr.c strstr.c strncat.c " +
+        "strspn.c strcspn.c strpbrk.c strtok.c strxfrm.c atoi.c atol.c __yalibc_strto.c atoll.c __yalibc_strtoll.c getenv.c __format.c vsprintf.c " +
+        "vsnprintf.c fgets.c fopen.c perror.c gets.c __yalibc_tmpname.c __yalibc_scan.c __yalibc_assert.c setlocale.c localeconv.c " +
+        "__yalibc_localeconv.c asctime.c strftime.c wcrtomb.c wcsrtombs.c __yalibc_scan_wide.c __yalibc_wformat.c __yalibc_wscan.c wcsftime.c " +
         "stpcpy.c stpncpy.c strndup.c strlcpy.c strnlen.c strtok_r.c setenv.c unsetenv.c getdelim.c fmemopen.c inet_pton.c inet_ntop.c " +
-        "basename.c dirname.c fnmatch.c getopt.c fdopen.c strptime.c regcomp.c regerror.c __mica_format_float.c __mica_scan_float.c __mica_wscan_float.c __mica_strtod.c")
+        "basename.c dirname.c fnmatch.c getopt.c fdopen.c strptime.c regcomp.c regerror.c __yalibc_format_float.c __yalibc_scan_float.c __yalibc_wscan_float.c __yalibc_strtod.c")
 end target_the_library_differs_only_where_it_loads_plain_char
 
 // The floating members that differ, with bytes from 0x80 up where they read a plain `char`: strtod and
@@ -837,7 +837,7 @@ target_char_in_the_floating_members()
 
 // The members that differ, each with bytes from 0x80 up where it reads a plain `char`: copying,
 // concatenating and searching, `atoi`, `atol` and `strtol` stopping at one, the printf family's
-// format text, `%s` and `%c`, `fgets`, and a mode `fopen` refuses. (`perror` and `__mica_assert` write
+// format text, `%s` and `%c`, `fgets`, and a mode `fopen` refuses. (`perror` and `__yalibc_assert` write
 // to stderr, which the comparison does not see; they test their strings against zero and copy them.)
 @test
 target_char_in_the_library_members_that_differ()

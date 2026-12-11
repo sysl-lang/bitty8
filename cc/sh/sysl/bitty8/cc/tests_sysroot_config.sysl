@@ -392,15 +392,15 @@ config_the_default_headers_pinned()
 
         #include <b8config.h>
 
-        #ifndef __MICA_SIZE_T
-        #define __MICA_SIZE_T
+        #ifndef __YALIBC_SIZE_T
+        #define __YALIBC_SIZE_T
         typedef unsigned int size_t;
         #endif
 
         typedef int ptrdiff_t;
 
-        #ifndef __MICA_WCHAR_T
-        #define __MICA_WCHAR_T
+        #ifndef __YALIBC_WCHAR_T
+        #define __YALIBC_WCHAR_T
         typedef unsigned int wchar_t;
         #endif
 
@@ -492,7 +492,7 @@ config_the_headers_of_another_configuration_pinned()
     for line in ["typedef unsigned short size_t;\n", "#define BUFSIZ 16\n", "#define FOPEN_MAX 3\n", "#define FILENAME_MAX 64\n"]
         assert(stdio.contains(line))
 
-    assert(header(c, "stddef.h").contains("typedef unsigned short size_t;\n#endif\n\ntypedef short ptrdiff_t;\n\n#ifndef __MICA_WCHAR_T\n#define __MICA_WCHAR_T\ntypedef unsigned short wchar_t;\n#endif\n"))
+    assert(header(c, "stddef.h").contains("typedef unsigned short size_t;\n#endif\n\ntypedef short ptrdiff_t;\n\n#ifndef __YALIBC_WCHAR_T\n#define __YALIBC_WCHAR_T\ntypedef unsigned short wchar_t;\n#endif\n"))
     assert(header(c, "stdlib.h").contains("typedef unsigned short size_t;\n"))
     assert(header(c, "sys/b8stubs.h").contains("typedef short __b8_word;\ntypedef unsigned short __b8_uword;\n"))
 end config_the_headers_of_another_configuration_pinned
@@ -534,7 +534,7 @@ config_the_library_differs_where_it_reads_a_tunable()
 
         if plain != libc_compiled(sources[i], true, false, default_target(), small).text then differ.push(sources[i].name)
 
-    assert_eq(differ.join(" "), "__mica_files.c exit.c __format.c vfprintf.c fopen.c fflush.c setbuf.c tmpfile.c __mica_mem_open.c fdopen.c")
+    assert_eq(differ.join(" "), "__yalibc_files.c exit.c __format.c vfprintf.c fopen.c fflush.c setbuf.c tmpfile.c __yalibc_mem_open.c fdopen.c")
 
     // Each tunable alone, and the one that is only the header's.
     var each: Buf[string] = buf()
@@ -548,8 +548,8 @@ config_the_library_differs_where_it_reads_a_tunable()
 
         each.push(s"${setting}: ${names.join(" ")}")
 
-    assert_eq(each.join("\n"), "fopen_max=3: __mica_files.c exit.c fopen.c fflush.c tmpfile.c __mica_mem_open.c fdopen.c\nbufsiz=16: setbuf.c\n" +
-        "filename_max=64: \nstream_buffer=8: __mica_files.c fopen.c fdopen.c\nsink_buffer=4: __format.c vfprintf.c\nsbrk_margin=0: \nheap_top=0: ")
+    assert_eq(each.join("\n"), "fopen_max=3: __yalibc_files.c exit.c fopen.c fflush.c tmpfile.c __yalibc_mem_open.c fdopen.c\nbufsiz=16: setbuf.c\n" +
+        "filename_max=64: \nstream_buffer=8: __yalibc_files.c fopen.c fdopen.c\nsink_buffer=4: __format.c vfprintf.c\nsbrk_margin=0: \nheap_top=0: ")
 end config_the_library_differs_where_it_reads_a_tunable
 
 // -- programs -------------------------------------------------------------------------------------

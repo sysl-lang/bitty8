@@ -353,7 +353,7 @@ each object when several files are named, is headed by a blank line and `label:`
 $ b8nm libc.b8a
 
 libc.b8a(putchar.b8o):
-     U __mica_files
+     U __yalibc_files
      U fputc
 0000 T putchar
 000C t putchar.L1
@@ -380,6 +380,6 @@ header is printed once, before the first row.
 $ b8size -t libc.b8a
    text    data     bss     dec     hex filename
      13       0       0      13       d libc.b8a(putchar.b8o)
-      0     112     257     369     171 libc.b8a(__mica_files.b8o)
+      0     112     257     369     171 libc.b8a(__yalibc_files.b8o)
    8846     114     265    9225    2409 (TOTALS)
 ```

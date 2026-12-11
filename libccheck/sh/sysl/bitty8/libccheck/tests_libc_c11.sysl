@@ -2,8 +2,8 @@ module sh.sysl.bitty8.libccheck
 @tests
 
 // What C11's library additions change in the headers as this compiler reads them under each edition
-// (`docs/libc.md` § C11's additions). What they do at C17, the default, is tested in mica's suite
-// (`libc/tests/c11/`); these are the two things mica's runner cannot ask of a program: the edition it
+// (`docs/libc.md` § C11's additions). What they do at C17, the default, is tested in yalibc's suite
+// (`libc/tests/c11/`); these are the two things yalibc's runner cannot ask of a program: the edition it
 // is read as, and the warnings it draws.
 
 import sysl.buf.{Buf, buf}

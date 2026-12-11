@@ -3,7 +3,7 @@ module sh.sysl.bitty8.libccheck
 
 // The rest of C99's stdio.h beside the scanf family (`docs/libc.md` § Streams, § Temporary files):
 // `gets`, `freopen`, `tmpnam` and `tmpfile`. Every expected value is plainly right or this document's;
-// the tests are mica's own.
+// the tests are yalibc's own.
 
 import sysl.buf.{Buf, buf}
 import cc.sh.sysl.bitty8.cc.*
@@ -20,4 +20,4 @@ c99s_a_program_without_tmpfile_links_none_of_it()
     for i in 0..<l.units.len() do names.push(l.units[i].name)
 
     assert(names.contains("libc.b8a(fclose.b8o)") && names.contains("libc.b8a(exit.b8o)"))
-    assert(!names.contains("libc.b8a(tmpfile.b8o)") && !names.contains("libc.b8a(__mica_tmpname.b8o)"))
+    assert(!names.contains("libc.b8a(tmpfile.b8o)") && !names.contains("libc.b8a(__yalibc_tmpname.b8o)"))

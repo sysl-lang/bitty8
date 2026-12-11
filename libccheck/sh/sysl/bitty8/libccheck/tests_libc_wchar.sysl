@@ -6,7 +6,7 @@ module sh.sysl.bitty8.libccheck
 // numeric conversions, `inttypes.h`'s `wcstoimax` and `wcstoumax`, and `wctype.h`. The "C" locale's
 // multibyte encoding is UTF-8 of at most three bytes, a `wchar_t` one character of U+0000 to U+FFFF but
 // the surrogates. Every expected value is worked from C99 and the UTF-8 table by hand; the tests are
-// mica's own.
+// yalibc's own.
 
 import sysl.buf.{Buf, buf}
 import cc.sh.sysl.bitty8.cc.*
@@ -78,8 +78,8 @@ wide_a_program_links_only_what_it_calls()
     val len = linked_members("#include <wchar.h>\nint main(void) { return (int)wcslen(L\"ab\"); }\n")
     val c = (names: Buf[string], m: string) -> names.contains(s"libc.b8a(${m}.b8o)")
 
-    assert(c(ints, "wcstol") && c(ints, "__mica_strto") && c(ints, "wcstoull") && c(ints, "__mica_strtoll"))
-    assert(!c(ints, "__mica_strtod") && !c(ints, "__mica_fpwork") && !c(ints, "__mica_pack") && !c(ints, "__mica_big_mul10"))
-    assert(c(reals, "wcstod") && c(reals, "__mica_strtod") && c(reals, "__mica_pack") && !c(reals, "strtod"))
+    assert(c(ints, "wcstol") && c(ints, "__yalibc_strto") && c(ints, "wcstoull") && c(ints, "__yalibc_strtoll"))
+    assert(!c(ints, "__yalibc_strtod") && !c(ints, "__yalibc_fpwork") && !c(ints, "__yalibc_pack") && !c(ints, "__yalibc_big_mul10"))
+    assert(c(reals, "wcstod") && c(reals, "__yalibc_strtod") && c(reals, "__yalibc_pack") && !c(reals, "strtod"))
     assert(c(mb, "mblen") && c(mb, "mbtowc") && c(mb, "mbrtowc") && !c(mb, "wcrtomb") && !c(mb, "iswalpha"))
     assert(c(len, "wcslen") && !c(len, "mbrtowc") && !c(len, "wcscmp"))

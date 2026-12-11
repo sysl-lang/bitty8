@@ -4,7 +4,7 @@ module sh.sysl.bitty8.libccheck
 // The C library over the system stubs (`docs/libc.md` § Streams, `docs/abi.md` § Stubs): `libc.b8a` is
 // portable C that reaches the system only through `libb8host.b8a`'s stubs, so none of its members
 // holds a TRAP; the emulator gets `exit`'s whole word; and `errno.h`'s numbers are the ABI's table.
-// How `putchar`, `getchar`, `puts`, `exit`, `abort` and `errno` behave over the stubs is mica's own
+// How `putchar`, `getchar`, `puts`, `exit`, `abort` and `errno` behave over the stubs is yalibc's own
 // suite's (`libc/tests/stdio`, `libc/tests/stdlib`, `libc/arch/bitty8/tests/sys`).
 
 import sysl.buf.{Buf, buf}
@@ -14,7 +14,7 @@ import obj.sh.sysl.bitty8.obj.Archive
 import rtcheck.sh.sysl.bitty8.rtcheck.{Source, archive_named, host_library, traps_in}
 
 val abi_md = from_utf8_lossy(embed("../../../../../docs/abi.md"))
-val errno_h = mica_text("arch/bitty8/include/errno.h")
+val errno_h = yalibc_text("arch/bitty8/include/errno.h")
 
 // `libc.b8a` as the toolchain builds it, from every member the compiler writes.
 libc_archive() -> Archive

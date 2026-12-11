@@ -2,7 +2,7 @@ module sh.sysl.bitty8.libccheck
 @tests
 
 // `locale.h`'s `localeconv` for a unit compiled with a plain `char` other than its library's
-// (`docs/libc.md` § Locales, § Configuration). The rest of C99's small headers are tested in mica's
+// (`docs/libc.md` § Locales, § Configuration). The rest of C99's small headers are tested in yalibc's
 // suite (`libc/tests/c99small/`).
 
 import cc.sh.sysl.bitty8.cc.*
@@ -34,7 +34,7 @@ private val lconv_program = raw"""
 // A unit whose plain char is signed over a library built with it unsigned: the macro passes the unit's
 // CHAR_MAX, 127, so the members match it; `localeconv` itself, called in parentheses, gives the
 // library's, 255, which the unit reads as -1 (`docs/libc.md` § Locales). The unit and its library at
-// two configurations is a combination b8cc's sysroot makes (a unit's plain `char` is its own); mica's
+// two configurations is a combination b8cc's sysroot makes (a unit's plain `char` is its own); yalibc's
 // runner builds a program and its library at one, where this program is `c99small/lib_localeconv_…`.
 @test
 lib_localeconv_follows_the_units_char()

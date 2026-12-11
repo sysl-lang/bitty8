@@ -7,8 +7,8 @@ import e2e.sh.sysl.bitty8.e2e.{AsmFile, assembled, linked_program}
 import ld.sh.sysl.bitty8.ld.Linked
 
 // What a program linking one thing takes and costs: of `libc.b8a` and `libb8rt.b8a` its code, read-only
-// and initialized data (`bytes`) and apart from them its `.bss`; of mica's `.text` what the thing adds
-// (`text`); how many instructions the thing runs (`steps`); and the whole of mica's `.text` the program
+// and initialized data (`bytes`) and apart from them its `.bss`; of yalibc's `.text` what the thing adds
+// (`text`); how many instructions the thing runs (`steps`); and the whole of yalibc's `.text` the program
 // links (`linked`).
 struct Cost
     bytes: u64
@@ -50,7 +50,7 @@ cost_of(decls: string, call: string, members: Buf[AsmFile], target: Target) -> C
 end cost_of
 
 // `libc.b8a` as the toolchain builds it (`libc_members`, `cc/…/libc_sources.sysl`): every C source of
-// mica's core under `libc/src/` compiled by the compiler, assembled and stored as one member each, and
+// yalibc's core under `libc/src/` compiled by the compiler, assembled and stored as one member each, and
 // the Bitty8 port's members under `libc/arch/bitty8/` in place of the core's of the same name. A test
 // program is
 // linked as `crt0.b8o t.b8o libc.b8a libb8host.b8a libb8rt.b8a` and run hosted by `cc`'s harness
@@ -71,11 +71,11 @@ asm_text_bytes(f: AsmFile) -> i64
     n
 
 // Whether `math.h`'s source `name` is one of the float functions' own members (`docs/libc.md` § The float
-// forms): a function named after a float function, `f` last, or a core only they call — `__mica_…f`,
-// `__mica_…f_k`, `__mica_…_ff` and the gamma cores `__mica_…gammaf_…`. Three double members' names end in
-// `f` too: `erf`, `modf` and `__mica_ehalf`.
+// forms): a function named after a float function, `f` last, or a core only they call — `__yalibc_…f`,
+// `__yalibc_…f_k`, `__yalibc_…_ff` and the gamma cores `__yalibc_…gammaf_…`. Three double members' names end in
+// `f` too: `erf`, `modf` and `__yalibc_ehalf`.
 is_float_member(name: string) -> bool =
-    (name.ends_with("f.c") && !["erf.c", "modf.c", "__mica_ehalf.c"].contains(name)) || name.ends_with("f_k.c") ||
+    (name.ends_with("f.c") && !["erf.c", "modf.c", "__yalibc_ehalf.c"].contains(name)) || name.ends_with("f_k.c") ||
         name.ends_with("_ff.c") || name.contains("gammaf_")
 
 // What every library test program may call besides the prelude's helpers: `sg` prints the sign of a

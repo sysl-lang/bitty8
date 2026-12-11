@@ -3,7 +3,7 @@ module sh.sysl.bitty8.libccheck
 
 // The scanf family (`docs/libc.md` § Formatted input, C99 §7.19.6.2). Every expected value is plainly
 // right by C99 — C99's own examples among them (§7.19.6.2p19–p23) — or this document's; the floating
-// values' bits are those of the decimal named, rounded once. The tests are mica's own.
+// values' bits are those of the decimal named, rounded once. The tests are yalibc's own.
 
 import sysl.buf.{Buf, buf}
 import cc.sh.sysl.bitty8.cc.*
@@ -40,9 +40,9 @@ end scan_linked
 
 private holds(names: Buf[string], member: string) -> bool = names.view().position(n -> n == s"libc.b8a(${member})").is_some()
 
-// The floating conversions are pulled only by a unit that imports `__mica_scan_float`, which b8cc
-// writes for a unit that may reach one; `__mica_scan` reaches them through a weak import. A program
-// reading integers, strings and scan sets — `%[ef]` among them — links `__mica_scan` and the 2-byte
+// The floating conversions are pulled only by a unit that imports `__yalibc_scan_float`, which b8cc
+// writes for a unit that may reach one; `__yalibc_scan` reaches them through a weak import. A program
+// reading integers, strings and scan sets — `%[ef]` among them — links `__yalibc_scan` and the 2-byte
 // hook and none of strtod's core, its work area or its rounding; one reading a float links them. Over
 // the core's own C (a port with no weak imports) any scanf links them.
 @test
@@ -51,12 +51,12 @@ scn_a_program_reading_no_float_links_no_float_code()
     val reals = scan_linked("#include <stdio.h>\nint main(void) { float f; return sscanf(\"5\", \"%f\", &f); }\n")
     val portable = scan_linked("#include <stdio.h>\nint main(void) { int a; return sscanf(\"5\", \"%d\", &a); }\n", overrides = false)
 
-    assert(holds(ints, "__mica_scan.b8o") && holds(ints, "__mica_scan_hook.b8o"))
-    assert(!holds(ints, "__mica_scan_float.b8o") && !holds(ints, "__mica_strtod.b8o") && !holds(ints, "__mica_fpwork.b8o"))
-    assert(!holds(ints, "__mica_pack.b8o") && !holds(ints, "__format.b8o"))
-    assert(holds(reals, "__mica_scan_float.b8o") && holds(reals, "__mica_strtod.b8o") && holds(reals, "__mica_fpwork.b8o"))
-    assert(holds(reals, "__mica_pack.b8o") && holds(reals, "__mica_big_mul10.b8o") && !holds(reals, "__mica_format_float.b8o"))
-    assert(holds(portable, "__mica_scan_hook.b8o") && holds(portable, "__mica_scan_float.b8o") && holds(portable, "__mica_strtod.b8o"))
+    assert(holds(ints, "__yalibc_scan.b8o") && holds(ints, "__yalibc_scan_hook.b8o"))
+    assert(!holds(ints, "__yalibc_scan_float.b8o") && !holds(ints, "__yalibc_strtod.b8o") && !holds(ints, "__yalibc_fpwork.b8o"))
+    assert(!holds(ints, "__yalibc_pack.b8o") && !holds(ints, "__format.b8o"))
+    assert(holds(reals, "__yalibc_scan_float.b8o") && holds(reals, "__yalibc_strtod.b8o") && holds(reals, "__yalibc_fpwork.b8o"))
+    assert(holds(reals, "__yalibc_pack.b8o") && holds(reals, "__yalibc_big_mul10.b8o") && !holds(reals, "__yalibc_format_float.b8o"))
+    assert(holds(portable, "__yalibc_scan_hook.b8o") && holds(portable, "__yalibc_scan_float.b8o") && holds(portable, "__yalibc_strtod.b8o"))
 
 // Which units import the conversions (`gen_float.sysl`): a direct call of a scanf-family function whose
 // format is a literal free of floating conversions does not — a scan list's characters are none — nor
@@ -66,8 +66,8 @@ scn_a_program_reading_no_float_links_no_float_code()
 // name. The printf family's import and the scanf family's are apart.
 @test
 scn_the_units_that_import_the_conversions()
-    val mark = "        .global __mica_scan_float\n"
-    val other = "        .global __mica_format_float\n"
+    val mark = "        .global __yalibc_scan_float\n"
+    val other = "        .global __yalibc_format_float\n"
     val head = "#include <stdio.h>\n#include <stdarg.h>\n"
 
     for body in ["int main(void) { int a; char s[9]; return scanf(\"%d %5s %[aeEfgG] %[]f] %[^f] %%f %c\", &a, s, s, s, s, s); }",
@@ -93,7 +93,7 @@ scn_the_units_that_import_the_conversions()
 @test
 scn_without_the_conversions_a_floating_conversion_fails()
     val g = b8_compile(prelude + "int main(void) { int a = 0, b = 0; float x = 0; pd(sscanf(\"7 1.5 8\", \"%d %f %d\", &a, &x, &b)); pd(a); pd(b); return 0; }\n")
-    val unmarked = g.text.replace_all("        .global __mica_scan_float\n", "")
+    val unmarked = g.text.replace_all("        .global __yalibc_scan_float\n", "")
 
     assert(unmarked != g.text)
 
@@ -119,7 +119,7 @@ scn_what_reading_a_value_costs()
             val c = cost_of(decls, call, members, target)
             val budget = if target.int_size == 2 then budget16 else budget32
 
-            println(s"scanf cost: int ${target.int_size * 8} bits, ${name}: ${c.bytes} bytes (${c.bss} bss, mica .text ${c.text}), ${c.steps} instructions")
+            println(s"scanf cost: int ${target.int_size * 8} bits, ${name}: ${c.bytes} bytes (${c.bss} bss, yalibc .text ${c.text}), ${c.steps} instructions")
 
             if c.text >= budget then over.push(s"${name} at ${target.int_size * 8}")
 

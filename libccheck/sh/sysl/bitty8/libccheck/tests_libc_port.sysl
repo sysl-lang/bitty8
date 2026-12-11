@@ -5,10 +5,10 @@ import sysl.buf.{Buf, buf}
 import cc.sh.sysl.bitty8.cc.*
 import e2e.sh.sysl.bitty8.e2e.AsmFile
 
-// mica's split into a portable core and the Bitty8 port (`docs/libc.md` § Porting, `libc/README.md`):
+// yalibc's split into a portable core and the Bitty8 port (`docs/libc.md` § Porting, `libc/README.md`):
 // a member the port supplies takes the place of the core's of the same name, and the core's own C for
 // each such member answers as the port's assembly does. Here, how the two libraries are made; what the
-// portable one answers is mica's own suite, over its `portable` build (`libc/tests/README.md` § Library
+// portable one answers is yalibc's own suite, over its `portable` build (`libc/tests/README.md` § Library
 // builds), the inner loops' test among the port's (`libc/arch/bitty8/tests/port/`).
 
 // The names of `members`, one space apart.
@@ -35,11 +35,11 @@ port_a_port_member_takes_the_place_of_the_cores()
     for n in portable
         if !ported.contains(n) then extra.push(n)
 
-    assert_eq(extra.join(" "), "__mica_float_hook.c __mica_scan_hook.c __mica_wide_hook.c __mica_scan_wide_hook.c __mica_wscan_hook.c " +
-        "__mica_halve12.c __mica_quadruple.c __mica_big_mul10.c __mica_big_mul125.c __mica_big_sub.c __mica_big_half.c")
+    assert_eq(extra.join(" "), "__yalibc_float_hook.c __yalibc_scan_hook.c __yalibc_wide_hook.c __yalibc_scan_wide_hook.c __yalibc_wscan_hook.c " +
+        "__yalibc_halve12.c __yalibc_quadruple.c __yalibc_big_mul10.c __yalibc_big_mul125.c __yalibc_big_sub.c __yalibc_big_half.c")
     assert_eq(portable.len(), ported.len() + 11)
-    assert_eq(names_of(libc_port_overrides()), "__mica_float_hook.s __mica_scan_hook.s __mica_wide_hook.s __mica_scan_wide_hook.s " +
-        "__mica_wscan_hook.s __mica_halve12.s __mica_quadruple.s __mica_big_mul10.s __mica_big_mul125.s __mica_big_sub.s __mica_big_half.s")
+    assert_eq(names_of(libc_port_overrides()), "__yalibc_float_hook.s __yalibc_scan_hook.s __yalibc_wide_hook.s __yalibc_scan_wide_hook.s " +
+        "__yalibc_wscan_hook.s __yalibc_halve12.s __yalibc_quadruple.s __yalibc_big_mul10.s __yalibc_big_mul125.s __yalibc_big_sub.s __yalibc_big_half.s")
 
     for s in libc_replaceable_sources() do assert(names_of(libc_port_overrides()).contains(asm_name_of(s.name)))
 

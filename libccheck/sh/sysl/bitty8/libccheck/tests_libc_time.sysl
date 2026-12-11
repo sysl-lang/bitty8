@@ -34,7 +34,7 @@ time_only_difftime_links_floating_point()
     val float_unit = (names: Buf[string]) ->
         names.view().position(n -> n.starts_with("libb8rt.b8a(df") || n.starts_with("libb8rt.b8a(sf")).is_some()
 
-    assert(all.contains("libc.b8a(strftime.b8o)") && all.contains("libc.b8a(__mica_tm.b8o)") && all.contains("libc.b8a(asctime.b8o)"))
+    assert(all.contains("libc.b8a(strftime.b8o)") && all.contains("libc.b8a(__yalibc_tm.b8o)") && all.contains("libc.b8a(asctime.b8o)"))
     assert(!all.contains("libc.b8a(difftime.b8o)") && !float_unit(all))
-    assert(!all.contains("libc.b8a(__mica_format.b8o)") && !all.contains("libc.b8a(sprintf.b8o)"))
+    assert(!all.contains("libc.b8a(__yalibc_format.b8o)") && !all.contains("libc.b8a(sprintf.b8o)"))
     assert(diff.contains("libc.b8a(difftime.b8o)") && float_unit(diff))

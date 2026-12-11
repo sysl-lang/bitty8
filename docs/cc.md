@@ -79,7 +79,7 @@ program passes `B8_SYSROOT`'s value.
 DIR/crt0.b8o
 DIR/libb8rt.b8a      every source of rt/, crt0 among them (runtime.md)
 DIR/libb8host.b8a    the system stubs: sys/hosted/ (the emulator's, --host emu) or sys/none/ (abi.md § Stubs)
-DIR/libc.b8a         mica: libc/src/ compiled by this compiler at the given -O, with libc/arch/bitty8/ (libc.md)
+DIR/libc.b8a         yalibc: libc/src/ compiled by this compiler at the given -O, with libc/arch/bitty8/ (libc.md)
 DIR/include/         libc/include/ and libc/arch/bitty8/include/: the C library's headers, written in for the configuration, and b8config.h
 DIR/sysroot.conf     the configuration it was built with, which builds it again
 ```
@@ -1001,8 +1001,8 @@ Over every divisor from 3 to 65535 that is not a power of two, the high half wri
 instructions in 14 to 56 bytes (11 to 37 in 13 to 52 for a signed dividend, before the sign's 8 or
 so), and a remainder adds its multiplication's at most 22. The price is bytes: an unsigned quotient by 10 takes
 37 where the call took 6, a remainder by 10 47. Built with it, `libc.b8a`'s `.text` grows by 1149 bytes (146537 to 147686) in the
-members whose C divides by a constant — the calendar (`__mica_tm`, `mktime`, `strftime`, `wcsftime`),
-`cbrt`, `cbrtf`, `__mica_format_float`, the temporary names and `__mica_assert`'s line number; a
+members whose C divides by a constant — the calendar (`__yalibc_tm`, `mktime`, `strftime`, `wcsftime`),
+`cbrt`, `cbrtf`, `__yalibc_format_float`, the temporary names and `__yalibc_assert`'s line number; a
 program writing an `int` with `printf` links what it did, `__format` dividing by a variable base. A
 `long` or `long long` `/` or `%` by a constant still calls its helper: across the benchmark programs
 those calls are under half a percent of the instructions executed.
@@ -1046,7 +1046,7 @@ Across the benchmark programs the calls of `__mul16` fall from 4558 to 266 (the 
 variable) and the instructions executed in it from 254355 to 14812: `words.c` 479852 to 387440,
 `calc.c` 255469 to 227909, `game.c` 4612033 to 4519393. The price is bytes where a constant has many
 digits: `libc.b8a`'s `.text` grows by 29 bytes (147686 to 147715; 157337 to 157376 at `-O0`),
-`rand`'s × 25173 by 22 of them (17 to 39), `__mica_tm` and `mktime` by 13, while `atoi`, `__format`,
+`rand`'s × 25173 by 22 of them (17 to 39), `__yalibc_tm` and `mktime` by 13, while `atoi`, `__format`,
 `strftime`, `wcsftime` and the scanners shrink by a byte or two. A
 `long` or `long long` `*` by a constant still calls its helper: `__mul32` is 0.8% of the
 benchmark's instructions, all of it in `longs.c` and part of that by a variable.
@@ -1138,9 +1138,9 @@ floating types; the sysroots gain `float.h` and the runtime's six soft-float mem
 
 ### The printf family's floating conversions
 
-The C library's `__format` reaches its floating formatter, `__mica_format_float`, only through a weak
+The C library's `__format` reaches its floating formatter, `__yalibc_format_float`, only through a weak
 import (`libc.md` § Floating conversions), so a program links the formatter when one of its units
-imports it, and the generator writes `.global __mica_format_float` into a unit that may reach a floating
+imports it, and the generator writes `.global __yalibc_format_float` into a unit that may reach a floating
 conversion: a direct call of `printf`, `fprintf`, `sprintf` or `snprintf` whose format argument is not
 a string literal free of `a A e E f F g G` conversions (whatever their flags and length modifiers),
 any call of `vprintf`, `vfprintf`, `vsprintf` or `vsnprintf` (whose arguments were gathered by a call
@@ -1153,9 +1153,9 @@ only integers so links none of the floating code (`pff_the_units_that_import_the
 `pff_a_program_printing_no_float_links_no_float_code`). A `-nostdlib` program that calls a function of
 one of these names in such a way, with no library, finds the import undefined.
 
-The scanf family is the same, apart: `__mica_scan` reaches the floating conversions, `__mica_scan_float`,
+The scanf family is the same, apart: `__yalibc_scan` reaches the floating conversions, `__yalibc_scan_float`,
 through a weak import of its own (`libc.md` § Formatted input), and the generator writes `.global
-__mica_scan_float` into a unit that may reach one — a direct call of `scanf`, `fscanf` or `sscanf` whose
+__yalibc_scan_float` into a unit that may reach one — a direct call of `scanf`, `fscanf` or `sscanf` whose
 format argument is not a string literal free of `a A e E f F g G` conversions (suppressed or not,
 whatever their width and length modifier), any call of `vscanf`, `vfscanf` or `vsscanf`, and any other
 use of one of the six names — with the same exceptions. In a scanf format a scan list is passed over,
@@ -1166,13 +1166,13 @@ nothing of the other's, and a call inside the definition of a function of either
 The wide families are read the same way, a wide literal (`L"…"`) one 16-bit character at a time, a
 character past U+007F being none of a directive's: a `fwprintf`, `wprintf` or `swprintf` format with a
 floating conversion, or any call of `vfwprintf`, `vwprintf` or `vswprintf`, imports
-`__mica_format_float`, which `__mica_wformat` reaches through the same hook as `__format`; and a
+`__yalibc_format_float`, which `__yalibc_wformat` reaches through the same hook as `__format`; and a
 `fwscanf`, `wscanf` or `swscanf` format with one, or any call of their `v` forms, imports the wscanf
-family's own, `__mica_wscan_float` (`libc.md` § Multibyte and wide characters).
+family's own, `__yalibc_wscan_float` (`libc.md` § Multibyte and wide characters).
 
 The narrow families' `%lc` and `%ls`, and the scanf family's `%l[`, are reached the same way: the
-generator writes `.global __mica_format_wide` into a unit that may reach a printf family `%lc` or `%ls`
-— `l` alone before `c` or `s`, `ll` being outside the set — and `.global __mica_scan_wide` into one that
+generator writes `.global __yalibc_format_wide` into a unit that may reach a printf family `%lc` or `%ls`
+— `l` alone before `c` or `s`, `ll` being outside the set — and `.global __yalibc_scan_wide` into one that
 may reach a scanf family `%lc`, `%ls` or `%l[`, a format that is not a literal and a `v` function
 included, by the rules above. The wide families call both themselves and import neither
 (`wio_the_units_that_import_the_wide_conversions`, `wio_a_program_links_only_what_it_calls`). The five

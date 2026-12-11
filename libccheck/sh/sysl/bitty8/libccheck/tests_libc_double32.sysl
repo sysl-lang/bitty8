@@ -10,7 +10,7 @@ import ld.sh.sysl.bitty8.ld.Linked
 // own sysroot variant from the same sources, with printf's floating conversions and strtod reading and
 // writing binary32, every `double` and `long double` function of math.h its float one under a second
 // name, and no binary64 code anywhere in a program linked over it. These are its toolchain checks: the
-// member list, the link and the sizes. What its programs print is mica's (`libc/tests`, `.double32.out`).
+// member list, the link and the sizes. What its programs print is yalibc's (`libc/tests`, `.double32.out`).
 
 // The library's member list under `-mdouble=32`: no `double` function or core of its own, each the
 // float one under a second name, a jump; strtod, strtold, nexttowardf, nearbyint, ldexp and the
@@ -22,7 +22,7 @@ d32_the_library_aliases_its_double_functions()
     for (name, target) in double32_aliases() do aliases = aliases + s"${name}=${target} "
 
     for want in ["sin=sinf ", "exp=expf ", "pow=powf ", "modf=modff ", "erf=erff ", "strtod=strtof ", "nexttowardf=nextafterf ",
-        "__mica_fpclassify=__mica_fpclassifyf ", "__mica_signbit=__mica_signbitf ", "sinl=sinf ", "strtold=strtof ", "ldexp=scalbnf ",
+        "__yalibc_fpclassify=__yalibc_fpclassifyf ", "__yalibc_signbit=__yalibc_signbitf ", "sinl=sinf ", "strtold=strtof ", "ldexp=scalbnf ",
         "nearbyint=rintf ", "nearbyintl=rintf ", "nexttoward=nextafterf ", "ldexpf=scalbnf ", "fmal=fmaf "]
         assert(aliases.contains(want))
 
@@ -36,15 +36,15 @@ d32_the_library_aliases_its_double_functions()
 
     for m in libc_asm_members() do wide.push(m.name)
 
-    for gone in ["sin.c", "floor.c", "modf.c", "erf.c", "strtod.c", "__mica_unpack.c", "__mica_pack.c", "__mica_expk.c", "nexttowardf.c",
-        "__mica_fpclassify.c"]
+    for gone in ["sin.c", "floor.c", "modf.c", "erf.c", "strtod.c", "__yalibc_unpack.c", "__yalibc_pack.c", "__yalibc_expk.c", "nexttowardf.c",
+        "__yalibc_fpclassify.c"]
         assert(!compiled.contains(gone))
 
-    for kept in ["sinf.c", "floorf.c", "modff.c", "erff.c", "strtof.c", "atof.c", "__mica_strtod.c", "__mica_packf.c", "__mica_format_float.c",
-        "__mica_fpwork.c", "__mica_islessgreater.c", "__mica_isunordered.c", "qsort.c"]
+    for kept in ["sinf.c", "floorf.c", "modff.c", "erff.c", "strtof.c", "atof.c", "__yalibc_strtod.c", "__yalibc_packf.c", "__yalibc_format_float.c",
+        "__yalibc_fpwork.c", "__yalibc_islessgreater.c", "__yalibc_isunordered.c", "qsort.c"]
         assert(compiled.contains(kept))
 
-    for alias in ["sin.s", "floor.s", "strtod.s", "nexttowardf.s", "__mica_fpclassify.s", "sinl.s", "__b8_double32.s"]
+    for alias in ["sin.s", "floor.s", "strtod.s", "nexttowardf.s", "__yalibc_fpclassify.s", "sinl.s", "__b8_double32.s"]
         assert(narrow.contains(alias))
 
     assert(!wide.contains("__b8_double32.s") && !wide.contains("sin.s"))
@@ -58,7 +58,7 @@ d32_the_library_aliases_its_double_functions()
     for n in narrow do all_narrow.push(n)
 
     for s in libc_c_sources()
-        val public = !s.name.starts_with("__mica_") || s.name == "__mica_fpclassify.c" || s.name == "__mica_signbit.c"
+        val public = !s.name.starts_with("__yalibc_") || s.name == "__yalibc_fpclassify.c" || s.name == "__yalibc_signbit.c"
 
         assert(!public || all_narrow.contains(asm_name_of(s.name)))
         assert(public || !s.binary64 || !all_narrow.contains(asm_name_of(s.name)))
@@ -115,12 +115,12 @@ d32_a_program_of_doubles_links_no_binary64_code()
                         "__floatunsidf", "__floatdidf", "__floatundidf", "__fixdfsi", "__fixunsdfsi", "__fixdfdi", "__fixunsdfdi"]
                         assert(!m.text.contains(s"CALL ${h}\n"))
 
-    for want in ["libc.b8a(sin.b8o)", "libc.b8a(sinf.b8o)", "libc.b8a(strtod.b8o)", "libc.b8a(strtof.b8o)", "libc.b8a(__mica_format_float.b8o)",
+    for want in ["libc.b8a(sin.b8o)", "libc.b8a(sinf.b8o)", "libc.b8a(strtod.b8o)", "libc.b8a(strtof.b8o)", "libc.b8a(__yalibc_format_float.b8o)",
         "libc.b8a(__b8_double32.b8o)", "libc.b8a(sinl.b8o)"]
         assert(names.contains(want))
 
-    assert(!names.contains("libc.b8a(__mica_unpack.b8o)") && !names.contains("libc.b8a(__mica_pack.b8o)"))
-    assert(names.contains("libc.b8a(__mica_packf.b8o)"))
+    assert(!names.contains("libc.b8a(__yalibc_unpack.b8o)") && !names.contains("libc.b8a(__yalibc_pack.b8o)"))
+    assert(names.contains("libc.b8a(__yalibc_packf.b8o)"))
 
     for m in floats.split(" ") do assert(["sfadd", "sfmul", "sfdiv", "sfcmp", "sffloat", "sffix", "sfcore"].contains(m))
 end d32_a_program_of_doubles_links_no_binary64_code
@@ -156,8 +156,8 @@ d32_sizes_and_costs_against_the_default()
         val w = cost_of(decls, call, wide, default_target())
         val n = cost_of(decls, call, narrow, double32_target())
 
-        println(s"d32 cost: ${name}: ${w.bytes} bytes (${w.bss} bss, mica .text ${w.text}), ${w.steps} instructions; " +
-            s"-mdouble=32 ${n.bytes} bytes (${n.bss} bss, mica .text ${n.text}), ${n.steps} instructions")
+        println(s"d32 cost: ${name}: ${w.bytes} bytes (${w.bss} bss, yalibc .text ${w.text}), ${w.steps} instructions; " +
+            s"-mdouble=32 ${n.bytes} bytes (${n.bss} bss, yalibc .text ${n.text}), ${n.steps} instructions")
         assert(n.bytes < w.bytes && n.steps < w.steps && n.bss <= w.bss)
         narrow_costs.push(n)
 
@@ -167,11 +167,11 @@ d32_sizes_and_costs_against_the_default()
 
     for (name, n) in sizes do println(s"d32 size: the library's .text, ${name}: ${n} bytes")
 
-    val printf_set = ["printf.s", "vfprintf.s", "__format.s", "__mica_format_float.s", "__mica_unpack.s", "__mica_halve12.s", "__mica_quadruple.s"]
-    val strtod_set = ["strtod.s", "strtof.s", "__mica_strtod.s", "__mica_pack.s", "__mica_packf.s", "__mica_big_mul10.s", "__mica_big_mul125.s",
-        "__mica_big_sub.s", "__mica_big_half.s"]
-    val wide_strtod = ["strtod.s", "__mica_strtod.s", "__mica_pack.s", "__mica_big_mul10.s", "__mica_big_mul125.s", "__mica_big_sub.s",
-        "__mica_big_half.s"]
+    val printf_set = ["printf.s", "vfprintf.s", "__format.s", "__yalibc_format_float.s", "__yalibc_unpack.s", "__yalibc_halve12.s", "__yalibc_quadruple.s"]
+    val strtod_set = ["strtod.s", "strtof.s", "__yalibc_strtod.s", "__yalibc_pack.s", "__yalibc_packf.s", "__yalibc_big_mul10.s", "__yalibc_big_mul125.s",
+        "__yalibc_big_sub.s", "__yalibc_big_half.s"]
+    val wide_strtod = ["strtod.s", "__yalibc_strtod.s", "__yalibc_pack.s", "__yalibc_big_mul10.s", "__yalibc_big_mul125.s", "__yalibc_big_sub.s",
+        "__yalibc_big_half.s"]
     var sets = [0i64, 0, 0, 0]
 
     for m in wide

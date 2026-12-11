@@ -3,7 +3,7 @@ module sh.sysl.bitty8.libccheck
 
 // POSIX.1-2024's additions to `time.h`, and C23's `timegm` (`docs/libc.md` § Time): `gmtime_r`,
 // `localtime_r`, `timegm` and `strptime`. Every expected value is worked by hand from POSIX.1-2024 and
-// the calendar — 2024-01-01 is day 19723 of the epoch, a Monday; the tests are mica's own.
+// the calendar — 2024-01-01 is day 19723 of the epoch, a Monday; the tests are yalibc's own.
 
 import sysl.buf.{Buf, buf}
 import cc.sh.sysl.bitty8.cc.*
@@ -18,7 +18,7 @@ private time_linked(text: string) -> Buf[string]
 
     names
 
-// What each program links: `gmtime` none of the `_r` forms; `gmtime_r` the calendar's `__mica_tm` and
+// What each program links: `gmtime` none of the `_r` forms; `gmtime_r` the calendar's `__yalibc_tm` and
 // not `gmtime`'s static structure; `localtime_r` `gmtime_r`; `timegm` `mktime`; `strptime` the calendar
 // and the names, and none of printf or scanf.
 @test
@@ -31,8 +31,8 @@ ptime_a_program_links_only_what_it_calls()
     val tg = time_linked(head + "int main(void) { return (int)timegm(&m); }\n")
     val p = time_linked(head + "int main(void) { return strptime(b, \"%c\", &m) != 0; }\n")
 
-    assert(has(g, "gmtime") && has(g, "__mica_tm") && !has(g, "gmtime_r") && !has(g, "localtime_r"))
-    assert(has(r, "gmtime_r") && has(r, "__mica_tm") && !has(r, "gmtime"))
+    assert(has(g, "gmtime") && has(g, "__yalibc_tm") && !has(g, "gmtime_r") && !has(g, "localtime_r"))
+    assert(has(r, "gmtime_r") && has(r, "__yalibc_tm") && !has(r, "gmtime"))
     assert(has(l, "localtime_r") && has(l, "gmtime_r") && !has(l, "gmtime") && !has(l, "localtime"))
-    assert(has(tg, "timegm") && has(tg, "mktime") && has(tg, "__mica_tm"))
-    assert(has(p, "strptime") && has(p, "__mica_tm") && has(p, "__mica_time_names") && !has(p, "__format") && !has(p, "__mica_scan"))
+    assert(has(tg, "timegm") && has(tg, "mktime") && has(tg, "__yalibc_tm"))
+    assert(has(p, "strptime") && has(p, "__yalibc_tm") && has(p, "__yalibc_time_names") && !has(p, "__format") && !has(p, "__yalibc_scan"))

@@ -3,7 +3,7 @@ module sh.sysl.bitty8.libccheck
 
 // POSIX.1-2024's input and output that need no system (`docs/libc.md` § Memory streams, § POSIX input
 // and output): what a program of `getline` and `getdelim`, `asprintf` and `vasprintf`, and the memory
-// streams `fmemopen` and `open_memstream` links. What they do is tested in mica's suite
+// streams `fmemopen` and `open_memstream` links. What they do is tested in yalibc's suite
 // (`libc/tests/posix_stdio/`).
 
 import sysl.buf.{Buf, buf}
@@ -13,10 +13,10 @@ import e2e.sh.sysl.bitty8.e2e.linked_program
 // -- what a program links -------------------------------------------------------------------------------
 
 // A program calling none of the POSIX functions links what it linked before them but for the memory
-// streams' door into the stream core: `__mica_flush` and `__mica_get` call `_write` and `_read` through
+// streams' door into the stream core: `__yalibc_flush` and `__yalibc_get` call `_write` and `_read` through
 // a pointer of 2 bytes of `.data` each, which costs a byte of `.text` each (`docs/libc.md` § Memory
 // streams). Of `libc.b8a` and `libb8rt.b8a` its code and data (`bytes`), its `.bss`, and the whole of
-// mica's `.text`, for `putchar`, `printf("%d")`, `sscanf("%d")` and a call of `gmtime` and `mktime`
+// yalibc's `.text`, for `putchar`, `printf("%d")`, `sscanf("%d")` and a call of `gmtime` and `mktime`
 // at either width of `int`; before them the first three were 632/261/484 3147/265/2300 3186/261/2907
 // 1678/261/1087 6038/265/4824 6636/261/5837. `gmtime_r`, `localtime_r`, `timegm` and `strptime`, and
 // the rest of POSIX.1-2024's second set (`libgen.h`, `search.h`, `fnmatch`, `getopt`), are members of
@@ -71,10 +71,10 @@ pio_a_program_links_only_what_it_calls()
     val line = linked_names(head + "int main(void) { return (int)getline(&p, &n, stdin); }\n")
     val fmt = linked_names(head + "int main(void) { return asprintf(&p, \"%d\", 1); }\n")
 
-    assert(c(files, "fseek") && c(files, "__mica_lseek") && !c(files, "__mica_mem_open") && !c(files, "fmemopen"))
-    assert(c(mem, "__mica_mem_open") && c(mem, "fmemopen") && !c(mem, "open_memstream"))
-    assert(c(dyn, "__mica_mem_open") && c(dyn, "open_memstream") && !c(dyn, "fmemopen"))
-    assert(c(line, "getdelim") && c(line, "realloc") && !c(line, "__mica_mem_open"))
+    assert(c(files, "fseek") && c(files, "__yalibc_lseek") && !c(files, "__yalibc_mem_open") && !c(files, "fmemopen"))
+    assert(c(mem, "__yalibc_mem_open") && c(mem, "fmemopen") && !c(mem, "open_memstream"))
+    assert(c(dyn, "__yalibc_mem_open") && c(dyn, "open_memstream") && !c(dyn, "fmemopen"))
+    assert(c(line, "getdelim") && c(line, "realloc") && !c(line, "__yalibc_mem_open"))
     assert(c(fmt, "vasprintf") && c(fmt, "vsnprintf") && c(fmt, "malloc") && !c(fmt, "getdelim"))
 
 // The names of the members a program of `text` links from `libc.b8a`.

@@ -6,7 +6,7 @@ import cc.sh.sysl.bitty8.cc.*
 
 // The values the C library's headers give as this compiler reads them, and the size of every function
 // `libc.b8a` compiles. The headers' values and types at Bitty8's widths, the refusals that show that
-// check can fail, and `offsetof`, are mica's (`libc/arch/bitty8/tests/headers/`); `putchar`'s result
+// check can fail, and `offsetof`, are yalibc's (`libc/arch/bitty8/tests/headers/`); `putchar`'s result
 // is too (`libc/tests/stdio/`).
 
 // The same values as this compiler computes them, in a program it runs.
@@ -49,35 +49,35 @@ lib_headers_values_as_this_compiler_reads_them()
 // The bytes of `.text` each function of `libc.b8a` compiles to, the peephole pass on; `string.h` must
 // stay within its budget of 1324 bytes, `printf` — the C of its own a program calling it links:
 // `printf`, `vfprintf` and `__format` — within its 2176, `printf` with floating conversions — those and
-// `__mica_format_float`, `__mica_unpack`, `__mica_halve12` and `__mica_quadruple` — within its 8128, strtod —
-// `strtod`, `__mica_strtod`, `__mica_pack` and the four `__mica_big_` loops — within its 8064, the stream core
+// `__yalibc_format_float`, `__yalibc_unpack`, `__yalibc_halve12` and `__yalibc_quadruple` — within its 8128, strtod —
+// `strtod`, `__yalibc_strtod`, `__yalibc_pack` and the four `__yalibc_big_` loops — within its 8064, the stream core
 // every program links — the console members, `raise` with `abort` — within its 1136, and the allocator — `malloc`, `free`,
 // `calloc` and `realloc` — within its 768, `time.h` — its eleven members — within its 9856, of which
 // `strftime` within 3392, the multibyte and wide characters — `libc_multibyte_sources` with `wcstod` and
 // `wcstof`, their 66 members, `uchar.h`'s four among them, the cores they share with strtol and strtod apart — within 4352, of which
 // `mbrtowc` within 384, the wide input and output — the wide stream functions, the two wide families, the
-// wide builds of `__format`, `__mica_scan` and `__mica_scan_float`, the wide conversions and their hooks —
+// wide builds of `__format`, `__yalibc_scan` and `__yalibc_scan_float`, the wide conversions and their hooks —
 // within 7808, `wcsftime` within `strftime`'s 3392, POSIX.1-2024's functions that need no system —
-// `libc_posix_sources`, their 74 members besides `regex.h`'s and the descriptor functions' — within 13824, of which the memory streams — `__mica_mem_open`,
+// `libc_posix_sources`, their 74 members besides `regex.h`'s and the descriptor functions' — within 13824, of which the memory streams — `__yalibc_mem_open`,
 // `fmemopen` and `open_memstream` — within 2048, `inet_pton` and `inet_ntop` within 1792, the 48-bit
-// generator — `__mica_rand48` and the ten functions over it — within 960, `getdelim` within 320,
+// generator — `__yalibc_rand48` and the ten functions over it — within 960, `getdelim` within 320,
 // `libgen.h` — `basename` and `dirname` — within 320, `search.h`'s eleven within 1152, `fnmatch`
 // within 1152, `getopt` within 512 and `strptime` within 3072, `regex.h` — `regcomp`, `regexec`,
-// `regerror`, `regfree`, `__mica_re_vm` and `__mica_re_bt` — within 20096, the functions over the
+// `regerror`, `regfree`, `__yalibc_re_vm` and `__yalibc_re_bt` — within 20096, the functions over the
 // system stubs — `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `open`, `creat`, `fileno` and
-// `fdopen`, apart from the rest of POSIX's — within 768, the clocks and sleeps — `__mica_clock`,
-// `clock_gettime`, `clock_getres`, `__mica_wait_until`, `clock_nanosleep`, `nanosleep`, `timespec_get`
-// and `sleep`, apart from the rest of POSIX's — within 2432, the file status functions — `__mica_fstat`,
+// `fdopen`, apart from the rest of POSIX's — within 768, the clocks and sleeps — `__yalibc_clock`,
+// `clock_gettime`, `clock_getres`, `__yalibc_wait_until`, `clock_nanosleep`, `nanosleep`, `timespec_get`
+// and `sleep`, apart from the rest of POSIX's — within 2432, the file status functions — `__yalibc_fstat`,
 // `fstat`, `stat` and `lstat`, apart from the rest of POSIX's — within 576, `threads.h`'s 25 functions
-// and `__mica_tss` (`libc_threads_sources`) within 768, and of the transcendental functions' C, exp — `exp`,
-// `__mica_expk`, `__mica_poly`, `__mica_scaled` and `__mica_scale2` — within its 2752, sin — `sin`,
-// `__mica_rem_pio2`, the two kernels, `__mica_mul_dd`, `__mica_poly` and `__mica_tiny` — within its 7680, pow —
-// `pow`, `__mica_log_dd`, `__mica_logk`, `__mica_expk`, `__mica_mul_dd`, `__mica_poly`, `__mica_scaled` and `__mica_scale2`
+// and `__yalibc_tss` (`libc_threads_sources`) within 768, and of the transcendental functions' C, exp — `exp`,
+// `__yalibc_expk`, `__yalibc_poly`, `__yalibc_scaled` and `__yalibc_scale2` — within its 2752, sin — `sin`,
+// `__yalibc_rem_pio2`, the two kernels, `__yalibc_mul_dd`, `__yalibc_poly` and `__yalibc_tiny` — within its 7680, pow —
+// `pow`, `__yalibc_log_dd`, `__yalibc_logk`, `__yalibc_expk`, `__yalibc_mul_dd`, `__yalibc_poly`, `__yalibc_scaled` and `__yalibc_scale2`
 // — within its 11008, and the double ones together within 73728 (`docs/libc.md` § Size budget; their tables, in
-// `.rodata`, are apart); and of the float functions' own C, expf — `expf`, `__mica_expf_k`,
-// `__mica_scaledf` and `__mica_packf` — within its 2304, sinf — `sinf`, `__mica_rem_pio2f`, the two kernels,
-// `__mica_mul_ff` and `__mica_tinyf` — within its 3328, powf — `powf`, `__mica_logf_k`, `__mica_expf_k`,
-// `__mica_mul_ff`, `__mica_scaledf`, `__mica_packf` and `__mica_kindf` — within its 6272, and every float
+// `.rodata`, are apart); and of the float functions' own C, expf — `expf`, `__yalibc_expf_k`,
+// `__yalibc_scaledf` and `__yalibc_packf` — within its 2304, sinf — `sinf`, `__yalibc_rem_pio2f`, the two kernels,
+// `__yalibc_mul_ff` and `__yalibc_tinyf` — within its 3328, powf — `powf`, `__yalibc_logf_k`, `__yalibc_expf_k`,
+// `__yalibc_mul_ff`, `__yalibc_scaledf`, `__yalibc_packf` and `__yalibc_kindf` — within its 6272, and every float
 // member of `math.h` together (`is_float_member`) within 45952. `math.h`'s exact functions' total is
 // printed.
 @test
@@ -91,13 +91,13 @@ lib_function_sizes_and_the_budgets()
     for s in libc_transcendental_sources()
         if s.tier != MathTier.Small then trans_count += 1
 
-    val exp_set = ["exp.c", "__mica_expk.c", "__mica_poly.c", "__mica_scaled.c", "__mica_scale2.c"]
-    val sin_set = ["sin.c", "__mica_rem_pio2.c", "__mica_sin_k.c", "__mica_cos_k.c", "__mica_mul_dd.c", "__mica_poly.c", "__mica_tiny.c"]
-    val pow_set = ["pow.c", "__mica_log_dd.c", "__mica_logk.c", "__mica_expk.c", "__mica_mul_dd.c", "__mica_poly.c", "__mica_scaled.c",
-        "__mica_scale2.c"]
-    val expf_set = ["expf.c", "__mica_expf_k.c", "__mica_scaledf.c", "__mica_packf.c"]
-    val sinf_set = ["sinf.c", "__mica_rem_pio2f.c", "__mica_sinf_k.c", "__mica_cosf_k.c", "__mica_mul_ff.c", "__mica_tinyf.c"]
-    val powf_set = ["powf.c", "__mica_logf_k.c", "__mica_expf_k.c", "__mica_mul_ff.c", "__mica_scaledf.c", "__mica_packf.c", "__mica_kindf.c"]
+    val exp_set = ["exp.c", "__yalibc_expk.c", "__yalibc_poly.c", "__yalibc_scaled.c", "__yalibc_scale2.c"]
+    val sin_set = ["sin.c", "__yalibc_rem_pio2.c", "__yalibc_sin_k.c", "__yalibc_cos_k.c", "__yalibc_mul_dd.c", "__yalibc_poly.c", "__yalibc_tiny.c"]
+    val pow_set = ["pow.c", "__yalibc_log_dd.c", "__yalibc_logk.c", "__yalibc_expk.c", "__yalibc_mul_dd.c", "__yalibc_poly.c", "__yalibc_scaled.c",
+        "__yalibc_scale2.c"]
+    val expf_set = ["expf.c", "__yalibc_expf_k.c", "__yalibc_scaledf.c", "__yalibc_packf.c"]
+    val sinf_set = ["sinf.c", "__yalibc_rem_pio2f.c", "__yalibc_sinf_k.c", "__yalibc_cosf_k.c", "__yalibc_mul_ff.c", "__yalibc_tinyf.c"]
+    val powf_set = ["powf.c", "__yalibc_logf_k.c", "__yalibc_expf_k.c", "__yalibc_mul_ff.c", "__yalibc_scaledf.c", "__yalibc_packf.c", "__yalibc_kindf.c"]
     var trans_total: i64 = 0
     var exp_total: i64 = 0
     var sin_total: i64 = 0
@@ -140,16 +140,16 @@ lib_function_sizes_and_the_budgets()
     var desc_total: i64 = 0
     val desc_set = ["read.c", "write.c", "close.c", "lseek.c", "isatty.c", "unlink.c", "open.c", "creat.c", "fileno.c", "fdopen.c"]
     var clock_total: i64 = 0
-    val clock_set = ["__mica_clock.c", "clock_gettime.c", "clock_getres.c", "__mica_wait_until.c", "clock_nanosleep.c",
+    val clock_set = ["__yalibc_clock.c", "clock_gettime.c", "clock_getres.c", "__yalibc_wait_until.c", "clock_nanosleep.c",
         "nanosleep.c", "timespec_get.c", "sleep.c"]
     var stat_total: i64 = 0
-    val stat_set = ["__mica_fstat.c", "fstat.c", "stat.c", "lstat.c"]
+    val stat_set = ["__yalibc_fstat.c", "fstat.c", "stat.c", "lstat.c"]
     var threads_total: i64 = 0
     var threads_set: Buf[string] = buf()
 
     for s in libc_threads_sources() do threads_set.push(s.name)
 
-    val regex_set = ["regcomp.c", "regexec.c", "regerror.c", "regfree.c", "__mica_re_vm.c", "__mica_re_bt.c"]
+    val regex_set = ["regcomp.c", "regexec.c", "regerror.c", "regfree.c", "__yalibc_re_vm.c", "__yalibc_re_bt.c"]
     val search_set = ["hcreate.c", "hsearch.c", "hdestroy.c", "lfind.c", "lsearch.c", "tsearch.c", "tfind.c", "tdelete.c", "twalk.c",
         "insque.c", "remque.c"]
     var wide_names: Buf[string] = buf()
@@ -161,11 +161,11 @@ lib_function_sizes_and_the_budgets()
 
     wide_names.push("wcstod.c")
     wide_names.push("wcstof.c")
-    val wio_names = ["__mica_wide.c", "fgetwc.c", "fgetws.c", "fputwc.c", "fputws.c", "fwide.c", "getwc.c", "getwchar.c",
+    val wio_names = ["__yalibc_wide.c", "fgetwc.c", "fgetws.c", "fputwc.c", "fputws.c", "fwide.c", "getwc.c", "getwchar.c",
         "putwc.c", "putwchar.c", "ungetwc.c", "fwprintf.c", "wprintf.c", "swprintf.c", "vfwprintf.c", "vwprintf.c", "vswprintf.c",
-        "fwscanf.c", "wscanf.c", "swscanf.c", "vfwscanf.c", "vwscanf.c", "vswscanf.c", "__mica_format_wide.c", "__mica_scan_wide.c",
-        "__mica_wformat.c", "__mica_wscan.c", "__mica_wscan_float.c", "__mica_wide_hook.c", "__mica_scan_wide_hook.c",
-        "__mica_wscan_hook.c"]
+        "fwscanf.c", "wscanf.c", "swscanf.c", "vfwscanf.c", "vwscanf.c", "vswscanf.c", "__yalibc_format_wide.c", "__yalibc_scan_wide.c",
+        "__yalibc_wformat.c", "__yalibc_wscan.c", "__yalibc_wscan_float.c", "__yalibc_wide_hook.c", "__yalibc_scan_wide_hook.c",
+        "__yalibc_wscan_hook.c"]
 
     for i in 0..<sources.len()
         val name = sources[i].name
@@ -176,20 +176,20 @@ lib_function_sizes_and_the_budgets()
 
         if name == "printf.c" || name == "vfprintf.c" || name == "__format.c" then printf_total += n
 
-        if name == "__mica_format_float.c" || name == "__mica_unpack.c" then float_printf += n
+        if name == "__yalibc_format_float.c" || name == "__yalibc_unpack.c" then float_printf += n
 
-        if name == "strtod.c" || name == "__mica_strtod.c" || name == "__mica_pack.c" then float_strtod += n
+        if name == "strtod.c" || name == "__yalibc_strtod.c" || name == "__yalibc_pack.c" then float_strtod += n
 
-        if name == "sscanf.c" || name == "vsscanf.c" || name == "__mica_scan.c" then scanf_total += n
+        if name == "sscanf.c" || name == "vsscanf.c" || name == "__yalibc_scan.c" then scanf_total += n
 
-        if name == "__mica_scan_float.c" then float_scanf += n
+        if name == "__yalibc_scan_float.c" then float_scanf += n
 
         if name == "strftime.c" then strftime_total += n
 
         if name == "mbrtowc.c" then mbrtowc_total += n
         if name == "wcsftime.c" then wcsftime_total += n
 
-        if name == "__mica_mem_open.c" || name == "fmemopen.c" || name == "open_memstream.c" then memstream_total += n
+        if name == "__yalibc_mem_open.c" || name == "fmemopen.c" || name == "open_memstream.c" then memstream_total += n
 
         if name == "inet_pton.c" || name == "inet_ntop.c" then inet_total += n
 
@@ -251,10 +251,10 @@ lib_function_sizes_and_the_budgets()
         elif wide_names.contains(name) then
             wide_total += n
         elif i >= sources.len() - trans_count - math_count - float_count then
-            if name.starts_with("strto") || name == "atof.c" || name == "__mica_strtod.c" then stdlib_total += n else stdio_total += n
+            if name.starts_with("strto") || name == "atof.c" || name == "__yalibc_strtod.c" then stdlib_total += n else stdio_total += n
         elif stdlib_sources.contains(name) then
             stdlib_total += n
-        elif name == "__mica_assert.c" then
+        elif name == "__yalibc_assert.c" then
             ()
         elif signal_sources.contains(name) then
             signal_total += n
@@ -276,9 +276,9 @@ lib_function_sizes_and_the_budgets()
 
         println(s"libc size: ${asm[i].name} ${n} bytes")
 
-        if asm[i].name == "__mica_halve12.s" || asm[i].name == "__mica_quadruple.s" then float_printf += n
+        if asm[i].name == "__yalibc_halve12.s" || asm[i].name == "__yalibc_quadruple.s" then float_printf += n
 
-        if asm[i].name.starts_with("__mica_big_") then float_strtod += n
+        if asm[i].name.starts_with("__yalibc_big_") then float_strtod += n
 
     float_printf += printf_total
 
@@ -371,34 +371,34 @@ lib_the_peephole_pass_shrinks_the_library()
     println(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
     // 194444 and 78757 from 194360 and 78757 when `hypot` and `hypotf` came to answer +0 for two zeros
     // of either sign (one test of the larger magnitude against 0 each: 84 bytes without the pass).
-    // 194360 and 78757 from 193118 and 77515 when mica took `uchar.h` (`mbrtoc16`, `c16rtomb`,
+    // 194360 and 78757 from 193118 and 77515 when yalibc took `uchar.h` (`mbrtoc16`, `c16rtomb`,
     // `mbrtoc32` and `c32rtomb`: 306 bytes without the pass) and `threads.h` (26 members, 710 bytes with
     // the pass, 936 without).
-    // 193118 and 77515 from 192926 and 77323 when mica took C11's additions (`aligned_alloc`,
+    // 193118 and 77515 from 192926 and 77323 when yalibc took C11's additions (`aligned_alloc`,
     // `at_quick_exit`, `quick_exit` and `fopen`'s `x`: 192 bytes without the pass).
-    // 192926 and 77323 from 192415 and 76812 when mica took `sys/stat.h` (`__mica_fstat`, `fstat`,
+    // 192926 and 77323 from 192415 and 76812 when yalibc took `sys/stat.h` (`__yalibc_fstat`, `fstat`,
     // `stat`, `lstat`: 511 bytes without the pass).
-    // 192415 and 76812 from 190031 and 74428 when mica took the clocks and sleeps (`__mica_clock`,
-    // `clock_gettime`, `clock_getres`, `__mica_wait_until`, `clock_nanosleep`, `nanosleep`,
+    // 192415 and 76812 from 190031 and 74428 when yalibc took the clocks and sleeps (`__yalibc_clock`,
+    // `clock_gettime`, `clock_getres`, `__yalibc_wait_until`, `clock_nanosleep`, `nanosleep`,
     // `timespec_get`, `sleep`: 2384 bytes without the pass).
-    // 190031 and 74428 from 189293 and 73690 when mica took POSIX.1-2024's functions over the stubs
+    // 190031 and 74428 from 189293 and 73690 when yalibc took POSIX.1-2024's functions over the stubs
     // (`read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `open`, `creat`, `fileno`, `fdopen`: 738
     // bytes without the pass).
-    // 189293 and 73690 from 189221 and 73618 when `__mica_re_vm` came to refuse tables a 16-bit size_t
-    // cannot count (72 bytes without the pass). 189221 and 73618 from 167289 and 51686 when mica took
-    // `regex.h` (`regcomp`, `regexec`, `regerror`, `regfree`, `__mica_re_vm`, `__mica_re_bt`: 21932
+    // 189293 and 73690 from 189221 and 73618 when `__yalibc_re_vm` came to refuse tables a 16-bit size_t
+    // cannot count (72 bytes without the pass). 189221 and 73618 from 167289 and 51686 when yalibc took
+    // `regex.h` (`regcomp`, `regexec`, `regerror`, `regfree`, `__yalibc_re_vm`, `__yalibc_re_bt`: 21932
     // bytes without the pass).
-    // 167289 and 51686 from 160644 and 45041 when mica took the rest of POSIX.1-2024's functions that
+    // 167289 and 51686 from 160644 and 45041 when yalibc took the rest of POSIX.1-2024's functions that
     // need no system (`libgen.h`, `search.h`, `fnmatch`, `getopt`, `gmtime_r`, `localtime_r`, `timegm`,
     // `strptime`).
-    // 160644 and 45041 from 151627 and 36024 when mica took POSIX.1-2024's functions that need no
-    // system (`libc_posix_sources`, `__mica_lseek` and the stream core's pointers to the stubs).
+    // 160644 and 45041 from 151627 and 36024 when yalibc took POSIX.1-2024's functions that need no
+    // system (`libc_posix_sources`, `__yalibc_lseek` and the stream core's pointers to the stubs).
     // 151627 and 36024 from 151588 and 35983 when b8cc came to multiply by a constant inline
     // (`docs/cc.md` § Multiplication by a constant: `rand`'s × 25173, the calendar's, a byte here and
     // there in `atoi`, `__format`, `strftime` and the scanners).
     // 151588 and 35983 from 150385 and 35111 when b8cc came to divide by a constant inline (`docs/cc.md`
-    // § Division by a constant: the calendar, the temporary names, `__mica_assert`, `cbrt`, `cbrtf`,
-    // `sqrt`, `sqrtf` and `__mica_format_float`). 150385 and 35111 from 185150 and 42823 when b8cc
+    // § Division by a constant: the calendar, the temporary names, `__yalibc_assert`, `cbrt`, `cbrtf`,
+    // `sqrt`, `sqrtf` and `__yalibc_format_float`). 150385 and 35111 from 185150 and 42823 when b8cc
     // came to write the second revision's
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
@@ -413,21 +413,21 @@ lib_the_peephole_pass_shrinks_the_library()
         if p.fired[r] == 0 && RULES[r] != "clear" then panic(s"the rule ${RULES[r]} never fires on the library")
 end lib_the_peephole_pass_shrinks_the_library
 
-private val stdlib_sources = ["abs.c", "atoi.c", "labs.c", "ldiv.c", "atol.c", "__mica_strto.c", "strtol.c", "strtoul.c", "llabs.c",
-    "lldiv.c", "atoll.c", "__mica_strtoll.c", "strtoll.c", "strtoull.c", "imaxabs.c", "imaxdiv.c", "strtoimax.c", "strtoumax.c",
+private val stdlib_sources = ["abs.c", "atoi.c", "labs.c", "ldiv.c", "atol.c", "__yalibc_strto.c", "strtol.c", "strtoul.c", "llabs.c",
+    "lldiv.c", "atoll.c", "__yalibc_strtoll.c", "strtoll.c", "strtoull.c", "imaxabs.c", "imaxdiv.c", "strtoimax.c", "strtoumax.c",
     "rand.c", "srand.c", "qsort.c", "bsearch.c", "malloc.c", "free.c", "calloc.c", "realloc.c", "exit.c", "abort.c", "div.c",
     "atexit.c", "_Exit.c", "getenv.c", "system.c"]
 
 private val signal_sources = ["raise.c", "signal.c"]
 
-private val locale_sources = ["setlocale.c", "localeconv.c", "__mica_localeconv.c"]
+private val locale_sources = ["setlocale.c", "localeconv.c", "__yalibc_localeconv.c"]
 
 private val time_sources = ["clock.c", "difftime.c", "mktime.c", "time.c", "asctime.c", "ctime.c", "gmtime.c", "localtime.c",
-    "strftime.c", "__mica_tm.c", "__mica_time_names.c"]
+    "strftime.c", "__yalibc_tm.c", "__yalibc_time_names.c"]
 
 // Each function is its own member, named after it: the 508 C sources, then the 77 assembly members —
 // setjmp and longjmp, the float, scan and wide hooks, the six inner loops of the decimal conversions, and the 64
-// functions that are another under a second name. (`__mica_atan_k` also defines `__mica_atan_big`, which
+// functions that are another under a second name. (`__yalibc_atan_k` also defines `__yalibc_atan_big`, which
 // shares its table.)
 @test
 lib_archive_has_one_member_per_function()
@@ -436,66 +436,66 @@ lib_archive_has_one_member_per_function()
 
     for i in 0..<m.len() do names = names + m[i].name + " "
 
-    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __mica_files.s __mica_flush.s __mica_put.s __mica_in.s __mica_get.s " +
+    assert_eq(names, "putchar.s getchar.s fputc.s fgetc.s __yalibc_files.s __yalibc_flush.s __yalibc_put.s __yalibc_in.s __yalibc_get.s " +
         "exit.s abort.s raise.s memcpy.s memmove.s memset.s memcmp.s strlen.s strcpy.s strncpy.s strcat.s strcmp.s " +
         "strncmp.s strchr.s strrchr.s strstr.s strerror.s memchr.s strncat.s strspn.s strcspn.s strpbrk.s strtok.s " +
         "strcoll.s strxfrm.s isalpha.s isdigit.s isalnum.s isspace.s isupper.s islower.s isxdigit.s ispunct.s " +
-        "isblank.s iscntrl.s isgraph.s isprint.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __mica_strto.s " +
-        "strtol.s strtoul.s llabs.s lldiv.s atoll.s __mica_strtoll.s strtoll.s strtoull.s imaxabs.s imaxdiv.s " +
+        "isblank.s iscntrl.s isgraph.s isprint.s toupper.s tolower.s abs.s atoi.s labs.s ldiv.s atol.s __yalibc_strto.s " +
+        "strtol.s strtoul.s llabs.s lldiv.s atoll.s __yalibc_strtoll.s strtoll.s strtoull.s imaxabs.s imaxdiv.s " +
         "strtoimax.s strtoumax.s rand.s srand.s qsort.s bsearch.s malloc.s free.s calloc.s realloc.s div.s atexit.s " +
         "_Exit.s aligned_alloc.s at_quick_exit.s quick_exit.s getenv.s system.s __format.s puts.s printf.s vprintf.s sprintf.s vsprintf.s snprintf.s vsnprintf.s " +
         "fprintf.s vfprintf.s putc.s getc.s fputs.s fgets.s fread.s fwrite.s ungetc.s fopen.s fclose.s fflush.s " +
-        "setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s __mica_lseek.s rewind.s fgetpos.s " +
-        "fsetpos.s gets.s freopen.s tmpnam.s tmpfile.s __mica_tmpname.s __mica_scan.s scanf.s vscanf.s sscanf.s " +
-        "vsscanf.s fscanf.s vfscanf.s __mica_wide.s __mica_assert.s signal.s setlocale.s localeconv.s " +
-        "__mica_localeconv.s clock.s difftime.s mktime.s time.s asctime.s ctime.s gmtime.s localtime.s strftime.s " +
-        "__mica_tm.s __mica_time_names.s mblen.s mbtowc.s wctomb.s mbstowcs.s wcstombs.s btowc.s wctob.s mbsinit.s " +
+        "setvbuf.s setbuf.s feof.s ferror.s clearerr.s remove.s rename.s perror.s fseek.s ftell.s __yalibc_lseek.s rewind.s fgetpos.s " +
+        "fsetpos.s gets.s freopen.s tmpnam.s tmpfile.s __yalibc_tmpname.s __yalibc_scan.s scanf.s vscanf.s sscanf.s " +
+        "vsscanf.s fscanf.s vfscanf.s __yalibc_wide.s __yalibc_assert.s signal.s setlocale.s localeconv.s " +
+        "__yalibc_localeconv.s clock.s difftime.s mktime.s time.s asctime.s ctime.s gmtime.s localtime.s strftime.s " +
+        "__yalibc_tm.s __yalibc_time_names.s mblen.s mbtowc.s wctomb.s mbstowcs.s wcstombs.s btowc.s wctob.s mbsinit.s " +
         "mbrlen.s mbrtowc.s wcrtomb.s mbsrtowcs.s wcsrtombs.s wcscpy.s wcsncpy.s wmemcpy.s wmemmove.s wcscat.s " +
         "wcsncat.s wcscmp.s wcscoll.s wcsncmp.s wcsxfrm.s wmemcmp.s wcschr.s wcscspn.s wcspbrk.s wcsrchr.s wcsspn.s " +
         "wcsstr.s wcstok.s wmemchr.s wcslen.s wmemset.s wcstol.s wcstoll.s wcstoul.s wcstoull.s fgetwc.s fgetws.s " +
         "fputwc.s fputws.s fwide.s getwc.s getwchar.s putwc.s putwchar.s ungetwc.s fwprintf.s wprintf.s swprintf.s " +
         "vfwprintf.s vwprintf.s vswprintf.s fwscanf.s wscanf.s swscanf.s vfwscanf.s vwscanf.s vswscanf.s " +
-        "__mica_format_wide.s __mica_scan_wide.s __mica_wformat.s __mica_wscan.s wcsftime.s wcstoimax.s wcstoumax.s " +
+        "__yalibc_format_wide.s __yalibc_scan_wide.s __yalibc_wformat.s __yalibc_wscan.s wcsftime.s wcstoimax.s wcstoumax.s " +
         "iswalnum.s iswalpha.s iswblank.s iswcntrl.s iswdigit.s iswgraph.s iswlower.s iswprint.s iswpunct.s " +
         "iswspace.s iswupper.s iswxdigit.s iswctype.s wctype.s towlower.s towupper.s towctrans.s wctrans.s " +
         "mbrtoc16.s c16rtomb.s mbrtoc32.s c32rtomb.s " +
         "memccpy.s memmem.s stpcpy.s stpncpy.s strdup.s strndup.s strerror_r.s strlcat.s strlcpy.s strnlen.s strtok_r.s " +
-        "ffs.s ffsl.s ffsll.s strcasecmp.s strncasecmp.s setenv.s unsetenv.s rand_r.s __mica_rand48.s drand48.s erand48.s " +
+        "ffs.s ffsl.s ffsll.s strcasecmp.s strncasecmp.s setenv.s unsetenv.s rand_r.s __yalibc_rand48.s drand48.s erand48.s " +
         "lrand48.s nrand48.s mrand48.s jrand48.s srand48.s seed48.s lcong48.s posix_memalign.s reallocarray.s qsort_r.s " +
-        "getdelim.s getline.s asprintf.s vasprintf.s __mica_mem_open.s fmemopen.s open_memstream.s __mica_bswap16.s " +
-        "__mica_bswap32.s __mica_bswap64.s htonl.s htons.s ntohl.s ntohs.s inet_pton.s inet_ntop.s in6addr_any.s " +
-        "in6addr_loopback.s __mica_in6_is.s basename.s dirname.s hcreate.s hsearch.s hdestroy.s lfind.s lsearch.s tsearch.s " +
+        "getdelim.s getline.s asprintf.s vasprintf.s __yalibc_mem_open.s fmemopen.s open_memstream.s __yalibc_bswap16.s " +
+        "__yalibc_bswap32.s __yalibc_bswap64.s htonl.s htons.s ntohl.s ntohs.s inet_pton.s inet_ntop.s in6addr_any.s " +
+        "in6addr_loopback.s __yalibc_in6_is.s basename.s dirname.s hcreate.s hsearch.s hdestroy.s lfind.s lsearch.s tsearch.s " +
         "tfind.s tdelete.s twalk.s insque.s remque.s fnmatch.s getopt.s optarg.s optind.s opterr.s optopt.s read.s write.s " +
-        "close.s lseek.s isatty.s unlink.s open.s creat.s fileno.s fdopen.s __mica_clock.s clock_gettime.s clock_getres.s " +
-        "__mica_wait_until.s clock_nanosleep.s nanosleep.s timespec_get.s sleep.s __mica_fstat.s fstat.s stat.s lstat.s gmtime_r.s " +
-        "localtime_r.s timegm.s strptime.s regcomp.s regexec.s regerror.s regfree.s __mica_re_vm.s __mica_re_bt.s " +
+        "close.s lseek.s isatty.s unlink.s open.s creat.s fileno.s fdopen.s __yalibc_clock.s clock_gettime.s clock_getres.s " +
+        "__yalibc_wait_until.s clock_nanosleep.s nanosleep.s timespec_get.s sleep.s __yalibc_fstat.s fstat.s stat.s lstat.s gmtime_r.s " +
+        "localtime_r.s timegm.s strptime.s regcomp.s regexec.s regerror.s regfree.s __yalibc_re_vm.s __yalibc_re_bt.s " +
         "thrd_create.s thrd_current.s thrd_detach.s thrd_equal.s thrd_exit.s thrd_join.s thrd_sleep.s thrd_yield.s " +
         "call_once.s mtx_init.s mtx_destroy.s mtx_lock.s mtx_timedlock.s mtx_trylock.s mtx_unlock.s cnd_init.s " +
-        "cnd_destroy.s cnd_signal.s cnd_broadcast.s cnd_wait.s cnd_timedwait.s __mica_tss.s tss_create.s tss_delete.s " +
+        "cnd_destroy.s cnd_signal.s cnd_broadcast.s cnd_wait.s cnd_timedwait.s __yalibc_tss.s tss_create.s tss_delete.s " +
         "tss_get.s tss_set.s " +
-        "__mica_format_float.s __mica_scan_float.s __mica_wscan_float.s __mica_fpwork.s __mica_unpack.s __mica_pack.s " +
-        "__mica_strtod.s strtod.s strtof.s atof.s wcstod.s wcstof.s __mica_integral.s __mica_remainder.s __mica_fma.s " +
-        "__mica_fpclassify.s __mica_fpclassifyf.s __mica_signbit.s __mica_signbitf.s __mica_islessgreater.s " +
-        "__mica_isunordered.s fabs.s floor.s ceil.s trunc.s round.s lround.s llround.s rint.s lrint.s llrint.s fmod.s " +
+        "__yalibc_format_float.s __yalibc_scan_float.s __yalibc_wscan_float.s __yalibc_fpwork.s __yalibc_unpack.s __yalibc_pack.s " +
+        "__yalibc_strtod.s strtod.s strtof.s atof.s wcstod.s wcstof.s __yalibc_integral.s __yalibc_remainder.s __yalibc_fma.s " +
+        "__yalibc_fpclassify.s __yalibc_fpclassifyf.s __yalibc_signbit.s __yalibc_signbitf.s __yalibc_islessgreater.s " +
+        "__yalibc_isunordered.s fabs.s floor.s ceil.s trunc.s round.s lround.s llround.s rint.s lrint.s llrint.s fmod.s " +
         "remainder.s remquo.s sqrt.s frexp.s scalbln.s scalbn.s ilogb.s logb.s modf.s copysign.s nan.s nextafter.s " +
-        "fdim.s fmax.s fmin.s fma.s __mica_packf.s __mica_unpackf.s __mica_integralf.s __mica_remainderf.s fabsf.s " +
+        "fdim.s fmax.s fmin.s fma.s __yalibc_packf.s __yalibc_unpackf.s __yalibc_integralf.s __yalibc_remainderf.s fabsf.s " +
         "floorf.s ceilf.s truncf.s roundf.s lroundf.s llroundf.s rintf.s lrintf.s llrintf.s fmodf.s remainderf.s " +
         "remquof.s sqrtf.s frexpf.s scalblnf.s scalbnf.s ilogbf.s logbf.s modff.s copysignf.s nanf.s nextafterf.s " +
-        "nexttowardf.s fdimf.s fmaxf.s fminf.s fmaf.s __mica_mul_dd.s __mica_div_dd.s __mica_poly.s __mica_scale2.s " +
-        "__mica_scaled.s __mica_tiny.s __mica_expk.s __mica_logk.s __mica_log_dd.s __mica_rem_pio2.s __mica_sin_k.s " +
-        "__mica_cos_k.s __mica_atan_k.s __mica_asin_k.s __mica_sqrt_dd.s __mica_ehalf.s __mica_log_root.s " +
-        "__mica_erf_small.s __mica_erfc_core.s __mica_rgam.s __mica_gamma_small.s __mica_lgamma_big.s __mica_sinpi.s " +
-        "__mica_lgamma_neg.s exp.s exp2.s expm1.s log.s log2.s log10.s log1p.s pow.s cbrt.s hypot.s sin.s cos.s tan.s " +
+        "nexttowardf.s fdimf.s fmaxf.s fminf.s fmaf.s __yalibc_mul_dd.s __yalibc_div_dd.s __yalibc_poly.s __yalibc_scale2.s " +
+        "__yalibc_scaled.s __yalibc_tiny.s __yalibc_expk.s __yalibc_logk.s __yalibc_log_dd.s __yalibc_rem_pio2.s __yalibc_sin_k.s " +
+        "__yalibc_cos_k.s __yalibc_atan_k.s __yalibc_asin_k.s __yalibc_sqrt_dd.s __yalibc_ehalf.s __yalibc_log_root.s " +
+        "__yalibc_erf_small.s __yalibc_erfc_core.s __yalibc_rgam.s __yalibc_gamma_small.s __yalibc_lgamma_big.s __yalibc_sinpi.s " +
+        "__yalibc_lgamma_neg.s exp.s exp2.s expm1.s log.s log2.s log10.s log1p.s pow.s cbrt.s hypot.s sin.s cos.s tan.s " +
         "asin.s acos.s atan.s atan2.s sinh.s cosh.s tanh.s asinh.s acosh.s atanh.s erf.s erfc.s lgamma.s tgamma.s " +
-        "__mica_scaledf.s __mica_tinyf.s __mica_kindf.s __mica_mul_ff.s __mica_div_ff.s __mica_sqrt_ff.s " +
-        "__mica_expf_k.s __mica_logf_k.s __mica_rem_pio2f.s __mica_sinf_k.s __mica_cosf_k.s __mica_atanf_k.s " +
-        "__mica_asinf_k.s __mica_ehalff.s __mica_log_rootf.s __mica_erff_k.s __mica_erfcf_k.s __mica_rgamf.s " +
-        "__mica_gammaf_small.s __mica_lgammaf_big.s __mica_lgammaf_neg.s expf.s exp2f.s expm1f.s logf.s log2f.s " +
+        "__yalibc_scaledf.s __yalibc_tinyf.s __yalibc_kindf.s __yalibc_mul_ff.s __yalibc_div_ff.s __yalibc_sqrt_ff.s " +
+        "__yalibc_expf_k.s __yalibc_logf_k.s __yalibc_rem_pio2f.s __yalibc_sinf_k.s __yalibc_cosf_k.s __yalibc_atanf_k.s " +
+        "__yalibc_asinf_k.s __yalibc_ehalff.s __yalibc_log_rootf.s __yalibc_erff_k.s __yalibc_erfcf_k.s __yalibc_rgamf.s " +
+        "__yalibc_gammaf_small.s __yalibc_lgammaf_big.s __yalibc_lgammaf_neg.s expf.s exp2f.s expm1f.s logf.s log2f.s " +
         "log10f.s log1pf.s powf.s cbrtf.s hypotf.s sinf.s cosf.s tanf.s asinf.s acosf.s atanf.s atan2f.s sinhf.s " +
         "coshf.s tanhf.s asinhf.s acoshf.s atanhf.s erff.s erfcf.s lgammaf.s tgammaf.s setjmp.s longjmp.s " +
-        "__mica_float_hook.s __mica_scan_hook.s __mica_wide_hook.s __mica_scan_wide_hook.s __mica_wscan_hook.s " +
-        "__mica_halve12.s __mica_quadruple.s __mica_big_mul10.s __mica_big_mul125.s __mica_big_sub.s " +
-        "__mica_big_half.s fabsl.s floorl.s ceill.s truncl.s roundl.s lroundl.s llroundl.s rintl.s lrintl.s llrintl.s " +
+        "__yalibc_float_hook.s __yalibc_scan_hook.s __yalibc_wide_hook.s __yalibc_scan_wide_hook.s __yalibc_wscan_hook.s " +
+        "__yalibc_halve12.s __yalibc_quadruple.s __yalibc_big_mul10.s __yalibc_big_mul125.s __yalibc_big_sub.s " +
+        "__yalibc_big_half.s fabsl.s floorl.s ceill.s truncl.s roundl.s lroundl.s llroundl.s rintl.s lrintl.s llrintl.s " +
         "nearbyint.s nearbyintf.s nearbyintl.s fmodl.s remainderl.s remquol.s sqrtl.s frexpl.s ldexp.s ldexpf.s " +
         "ldexpl.s scalbnl.s scalblnl.s ilogbl.s logbl.s modfl.s copysignl.s nanl.s nextafterl.s nexttoward.s " +
         "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +

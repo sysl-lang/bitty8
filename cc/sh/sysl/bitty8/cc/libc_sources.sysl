@@ -6,8 +6,8 @@ import sysl.text.str_builder
 import e2e.sh.sysl.bitty8.e2e.AsmFile
 import rtcheck.sh.sysl.bitty8.rtcheck.embedded_text
 
-// The C library this compiler carries, mica (`libc/README.md`, `docs/libc.md`), read into the binary
-// while it is compiled (`mica_text`), so `b8cc --make-sysroot` needs no checkout. mica is a portable core —
+// The C library this compiler carries, yalibc (`libc/README.md`, `docs/libc.md`), read into the binary
+// while it is compiled (`yalibc_text`), so `b8cc --make-sysroot` needs no checkout. yalibc is a portable core —
 // the sources under `libc/src/`, a directory for each header and `internal/` for what several share,
 // and the header templates under `libc/include/` — and a port, Bitty8's under `libc/arch/bitty8/`: the
 // headers whose values are the target's, the internal `__port.h` through which the core reaches the
@@ -19,31 +19,31 @@ import rtcheck.sh.sysl.bitty8.rtcheck.embedded_text
 
 // Every file of the library's directories under `libc/`, read while compiling, each by its path under
 // its directory: the port's headers and sources (`setjmp.s`), the header templates' (`stdio.h`) and
-// the core's (`stdio/putchar.c`). `libc/README.md`, at the top, and mica's own suite under
+// the core's (`stdio/putchar.c`). `libc/README.md`, at the top, and yalibc's own suite under
 // `libc/tests/` and `libc/arch/bitty8/tests/` are not part of the library and are not carried. The
 // suite holds every file to being read by some configuration of the library (`tests_libc_files.sysl`).
-private val MICA_PORT_INCLUDE = embed_dir("../../../../../libc/arch/bitty8/include")
-private val MICA_PORT_SRC = embed_dir("../../../../../libc/arch/bitty8/src")
-private val MICA_INCLUDE = embed_dir("../../../../../libc/include")
-private val MICA_SRC = embed_dir("../../../../../libc/src")
+private val YALIBC_PORT_INCLUDE = embed_dir("../../../../../libc/arch/bitty8/include")
+private val YALIBC_PORT_SRC = embed_dir("../../../../../libc/arch/bitty8/src")
+private val YALIBC_INCLUDE = embed_dir("../../../../../libc/include")
+private val YALIBC_SRC = embed_dir("../../../../../libc/src")
 
 // The library's directories under `libc/`, each with its files.
-private mica_dirs() -> [4](string, []const Embedded) =
-    [("arch/bitty8/include", MICA_PORT_INCLUDE), ("arch/bitty8/src", MICA_PORT_SRC), ("include", MICA_INCLUDE), ("src", MICA_SRC)]
+private yalibc_dirs() -> [4](string, []const Embedded) =
+    [("arch/bitty8/include", YALIBC_PORT_INCLUDE), ("arch/bitty8/src", YALIBC_PORT_SRC), ("include", YALIBC_INCLUDE), ("src", YALIBC_SRC)]
 
 // The path under `libc/` of every file the toolchain carries, in the order of the paths
 // (`src/stdio/putchar.c`, `include/stdio.h`, `arch/bitty8/src/setjmp.s`).
-mica_paths() -> Buf[string]
+yalibc_paths() -> Buf[string]
     var b: Buf[string] = buf()
 
-    for (dir, files) in mica_dirs()
+    for (dir, files) in yalibc_dirs()
         for f in files do b.push(s"${dir}/${f.path}")
 
     b
 
-// The text of mica's file at `path` under `libc/`. A path with no file is a fault of the toolchain.
-mica_text(path: string) -> string
-    for (dir, files) in mica_dirs()
+// The text of yalibc's file at `path` under `libc/`. A path with no file is a fault of the toolchain.
+yalibc_text(path: string) -> string
+    for (dir, files) in yalibc_dirs()
         if path.starts_with(s"${dir}/") then return embedded_text(files, s"libc/${dir}", path[dir.len + 1..<path.len])
 
     panic(s"there is no file 'libc/${path}'")
@@ -75,30 +75,30 @@ enum MathTier
     Small
 
 // The core source at `path` under `libc/`, named by its file name.
-private core(path: string) -> CSource = CSource(file_name(path).unwrap(), mica_text(path), false, path)
+private core(path: string) -> CSource = CSource(file_name(path).unwrap(), yalibc_text(path), false, path)
 
 // The same for a source that is a member only beside a binary64 `double`.
-private wide(path: string) -> CSource = CSource(file_name(path).unwrap(), mica_text(path), true, path)
+private wide(path: string) -> CSource = CSource(file_name(path).unwrap(), yalibc_text(path), true, path)
 
 // The same for a source that is a member only of the exact tier's library.
-private exact(path: string) -> CSource = CSource(file_name(path).unwrap(), mica_text(path), true, path, MathTier.Exact)
+private exact(path: string) -> CSource = CSource(file_name(path).unwrap(), yalibc_text(path), true, path, MathTier.Exact)
 
 // The same for a source that is a member only of the small tier's library.
-private small(path: string) -> CSource = CSource(file_name(path).unwrap(), mica_text(path), true, path, MathTier.Small)
+private small(path: string) -> CSource = CSource(file_name(path).unwrap(), yalibc_text(path), true, path, MathTier.Small)
 
 // Another build of the core source at `path`, the member `name` — a C file's name, which it is
 // assembled under as `asm_name_of` makes it — compiled with each of `defines` defined as 1, as `-D`
 // defines a name (`docs/libc.md` § Porting: the formatted functions' cores are built twice, the second
-// time with `__MICA_WIDE_BUILD`).
+// time with `__YALIBC_WIDE_BUILD`).
 private variant(path: string, name: string, defines: []string) -> CSource
     var b = str_builder()
 
     for d in defines do b.push(s"#define ${d} 1\n")
 
-    CSource(name, mica_text(path), false, path, MathTier.Both, b.finish())
+    CSource(name, yalibc_text(path), false, path, MathTier.Both, b.finish())
 
 // The port's assembly member at `path` under `libc/`, named by its file name.
-private port(path: string) -> AsmFile = AsmFile(file_name(path).unwrap(), mica_text(path))
+private port(path: string) -> AsmFile = AsmFile(file_name(path).unwrap(), yalibc_text(path))
 
 // The port's members at `paths`, in their order.
 private ports(paths: Buf[string]) -> Buf[AsmFile]
@@ -120,8 +120,8 @@ private header_name(path: string) -> string = path[path.index_of("include/").unw
 libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     var h: Buf[CSource] = buf()
     val v = header_values(c)
-    val header = (path: string) -> CSource(header_name(path), mica_text(path), false, path)
-    val template = (path: string) -> CSource(header_name(path), filled(header_name(path), mica_text(path), v), false, path)
+    val header = (path: string) -> CSource(header_name(path), yalibc_text(path), false, path)
+    val template = (path: string) -> CSource(header_name(path), filled(header_name(path), yalibc_text(path), v), false, path)
 
     h.push(template("include/stdint.h"))
     h.push(template("include/inttypes.h"))
@@ -248,7 +248,7 @@ filled(name: string, template: string, values: Buf[HeaderValue]) -> string
 end filled
 
 // The members every program may reach through the prelude and `crt0`: `putchar` and `getchar`, the
-// stream core under them — the table, `__mica_flush`, `__mica_put`, `__mica_in` and `__mica_get` — with
+// stream core under them — the table, `__yalibc_flush`, `__yalibc_put`, `__yalibc_in` and `__yalibc_get` — with
 // `fputc` and `fgetc`, `exit`, which flushes the streams, and `abort` with `raise`, through which it
 // ends.
 libc_console_sources() -> Buf[CSource]
@@ -258,11 +258,11 @@ libc_console_sources() -> Buf[CSource]
     b.push(core("src/stdio/getchar.c"))
     b.push(core("src/stdio/fputc.c"))
     b.push(core("src/stdio/fgetc.c"))
-    b.push(core("src/stdio/__mica_files.c"))
-    b.push(core("src/stdio/__mica_flush.c"))
-    b.push(core("src/stdio/__mica_put.c"))
-    b.push(core("src/stdio/__mica_in.c"))
-    b.push(core("src/stdio/__mica_get.c"))
+    b.push(core("src/stdio/__yalibc_files.c"))
+    b.push(core("src/stdio/__yalibc_flush.c"))
+    b.push(core("src/stdio/__yalibc_put.c"))
+    b.push(core("src/stdio/__yalibc_in.c"))
+    b.push(core("src/stdio/__yalibc_get.c"))
     b.push(core("src/stdlib/exit.c"))
     b.push(core("src/stdlib/abort.c"))
     b.push(core("src/signal/raise.c"))
@@ -323,13 +323,13 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     all.push(core("src/stdlib/labs.c"))
     all.push(core("src/stdlib/ldiv.c"))
     all.push(core("src/stdlib/atol.c"))
-    all.push(core("src/stdlib/__mica_strto.c"))
+    all.push(core("src/stdlib/__yalibc_strto.c"))
     all.push(core("src/stdlib/strtol.c"))
     all.push(core("src/stdlib/strtoul.c"))
     all.push(core("src/stdlib/llabs.c"))
     all.push(core("src/stdlib/lldiv.c"))
     all.push(core("src/stdlib/atoll.c"))
-    all.push(core("src/stdlib/__mica_strtoll.c"))
+    all.push(core("src/stdlib/__yalibc_strtoll.c"))
     all.push(core("src/stdlib/strtoll.c"))
     all.push(core("src/stdlib/strtoull.c"))
     all.push(core("src/inttypes/imaxabs.c"))
@@ -382,7 +382,7 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     all.push(core("src/stdio/perror.c"))
     all.push(core("src/stdio/fseek.c"))
     all.push(core("src/stdio/ftell.c"))
-    all.push(core("src/stdio/__mica_lseek.c"))
+    all.push(core("src/stdio/__yalibc_lseek.c"))
     all.push(core("src/stdio/rewind.c"))
     all.push(core("src/stdio/fgetpos.c"))
     all.push(core("src/stdio/fsetpos.c"))
@@ -390,20 +390,20 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     all.push(core("src/stdio/freopen.c"))
     all.push(core("src/stdio/tmpnam.c"))
     all.push(core("src/stdio/tmpfile.c"))
-    all.push(core("src/stdio/__mica_tmpname.c"))
-    all.push(core("src/stdio/__mica_scan.c"))
+    all.push(core("src/stdio/__yalibc_tmpname.c"))
+    all.push(core("src/stdio/__yalibc_scan.c"))
     all.push(core("src/stdio/scanf.c"))
     all.push(core("src/stdio/vscanf.c"))
     all.push(core("src/stdio/sscanf.c"))
     all.push(core("src/stdio/vsscanf.c"))
     all.push(core("src/stdio/fscanf.c"))
     all.push(core("src/stdio/vfscanf.c"))
-    all.push(core("src/stdio/__mica_wide.c"))
-    all.push(core("src/assert/__mica_assert.c"))
+    all.push(core("src/stdio/__yalibc_wide.c"))
+    all.push(core("src/assert/__yalibc_assert.c"))
     all.push(core("src/signal/signal.c"))
     all.push(core("src/locale/setlocale.c"))
     all.push(core("src/locale/localeconv.c"))
-    all.push(core("src/locale/__mica_localeconv.c"))
+    all.push(core("src/locale/__yalibc_localeconv.c"))
     all.push(core("src/time/clock.c"))
     all.push(core("src/time/difftime.c"))
     all.push(core("src/time/mktime.c"))
@@ -413,8 +413,8 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
     all.push(core("src/time/gmtime.c"))
     all.push(core("src/time/localtime.c"))
     all.push(core("src/time/strftime.c"))
-    all.push(core("src/time/__mica_tm.c"))
-    all.push(core("src/time/__mica_time_names.c"))
+    all.push(core("src/time/__yalibc_tm.c"))
+    all.push(core("src/time/__yalibc_time_names.c"))
     for s in libc_multibyte_sources() do all.push(s)
 
     for s in libc_posix_sources() do all.push(s)
@@ -464,11 +464,11 @@ libc_multibyte_sources() -> Buf[CSource]
             "wscanf", "swscanf", "vfwscanf", "vwscanf", "vswscanf"]
         b.push(core(s"src/wchar/${name}.c"))
 
-    b.push(core("src/stdio/__mica_format_wide.c"))
-    b.push(core("src/stdio/__mica_scan_wide.c"))
-    b.push(variant("src/stdio/__format.c", "__mica_wformat.c", ["__MICA_WIDE_BUILD"]))
-    b.push(variant("src/stdio/__mica_scan.c", "__mica_wscan.c", ["__MICA_WIDE_BUILD"]))
-    b.push(variant("src/time/strftime.c", "wcsftime.c", ["__MICA_WIDE_BUILD"]))
+    b.push(core("src/stdio/__yalibc_format_wide.c"))
+    b.push(core("src/stdio/__yalibc_scan_wide.c"))
+    b.push(variant("src/stdio/__format.c", "__yalibc_wformat.c", ["__YALIBC_WIDE_BUILD"]))
+    b.push(variant("src/stdio/__yalibc_scan.c", "__yalibc_wscan.c", ["__YALIBC_WIDE_BUILD"]))
+    b.push(variant("src/time/strftime.c", "wcsftime.c", ["__YALIBC_WIDE_BUILD"]))
 
     b.push(core("src/inttypes/wcstoimax.c"))
     b.push(core("src/inttypes/wcstoumax.c"))
@@ -493,8 +493,8 @@ end libc_multibyte_sources
 // over the system stubs: `unistd.h`'s read, write, close, lseek, isatty and unlink, `fcntl.h`'s open and
 // creat, `stdio.h`'s fileno and fdopen, and the clocks and sleeps (§ Clocks and sleeping): `time.h`'s
 // clock_gettime, clock_getres, clock_nanosleep, nanosleep and timespec_get, the clock reading and the
-// wait they share (`__mica_clock`, `__mica_wait_until`, a port hook), and `unistd.h`'s sleep; and
-// `sys/stat.h`'s fstat, stat and lstat over the status a port hook gives (§ File status: `__mica_fstat`).
+// wait they share (`__yalibc_clock`, `__yalibc_wait_until`, a port hook), and `unistd.h`'s sleep; and
+// `sys/stat.h`'s fstat, stat and lstat over the status a port hook gives (§ File status: `__yalibc_fstat`).
 libc_posix_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
@@ -504,18 +504,18 @@ libc_posix_sources() -> Buf[CSource]
 
     for name in ["ffs", "ffsl", "ffsll", "strcasecmp", "strncasecmp"] do b.push(core(s"src/strings/${name}.c"))
 
-    for name in ["setenv", "unsetenv", "rand_r", "__mica_rand48", "drand48", "erand48", "lrand48", "nrand48", "mrand48",
+    for name in ["setenv", "unsetenv", "rand_r", "__yalibc_rand48", "drand48", "erand48", "lrand48", "nrand48", "mrand48",
             "jrand48", "srand48", "seed48", "lcong48", "posix_memalign", "reallocarray", "qsort_r"]
         b.push(core(s"src/stdlib/${name}.c"))
 
-    for name in ["getdelim", "getline", "asprintf", "vasprintf", "__mica_mem_open", "fmemopen", "open_memstream"]
+    for name in ["getdelim", "getline", "asprintf", "vasprintf", "__yalibc_mem_open", "fmemopen", "open_memstream"]
         b.push(core(s"src/stdio/${name}.c"))
 
-    for name in ["__mica_bswap16", "__mica_bswap32", "__mica_bswap64"] do b.push(core(s"src/endian/${name}.c"))
+    for name in ["__yalibc_bswap16", "__yalibc_bswap32", "__yalibc_bswap64"] do b.push(core(s"src/endian/${name}.c"))
 
     for name in ["htonl", "htons", "ntohl", "ntohs", "inet_pton", "inet_ntop"] do b.push(core(s"src/arpa/${name}.c"))
 
-    for name in ["in6addr_any", "in6addr_loopback", "__mica_in6_is"] do b.push(core(s"src/netinet/${name}.c"))
+    for name in ["in6addr_any", "in6addr_loopback", "__yalibc_in6_is"] do b.push(core(s"src/netinet/${name}.c"))
 
     for name in ["basename", "dirname"] do b.push(core(s"src/libgen/${name}.c"))
 
@@ -533,30 +533,30 @@ libc_posix_sources() -> Buf[CSource]
 
     for name in ["fileno", "fdopen"] do b.push(core(s"src/stdio/${name}.c"))
 
-    for name in ["__mica_clock", "clock_gettime", "clock_getres", "__mica_wait_until", "clock_nanosleep", "nanosleep",
+    for name in ["__yalibc_clock", "clock_gettime", "clock_getres", "__yalibc_wait_until", "clock_nanosleep", "nanosleep",
             "timespec_get"]
         b.push(core(s"src/time/${name}.c"))
 
     b.push(core("src/unistd/sleep.c"))
 
-    for name in ["__mica_fstat", "fstat", "stat", "lstat"] do b.push(core(s"src/sys/${name}.c"))
+    for name in ["__yalibc_fstat", "fstat", "stat", "lstat"] do b.push(core(s"src/sys/${name}.c"))
 
     for name in ["gmtime_r", "localtime_r", "timegm", "strptime"] do b.push(core(s"src/time/${name}.c"))
 
-    for name in ["regcomp", "regexec", "regerror", "regfree", "__mica_re_vm", "__mica_re_bt"]
+    for name in ["regcomp", "regexec", "regerror", "regfree", "__yalibc_re_vm", "__yalibc_re_bt"]
         b.push(core(s"src/regex/${name}.c"))
 
     b
 end libc_posix_sources
 
 // `threads.h`'s 25 functions over the one thread (docs/libc.md § Threads), and the table of
-// thread-specific storage the `tss_` functions share (`__mica_tss`).
+// thread-specific storage the `tss_` functions share (`__yalibc_tss`).
 libc_threads_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
     for name in ["thrd_create", "thrd_current", "thrd_detach", "thrd_equal", "thrd_exit", "thrd_join", "thrd_sleep",
             "thrd_yield", "call_once", "mtx_init", "mtx_destroy", "mtx_lock", "mtx_timedlock", "mtx_trylock", "mtx_unlock",
-            "cnd_init", "cnd_destroy", "cnd_signal", "cnd_broadcast", "cnd_wait", "cnd_timedwait", "__mica_tss", "tss_create",
+            "cnd_init", "cnd_destroy", "cnd_signal", "cnd_broadcast", "cnd_wait", "cnd_timedwait", "__yalibc_tss", "tss_create",
             "tss_delete", "tss_get", "tss_set"]
         b.push(core(s"src/threads/${name}.c"))
 
@@ -569,13 +569,13 @@ end libc_threads_sources
 libc_float_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(core("src/stdio/__mica_format_float.c"))
-    b.push(core("src/stdio/__mica_scan_float.c"))
-    b.push(variant("src/stdio/__mica_scan_float.c", "__mica_wscan_float.c", ["__MICA_WIDE_BUILD"]))
-    b.push(core("src/internal/__mica_fpwork.c"))
-    b.push(wide("src/internal/__mica_unpack.c"))
-    b.push(wide("src/internal/__mica_pack.c"))
-    b.push(core("src/stdlib/__mica_strtod.c"))
+    b.push(core("src/stdio/__yalibc_format_float.c"))
+    b.push(core("src/stdio/__yalibc_scan_float.c"))
+    b.push(variant("src/stdio/__yalibc_scan_float.c", "__yalibc_wscan_float.c", ["__YALIBC_WIDE_BUILD"]))
+    b.push(core("src/internal/__yalibc_fpwork.c"))
+    b.push(wide("src/internal/__yalibc_unpack.c"))
+    b.push(wide("src/internal/__yalibc_pack.c"))
+    b.push(core("src/stdlib/__yalibc_strtod.c"))
     b.push(wide("src/stdlib/strtod.c"))
     b.push(core("src/stdlib/strtof.c"))
     b.push(core("src/stdlib/atof.c"))
@@ -589,15 +589,15 @@ end libc_float_sources
 libc_math_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(wide("src/math/__mica_integral.c"))
-    b.push(wide("src/math/__mica_remainder.c"))
-    b.push(wide("src/math/__mica_fma.c"))
-    b.push(wide("src/math/__mica_fpclassify.c"))
-    b.push(core("src/math/__mica_fpclassifyf.c"))
-    b.push(wide("src/math/__mica_signbit.c"))
-    b.push(core("src/math/__mica_signbitf.c"))
-    b.push(core("src/math/__mica_islessgreater.c"))
-    b.push(core("src/math/__mica_isunordered.c"))
+    b.push(wide("src/math/__yalibc_integral.c"))
+    b.push(wide("src/math/__yalibc_remainder.c"))
+    b.push(wide("src/math/__yalibc_fma.c"))
+    b.push(wide("src/math/__yalibc_fpclassify.c"))
+    b.push(core("src/math/__yalibc_fpclassifyf.c"))
+    b.push(wide("src/math/__yalibc_signbit.c"))
+    b.push(core("src/math/__yalibc_signbitf.c"))
+    b.push(core("src/math/__yalibc_islessgreater.c"))
+    b.push(core("src/math/__yalibc_isunordered.c"))
     b.push(wide("src/math/fabs.c"))
     b.push(wide("src/math/floor.c"))
     b.push(wide("src/math/ceil.c"))
@@ -625,10 +625,10 @@ libc_math_sources() -> Buf[CSource]
     b.push(wide("src/math/fmax.c"))
     b.push(wide("src/math/fmin.c"))
     b.push(wide("src/math/fma.c"))
-    b.push(core("src/math/__mica_packf.c"))
-    b.push(core("src/math/__mica_unpackf.c"))
-    b.push(core("src/math/__mica_integralf.c"))
-    b.push(core("src/math/__mica_remainderf.c"))
+    b.push(core("src/math/__yalibc_packf.c"))
+    b.push(core("src/math/__yalibc_unpackf.c"))
+    b.push(core("src/math/__yalibc_integralf.c"))
+    b.push(core("src/math/__yalibc_remainderf.c"))
     b.push(core("src/math/fabsf.c"))
     b.push(core("src/math/floorf.c"))
     b.push(core("src/math/ceilf.c"))
@@ -669,30 +669,30 @@ end libc_math_sources
 libc_transcendental_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(exact("src/math/__mica_mul_dd.c"))
-    b.push(exact("src/math/__mica_div_dd.c"))
-    b.push(wide("src/math/__mica_poly.c"))
-    b.push(wide("src/math/__mica_scale2.c"))
-    b.push(exact("src/math/__mica_scaled.c"))
-    b.push(wide("src/math/__mica_tiny.c"))
-    b.push(exact("src/math/__mica_expk.c"))
-    b.push(exact("src/math/__mica_logk.c"))
-    b.push(exact("src/math/__mica_log_dd.c"))
-    b.push(exact("src/math/__mica_rem_pio2.c"))
-    b.push(exact("src/math/__mica_sin_k.c"))
-    b.push(exact("src/math/__mica_cos_k.c"))
-    b.push(exact("src/math/__mica_atan_k.c"))
-    b.push(exact("src/math/__mica_asin_k.c"))
-    b.push(exact("src/math/__mica_sqrt_dd.c"))
-    b.push(exact("src/math/__mica_ehalf.c"))
-    b.push(exact("src/math/__mica_log_root.c"))
-    b.push(exact("src/math/__mica_erf_small.c"))
-    b.push(exact("src/math/__mica_erfc_core.c"))
-    b.push(exact("src/math/__mica_rgam.c"))
-    b.push(exact("src/math/__mica_gamma_small.c"))
-    b.push(exact("src/math/__mica_lgamma_big.c"))
-    b.push(exact("src/math/__mica_sinpi.c"))
-    b.push(exact("src/math/__mica_lgamma_neg.c"))
+    b.push(exact("src/math/__yalibc_mul_dd.c"))
+    b.push(exact("src/math/__yalibc_div_dd.c"))
+    b.push(wide("src/math/__yalibc_poly.c"))
+    b.push(wide("src/math/__yalibc_scale2.c"))
+    b.push(exact("src/math/__yalibc_scaled.c"))
+    b.push(wide("src/math/__yalibc_tiny.c"))
+    b.push(exact("src/math/__yalibc_expk.c"))
+    b.push(exact("src/math/__yalibc_logk.c"))
+    b.push(exact("src/math/__yalibc_log_dd.c"))
+    b.push(exact("src/math/__yalibc_rem_pio2.c"))
+    b.push(exact("src/math/__yalibc_sin_k.c"))
+    b.push(exact("src/math/__yalibc_cos_k.c"))
+    b.push(exact("src/math/__yalibc_atan_k.c"))
+    b.push(exact("src/math/__yalibc_asin_k.c"))
+    b.push(exact("src/math/__yalibc_sqrt_dd.c"))
+    b.push(exact("src/math/__yalibc_ehalf.c"))
+    b.push(exact("src/math/__yalibc_log_root.c"))
+    b.push(exact("src/math/__yalibc_erf_small.c"))
+    b.push(exact("src/math/__yalibc_erfc_core.c"))
+    b.push(exact("src/math/__yalibc_rgam.c"))
+    b.push(exact("src/math/__yalibc_gamma_small.c"))
+    b.push(exact("src/math/__yalibc_lgamma_big.c"))
+    b.push(exact("src/math/__yalibc_sinpi.c"))
+    b.push(exact("src/math/__yalibc_lgamma_neg.c"))
     b.push(exact("src/math/exp.c"))
     b.push(exact("src/math/exp2.c"))
     b.push(exact("src/math/expm1.c"))
@@ -720,22 +720,22 @@ libc_transcendental_sources() -> Buf[CSource]
     b.push(exact("src/math/erfc.c"))
     b.push(exact("src/math/lgamma.c"))
     b.push(exact("src/math/tgamma.c"))
-    b.push(small("src/math/small/__mica_small_scaled.c"))
-    b.push(small("src/math/small/__mica_small_sqrt.c"))
-    b.push(small("src/math/small/__mica_small_em1.c"))
-    b.push(small("src/math/small/__mica_small_expk.c"))
-    b.push(small("src/math/small/__mica_small_logk.c"))
-    b.push(small("src/math/small/__mica_small_ylogx.c"))
-    b.push(small("src/math/small/__mica_small_rem_pio2.c"))
-    b.push(small("src/math/small/__mica_small_rem_big.c"))
-    b.push(small("src/math/small/__mica_small_sin_k.c"))
-    b.push(small("src/math/small/__mica_small_cos_k.c"))
-    b.push(small("src/math/small/__mica_small_atan.c"))
-    b.push(small("src/math/small/__mica_small_asin_k.c"))
-    b.push(small("src/math/small/__mica_small_erfc_k.c"))
-    b.push(small("src/math/small/__mica_small_rgam.c"))
-    b.push(small("src/math/small/__mica_small_lgamma_big.c"))
-    b.push(small("src/math/small/__mica_small_sinpi.c"))
+    b.push(small("src/math/small/__yalibc_small_scaled.c"))
+    b.push(small("src/math/small/__yalibc_small_sqrt.c"))
+    b.push(small("src/math/small/__yalibc_small_em1.c"))
+    b.push(small("src/math/small/__yalibc_small_expk.c"))
+    b.push(small("src/math/small/__yalibc_small_logk.c"))
+    b.push(small("src/math/small/__yalibc_small_ylogx.c"))
+    b.push(small("src/math/small/__yalibc_small_rem_pio2.c"))
+    b.push(small("src/math/small/__yalibc_small_rem_big.c"))
+    b.push(small("src/math/small/__yalibc_small_sin_k.c"))
+    b.push(small("src/math/small/__yalibc_small_cos_k.c"))
+    b.push(small("src/math/small/__yalibc_small_atan.c"))
+    b.push(small("src/math/small/__yalibc_small_asin_k.c"))
+    b.push(small("src/math/small/__yalibc_small_erfc_k.c"))
+    b.push(small("src/math/small/__yalibc_small_rgam.c"))
+    b.push(small("src/math/small/__yalibc_small_lgamma_big.c"))
+    b.push(small("src/math/small/__yalibc_small_sinpi.c"))
     b.push(small("src/math/small/exp.c"))
     b.push(small("src/math/small/exp2.c"))
     b.push(small("src/math/small/expm1.c"))
@@ -762,27 +762,27 @@ libc_transcendental_sources() -> Buf[CSource]
     b.push(small("src/math/small/erfc.c"))
     b.push(small("src/math/small/lgamma.c"))
     b.push(small("src/math/small/tgamma.c"))
-    b.push(core("src/math/__mica_scaledf.c"))
-    b.push(core("src/math/__mica_tinyf.c"))
-    b.push(core("src/math/__mica_kindf.c"))
-    b.push(core("src/math/__mica_mul_ff.c"))
-    b.push(core("src/math/__mica_div_ff.c"))
-    b.push(core("src/math/__mica_sqrt_ff.c"))
-    b.push(core("src/math/__mica_expf_k.c"))
-    b.push(core("src/math/__mica_logf_k.c"))
-    b.push(core("src/math/__mica_rem_pio2f.c"))
-    b.push(core("src/math/__mica_sinf_k.c"))
-    b.push(core("src/math/__mica_cosf_k.c"))
-    b.push(core("src/math/__mica_atanf_k.c"))
-    b.push(core("src/math/__mica_asinf_k.c"))
-    b.push(core("src/math/__mica_ehalff.c"))
-    b.push(core("src/math/__mica_log_rootf.c"))
-    b.push(core("src/math/__mica_erff_k.c"))
-    b.push(core("src/math/__mica_erfcf_k.c"))
-    b.push(core("src/math/__mica_rgamf.c"))
-    b.push(core("src/math/__mica_gammaf_small.c"))
-    b.push(core("src/math/__mica_lgammaf_big.c"))
-    b.push(core("src/math/__mica_lgammaf_neg.c"))
+    b.push(core("src/math/__yalibc_scaledf.c"))
+    b.push(core("src/math/__yalibc_tinyf.c"))
+    b.push(core("src/math/__yalibc_kindf.c"))
+    b.push(core("src/math/__yalibc_mul_ff.c"))
+    b.push(core("src/math/__yalibc_div_ff.c"))
+    b.push(core("src/math/__yalibc_sqrt_ff.c"))
+    b.push(core("src/math/__yalibc_expf_k.c"))
+    b.push(core("src/math/__yalibc_logf_k.c"))
+    b.push(core("src/math/__yalibc_rem_pio2f.c"))
+    b.push(core("src/math/__yalibc_sinf_k.c"))
+    b.push(core("src/math/__yalibc_cosf_k.c"))
+    b.push(core("src/math/__yalibc_atanf_k.c"))
+    b.push(core("src/math/__yalibc_asinf_k.c"))
+    b.push(core("src/math/__yalibc_ehalff.c"))
+    b.push(core("src/math/__yalibc_log_rootf.c"))
+    b.push(core("src/math/__yalibc_erff_k.c"))
+    b.push(core("src/math/__yalibc_erfcf_k.c"))
+    b.push(core("src/math/__yalibc_rgamf.c"))
+    b.push(core("src/math/__yalibc_gammaf_small.c"))
+    b.push(core("src/math/__yalibc_lgammaf_big.c"))
+    b.push(core("src/math/__yalibc_lgammaf_neg.c"))
     b.push(core("src/math/expf.c"))
     b.push(core("src/math/exp2f.c"))
     b.push(core("src/math/expm1f.c"))
@@ -814,26 +814,26 @@ libc_transcendental_sources() -> Buf[CSource]
 end libc_transcendental_sources
 
 // The core's own C for the members a port may supply its own way (`docs/libc.md` § Porting):
-// `__mica_float_hook` as an ordinary reference to the floating formatter, which links it with
-// `__format`, and `__mica_scan_hook` likewise to scanf's floating conversions, linked with
-// `__mica_scan`, `__mica_wscan_hook` to the wscanf family's, linked with `__mica_wscan`;
-// `__mica_wide_hook` and `__mica_scan_wide_hook` the same for the two families' wide conversions; the
-// formatter's inner loops `__mica_halve12` and `__mica_quadruple`; and strtod's,
-// `__mica_big_mul10`, `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half`.
+// `__yalibc_float_hook` as an ordinary reference to the floating formatter, which links it with
+// `__format`, and `__yalibc_scan_hook` likewise to scanf's floating conversions, linked with
+// `__yalibc_scan`, `__yalibc_wscan_hook` to the wscanf family's, linked with `__yalibc_wscan`;
+// `__yalibc_wide_hook` and `__yalibc_scan_wide_hook` the same for the two families' wide conversions; the
+// formatter's inner loops `__yalibc_halve12` and `__yalibc_quadruple`; and strtod's,
+// `__yalibc_big_mul10`, `__yalibc_big_mul125`, `__yalibc_big_sub` and `__yalibc_big_half`.
 libc_replaceable_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
 
-    b.push(core("src/stdio/__mica_float_hook.c"))
-    b.push(core("src/stdio/__mica_scan_hook.c"))
-    b.push(core("src/stdio/__mica_wide_hook.c"))
-    b.push(core("src/stdio/__mica_scan_wide_hook.c"))
-    b.push(core("src/stdio/__mica_wscan_hook.c"))
-    b.push(core("src/stdio/__mica_halve12.c"))
-    b.push(core("src/stdio/__mica_quadruple.c"))
-    b.push(core("src/stdlib/__mica_big_mul10.c"))
-    b.push(core("src/stdlib/__mica_big_mul125.c"))
-    b.push(core("src/stdlib/__mica_big_sub.c"))
-    b.push(core("src/stdlib/__mica_big_half.c"))
+    b.push(core("src/stdio/__yalibc_float_hook.c"))
+    b.push(core("src/stdio/__yalibc_scan_hook.c"))
+    b.push(core("src/stdio/__yalibc_wide_hook.c"))
+    b.push(core("src/stdio/__yalibc_scan_wide_hook.c"))
+    b.push(core("src/stdio/__yalibc_wscan_hook.c"))
+    b.push(core("src/stdio/__yalibc_halve12.c"))
+    b.push(core("src/stdio/__yalibc_quadruple.c"))
+    b.push(core("src/stdlib/__yalibc_big_mul10.c"))
+    b.push(core("src/stdlib/__yalibc_big_mul125.c"))
+    b.push(core("src/stdlib/__yalibc_big_sub.c"))
+    b.push(core("src/stdlib/__yalibc_big_half.c"))
     b
 end libc_replaceable_sources
 
@@ -875,29 +875,29 @@ end libc_port_required_paths
 libc_port_required(target: Target = default_target()) -> Buf[AsmFile] = ports(libc_port_required_paths(target))
 
 // The paths under `libc/` of the Bitty8 port's members that take the place of the core's of the same
-// name (`docs/libc.md` § Porting): `__mica_float_hook`, the word through which `__format` reaches the
+// name (`docs/libc.md` § Porting): `__yalibc_float_hook`, the word through which `__format` reaches the
 // floating formatter by a weak import, so a program printing no floating value links none of it
-// (§ Floating conversions), and `__mica_scan_hook`, the same for scanf's floating conversions
-// (§ Formatted input), and `__mica_wscan_hook` for the wscanf family's; `__mica_wide_hook` and
-// `__mica_scan_wide_hook`, the same for the two families'
+// (§ Floating conversions), and `__yalibc_scan_hook`, the same for scanf's floating conversions
+// (§ Formatted input), and `__yalibc_wscan_hook` for the wscanf family's; `__yalibc_wide_hook` and
+// `__yalibc_scan_wide_hook`, the same for the two families'
 // wide conversions, so a program converting no wide character links none of them (§ Formatted output,
-// § Formatted input); `__mica_halve12` and `__mica_quadruple`, the formatter's inner loops; and
-// `__mica_big_mul10`, `__mica_big_mul125`, `__mica_big_sub` and `__mica_big_half`, strtod's (§ strtod)
+// § Formatted input); `__yalibc_halve12` and `__yalibc_quadruple`, the formatter's inner loops; and
+// `__yalibc_big_mul10`, `__yalibc_big_mul125`, `__yalibc_big_sub` and `__yalibc_big_half`, strtod's (§ strtod)
 // — the loops in assembly, which costs the same at either width of `int`.
 libc_port_override_paths() -> Buf[string]
     var p: Buf[string] = buf()
 
-    p.push("arch/bitty8/src/__mica_float_hook.s")
-    p.push("arch/bitty8/src/__mica_scan_hook.s")
-    p.push("arch/bitty8/src/__mica_wide_hook.s")
-    p.push("arch/bitty8/src/__mica_scan_wide_hook.s")
-    p.push("arch/bitty8/src/__mica_wscan_hook.s")
-    p.push("arch/bitty8/src/__mica_halve12.s")
-    p.push("arch/bitty8/src/__mica_quadruple.s")
-    p.push("arch/bitty8/src/__mica_big_mul10.s")
-    p.push("arch/bitty8/src/__mica_big_mul125.s")
-    p.push("arch/bitty8/src/__mica_big_sub.s")
-    p.push("arch/bitty8/src/__mica_big_half.s")
+    p.push("arch/bitty8/src/__yalibc_float_hook.s")
+    p.push("arch/bitty8/src/__yalibc_scan_hook.s")
+    p.push("arch/bitty8/src/__yalibc_wide_hook.s")
+    p.push("arch/bitty8/src/__yalibc_scan_wide_hook.s")
+    p.push("arch/bitty8/src/__yalibc_wscan_hook.s")
+    p.push("arch/bitty8/src/__yalibc_halve12.s")
+    p.push("arch/bitty8/src/__yalibc_quadruple.s")
+    p.push("arch/bitty8/src/__yalibc_big_mul10.s")
+    p.push("arch/bitty8/src/__yalibc_big_mul125.s")
+    p.push("arch/bitty8/src/__yalibc_big_sub.s")
+    p.push("arch/bitty8/src/__yalibc_big_half.s")
     p
 end libc_port_override_paths
 
@@ -925,7 +925,7 @@ end libc_asm_members
 // The functions a library built for a binary32 `double` (`-mdouble=32`) defines as a float one under a
 // second name, each with that one, the binary64 sources left out (`CSource.binary64`): each `double`
 // function of `math.h` is its `f` one (`sin` is `sinf`), `strtod` is `strtof` and `wcstod` `wcstof`, a binary32 `double`
-// being passed and returned as a `float` is; `__mica_fpclassify` and `__mica_signbit`, which
+// being passed and returned as a `float` is; `__yalibc_fpclassify` and `__yalibc_signbit`, which
 // `math.h`'s macros no longer reach, are their float ones; `nexttowardf` is `nextafterf`, the `long
 // double` being binary32 too; and every name of `ALIASES` is the float function its target becomes
 // (`sinl` is `sinf`, `ldexp` `scalbnf`, `strtold` `strtof`, `wcstold` `wcstof`).
@@ -937,7 +937,7 @@ double32_aliases() -> Buf[(string, string)]
         for s in list
             val stem = s.name[0..<s.name.len - 2]
 
-            if s.binary64 && s.tier != MathTier.Small && (!stem.starts_with("__mica_") || stem == "__mica_fpclassify" || stem == "__mica_signbit") then
+            if s.binary64 && s.tier != MathTier.Small && (!stem.starts_with("__yalibc_") || stem == "__yalibc_fpclassify" || stem == "__yalibc_signbit") then
                 dropped.push(stem)
 
     val narrow = (n: string) -> if n == "strtod" then "strtof" elif n == "wcstod" then "wcstof" elif n == "nexttowardf" then "nextafterf"
@@ -1000,7 +1000,7 @@ libc_compiled(s: CSource, optimize: bool = true, debug: bool = false, target: Ta
 
     files.add(s.name, s.text)
 
-    for p in LIBC_INTERNAL_HEADERS do files.add(file_name(p).unwrap(), mica_text(p))
+    for p in LIBC_INTERNAL_HEADERS do files.add(file_name(p).unwrap(), yalibc_text(p))
 
     for i in 0..<h.len() do files.add(s"include/${h[i].name}", h[i].text)
 
