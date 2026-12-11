@@ -409,6 +409,29 @@ C99 reserves them already (§7.1.3), and clang takes them there.
   has one must have one on its definition (p7) — the definition with an initializer, or the last
   tentative one — clang's `'_Alignas' must be specified on definition if it is specified on any
   declaration`. As no type is aligned past 1, no specifier asks for less than its object's (p4).
+- **`_Generic(e, type: e1, …, default: e0)`** (§6.5.1.1) chooses one association by the type of
+  `e`, which is never evaluated, taken after lvalue conversion (C17's reading, DR 481): no qualifiers,
+  an array a pointer to its first element, a function a pointer to it, a bit-field its declared type.
+  A cast and a call have unqualified types already (DR 423), so `(const int)1` and a call of a
+  function returning `const int` choose `int`. Plain `char`, `signed char` and `unsigned char` are
+  three types, `-fsigned-char` or not; an enum is compatible with its integer type (`unsigned int`
+  unless an enumerator is negative), so it chooses an association of that type and the two may not
+  stand in one selection; `long double` is its own type under `-mdouble=32` too. The selection is the
+  chosen expression as it is (p3): its type unconverted (`sizeof` of a chosen array is the array's),
+  an lvalue or a function designator when it is one, and a constant, an address constant or a null
+  pointer constant when it is one, so it serves in an array size, a `case` label, an enumerator, a
+  bit-field's width, `_Static_assert` and a static initializer; a floating constant it chooses, cast
+  at once, makes an integer constant expression, as clang has it. Only the chosen association is
+  evaluated; every association's expression is checked. The constraints are clang's errors at the
+  association's type name: two compatible types (`type 'unsigned int' in generic association
+  compatible with previously specified type 'enum e'`), a type that is incomplete (`type 'void' in
+  generic association incomplete`), not an object type or variably modified, and a second `default`;
+  at the controlling expression, a type no association is compatible with and no `default`
+  (`controlling expression type 'double' not compatible with any generic association type`), or one
+  two are (`int (*)[]` with `int (*)[3]` and `int (*)[4]`). A qualified or array association type,
+  which nothing can choose, draws clang's `-Wunreachable-code-generic-assoc` warning. A string
+  literal a selection chooses does not initialize a character array (§6.7.9p14 asks for the literal);
+  clang takes it. Every edition takes `_Generic`.
 - **A typedef may be redefined** in its scope as the same type (§6.7p3): the same type however
   spelled, qualifiers included, a function's parameters compared without their own qualifiers.
   Another type is clang's `typedef redefinition with different types ('long' vs 'int')`, the new type
@@ -434,7 +457,8 @@ C99 reserves them already (§7.1.3), and clang takes them there.
   braces left out (§6.7.9p20), and a `.m` reaching into it goes on, for the items after it, from the
   member after `m` (§6.7.9p17 — as `.in.x = 1, 2` goes on with `in.y`, in every edition).
 
-C17's corrections met: DR 411 (`__STDC_VERSION__`), DR 412 (`#elif` in a group already taken), DR 448
+C17's corrections met: DR 411 (`__STDC_VERSION__`), DR 412 (`#elif` in a group already taken), DR 423
+(a cast or a call has an unqualified type), DR 481 (`_Generic`'s lvalue conversion), DR 448
 (an unknown directive in a skipped group is skipped), DR 464 (`#line`), DR 466 (a `for` clause's
 declarations, `_Static_assert` among them), DR 489 (`sizeof` and `_Alignof` of a non-VLA operand in an
 integer constant expression), DR 413 (`.t = x, .t.l = 41` keeps the rest of `x` in `t`: implicit
@@ -442,7 +466,7 @@ initialization overrides no explicit one), DR 492, 496, 499 and 502 (anonymous m
 DR 483 leaves the line `__LINE__` gives inside a macro invocation spread
 over lines unspecified: b8cc's is the line of the macro's name, clang's that of the closing
 parenthesis. The rest of C11 is refused, each where it is written: `_Atomic` (`'_Atomic' is not
-supported yet`), `_Thread_local`, `_Generic` and `_Complex` types;
+supported yet`), `_Thread_local` and `_Complex` types;
 `_Imaginary` is not supported at all (Annex G is optional). Unicode literals (`u8"…"`, `u"…"`,
 `U'…'`) are not read yet: `u"x"` is the identifier `u` before a string.
 
@@ -1281,8 +1305,9 @@ Each of these is a diagnostic, never a misreading.
 | --- | --- |
 | an unknown directive (`#warning`, `# 33 "x.c"`) | `unknown preprocessing directive '#warning'` |
 | `_Complex` (not yet), `_Imaginary` (not at all: Annex G is optional) | `'_Complex' types are not supported yet`, `'_Imaginary' types are not supported` |
-| `_Atomic` as a qualifier or a specifier, `_Thread_local`, `_Generic` | `'_Atomic' is not supported yet` |
+| `_Atomic` as a qualifier or a specifier, `_Thread_local` | `'_Atomic' is not supported yet` |
 | an anonymous struct ending in a flexible array member inside a union (which clang takes) | `an anonymous struct ending in a flexible array member must be the last member of a struct` |
+| a character array initialized by a string literal a `_Generic` chooses (§6.7.9p14 asks for the literal; clang takes it) | `the array type 'char [4]' needs a braced initializer` |
 | an alignment past 1 (an extended one, C11 §6.2.8p3) | `an alignment of 2 bytes is not supported yet: every object is aligned to 1` |
 | `_Alignof` of an expression (GNU's form, which `-pedantic-errors` refuses) | `'_Alignof' applied to an expression is a GNU extension` |
 | the GNU designator range `[a ... b] =` | `designator ranges '[a ... b]' are not supported` |
@@ -1356,7 +1381,8 @@ what clang said, captured once and written in:
   accepts it), `assert_check_error` (clang refuses it too), `assert_bitty8_refuses` (clang accepts it;
   the refusal is Bitty8 C's own) and `assert_varargs_error` (accepted, but flagged under
   `-Werror=varargs`). `assert_type`, `assert_value` and `assert_offset` hold the checker to the type,
-  value and packed offset clang's `_Generic`, `_Static_assert` and `__builtin_offsetof` confirmed. A
+  value and packed offset clang's `_Generic`, `_Static_assert` and `__builtin_offsetof` confirmed, and
+  `assert_type` holds b8cc's own `_Generic` to the same type, through a `_Static_assert` of it. A
   diagnostic clang also gives is held to its words and place as clang gave them (`-Wvarargs`'s eight
   lines, the qualified type's at the type name's first token where clang's is past `const `).
 - **Prints** (`tests_parse.sysl`, `tests_corpus.sysl`): every print is a literal, and every literal was

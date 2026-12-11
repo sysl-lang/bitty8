@@ -221,6 +221,7 @@ impl Gen
                     Some(p) -> Some(moved(p, k * self.size(self.type_of(e))))
                     None -> None
             StrLit(bytes, wide) -> Some(Place.Static(self.string_label(bytes, wide), 0))
+            Generic(_, _) -> self.place_of(self.c.checker.selected(e))
             _ -> None
     end place_of
 
@@ -268,6 +269,7 @@ impl Gen
 
                 self.init_frame(off, t, init)
                 self.place_addr(Place.Frame(off))
+            Generic(_, _) -> self.addr(self.c.checker.selected(e))
             _ -> self.gen(e)
     end addr
 
@@ -445,6 +447,9 @@ impl Gen
                 self.c.checker.type_names.get(e.kind) match
                     Some((ty, _, _)) -> self.gen_size(ty)
                     None -> ()
+            // The chosen association alone is evaluated; the controlling expression never is
+            // (C11 §6.5.1.1p3).
+            Generic(_, _) -> out.push(Step.Value(self.c.checker.selected(e)))
             _ -> ()
     end value
 
@@ -1102,7 +1107,7 @@ impl Gen
             self.push_d()
             pushed += 2
 
-        val direct = callee.kind match
+        val direct = self.c.checker.selected(callee).kind match
             Name(name) -> if is_func(self.type_of(callee)) then Some(name) else None
             _ -> None
 

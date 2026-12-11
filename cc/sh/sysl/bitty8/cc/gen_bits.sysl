@@ -47,6 +47,7 @@ impl Gen
     bit_member(self, e: Expr) -> Option[Member]
         val (base, name, arrow) = e.kind match
             Member(b, n, a) -> (b, n, a)
+            Generic(_, _) -> return self.bit_member(self.c.checker.selected(e))
             _ -> return None
         val t = if arrow then pointee(self.rtype(base)) else self.type_of(base)
         val id = t.kind match
