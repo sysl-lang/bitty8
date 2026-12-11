@@ -1051,7 +1051,7 @@ of an infinity, asin and acos past 1, acosh below 1, atanh past 1, and tgamma of
 or -∞; **ERANGE** for the poles — log, log2 and log10 of ±0, log1p(-1), pow of ±0 to a negative power,
 atanh(±1), lgamma of a non-positive integer and tgamma(±0) — for overflow, and for underflow. atan2
 of two zeros is Annex F's value with no error (C99 allows a domain error). A NaN operand is no error;
-pow(1, y) and pow(x, ±0) are 1 even for a NaN, and hypot(±∞, NaN) is +∞.
+pow(1, y) and pow(x, ±0) are 1 even for a NaN, hypot(±∞, NaN) is +∞, and hypot(x, ±0) is |x|, so two zeros of either sign give +0.
 
 **Cost**, in instructions for one call of the double function at an ordinary argument, at either
 width of `int` (within 1%): exp 61 000, exp2 85 000, expm1 66 000, log 86 000, log2 101 000, log10
@@ -2832,7 +2832,7 @@ they used the operations on D (`SHL D`, `ADD D`, `CMP D`, `SUB D`, `DEC [SP+o]`)
 | **total** | | | | | **21735 (22793)** |
 
 The double transcendental functions, with the pass (`lib_the_peephole_pass_shrinks_the_library` prints
-each without it; together 49296 bytes, so the pass takes some 4.6%), `.text` only — their tables, in
+each without it; together 49351 bytes, so the pass takes some 4.6%), `.text` only — their tables, in
 `.rodata`, are `__mica_expk`'s 512 bytes, `__mica_logk`'s 980, `__mica_rem_pio2`'s 146, `__mica_atan_k`'s 400
 and the polynomials' coefficients, 8 bytes each:
 
@@ -2840,7 +2840,7 @@ and the polynomials' coefficients, 8 bytes each:
 | --- | --- | --- | --- | --- | --- |
 | `__mica_mul_dd`, `__mica_div_dd` | 475, 527 | `exp`, `exp2`, `expm1` | 462, 701, 683 | each `…l` (aliases) | 3 |
 | `__mica_poly`, `__mica_scale2` | 156, 186 | `log`, `log2`, `log10`, `log1p` | 300, 706, 817, 628 | | |
-| `__mica_scaled`, `__mica_tiny` | 358, 106 | `pow`, `cbrt`, `hypot` | 2372, 1025, 1745 | | |
+| `__mica_scaled`, `__mica_tiny` | 358, 106 | `pow`, `cbrt`, `hypot` | 2372, 1025, 1799 | | |
 | `__mica_expk`, `__mica_logk`, `__mica_log_dd` | 848, 1811, 530 | `sin`, `cos`, `tan` | 562, 558, 705 | | |
 | `__mica_rem_pio2` | 2972 | `asin`, `acos`, `atan`, `atan2` | 936, 1281, 508, 2994 | | |
 | `__mica_sin_k`, `__mica_cos_k` | 323, 610 | `sinh`, `cosh`, `tanh` | 734, 1113, 1260 | | |
@@ -2849,11 +2849,11 @@ and the polynomials' coefficients, 8 bytes each:
 | `__mica_erf_small`, `__mica_erfc_core` | 373, 1172 | `lgamma`, `tgamma` | 1241, 1276 | | |
 | `__mica_rgam`, `__mica_gamma_small` | 1042, 1047 | | | | |
 | `__mica_lgamma_big`, `__mica_sinpi`, `__mica_lgamma_neg` | 1058, 618, 1086 | | | | |
-| **total** | | | | | **47028 (49296)** |
+| **total** | | | | | **47082 (49351)** |
 
 A program calling `exp` links 2010 bytes of their C (its budget 2752), `sin` 5204 (7680), `pow` 6736
 (11008), and every one of them, which no single program can — it would not fit the 64 KB machine —
-47028 (73728). Each also links `__mica_pack` and `__mica_unpack` for its scalings and `sqrt` or `floor`
+47082 (73728). Each also links `__mica_pack` and `__mica_unpack` for its scalings and `sqrt` or `floor`
 where it uses them.
 
 The float transcendental functions (§ The float forms), with the pass and without; their tables, in
@@ -2864,7 +2864,7 @@ The float transcendental functions (§ The float forms), with the pass and witho
 | --- | --- | --- | --- |
 | `__mica_scaledf`, `__mica_tinyf`, `__mica_kindf` | 368 (377), 76 (81), 281 (300) | `expf`, `exp2f`, `expm1f` | 306 (308), 425 (435), 758 (763) |
 | `__mica_mul_ff`, `__mica_div_ff`, `__mica_sqrt_ff` | 269 (287), 441 (443), 310 (312) | `logf`, `log2f`, `log10f`, `log1pf` | 208 (210), 322 (324) each, 391 (395) |
-| `__mica_expf_k`, `__mica_logf_k` | 393 (415), 1520 (1571) | `powf`, `cbrtf`, `hypotf` | 1458 (1476), 808 (842), 1198 (1224) |
+| `__mica_expf_k`, `__mica_logf_k` | 393 (415), 1520 (1571) | `powf`, `cbrtf`, `hypotf` | 1458 (1476), 808 (842), 1227 (1253) |
 | `__mica_rem_pio2f` | 1333 (1469) | `sinf`, `cosf`, `tanf` | 382 (389), 342 (352), 1195 (1212) |
 | `__mica_sinf_k`, `__mica_cosf_k` | 247 (249), 376 (386) | `asinf`, `acosf`, `atanf`, `atan2f` | 593 (599), 738 (746), 271 (275), 1053 (1079) |
 | `__mica_atanf_k`, `__mica_asinf_k` | 1116 (1134), 185 (187) | `sinhf`, `coshf`, `tanhf` | 404 (408), 191 (195), 863 (873) |
@@ -2872,11 +2872,11 @@ The float transcendental functions (§ The float forms), with the pass and witho
 | `__mica_erff_k`, `__mica_erfcf_k` | 198 (201), 1259 (1292) | `erff`, `erfcf` | 580 (588), 715 (725) |
 | `__mica_rgamf`, `__mica_gammaf_small` | 487 (508), 744 (766) | `lgammaf`, `tgammaf` | 1706 (1722), 849 (857) |
 | `__mica_lgammaf_big`, `__mica_lgammaf_neg` | 844 (853), 1086 (1099) | | |
-| **total** | | | **29684 (30358)** |
+| **total** | | | **29713 (30387)** |
 
 A program calling `expf` links 1689 bytes of the float functions' C (its budget 2304) — `expf`,
 `__mica_expf_k`, `__mica_scaledf` and `__mica_packf` — `sinf` 2683 (3328), `powf` 4911 (6272), and every
-float member of `math.h`, the exact ones of the table above with these, comes to 37869 (45952).
+float member of `math.h`, the exact ones of the table above with these, comes to 37984 (45952).
 Each also links `sqrtf`, `__mica_integralf` or `__mica_packf` where it uses them.
 
 The library's C comes to 141937 bytes, 151588 without the pass, and its assembly to 631 more, which

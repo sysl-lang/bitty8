@@ -369,6 +369,8 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do println(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     println(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
+    // 194444 and 78757 from 194360 and 78757 when `hypot` and `hypotf` came to answer +0 for two zeros
+    // of either sign (one test of the larger magnitude against 0 each: 84 bytes without the pass).
     // 194360 and 78757 from 193118 and 77515 when mica took `uchar.h` (`mbrtoc16`, `c16rtomb`,
     // `mbrtoc32` and `c32rtomb`: 306 bytes without the pass) and `threads.h` (26 members, 710 bytes with
     // the pass, 936 without).
@@ -401,7 +403,7 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 194360)
+    assert_eq(off, 194444)
     assert_eq(off_int, 78757)
     assert(on_int * 10 <= off_int * 9)
 

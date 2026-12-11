@@ -55,7 +55,7 @@ mica_every_program_prints_what_its_files_say()
 // How many programs mica's host runner runs (`libc/tests/host/run.sysl`, `libc/tests/README.md` § The
 // host runner): those of the areas needing what b8cc lacks, compiled by the host's clang over mica's
 // own headers and members and run natively, and mathhost/'s float members at a 64-bit long.
-val MICA_HOST_PROGRAMS: usize = 7
+val MICA_HOST_PROGRAMS: usize = 12
 
 // The host runner, run from mica's root as a person runs it, passes every program, and runs as many
 // as it did.
