@@ -223,7 +223,8 @@ its root starts with and ends with (`<name>.files/`, `<name>.after/`), a refusal
 (`.nocompile`, or a width's own), its output with a binary32 `double` (`.double32.out`) or a signed
 plain `char` (`.signed-char.out`) where it is run that way too, and the calendar time it runs at
 (`.time`); the headers at the top of `tests/` (`test.h`, the `*_prelude.h` files) are the programs'
-helpers. An area with a `host-links` file (`complex/`) needs what b8cc lacks and is mica's **host
+helpers. An area with a `host-links` file (`complex/`, which needs what b8cc lacks, and `mathhost/`, the
+float members at an LP64 host's 64-bit `long`, its `.out` files what Bitty8 prints) is mica's **host
 runner**'s alone (`libc/tests/README.md` § The host runner): host clang compiles it over mica's own
 headers and members and runs it natively; Bitty8's runner skips it, and `tests_mica.sysl`'s
 `mica_the_host_runner_passes_every_program` runs the host runner and pins its count of programs
