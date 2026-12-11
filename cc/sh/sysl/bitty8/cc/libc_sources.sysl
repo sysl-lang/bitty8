@@ -114,7 +114,7 @@ private header_name(path: string) -> string = path[path.index_of("include/").unw
 // The library's public headers for a sysroot configured by `c`, by their names under `include/`: the
 // core's (`libc/include/`) and the port's (`libc/arch/bitty8/include/`: `errno.h`, `setjmp.h`,
 // `fcntl.h` and `sys/b8stubs.h`, whose values are Bitty8's; the core's `sys/stat.h` beside `fcntl.h`). `limits.h`, `stdint.h`, `inttypes.h`, `stddef.h`,
-// `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h`, `strings.h`, `search.h`, `unistd.h`, `regex.h`, `uchar.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
+// `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h`, `strings.h`, `search.h`, `unistd.h`, `regex.h`, `uchar.h`, `sys/types.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
 // (`header_values`), and `b8config.h` is `c` itself (`config_header`); the rest are as they are in the
 // tree. The library is compiled over the same headers it is installed with (`libc_compiled`).
 libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
@@ -161,6 +161,11 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/stdnoreturn.h"))
     h.push(template("include/uchar.h"))
     h.push(header("include/threads.h"))
+    h.push(template("include/sys/types.h"))
+    h.push(header("include/sys/un.h"))
+    h.push(header("include/netinet/tcp.h"))
+    h.push(header("include/cpio.h"))
+    h.push(header("include/tar.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -493,7 +498,9 @@ end libc_multibyte_sources
 // over the system stubs: `unistd.h`'s read, write, close, lseek, isatty and unlink, `fcntl.h`'s open and
 // creat, `stdio.h`'s fileno and fdopen, and the clocks and sleeps (§ Clocks and sleeping): `time.h`'s
 // clock_gettime, clock_getres, clock_nanosleep, nanosleep and timespec_get, the clock reading and the
-// wait they share (`__yalibc_clock`, `__yalibc_wait_until`, a port hook), and `unistd.h`'s sleep; and
+// wait they share (`__yalibc_clock`, `__yalibc_wait_until`, a port hook), and `unistd.h`'s sleep;
+// `unistd.h`'s configuration (§ Configuration): sysconf, pathconf and fpathconf over the table they share
+// (`__yalibc_pathconf`), and confstr; and
 // `sys/stat.h`'s fstat, stat and lstat over the status a port hook gives (§ File status: `__yalibc_fstat`).
 libc_posix_sources() -> Buf[CSource]
     var b: Buf[CSource] = buf()
@@ -538,6 +545,8 @@ libc_posix_sources() -> Buf[CSource]
         b.push(core(s"src/time/${name}.c"))
 
     b.push(core("src/unistd/sleep.c"))
+
+    for name in ["sysconf", "__yalibc_pathconf", "pathconf", "fpathconf", "confstr"] do b.push(core(s"src/unistd/${name}.c"))
 
     for name in ["__yalibc_fstat", "fstat", "stat", "lstat"] do b.push(core(s"src/sys/${name}.c"))
 
