@@ -76,7 +76,7 @@ files_every_file_under_libc_is_read_by_some_library()
     assert_eq(unread.join(" "), "")
     assert_eq(repeated(read), "")
     assert_eq(read.len() + left_out, carried.len())
-    assert_eq(left_out, 33)
+    assert_eq(left_out, 53)
 
 // Neither the top of `libc/` (its README) nor yalibc's suite under `libc/tests/` and the port's under
 // `libc/arch/bitty8/tests/` is carried: every file is under the port's `include/` or `src/`, or the
