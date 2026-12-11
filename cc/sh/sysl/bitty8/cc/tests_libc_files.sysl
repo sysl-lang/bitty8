@@ -52,19 +52,31 @@ private repeated(names: Buf[string]) -> string
     twice.join(" ")
 end repeated
 
+// What of mica's Bitty8 leaves out on purpose: `complex.h` and its functions, which need complex types
+// b8cc does not have (it defines `__STDC_NO_COMPLEX__`; `docs/libc.md` § Headers and scope).
+private val NOT_BUILT = ["include/complex.h", "src/complex/"]
+
 @test
 files_every_file_under_libc_is_read_by_some_library()
     val read = libc_files_read()
     var unread: Buf[string] = buf()
+    var left_out = 0
 
     val carried = mica_paths()
 
     for p in carried
-        if !read.contains(p) then unread.push(p)
+        var out = false
+
+        for n in NOT_BUILT
+            if p.starts_with(n) then out = true
+
+        if out then left_out += 1
+        else if !read.contains(p) then unread.push(p)
 
     assert_eq(unread.join(" "), "")
     assert_eq(repeated(read), "")
-    assert_eq(read.len(), carried.len())
+    assert_eq(read.len() + left_out, carried.len())
+    assert_eq(left_out, 31)
 
 // Neither the top of `libc/` (its README) nor mica's suite under `libc/tests/` and the port's under
 // `libc/arch/bitty8/tests/` is carried: every file is under the port's `include/` or `src/`, or the

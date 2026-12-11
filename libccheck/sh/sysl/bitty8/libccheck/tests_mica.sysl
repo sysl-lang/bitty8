@@ -5,6 +5,8 @@ module sh.sysl.bitty8.libccheck
 // over suites written here.
 
 import sysl.buf.{Buf, buf}
+import sysl.fs.exists
+import sysl.process.{Status, capture}
 import sysl.text.from_utf8_unchecked
 import cc.sh.sysl.bitty8.cc.test_files
 
@@ -49,6 +51,30 @@ mica_every_program_prints_what_its_files_say()
 
     assert_eq(failures.join("\n"), "")
     assert_eq(runs, MICA_RUNS)
+
+// How many programs mica's host runner runs (`libc/tests/host/run.sysl`, `libc/tests/README.md` § The
+// host runner): those of the areas needing what b8cc lacks, compiled by the host's clang over mica's
+// own headers and members and run natively.
+val MICA_HOST_PROGRAMS: usize = 1
+
+// The host runner, run from mica's root as a person runs it, passes every program, and runs as many
+// as it did.
+@test
+mica_the_host_runner_passes_every_program()
+    val dir = if exists("../libc/tests/host/run.sysl") then "../libc" else "libc"
+    val r = capture("sysl", ["run", "tests/host/run.sysl"], dir = dir, stderr = true).unwrap()
+
+    assert_eq(s"${r.text}${r.err.unwrap_or("")}", s"mica host tests: ${MICA_HOST_PROGRAMS} programs, 0 failed\n")
+    assert_eq(r.status, Status.Exited(0))
+
+// An area with a `host-links` is the host runner's, as `host/` is: Bitty8's runner reads neither, nor
+// takes a `.host.out` for a file of no kind.
+@test
+mica_the_host_runners_areas_are_not_read()
+    val tests = discover(suite([("a/x.c", "X"), ("a/x.host.out", "H"), ("a/x.out", "O"), ("c/host-links", "complex\n"),
+        ("c/y.c", "_Complex double z;"), ("c/y.out", ""), ("c/z.txt", ""), ("host/run.sysl", "")]).view()).unwrap()
+
+    assert_eq(s"${tests.len()} ${tests[0].name} ${tests[0].out16}", "1 a/x O")
 
 // A suite of `files`, each a path and its text, in the paths' order as `embed_dir` gives them.
 // They are put in that order here, which `find` over the files relies on.

@@ -157,7 +157,7 @@ private number_of(text: string, path: string) -> Result[i64, string]
 end number_of
 
 // Every expectation a test may have, as the suffix after its name, each before any suffix of it.
-val MICA_SUFFIXES = [".int16.out", ".int32.out", ".double32.out", ".signed-char.out", ".merged.out", ".out", ".exit", ".in",
+val MICA_SUFFIXES = [".int16.out", ".int32.out", ".double32.out", ".signed-char.out", ".merged.out", ".host.out", ".out", ".exit", ".in",
     ".time", ".err", ".int16.nocompile", ".int32.nocompile", ".nocompile", ".ttys", ".build"]
 
 // The two directories a test may have beside it: the files its root starts with, and those it must
@@ -181,14 +181,27 @@ private beneath(files: []const Embedded, dir: string) -> Buf[Embedded]
 // build, a name of none or one twice, `math-small` beside a `.double32.out`, a `.signed-char.out`
 // beside a `.double32.out` alone (a program only a binary32 `double` runs), an expectation or
 // a `.files/` or `.after/` with no program beside it, a file of no kind the format knows. `gen/` holds
-// the oracles that write expected outputs, and is not read.
+// the oracles that write expected outputs, `host/` the host runner, and an area with a `host-links` is
+// the host runner's alone (it needs what b8cc lacks, such as complex types): none of them is read. A
+// `.host.out` is the host runner's expectation, and Bitty8's runner leaves it alone.
 discover(files: []const Embedded, prefix: string = "") -> Result[Buf[MicaTest], string]
     var tests: Buf[MicaTest] = buf()
+    var host: Buf[string] = buf()
+
+    for f in files
+        if f.path.ends_with("/host-links") then host.push(f.path[0..<f.path.len - 10])
 
     for f in files
         val p = f.path
 
-        if p.starts_with("gen/") then continue
+        if p.starts_with("gen/") || p.starts_with("host/") then continue
+
+        var hosted = false
+
+        for a in host
+            if p.starts_with(a) then hosted = true
+
+        if hosted then continue
 
         if !p.contains("/")
             if !p.ends_with(".h") && p != "README.md" then return Err(s"${p}: a file of no kind the suite knows")

@@ -56,6 +56,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `stddef.h` | `size_t`, `ptrdiff_t`, `wchar_t` (the unsigned type 16 bits wide, `abi.md` § Data types), `NULL`, `offsetof`; C11's `max_align_t` (§ C11's additions) |
 | `stdalign.h` | C11's `alignas`, `alignof`, `__alignas_is_defined`, `__alignof_is_defined` (§ C11's additions) |
 | `stdnoreturn.h` | C11's `noreturn` (§ C11's additions) |
+| `complex.h` | **not installed.** mica has it (C11 §7.3), but b8cc has no complex types and defines `__STDC_NO_COMPLEX__`, which lets an implementation leave the header out (§6.10.8.3); none of its functions is a member of `libc.b8a`. mica tests it with host clang (§ Testing) |
 | `uchar.h` | C11's `char16_t`, `char32_t`, `size_t`, `mbstate_t`, `mbrtoc16`, `c16rtomb`, `mbrtoc32`, `c32rtomb` (§ Unicode characters) |
 | `threads.h` | C11's threads over the one thread a program has: `thrd_`, `mtx_`, `cnd_`, `tss_` and `call_once`, `thread_local`, `ONCE_FLAG_INIT`, `TSS_DTOR_ITERATIONS` (§ Threads) |
 | `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically, as `signal.h` declares it; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int`, as `wchar.h` and `wctype.h` declare it), `INT8_C` … `UINTMAX_C` |
@@ -222,7 +223,11 @@ its root starts with and ends with (`<name>.files/`, `<name>.after/`), a refusal
 (`.nocompile`, or a width's own), its output with a binary32 `double` (`.double32.out`) or a signed
 plain `char` (`.signed-char.out`) where it is run that way too, and the calendar time it runs at
 (`.time`); the headers at the top of `tests/` (`test.h`, the `*_prelude.h` files) are the programs'
-helpers. Nothing in `tests/` names Bitty8, so another toolchain can run the same suite with a runner
+helpers. An area with a `host-links` file (`complex/`) needs what b8cc lacks and is mica's **host
+runner**'s alone (`libc/tests/README.md` § The host runner): host clang compiles it over mica's own
+headers and members and runs it natively; Bitty8's runner skips it, and `tests_mica.sysl`'s
+`mica_the_host_runner_passes_every_program` runs the host runner and pins its count of programs
+(`MICA_HOST_PROGRAMS`). Nothing in `tests/` names Bitty8, so another toolchain can run the same suite with a runner
 of its own; what is the Bitty8 port's — its stubs, its heap's layout over `_sbrk`, its console, its
 sandbox, its headers' values — is in `libc/arch/bitty8/tests/`, in the same format. Expected values
 the tests used to compute in sysl — `ctype.h`'s classes, the `rand_r` and `drand48` sequences, the
