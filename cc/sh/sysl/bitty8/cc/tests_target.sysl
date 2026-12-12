@@ -714,6 +714,13 @@ private fingerprint(b: Buf[u8]) -> u64
 // The path functions (`docs/libc.md` § Paths): 38
 // new members — `__yalibc_atpath` and the 37 from `access` to `mkdtemp` — and no old one changed, the
 // library's C without the pass growing by exactly their 1722 bytes.
+// The rest of the descriptor functions (`docs/libc.md`
+// § Descriptors): 27 new members — `__yalibc_fd_open`, `dup`, `dup2`, `dup3`, `pipe`, `pipe2`, `pread`,
+// `pwrite`, `ftruncate`, `truncate`, `fsync`, `fdatasync`, `sync`, `posix_close`, `lockf`, `fcntl`,
+// `openat`, `posix_fadvise`, `posix_fallocate`, `__yalibc_umask`, `umask`, `readv`, `writev`,
+// `vdprintf`, `dprintf`, `fseeko`, `ftello` — and of the old ones `open` and `creat` alone changed:
+// `open` serves every flag of fcntl.h and both take off the file mode creation mask, 77 bytes between
+// them without the pass, the library's C without it growing by those and the new members' 2267.
 // TRAINPIN-END
 // Before them, by POSIX's locale objects (`docs/libc.md` § Locale
 // objects): 50 new members (`libc_locale_sources`), and `setlocale` changed to take `LC_MESSAGES` and
@@ -825,7 +832,7 @@ end target_the_default_library_is_unchanged
 // byte against zero (as `setlocale` does), and `nl_langinfo` copies a name's first three letters;
 // `putenv` and `getsubopt` test a byte against zero, `a64l` reads its digits as `unsigned char`, `l64a`
 // and `inet_ntoa` store ASCII, and `inet_addr` orders a digit against ASCII ranges; `__yalibc_atpath` and `realpath`
-// compare a path's characters with '/' and '.', and `mkostemp` stores the digits of its count. The programs above and below run the signed library and are held to host clang's output.
+// compare a path's characters with '/' and '.', and `mkostemp` stores the digits of its count; `openat` compares a path's first byte with '/'. The programs above and below run the signed library and are held to host clang's output.
 @test
 target_the_library_differs_only_where_it_loads_plain_char()
     val sources = libc_c_sources()
@@ -839,7 +846,7 @@ target_the_library_differs_only_where_it_loads_plain_char()
         "vsnprintf.c fgets.c fopen.c perror.c gets.c __yalibc_tmpname.c __yalibc_scan.c __yalibc_assert.c setlocale.c localeconv.c " +
         "__yalibc_localeconv.c asctime.c strftime.c wcrtomb.c wcsrtombs.c __yalibc_scan_wide.c __yalibc_wformat.c __yalibc_wscan.c wcsftime.c " +
         "stpcpy.c stpncpy.c strndup.c strlcpy.c strnlen.c strtok_r.c setenv.c unsetenv.c getdelim.c fmemopen.c inet_pton.c inet_ntop.c " +
-        "basename.c dirname.c fnmatch.c getopt.c fdopen.c confstr.c strptime.c regcomp.c regerror.c " +
+        "basename.c dirname.c fnmatch.c getopt.c fdopen.c confstr.c openat.c strptime.c regcomp.c regerror.c " +
         "newlocale.c nl_langinfo.c " +
         "putenv.c a64l.c l64a.c getsubopt.c inet_addr.c inet_ntoa.c " +
         "__yalibc_atpath.c realpath.c mkostemp.c " +

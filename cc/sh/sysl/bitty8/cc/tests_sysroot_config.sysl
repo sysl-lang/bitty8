@@ -1153,6 +1153,7 @@ config_the_default_sysroot_is_the_old_one()
         "include/strings.h include/endian.h include/sys/socket.h include/netinet/in.h include/arpa/inet.h include/libgen.h include/search.h " +
         "include/fnmatch.h include/unistd.h include/regex.h include/fcntl.h include/sys/stat.h include/stdalign.h include/stdnoreturn.h include/uchar.h include/threads.h include/fenv.h include/sys/types.h include/sys/un.h include/netinet/tcp.h include/cpio.h include/tar.h include/langinfo.h " +
         "include/sys/statvfs.h include/sys/time.h " +
+        "include/sys/uio.h " +
         "include/b8config.h sysroot.conf")
     assert(same_bytes(files[1].bytes, archive_bytes(libc_members())))
     assert(same_bytes(files[2].bytes, write_archive(host_library())))

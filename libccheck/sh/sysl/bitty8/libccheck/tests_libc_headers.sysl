@@ -156,6 +156,11 @@ lib_function_sizes_and_the_budgets()
         "fchownat.c", "fstatat.c", "chmod.c", "fchmod.c", "fchmodat.c", "mkdir.c", "mkdirat.c", "mkfifo.c", "mkfifoat.c",
         "mknod.c", "mknodat.c", "utimensat.c", "futimens.c", "utimes.c", "statvfs.c", "fstatvfs.c", "renameat.c", "realpath.c",
         "mkostemp.c", "mkstemp.c", "mkdtemp.c"]
+    // The rest of the descriptor functions (`docs/libc.md` § Descriptors), their own budget.
+    var fd_total: i64 = 0
+    val fd_set = ["__yalibc_fd_open.c", "dup.c", "dup2.c", "dup3.c", "pipe.c", "pipe2.c", "pread.c", "pwrite.c", "ftruncate.c",
+        "truncate.c", "fsync.c", "fdatasync.c", "sync.c", "posix_close.c", "lockf.c", "fcntl.c", "openat.c", "posix_fadvise.c",
+        "posix_fallocate.c", "__yalibc_umask.c", "umask.c", "readv.c", "writev.c", "vdprintf.c", "dprintf.c", "fseeko.c", "ftello.c"]
     var threads_total: i64 = 0
     var threads_set: Buf[string] = buf()
 
@@ -241,6 +246,8 @@ lib_function_sizes_and_the_budgets()
 
         if path_set.contains(name) then path_total += n
 
+        if fd_set.contains(name) then fd_total += n
+
         if threads_set.contains(name) then threads_total += n
 
         if fenv_set.contains(name) then fenv_total += n
@@ -271,7 +278,7 @@ lib_function_sizes_and_the_budgets()
             math_total += n
         elif regex_set.contains(name) || desc_set.contains(name) || clock_set.contains(name) || stat_set.contains(name) ||
                 threads_set.contains(name) || fenv_set.contains(name) || locobj_set.contains(name) ||
-                path_set.contains(name) then
+                path_set.contains(name) || fd_set.contains(name) then
             ()
         elif posix_names.contains(name) then
             posix_total += n
@@ -368,6 +375,9 @@ lib_function_sizes_and_the_budgets()
     assert(locobj_total < 768)
     println(s"libc size: the path functions ${path_total} bytes")
     assert(path_total < 1664)
+    println(s"libc size: the rest of the descriptor functions ${fd_total} bytes")
+    // 2022 bytes when they were added, of which posix_fallocate 443, readv and writev 185 each.
+    assert(fd_total < 2240)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
@@ -417,6 +427,10 @@ lib_the_peephole_pass_shrinks_the_library()
     // with; `getenv` and `unsetenv` are the size they were).
     // The path functions (docs/libc.md § Paths:
     // `__yalibc_atpath` and the 37 from `access` to `mkdtemp`: 1722 bytes without the pass).
+    // The rest of the descriptor functions
+    // (`docs/libc.md` § Descriptors: 27 new members, 2267 bytes without the pass and 2022 with) and
+    // `open` and `creat` came to take every flag of fcntl.h and the file mode creation mask (77 bytes
+    // without the pass between them).
     // TRAINPIN-END
     // 195858 and 80171 from 194997 and 79310 when yalibc took POSIX.1-2024's locale objects
     // (`libc_locale_sources`' 50 members, and `setlocale` taking `LC_MESSAGES` and "POSIX": 861 bytes
@@ -524,7 +538,11 @@ lib_archive_has_one_member_per_function()
         "tfind.s tdelete.s twalk.s insque.s remque.s fnmatch.s getopt.s optarg.s optind.s opterr.s optopt.s read.s write.s " +
         "close.s lseek.s isatty.s unlink.s open.s creat.s fileno.s fdopen.s __yalibc_clock.s clock_gettime.s clock_getres.s " +
         "__yalibc_wait_until.s clock_nanosleep.s nanosleep.s timespec_get.s sleep.s sysconf.s __yalibc_pathconf.s pathconf.s " +
-        "fpathconf.s confstr.s __yalibc_fstat.s fstat.s stat.s lstat.s gmtime_r.s " +
+        "fpathconf.s confstr.s __yalibc_fstat.s fstat.s stat.s lstat.s " +
+        "__yalibc_fd_open.s dup.s dup2.s dup3.s pipe.s pipe2.s pread.s pwrite.s ftruncate.s truncate.s fsync.s fdatasync.s sync.s " +
+        "posix_close.s lockf.s fcntl.s openat.s posix_fadvise.s posix_fallocate.s __yalibc_umask.s umask.s readv.s writev.s " +
+        "vdprintf.s dprintf.s fseeko.s ftello.s " +
+        "gmtime_r.s " +
         "localtime_r.s timegm.s strptime.s regcomp.s regexec.s regerror.s regfree.s __yalibc_re_vm.s __yalibc_re_bt.s " +
         "environ.s __yalibc_env_put.s __yalibc_env_drop.s putenv.s secure_getenv.s a64l.s l64a.s __yalibc_random.s random.s " +
         "srandom.s initstate.s setstate.s getsubopt.s flockfile.s ftrylockfile.s funlockfile.s getc_unlocked.s " +
