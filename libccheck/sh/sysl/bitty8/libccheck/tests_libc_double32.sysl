@@ -190,7 +190,8 @@ d32_sizes_and_costs_against_the_default()
     assert(narrow_costs[2].bytes < 5888)
     assert(narrow_costs[3].bytes < 4480)
     assert(narrow_costs[4].bytes < 9600)
-    assert(sizes[1].1 < 114688)
+    // 133120 from 114688 when yalibc took POSIX's signals (the -mdouble=32 library's .text 121022).
+    assert(sizes[1].1 < 133120)
     assert(sizes[1].1 < sizes[0].1 && sizes[3].1 < sizes[2].1)
     assert(sets[1] < sets[0] && sets[3] < sets[2])
 end d32_sizes_and_costs_against_the_default
