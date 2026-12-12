@@ -1059,7 +1059,8 @@ alias_member(name: string, target: string) -> AsmFile =
 // The internal headers a library source includes by their bare names, by their paths under `libc/`:
 // the core's `internal/__stdio.h`, `stdlib/__heap.h`, `internal/__fp.h`, `math/__math.h`,
 // `signal/__signal.h`, `time/__time.h`, `stdlib/__rand48.h`, `search/__search.h`, `regex/__regex.h` and
-// `threads/__tss.h`, and the port's `__port.h`.
+// `threads/__tss.h`, the port's `__port.h`, and the core's `internal/__iconv.h`, `internal/__libintl.h`,
+// `internal/__monetary.h` and `internal/__syslog.h`.
 val LIBC_INTERNAL_HEADERS = ["src/internal/__stdio.h", "src/stdlib/__heap.h", "src/internal/__fp.h", "src/math/__math.h",
     "src/signal/__signal.h", "src/time/__time.h", "src/stdlib/__rand48.h", "src/search/__search.h", "src/regex/__regex.h",
     "src/threads/__tss.h", "arch/bitty8/src/__port.h",

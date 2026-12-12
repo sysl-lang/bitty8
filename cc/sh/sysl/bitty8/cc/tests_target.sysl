@@ -702,7 +702,12 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by `unistd.h`'s configuration (`docs/libc.md`
+// numbers, made on purpose. Each was last moved by POSIX.1-2024's text and message headers
+// (`docs/libc.md` § Text and messages) and `wchar.h`'s POSIX functions: 36 new members — the 24 of
+// `libc_text_sources` and `wcpcpy`, `wcpncpy`, `wcsdup`, `wcslcat`, `wcslcpy`, `wcsnlen`, `wcscasecmp`,
+// `wcsncasecmp`, `wcwidth`, `wcswidth`, `mbsnrtowcs` and `wcsnrtombs` — and no old one changed, the
+// library's C without the pass growing by exactly their 7095 bytes (before it, 18445950708127915329
+// and 17750857385877514479). Before that, by `unistd.h`'s configuration (`docs/libc.md`
 // § Configuration): 5 new members — `sysconf`, `__yalibc_pathconf`, `pathconf`, `fpathconf`,
 // `confstr` — and no old one changed, the library's C without the pass growing by exactly their 424
 // bytes (before it, 12865572072376670188 and 14048744921575061602). Before that, by `fenv.h`
@@ -783,8 +788,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__yalibc_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 18445950708127915329)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 17750857385877514479)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 11042809230497257641)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 16169755030994197152)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain
@@ -817,9 +822,11 @@ target_the_library_differs_only_where_it_loads_plain_char()
     assert_eq(differ.join(" "), "__yalibc_put.c __yalibc_get.c strlen.c strcpy.c strncpy.c strcat.c strchr.c strrchr.c strstr.c strncat.c " +
         "strspn.c strcspn.c strpbrk.c strtok.c strxfrm.c atoi.c atol.c __yalibc_strto.c atoll.c __yalibc_strtoll.c getenv.c __format.c vsprintf.c " +
         "vsnprintf.c fgets.c fopen.c perror.c gets.c __yalibc_tmpname.c __yalibc_scan.c __yalibc_assert.c setlocale.c localeconv.c " +
-        "__yalibc_localeconv.c asctime.c strftime.c wcrtomb.c wcsrtombs.c __yalibc_scan_wide.c __yalibc_wformat.c __yalibc_wscan.c wcsftime.c " +
+        "__yalibc_localeconv.c asctime.c strftime.c wcrtomb.c wcsrtombs.c wcsnrtombs.c __yalibc_scan_wide.c __yalibc_wformat.c __yalibc_wscan.c wcsftime.c " +
         "stpcpy.c stpncpy.c strndup.c strlcpy.c strnlen.c strtok_r.c setenv.c unsetenv.c getdelim.c fmemopen.c inet_pton.c inet_ntop.c " +
-        "basename.c dirname.c fnmatch.c getopt.c fdopen.c confstr.c strptime.c regcomp.c regerror.c __yalibc_format_float.c __yalibc_scan_float.c __yalibc_wscan_float.c __yalibc_strtod.c")
+        "basename.c dirname.c fnmatch.c getopt.c fdopen.c confstr.c strptime.c regcomp.c regerror.c " +
+        "textdomain.c __yalibc_bind.c bindtextdomain.c __yalibc_vstrfmon.c fmtmsg.c syslog.c " +
+        "__yalibc_format_float.c __yalibc_scan_float.c __yalibc_wscan_float.c __yalibc_strtod.c")
 end target_the_library_differs_only_where_it_loads_plain_char
 
 // The floating members that differ, with bytes from 0x80 up where they read a plain `char`: strtod and

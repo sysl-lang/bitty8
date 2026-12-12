@@ -31,7 +31,7 @@ libc_archive_holds_no_trap()
     val a = libc_archive()
     val found = traps_in(a)
 
-    assert_eq(a.members.len(), 635)
+    assert_eq(a.members.len(), 671)
 
     for i in 0..<found.len() do println(s"TRAP in libc.b8a: ${found[i]}")
 

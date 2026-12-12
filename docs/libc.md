@@ -61,6 +61,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `uchar.h` | C11's `char16_t`, `char32_t`, `size_t`, `mbstate_t`, `mbrtoc16`, `c16rtomb`, `mbrtoc32`, `c32rtomb` (§ Unicode characters) |
 | `threads.h` | C11's threads over the one thread a program has: `thrd_`, `mtx_`, `cnd_`, `tss_` and `call_once`, `thread_local`, `ONCE_FLAG_INIT`, `TSS_DTOR_ITERATIONS` (§ Threads) |
 | `fenv.h` | C17 §7.6 over one rounding direction and no exception flag: `fenv_t`, `fexcept_t`, `FE_TONEAREST`, `FE_ALL_EXCEPT` (0), `FE_DFL_ENV` and the 11 functions (§ The floating-point environment) |
+| `iconv.h`, `libintl.h`, `nl_types.h`, `monetary.h`, `fmtmsg.h`, `syslog.h` | POSIX.1-2024's text and message headers: `iconv_t` and `iconv_open`, `iconv`, `iconv_close`; the six gettext functions, `textdomain`, `bindtextdomain`, `bind_textdomain_codeset` and `TEXTDOMAIN_MAX`; `nl_catd`, `nl_item`, `NL_SETD`, `NL_CAT_LOCALE` and `catopen`, `catgets`, `catclose`; `strfmon`; `fmtmsg` and its `MM_` macros; `openlog`, `syslog`, `closelog`, `setlogmask` and the `LOG_` macros (§ Text and messages) |
 | `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically, as `signal.h` declares it; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int`, as `wchar.h` and `wctype.h` declare it), `INT8_C` … `UINTMAX_C` |
 | `inttypes.h` | `stdint.h`, the `PRI` and `SCN` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax`, `wcstoimax`, `wcstoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
@@ -1628,6 +1629,18 @@ storing part of a character, so a `len` that will not hold the next one stops be
 sequence or a surrogate, with (size_t)-1, EILSEQ and `*src` at it. With a null `dst` neither reads
 `len` nor changes `*src`. `mbstowcs` and `wcstombs` are the two from the initial state.
 
+**POSIX's additions.** POSIX.1-2024 adds twelve functions to `wchar.h`, one member each. `mbsnrtowcs`
+and `wcsnrtombs` are the two above over at most `nmc` bytes or `nwc` wide characters: a count that
+ends between two characters stops there with `*src` after the last one; `mbsnrtowcs` reads a
+character the count cuts into the state, and the next call finishes it. `wcpcpy` answers where it
+wrote the null wide character and `wcpncpy` the first null one it wrote or `s1 + n`; `wcsnlen` stops
+at `maxlen`; `wcsdup` copies into memory from `malloc`, a null pointer with ENOMEM where there is
+none; `wcslcpy` and `wcslcat` answer the length they tried to make, as `strlcpy` and `strlcat` do
+(§ POSIX strings). `wcscasecmp` and `wcsncasecmp` compare as `towlower` maps, ASCII alone.
+`wcwidth` is 0 for the null wide character, 1 for one `iswprint` accepts and -1 for any other, and
+`wcswidth` adds up at most `n` of them, -1 where one is not printable. `open_wmemstream` and the
+`_l` forms are not provided. They are tested in yalibc's `tests/posix_wchar/` (5 programs).
+
 **Classification.** In the "C" locale `wctype.h` classifies and maps ASCII alone, as C99 permits
 (§7.25.2.1, §7.25.3.1): a wide character below 0x80 is in the classes `ctype.h` puts it in and maps as
 `tolower` and `toupper` map it; every other — é, U+00A0, WEOF — is in no class and maps to itself.
@@ -2490,6 +2503,54 @@ soft float itself, with b8cc honouring `FENV_ACCESS`, would make this header ful
 The members are one portable C file each, and tested in yalibc's `tests/fenv/` (4 programs) and, the
 same programs over host clang, in `tests/fenvhost/` (§ Testing).
 
+## Text and messages
+
+POSIX.1-2024's headers for converting, translating and reporting text, over a system with no
+catalogs, no console apart from the standard streams and no logger: every function links, and what
+has nothing to work on answers as its page allows. 24 members (`libc_text_sources`), one portable C
+file each.
+
+- **`iconv.h`.** `iconv_open` knows UTF-8, ASCII (also `US-ASCII` and `ANSI_X3.4-1968`),
+  ISO-8859-1, UTF-16BE, UTF-16LE, UTF-32BE and UTF-32LE, in either case, and `""`, the locale's
+  codeset, which is UTF-8; any other name — one with a `//` suffix among them — is refused with
+  EINVAL. A descriptor is a number naming the two codesets, so it takes no memory and no slot, and
+  `iconv_close` and `iconv` refuse one `iconv_open` did not answer with EBADF. `iconv` converts
+  through the code point: a character the target does not hold becomes `?` and is counted in the
+  answer; a sequence that is no character (an overlong form, a surrogate, a value past U+10FFFF, an
+  ASCII byte above 0x7F) stops with EILSEQ after what came before it was converted, no room with
+  E2BIG, and input ending within a character with EINVAL. No codeset has a shift state, so a null
+  `inbuf` answers 0.
+- **`libintl.h`.** No catalog is ever found, so `gettext`, `dgettext` and `dcgettext` answer the
+  very `msgid`, and `ngettext`, `dngettext` and `dcngettext` `msgid` for an `n` of 1 and
+  `msgid_plural` for any other, errno unchanged. `textdomain` starts at `"messages"`, keeps a name of
+  up to `TEXTDOMAIN_MAX` bytes (EINVAL past it, the domain kept) and goes back to `"messages"` for an
+  empty one. `bindtextdomain` and `bind_textdomain_codeset` keep a directory (`/usr/share/locale`
+  until bound) and a codeset for each domain in memory from `malloc` (`__yalibc_bind`), answering a
+  null pointer with ENOMEM where there is none, the binding before kept. The six `_l` forms are not
+  provided.
+- **`nl_types.h`.** There are no message catalogs: `catopen` answers `(nl_catd)-1` with ENOSYS,
+  `catgets` the default string it was given with EBADF, and `catclose` -1 with EBADF. `nl_item` is
+  `int`.
+- **`monetary.h`.** `strfmon` formats for the "C" locale (`__yalibc_vstrfmon`): no currency symbol,
+  `.` and two digits unless `.right` says otherwise, `-` before a negative value or parentheses for
+  `(`, `#left` filled with the `=f` character, the field width padding at the left or, for `-`, the
+  right; `^` and `!` change nothing. A result that with its NUL exceeds `maxsize` answers -1 with
+  E2BIG, a conversion that is none -1 with EINVAL. `strfmon_l` is not provided.
+- **`fmtmsg.h`.** `fmtmsg` writes `label: SEVERITY: text` and `TO FIX: action tag` to descriptor 2
+  for `MM_PRINT`, leaving out each null component with its separator, and the components `MSGVERB`
+  names where it names only keywords. There is no console: `MM_CONSOLE` answers `MM_NOCON`, with
+  `MM_PRINT` after the message is written; a message that cannot be written answers `MM_NOMSG`, and
+  `MM_NOTOK` where the console was asked for too.
+- **`syslog.h`.** There is no system logger: `syslog` discards a message unless `openlog` gave
+  `LOG_CONS`, and then writes `ident: message` and a newline to descriptor 2 — no prefix for a null
+  `ident`, the newline not doubled, `%m` the message of the errno it was called with, errno left
+  alone. The format is cut at 126 bytes and the message at 254. `setlogmask` keeps the mask of
+  priorities (all of them at the start); `closelog` leaves `openlog`'s settings (`__yalibc_log`).
+  `LOG_PID` writes no process ID.
+
+They are tested in yalibc's `tests/posix_text/` (10 programs), each line a program prints ending in
+`|` (`tests/text_prelude.h`), so that no expected line ends in a space.
+
 ## Configuration
 
 A sysroot is built for one **configuration** (`cc.md` § The sysroot): the target's `int`, `double`
@@ -2593,13 +2654,14 @@ under `__YALIBC_<TYPE>` guards in every header that declares one too — `intptr
 Target sizes: `crt0` under 64 bytes, `string.h` complete under 1324 bytes, `printf` under 2176
 bytes, `printf` with its floating conversions under 8128, strtod under 8064, `sscanf` under 2496 and
 scanf's floating conversions under 1088 more, the stream core under
-1136 bytes, the allocator under 768, `time.h` under 9856 and its `strftime` under 3392, the multibyte and wide characters under 4352 and
+1136 bytes, the allocator under 768, `time.h` under 9856 and its `strftime` under 3392, the multibyte and wide characters under 4992 and
 their `mbrtowc` under 384, the wide input and output under 7808 and `wcsftime` under 3392, POSIX.1-2024's functions that need
 no system under 13824, of which the memory streams under 2048, `inet_pton` and `inet_ntop` under 1792,
 the 48-bit generator under 960, `getdelim` under 320, `libgen.h` under 320, `search.h` under 1152, `fnmatch`
 under 1152, `getopt` under 512 and `strptime` under 3072, and `regex.h` apart from them under 20096, and
 the functions over the stubs (§ Descriptors) apart from them under 768, and the clocks and sleeps
-(§ Clocks and sleeping) apart from them under 2432; of the transcendental functions' C, exp under 2752, sin under
+(§ Clocks and sleeping) apart from them under 2432, and POSIX.1-2024's text and message headers
+(§ Text and messages) under 5696; of the transcendental functions' C, exp under 2752, sin under
 7680, pow under 11008, and the double ones together under 73728; of the float functions' own C
 (§ The float forms), expf under 2304, sinf under 3328, powf under 6272, and every float member of
 `math.h` together under 45952. Each budget is the measurement below with about a tenth more, room for
@@ -2812,6 +2874,19 @@ is its table alone (§ Configuration).
 
 `__yalibc_fe_dfl_env` is one byte of `.rodata`, linked by a program naming `FE_DFL_ENV`.
 
+| text and messages | bytes | | bytes | | bytes |
+| --- | --- | --- | --- | --- | --- |
+| `iconv_open` | 125 (146) | `textdomain` | 48 (56) | `__yalibc_vstrfmon` | 846 (1046) |
+| `iconv` | 2435 (2641) | `__yalibc_bind` | 227 (255) | `strfmon` | 26 (32) |
+| `iconv_close` | 197 (201) | `bindtextdomain` | 40 (54) | `fmtmsg` | 629 (686) |
+| `gettext`, `dgettext`, `dcgettext` | 3 each (5, 7, 9) | `bind_textdomain_codeset` | 15 (17) | `__yalibc_log` (`.data`) | 0 |
+| `ngettext`, `dngettext`, `dcngettext` | 28 each (31, 33, 35) | `catopen`, `catgets`, `catclose` | 10, 9, 10 (16, 17, 14) | `openlog`, `closelog`, `setlogmask` | 20, 1, 19 (21, 1, 26) |
+| | | | | `syslog` | 393 (481) |
+| **total** | **5143 (5830 without the peephole pass)** | | | | |
+
+The 24 members of § Text and messages, under 5696. `strfmon` links `__yalibc_vstrfmon` and through it
+the floating conversions; `syslog` links `vsnprintf` and `strerror`.
+
 `tmpfile`'s table of each stream's name is `FOPEN_MAX` shorts of `.bss`, and the hook through which
 `fclose` and `exit` remove one two bytes beside `exit`.
 
@@ -2853,9 +2928,12 @@ Most of it is 64-bit arithmetic, inline or in the runtime's helpers: a program c
 | **total** | **945 (1140)** | **total** | **1054 (1479)** | **total** | **1208 (1317)** |
 
 The multibyte and wide characters come to 3207 bytes (3936), and `wcstod` and `wcstof` to 122 more
-(the floating conversions' table), held together under 4352 and `mbrtowc` under 384. `uchar.h`'s
+(the floating conversions' table), held together with what follows under 4992 and `mbrtowc` under 384. `uchar.h`'s
 four (§ Unicode characters) are among them, 260 bytes (306 without the pass): `mbrtoc16` 57,
-`c16rtomb` 81, `mbrtoc32` 68 and `c32rtomb` 54, the whole now 3590. Their numeric
+`c16rtomb` 81, `mbrtoc32` 68 and `c32rtomb` 54, the whole then 3590. POSIX's twelve are 924 more
+(1265 without the pass) — `wcpcpy` 28, `wcpncpy` 80, `wcsdup` 41, `wcslcat` 122, `wcslcpy` 84,
+`wcsnlen` 31, `wcscasecmp` 68, `wcsncasecmp` 75, `wcwidth` 23, `wcswidth` 58, `mbsnrtowcs` 157 and
+`wcsnrtombs` 157 — the whole now 4514, under 4992. Their numeric
 conversions share `strtol`'s and `strtod`'s cores, which reading a wide string made 124 bytes larger
 each for `__yalibc_strto` and `__yalibc_strtoll` and 226 for `__yalibc_strtod`.
 
