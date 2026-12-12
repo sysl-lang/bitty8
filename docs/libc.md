@@ -57,8 +57,10 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `stdalign.h` | C11's `alignas`, `alignof`, `__alignas_is_defined`, `__alignof_is_defined` (§ C11's additions) |
 | `stdnoreturn.h` | C11's `noreturn` (§ C11's additions) |
 | `complex.h` | **not installed.** yalibc has it (C11 §7.3), but b8cc has no complex types and defines `__STDC_NO_COMPLEX__`, which lets an implementation leave the header out (§6.10.8.3); none of its functions is a member of `libc.b8a`. yalibc tests it with host clang (§ Testing) |
+| `stdatomic.h` | **not installed.** yalibc has it (C17 §7.17), but b8cc has no atomic types and defines `__STDC_NO_ATOMICS__`, which lets an implementation leave the header out (§6.10.8.3); none of its functions (the fences, the `atomic_flag` operations) is a member of `libc.b8a`. yalibc tests it with host clang (§ Testing) |
 | `uchar.h` | C11's `char16_t`, `char32_t`, `size_t`, `mbstate_t`, `mbrtoc16`, `c16rtomb`, `mbrtoc32`, `c32rtomb` (§ Unicode characters) |
 | `threads.h` | C11's threads over the one thread a program has: `thrd_`, `mtx_`, `cnd_`, `tss_` and `call_once`, `thread_local`, `ONCE_FLAG_INIT`, `TSS_DTOR_ITERATIONS` (§ Threads) |
+| `fenv.h` | C17 §7.6 over one rounding direction and no exception flag: `fenv_t`, `fexcept_t`, `FE_TONEAREST`, `FE_ALL_EXCEPT` (0), `FE_DFL_ENV` and the 11 functions (§ The floating-point environment) |
 | `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically, as `signal.h` declares it; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int`, as `wchar.h` and `wctype.h` declare it), `INT8_C` … `UINTMAX_C` |
 | `inttypes.h` | `stdint.h`, the `PRI` and `SCN` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax`, `wcstoimax`, `wcstoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
@@ -130,7 +132,8 @@ values are clang's for MSP430 and the header depends on no configuration.
 | `MIN` | `1.17549435e-38F` | `2.2250738585072014e-308` |
 
 `FLT_RADIX` is 2, `DECIMAL_DIG` 17, `FLT_EVAL_METHOD` 0 (each operation in its operands' type) and
-`FLT_ROUNDS` 1, to nearest, the one rounding mode there is: there is no `fenv.h`. The library's
+`FLT_ROUNDS` 1, to nearest, the one rounding mode there is, and `fenv.h` says so (§ The
+floating-point environment). The library's
 floating code — `printf`'s conversions, `strtod` and `math.h` — is § Floating point.
 
 **With a 32-bit `int`** (`b8cc -mint32`, `abi.md` § The 32-bit int) the headers are written in for
@@ -208,7 +211,8 @@ declares them always, as glibc's does by default. Each is its own member, so a p
 of them links what it linked before them, but for the memory streams' door into the stream core
 (§ Memory streams), one byte of `.text` in each of `__yalibc_flush` and `__yalibc_get`.
 
-Not provided: `fenv.h` and any locale but "C"; of POSIX, everything that needs a system no stub
+Not provided: any locale but "C", and of `fenv.h` any rounding direction but to nearest and any
+exception flag (§ The floating-point environment); of POSIX, everything that needs a system no stub
 serves (sockets, processes, and of `unistd.h` and `fcntl.h` all but § Descriptors' functions and
 `sleep`: § Descriptors lists them; of the clocks, timers — `timer_create` and the rest —,
 `clock_settime`, `clock_getcpuclockid` and the thread CPU-time clock; of `sys/stat.h`, all but
@@ -228,8 +232,9 @@ its root starts with and ends with (`<name>.files/`, `<name>.after/`), a refusal
 (`.nocompile`, or a width's own), its output with a binary32 `double` (`.double32.out`) or a signed
 plain `char` (`.signed-char.out`) where it is run that way too, and the calendar time it runs at
 (`.time`); the headers at the top of `tests/` (`test.h`, the `*_prelude.h` files) are the programs'
-helpers. An area with a `host-links` file (`complex/`, which needs what b8cc lacks, and `mathhost/`, the
-float members at an LP64 host's 64-bit `long`, its `.out` files what Bitty8 prints) is yalibc's **host
+helpers. An area with a `host-links` file (`complex/` and `stdatomic/`, which need what b8cc lacks, `stdinthost/`, `mathhost/`, the
+float members at an LP64 host's 64-bit `long`, its `.out` files what Bitty8 prints, and `fenvhost/`,
+`fenv/`'s programs over host clang) is yalibc's **host
 runner**'s alone (`libc/tests/README.md` § The host runner): host clang compiles it over yalibc's own
 headers and members and runs it natively; Bitty8's runner skips it, and `tests_yalibc.sysl`'s
 `yalibc_the_host_runner_passes_every_program` runs the host runner and pins its count of programs
@@ -1463,7 +1468,8 @@ exact tier's (46 895).
 
 ### Range errors
 
-`math_errhandling` is `MATH_ERRNO`: with no `fenv.h`, errors are reported in errno alone, Annex F's
+`math_errhandling` is `MATH_ERRNO`: `fenv.h` supports no exception flag (§ The floating-point
+environment), so errors are reported in errno alone, Annex F's
 exceptions mapped as C99 §7.12.1 does. **EDOM** for an invalid operation: `sqrt` of a negative value
 (not −0), `fmod`, `remainder` and `remquo` of an infinite x or a zero y, `fma` of an infinity times
 zero or of infinities cancelling, `ilogb` of zero, an infinity or a NaN, and an integer rounding of a
@@ -2457,6 +2463,33 @@ it).
 They are tested in yalibc's `tests/threads/` (9 programs). `thread_local` there is tested by its
 spelling; an object declared with it was compiled and run with host clang against this header.
 
+## The floating-point environment
+
+`fenv.h` (C17 §7.6) describes the arithmetic Bitty8 has: the runtime's soft float (`runtime.md`
+§ Soft float) rounds to nearest, ties to even, always, and records no exception. So the header
+defines `FE_TONEAREST` (0) and none of `FE_DOWNWARD`, `FE_UPWARD` and `FE_TOWARDZERO`, and no
+exception macro at all — §7.6p6 defines `FE_DIVBYZERO`, `FE_INEXACT`, `FE_INVALID`, `FE_OVERFLOW`
+and `FE_UNDERFLOW` each only where these functions support it — so `FE_ALL_EXCEPT` is 0, and `#if
+defined(FE_INEXACT)` is how a program asks. `fenv_t` and `fexcept_t` are a byte each; `FE_DFL_ENV`
+points at `__yalibc_fe_dfl_env`, the one environment, which a program starts in.
+
+- **Exceptions.** `feclearexcept`, `feraiseexcept` and `fesetexceptflag` answer 0 for an argument of
+  0 (`FE_ALL_EXCEPT`): nothing to clear, raise or set. Any other argument names no supported
+  exception and is refused (1). `fegetexceptflag` stores the empty state for 0 and leaves `*flagp`
+  alone when it refuses; `fetestexcept` answers 0 for every argument.
+- **Rounding.** `fegetround` answers `FE_TONEAREST`; `fesetround(FE_TONEAREST)` answers 0 and any
+  other value 1, the direction unchanged. `FLT_ROUNDS` stays 1 (§5.2.4.2.2p8).
+- **The environment.** `fegetenv`, `feholdexcept` (non-stop mode is the only mode, so it is always
+  installed), `fesetenv` and `feupdateenv` answer 0, for an environment either of the first two
+  stored and for `FE_DFL_ENV`.
+- **`#pragma STDC FENV_ACCESS`** is accepted and, b8cc dropping every pragma (`cc.md`), changes
+  nothing: with no other mode and no flag there is nothing for a fold to disturb.
+
+`math_errhandling` stays `MATH_ERRNO` (§ Range errors). A rounding mode and the five flags in the
+soft float itself, with b8cc honouring `FENV_ACCESS`, would make this header full; that is not done.
+The members are one portable C file each, and tested in yalibc's `tests/fenv/` (4 programs) and, the
+same programs over host clang, in `tests/fenvhost/` (§ Testing).
+
 ## Configuration
 
 A sysroot is built for one **configuration** (`cc.md` § The sysroot): the target's `int`, `double`
@@ -2768,6 +2801,16 @@ is its table alone (§ Configuration).
 `__yalibc_tss` is 33 bytes of `.bss`, linked by a program that makes a key. `thrd_sleep`,
 `mtx_timedlock` and `cnd_timedwait` link `clock_nanosleep` (§ Clocks and sleeping); `thrd_exit` links
 `exit`.
+
+| `fenv.h` | bytes | | bytes | | bytes |
+| --- | --- | --- | --- | --- | --- |
+| `feclearexcept` | 10 | `fetestexcept` | 2 | `feholdexcept` | 8 |
+| `fegetexceptflag` | 16 | `fegetround` | 2 | `fesetenv` | 2 |
+| `feraiseexcept` | 10 | `fesetround` | 10 | `feupdateenv` | 2 |
+| `fesetexceptflag` | 10 | `fegetenv` | 8 | `__yalibc_fe_dfl_env` (`.rodata`) | 0 |
+| **total** | **80** | | | | |
+
+`__yalibc_fe_dfl_env` is one byte of `.rodata`, linked by a program naming `FE_DFL_ENV`.
 
 `tmpfile`'s table of each stream's name is `FOPEN_MAX` shorts of `.bss`, and the hook through which
 `fclose` and `exit` remove one two bytes beside `exit`.

@@ -53,8 +53,9 @@ private repeated(names: Buf[string]) -> string
 end repeated
 
 // What of yalibc's Bitty8 leaves out on purpose: `complex.h` and its functions, which need complex types
-// b8cc does not have (it defines `__STDC_NO_COMPLEX__`; `docs/libc.md` § Headers and scope).
-private val NOT_BUILT = ["include/complex.h", "src/complex/"]
+// b8cc does not have (it defines `__STDC_NO_COMPLEX__`), and `stdatomic.h` and its functions, which
+// need atomic types it does not have either (`__STDC_NO_ATOMICS__`; `docs/libc.md` § Headers and scope).
+private val NOT_BUILT = ["include/complex.h", "src/complex/", "include/stdatomic.h", "src/stdatomic/"]
 
 @test
 files_every_file_under_libc_is_read_by_some_library()
@@ -76,7 +77,7 @@ files_every_file_under_libc_is_read_by_some_library()
     assert_eq(unread.join(" "), "")
     assert_eq(repeated(read), "")
     assert_eq(read.len() + left_out, carried.len())
-    assert_eq(left_out, 53)
+    assert_eq(left_out, 60)
 
 // Neither the top of `libc/` (its README) nor yalibc's suite under `libc/tests/` and the port's under
 // `libc/arch/bitty8/tests/` is carried: every file is under the port's `include/` or `src/`, or the

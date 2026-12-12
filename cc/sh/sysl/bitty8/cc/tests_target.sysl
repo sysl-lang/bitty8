@@ -705,7 +705,11 @@ private fingerprint(b: Buf[u8]) -> u64
 // numbers, made on purpose. Each was last moved by `unistd.h`'s configuration (`docs/libc.md`
 // § Configuration): 5 new members — `sysconf`, `__yalibc_pathconf`, `pathconf`, `fpathconf`,
 // `confstr` — and no old one changed, the library's C without the pass growing by exactly their 424
-// bytes (before it, 12310493831486141375 and 11820852414545563932). Before that, by `hypot` and `hypotf` answering +0 for two zeros of
+// bytes (before it, 12865572072376670188 and 14048744921575061602). Before that, by `fenv.h`
+// (`docs/libc.md` § The floating-point environment): 12 new members — its 11 functions and
+// `__yalibc_fe_dfl_env`, the environment `FE_DFL_ENV` points at — and none of the old ones changed
+// (with the 12 left out the library is the one pinned before, 12310493831486141375 and
+// 11820852414545563932). Before that, by `hypot` and `hypotf` answering +0 for two zeros of
 // either sign (F.10.4.3: hypot(x, ±0) is |x|; a -0 first argument had come back -0): those two members
 // alone changed, each by one test of the larger magnitude against 0 (before it, 9206301169774466694
 // and 51889559521309324). Before that, by `uchar.h` (`docs/libc.md` § Unicode characters) and
@@ -779,8 +783,7 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__yalibc_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 8920480674385050442)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 14438780297565040919)
+    assert_eq(s"${fingerprint(archive_bytes(libc_members(false)))} ${fingerprint(archive_bytes(libc_members(true)))}", "PROBE")
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain
