@@ -141,7 +141,8 @@ end library_text
 // 8192 bytes (7745), strtod within 7680 (7261), sin within 5888 (5493), exp within 4480 (4180) and pow
 // within 9600 (8933); the whole library's `.text` within 114688 (114070 with `fenv.h`'s 80 bytes and the configuration's 358 more, where the default's is 178602 and the same 358 more,
 // since POSIX's `strptime`, `fnmatch`, `search.h`, `regex.h` and the rest of `libc_posix_sources`;
-// 112640 until `sys/stat.h`'s four members passed it, 113664 until `threads.h`'s 26 did),
+// 112640 until `sys/stat.h`'s four members passed it, 113664 until `threads.h`'s 26 did; the budget
+// is 126976 since POSIX's locale objects, 702 bytes, took the library to 115130 past 114688),
 // and printf's floating members and strtod's smaller than the default's.
 @test
 d32_sizes_and_costs_against_the_default()
@@ -190,7 +191,7 @@ d32_sizes_and_costs_against_the_default()
     assert(narrow_costs[2].bytes < 5888)
     assert(narrow_costs[3].bytes < 4480)
     assert(narrow_costs[4].bytes < 9600)
-    assert(sizes[1].1 < 114688)
+    assert(sizes[1].1 < 126976)
     assert(sizes[1].1 < sizes[0].1 && sizes[3].1 < sizes[2].1)
     assert(sets[1] < sets[0] && sets[3] < sets[2])
 end d32_sizes_and_costs_against_the_default

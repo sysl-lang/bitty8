@@ -167,6 +167,7 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/netinet/tcp.h"))
     h.push(header("include/cpio.h"))
     h.push(header("include/tar.h"))
+    h.push(header("include/langinfo.h"))
     h.push(header("include/dlfcn.h"))
     h.push(template("include/ndbm.h"))
     h.push(header("include/utmpx.h"))
@@ -454,6 +455,8 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
 
     for s in libc_fenv_sources() do all.push(s)
 
+    for s in libc_locale_sources() do all.push(s)
+
     for s in libc_float_sources() do all.push(s)
 
     for s in libc_math_sources() do all.push(s)
@@ -599,6 +602,37 @@ libc_posix_sources() -> Buf[CSource]
 
     b
 end libc_posix_sources
+
+// POSIX.1-2024's locale objects (docs/libc.md § Locale objects): the one locale object and `locale.h`'s
+// five functions over it, `langinfo.h`'s two, and the functions that take a locale object — `ctype.h`'s
+// 14, `wctype.h`'s 18, `string.h`'s three, `strings.h`'s two, `wchar.h`'s four and `strftime_l`.
+libc_locale_sources() -> Buf[CSource]
+    var b: Buf[CSource] = buf()
+
+    for name in ["__yalibc_c_locale", "newlocale", "duplocale", "freelocale", "uselocale", "getlocalename_l"]
+        b.push(core(s"src/locale/${name}.c"))
+
+    for name in ["nl_langinfo", "nl_langinfo_l"] do b.push(core(s"src/langinfo/${name}.c"))
+
+    for name in ["isalnum_l", "isalpha_l", "isblank_l", "iscntrl_l", "isdigit_l", "isgraph_l", "islower_l", "isprint_l",
+            "ispunct_l", "isspace_l", "isupper_l", "isxdigit_l", "tolower_l", "toupper_l"]
+        b.push(core(s"src/ctype/${name}.c"))
+
+    for name in ["iswalnum_l", "iswalpha_l", "iswblank_l", "iswcntrl_l", "iswdigit_l", "iswgraph_l", "iswlower_l",
+            "iswprint_l", "iswpunct_l", "iswspace_l", "iswupper_l", "iswxdigit_l", "iswctype_l", "wctype_l", "towlower_l",
+            "towupper_l", "towctrans_l", "wctrans_l"]
+        b.push(core(s"src/wctype/${name}.c"))
+
+    for name in ["strcoll_l", "strxfrm_l", "strerror_l"] do b.push(core(s"src/string/${name}.c"))
+
+    for name in ["strcasecmp_l", "strncasecmp_l"] do b.push(core(s"src/strings/${name}.c"))
+
+    for name in ["wcscasecmp_l", "wcsncasecmp_l", "wcscoll_l", "wcsxfrm_l"] do b.push(core(s"src/wchar/${name}.c"))
+
+    b.push(core("src/time/strftime_l.c"))
+
+    b
+end libc_locale_sources
 
 // `threads.h`'s 25 functions over the one thread (docs/libc.md § Threads), and the table of
 // thread-specific storage the `tss_` functions share (`__yalibc_tss`).

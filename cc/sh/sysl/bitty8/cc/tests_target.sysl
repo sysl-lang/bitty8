@@ -705,8 +705,11 @@ private fingerprint(b: Buf[u8]) -> u64
 // numbers, made on purpose. Each was last moved by the databases and loading (`docs/libc.md`
 // § Databases and loading): 35 new members — `dlfcn.h`'s, `ndbm.h`'s, `utmpx.h`'s, `pwd.h`'s and
 // `grp.h`'s 34 functions and `__yalibc_dlerr` — and no old one changed, the library's C without the
-// pass growing by exactly their 412 bytes (before it, 18445950708127915329 and
-// 17750857385877514479). Before that, by `unistd.h`'s configuration (`docs/libc.md`
+// pass growing by exactly their 412 bytes (before it, 1929931350116459835 and
+// 7782340107505016527). Before that, by POSIX's locale objects (`docs/libc.md` § Locale
+// objects): 50 new members (`libc_locale_sources`), and `setlocale` changed to take `LC_MESSAGES` and
+// the name "POSIX" — the one old member that did; the library's C without the pass grew by 861 bytes,
+// 702 with (before it, 18445950708127915329 and 17750857385877514479). Before that, by `unistd.h`'s configuration (`docs/libc.md`
 // § Configuration): 5 new members — `sysconf`, `__yalibc_pathconf`, `pathconf`, `fpathconf`,
 // `confstr` — and no old one changed, the library's C without the pass growing by exactly their 424
 // bytes (before it, 12865572072376670188 and 14048744921575061602). Before that, by `fenv.h`
@@ -787,8 +790,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__yalibc_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 2647794250958796758)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 2207177919528647179)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 4188093373553895511)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 17838762131743317956)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain
@@ -809,7 +812,8 @@ end target_the_default_library_is_unchanged
 // its pattern's characters as `unsigned char` and compares the rest for equality, and `strptime`
 // compares with ASCII and orders a digit against '0'–'9'; `regcomp` compares a pattern's characters
 // with ASCII, orders a digit against '0'–'9' and orders a range's ends as `unsigned char`, and
-// `regerror` copies its message; `confstr` tests its string's bytes against zero and copies them. The programs above and below run the signed library and are held to host clang's output.
+// `regerror` copies its message; `confstr` tests its string's bytes against zero and copies them; `newlocale` tests its name's first
+// byte against zero (as `setlocale` does), and `nl_langinfo` copies a name's first three letters. The programs above and below run the signed library and are held to host clang's output.
 @test
 target_the_library_differs_only_where_it_loads_plain_char()
     val sources = libc_c_sources()
@@ -823,7 +827,9 @@ target_the_library_differs_only_where_it_loads_plain_char()
         "vsnprintf.c fgets.c fopen.c perror.c gets.c __yalibc_tmpname.c __yalibc_scan.c __yalibc_assert.c setlocale.c localeconv.c " +
         "__yalibc_localeconv.c asctime.c strftime.c wcrtomb.c wcsrtombs.c __yalibc_scan_wide.c __yalibc_wformat.c __yalibc_wscan.c wcsftime.c " +
         "stpcpy.c stpncpy.c strndup.c strlcpy.c strnlen.c strtok_r.c setenv.c unsetenv.c getdelim.c fmemopen.c inet_pton.c inet_ntop.c " +
-        "basename.c dirname.c fnmatch.c getopt.c fdopen.c confstr.c strptime.c regcomp.c regerror.c __yalibc_format_float.c __yalibc_scan_float.c __yalibc_wscan_float.c __yalibc_strtod.c")
+        "basename.c dirname.c fnmatch.c getopt.c fdopen.c confstr.c strptime.c regcomp.c regerror.c " +
+        "newlocale.c nl_langinfo.c " +
+        "__yalibc_format_float.c __yalibc_scan_float.c __yalibc_wscan_float.c __yalibc_strtod.c")
 end target_the_library_differs_only_where_it_loads_plain_char
 
 // The floating members that differ, with bytes from 0x80 up where they read a plain `char`: strtod and

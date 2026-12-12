@@ -12,9 +12,9 @@ import cc.sh.sysl.bitty8.cc.test_files
 
 // How many programs yalibc's suite holds and how many runs they make: a program that disappears from
 // `libc/tests/`, or an expectation that does, moves one of them.
-val YALIBC_PROGRAMS: usize = 697
+val YALIBC_PROGRAMS: usize = 704
 val YALIBC_PORT_PROGRAMS: usize = 58
-val YALIBC_RUNS: u64 = 3200
+val YALIBC_RUNS: u64 = 3228
 
 // How many of the programs are of each kind: with a `.files/` or an `.after/`, with an `.err`, with a
 // `.nocompile` (plain or a width's), with a `.ttys`, with a `.merged.out`, with a `.build` (over a
@@ -57,7 +57,7 @@ yalibc_every_program_prints_what_its_files_say()
 // own headers and members and run natively (complex/ and stdatomic/), mathhost/'s float members at a
 // 64-bit long, stdinthost/'s 32-bit and pointer-width types at a 64-bit long, and fenvhost/'s fenv.h
 // programs, fenv/'s run on the host.
-val YALIBC_HOST_PROGRAMS: usize = 39
+val YALIBC_HOST_PROGRAMS: usize = 46
 
 // The host runner, run from yalibc's root as a person runs it, passes every program, and runs as many
 // as it did.
