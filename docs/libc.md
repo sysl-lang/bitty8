@@ -94,6 +94,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `unistd.h` | POSIX's `size_t`, `ssize_t`, `off_t`, `NULL`, `STDIN_FILENO`, `STDOUT_FILENO`, `STDERR_FILENO`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` (§ Descriptors), `sleep` (§ Clocks and sleeping), `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options), `pid_t`, `uid_t`, `gid_t`, `intptr_t`, `_POSIX_VERSION`, `_POSIX2_VERSION`, the `_POSIX_` options, `F_OK`, `R_OK`, `W_OK`, `X_OK`, the `_SC_`, `_PC_` and `_CS_` names, `sysconf`, `pathconf`, `fpathconf`, `confstr` (§ Configuration) |
 | `sys/types.h` | POSIX's types (`blkcnt_t` … `useconds_t`), each under the `__YALIBC_<TYPE>` guard every other header declaring it uses (§ Configuration) |
 | `sys/un.h` | POSIX's `sa_family_t`, `struct sockaddr_un` (108 bytes of `sun_path`) |
+| `sys/uio.h` | POSIX's `struct iovec`, `size_t`, `ssize_t`, `readv`, `writev` (§ Descriptors). The rest of the descriptor functions are declared where POSIX puts them: `dup` … `lockf` in `unistd.h`, `fcntl`, `openat`, `posix_fadvise`, `posix_fallocate` in `fcntl.h`, `umask` in `sys/stat.h`, `dprintf`, `vdprintf`, `fseeko`, `ftello` in `stdio.h` |
 | `netinet/tcp.h` | POSIX's `TCP_NODELAY` |
 | `cpio.h`, `tar.h` | POSIX's archive constants: `C_IRUSR` … `MAGIC`; `TMAGIC` … `TOEXEC` |
 | `fcntl.h` | POSIX's `mode_t`, `off_t`, `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_ACCMODE`, `O_CREAT`, `O_TRUNC`, `O_APPEND`, `O_EXCL`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, the permission bits `S_IRWXU` … `S_IXOTH`, `open`, `creat` (§ Descriptors; the port's header, its values the stubs') |
@@ -2068,13 +2069,43 @@ it), `off_t` and `_exit`. `off_t` is `long`, the offset `_lseek` takes and `fsee
 **`fcntl.h`** is the port's header, as `errno.h` is (§ Porting), since its values are the stubs': `open`
 (its `mode`, a `mode_t` — `unsigned int` — read only with `O_CREAT`), `creat` (`_open` with
 `O_WRONLY | O_CREAT | O_TRUNC`), `mode_t`, `off_t`, the `SEEK_` values, the nine permission bits with
-their three masks (`S_IRWXU` 0700 … `S_IXOTH` 01, POSIX's values), and exactly the flags `_open` has a
-bit for: `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_ACCMODE` (3), `O_CREAT`, `O_TRUNC`, `O_APPEND`,
-`O_EXCL`, each spelled as `sys/b8stubs.h` spells it, so the two headers are included together (an
-identical redefinition is allowed, C99 §6.10.3p2). A flag the service has no bit for — `O_CLOEXEC`,
-`O_CLOFORK`, `O_DIRECTORY`, `O_NOFOLLOW`, `O_NOCTTY`, `O_NONBLOCK`, `O_SYNC`, `O_DSYNC`, `O_RSYNC`,
-`O_TTY_INIT`, `O_EXEC`, `O_SEARCH` — is not defined rather than accepted and ignored, nor are the
-set-ID and sticky bits, which the service does not give a file; any other bit of `oflag` is EINVAL.
+their three masks (`S_IRWXU` 0700 … `S_IXOTH` 01, POSIX's values), and the flags. Those `_open` has a
+bit for — `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_ACCMODE` (3), `O_CREAT`, `O_TRUNC`, `O_APPEND`,
+`O_EXCL` — are each spelled as `sys/b8stubs.h` spells it, so the two headers are included together (an
+identical redefinition is allowed, C99 §6.10.3p2). The rest of POSIX's take bits above them and `open`
+serves them itself, the service never seeing them: `O_CLOEXEC`, `O_CLOFORK`, `O_NOCTTY`, `O_NONBLOCK`,
+`O_SYNC`, `O_DSYNC`, `O_RSYNC` and `O_TTY_INIT` (0) ask for what is already so — there is no exec, no
+fork and no controlling terminal, and the service's reads and writes neither wait on another process
+nor hold bytes back — and `O_NOFOLLOW` is accepted, the stubs having no way to tell a symbolic link.
+`O_DIRECTORY` fails: no descriptor here is a directory's, so a path that opens is ENOTDIR (it is
+opened read-only to find out and closed again, never created or truncated) and any other keeps the
+service's errno. `O_EXEC` and `O_SEARCH` are the access mode 3, which the service refuses, EINVAL, as
+it does any bit of `oflag` that is none of these. The mode of a file `open`, `openat` or `creat`
+creates loses the bits of the file mode creation mask first (`umask`, below).
+
+### The rest of the descriptor functions
+
+Each is its own member; none is linked by a program that does not name it. "Open" is asked of
+`_isatty`, which says EBADF of a descriptor that is not open and of no other (`__yalibc_fd_open`).
+
+| Function | Here |
+| --- | --- |
+| `pread`, `pwrite` | `read` and `write` at an offset: the file offset is noted with `lseek`, moved, and put back. EINVAL for a negative offset, ESPIPE for the console. A file opened with `O_APPEND` takes `pwrite`'s bytes at its end, as its every write does |
+| `readv`, `writev` (`sys/uio.h`) | one `read` or `write` for each buffer, stopping at the first that comes short. EINVAL, with nothing transferred, for a count not above zero or past `IOV_MAX` (16) or lengths adding up past `SSIZE_MAX` |
+| `posix_close` | `close`; `POSIX_CLOSE_RESTART` changes nothing, no close being interrupted; any other flag is EINVAL with the fd left open |
+| `posix_fallocate` | a file that ends before `offset + len` is lengthened to it with zero bytes written at its end, 16 at a time, and the file offset put back. Answers the error number: EINVAL (negative `offset`, `len` not above zero), EFBIG (the sum past an `off_t`), EBADF (not open, or not for writing), ESPIPE (the console), or a failed write's |
+| `posix_fadvise` | 0, the advice changing nothing; EINVAL for advice that is none of the six or a negative `len`, EBADF, ESPIPE for the console — the error number, errno left alone |
+| `fsync`, `fdatasync`, `sync` | nothing to do, every write having reached the host already: 0, or EBADF |
+| `lockf` | 0 for `F_LOCK`, `F_TLOCK`, `F_ULOCK` and `F_TEST`: a lock excludes other processes only, and there are none. EINVAL for another function, EBADF |
+| `fcntl` | EBADF first. `F_GETLK` and `F_OFD_GETLK` answer 0 with `l_type` made `F_UNLCK`, and `F_SETLK`, `F_SETLKW`, `F_OFD_SETLK`, `F_OFD_SETLKW` 0, for `lockf`'s reason; `F_GETOWN` 0 and `F_GETOWN_EX` process 0; `F_SETOWN` and `F_SETOWN_EX` EINVAL, there being no process to name; `F_DUPFD`, `F_DUPFD_CLOEXEC`, `F_DUPFD_CLOFORK`, `F_GETFD`, `F_SETFD`, `F_GETFL` and `F_SETFL` ENOSYS — the service keeps no descriptor flags, does not say how a file was opened and cannot duplicate; any other command EINVAL |
+| `openat` | `open` for `AT_FDCWD` or an absolute path; any other fd is EBADF where it is not open, else ENOTDIR |
+| `umask` (`sys/stat.h`) | answers the mask before and keeps the permission bits of the new one (0 at first); the host's own umask narrows a new file's mode after it |
+| `dup`, `dup3`, `pipe`, `pipe2`, `ftruncate`, `truncate` | fail with ENOSYS (XSH 2.3: functionality not supported), after what their pages check first: EBADF for an fd not open or a negative target, EINVAL for `dup3`'s equal pair, a flag that is not the function's or a negative length |
+| `dup2` | `fildes2` itself where the two are equal and open, as the page says; otherwise as `dup` |
+| `dprintf`, `vdprintf` (`stdio.h`) | `vfprintf` onto a stream of the call's own, written to the fd 32 bytes at a time; a negative answer with EBADF for an fd not open for writing, a negative one among them (which never reaches a memory stream) |
+| `fseeko`, `ftello` (`stdio.h`) | `fseek` and `ftell`: `off_t` is `long` |
+
+`fopen` still creates its files with mode 0666 whatever the mask (its member is unchanged).
 
 The stubs take words whatever `int` is (`abi.md` § Stubs), so with a 32-bit `int` an `fd`, a `whence`
 or an `oflag` the word cannot hold would reach the service as its low 16 bits — 65537 as stdout. Each
@@ -2110,10 +2141,8 @@ as it was. What no stub can say is not checked: whether the fd's access mode all
 it `O_APPEND` as POSIX's systems do for `a`, so an `a` stream counts its waiting output at the end
 (`ftell`), as an fd opened with `O_APPEND` writes it.
 
-Not provided, since no stub serves them: `dup`, `dup2`, `dup3`, `pipe`, `access`, `faccessat`,
-`rmdir`, `mkdir`, `link`, `symlink`, `readlink`, `getcwd`, `chdir`, `fchdir`, `fsync`, `fdatasync`,
-`ftruncate`, `truncate`, `pread`, `pwrite`, `openat`, `fcntl` and its `F_` commands, `posix_fadvise`,
-`posix_fallocate`, the process functions (`fork`, `exec`, `getpid`, …) and `pid_t`; no ENOSYS
+Not provided, since no stub serves them: `access`, `faccessat`,
+`rmdir`, `mkdir`, `link`, `symlink`, `readlink`, `getcwd`, `chdir`, `fchdir`, the process functions (`fork`, `exec`, `getpid`, …) and `pid_t`; no ENOSYS
 stand-in is defined. yalibc's `tests/posix_fd/` tests them, and the port's `arch/bitty8/tests/posix_fd/`
 what is the emulator's own: the refused flags, ESPIPE, a count past one transfer, `_exit`'s status at
 either width and the four headers included together.
@@ -2235,7 +2264,7 @@ status supplies its own member of the name, which takes the core's place, and `f
 `lstat` all reach it; a program may define its own too.
 
 Not provided, since no stub serves them: `chmod`, `fchmod`, `fchmodat`, `mkdir`, `mkdirat`,
-`mkfifo`, `mkfifoat`, `mknod`, `mknodat`, `umask`, `futimens`, `utimensat`, `fstatat` and the
+`mkfifo`, `mkfifoat`, `mknod`, `mknodat`, `futimens`, `utimensat`, `fstatat` and the
 `UTIME_NOW` and `UTIME_OMIT` they take; no ENOSYS stand-in is defined. yalibc's `tests/posix_stat/`
 tests them (the headers together at both widths, each `S_IS` macro on each type, a terminal, files
 open for reading, writing and appending, a stream's fd, bad fds, `stat` and `lstat`, a program's
@@ -2746,12 +2775,34 @@ POSIX.1-2024's functions that need no system (§ POSIX strings and the sections 
 | `lseek` | 51 (61) | | |
 | `isatty` | 21 (27) | | |
 | `unlink` | 7 (9) | | |
-| `open` | 58 (72) | | |
-| `creat` | 15 (17) | | |
-| **total** | **257 (309)** | **total** | **375 (429)** |
+| `open` | 122 (137) | | |
+| `creat` | 27 (29) | | |
+| **total** | **333 (386)** | **total** | **375 (429)** |
 
 `_exit` is the stub's own 6 bytes. With a 32-bit `int`, `exit` hands it a whole `int`, so a program
-links 5 bytes more of `exit` than before the descriptor functions came (§ Descriptors).
+links 5 bytes more of `exit` than before the descriptor functions came (§ Descriptors). `open` was 58
+(72) and `creat` 15 (17) before they took every flag of `fcntl.h` and the file mode creation mask.
+
+| the rest of the descriptor functions | bytes | | bytes |
+| --- | --- | --- | --- |
+| `__yalibc_fd_open` | 48 (57) | `fcntl` | 178 (194) |
+| `dup` | 19 (21) | `openat` | 78 (90) |
+| `dup2` | 41 (50) | `posix_fadvise` | 99 (109) |
+| `dup3` | 49 (56) | `posix_fallocate` | 443 (453) |
+| `pipe` | 10 (14) | `__yalibc_umask` | 0 (2 bytes of data) |
+| `pipe2` | 24 (28) | `umask` | 17 (23) |
+| `pread` | 162 (164) | `readv` | 185 (242) |
+| `pwrite` | 162 (164) | `writev` | 185 (242) |
+| `ftruncate` | 50 (52) | `vdprintf` | 95 (101) |
+| `truncate` | 38 (42) | `dprintf` | 24 (30) |
+| `fsync` | 7 (9) | `fseeko` | 17 (19) |
+| `fdatasync` | 7 (9) | `ftello` | 9 (11) |
+| `sync` | 1 (1) | | |
+| `posix_close` | 24 (27) | | |
+| `lockf` | 50 (59) | | |
+| **total** | **692 (753)** | **total** | **1330 (1514)** |
+
+2022 (2267) in all, under a budget of 2240 of their own, outside POSIX's 13824.
 
 | the clocks and sleeps | bytes | | bytes |
 | --- | --- | --- | --- |

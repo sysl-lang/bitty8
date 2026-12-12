@@ -147,6 +147,11 @@ lib_function_sizes_and_the_budgets()
     val stat_set = ["__yalibc_fstat.c", "fstat.c", "stat.c", "lstat.c"]
     var conf_total: i64 = 0
     val conf_set = ["sysconf.c", "__yalibc_pathconf.c", "pathconf.c", "fpathconf.c", "confstr.c"]
+    // The rest of the descriptor functions (`docs/libc.md` § Descriptors), their own budget.
+    var fd_total: i64 = 0
+    val fd_set = ["__yalibc_fd_open.c", "dup.c", "dup2.c", "dup3.c", "pipe.c", "pipe2.c", "pread.c", "pwrite.c", "ftruncate.c",
+        "truncate.c", "fsync.c", "fdatasync.c", "sync.c", "posix_close.c", "lockf.c", "fcntl.c", "openat.c", "posix_fadvise.c",
+        "posix_fallocate.c", "__yalibc_umask.c", "umask.c", "readv.c", "writev.c", "vdprintf.c", "dprintf.c", "fseeko.c", "ftello.c"]
     var threads_total: i64 = 0
     var threads_set: Buf[string] = buf()
 
@@ -225,6 +230,8 @@ lib_function_sizes_and_the_budgets()
 
         if conf_set.contains(name) then conf_total += n
 
+        if fd_set.contains(name) then fd_total += n
+
         if threads_set.contains(name) then threads_total += n
 
         if fenv_set.contains(name) then fenv_total += n
@@ -252,7 +259,7 @@ lib_function_sizes_and_the_budgets()
         elif i >= sources.len() - trans_count - math_count then
             math_total += n
         elif regex_set.contains(name) || desc_set.contains(name) || clock_set.contains(name) || stat_set.contains(name) ||
-                threads_set.contains(name) || fenv_set.contains(name) then
+                threads_set.contains(name) || fenv_set.contains(name) || fd_set.contains(name) then
             ()
         elif posix_names.contains(name) then
             posix_total += n
@@ -343,6 +350,9 @@ lib_function_sizes_and_the_budgets()
     assert(threads_total < 768)
     assert(conf_total < 384)
     assert(fenv_total < 256)
+    println(s"libc size: the rest of the descriptor functions ${fd_total} bytes")
+    // 2022 bytes when they were added, of which posix_fallocate 443, readv and writev 185 each.
+    assert(fd_total < 2240)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
@@ -383,6 +393,10 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do println(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     println(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
+    // 197341 and 81654 from 194997 and 79310 when yalibc took the rest of the descriptor functions
+    // (`docs/libc.md` § Descriptors: 27 new members, 2267 bytes without the pass and 2022 with) and
+    // `open` and `creat` came to take every flag of fcntl.h and the file mode creation mask (77 bytes
+    // without the pass between them).
     // 194997 and 79310 from 194573 and 78886 when yalibc took `unistd.h`'s configuration (`sysconf`,
     // `__yalibc_pathconf`, `pathconf`, `fpathconf`, `confstr`: 424 bytes without the pass, 358 with).
     // 194573 and 78886 from 194444 and 78757 when yalibc took `fenv.h` (its 11 functions and
@@ -421,8 +435,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 194997)
-    assert_eq(off_int, 79310)
+    assert_eq(off, 197341)
+    assert_eq(off_int, 81654)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
@@ -443,7 +457,7 @@ private val locale_sources = ["setlocale.c", "localeconv.c", "__yalibc_localecon
 private val time_sources = ["clock.c", "difftime.c", "mktime.c", "time.c", "asctime.c", "ctime.c", "gmtime.c", "localtime.c",
     "strftime.c", "__yalibc_tm.c", "__yalibc_time_names.c"]
 
-// Each function is its own member, named after it: the 525 C sources, then the 77 assembly members —
+// Each function is its own member, named after it: the 552 C sources, then the 77 assembly members —
 // setjmp and longjmp, the float, scan and wide hooks, the six inner loops of the decimal conversions, and the 64
 // functions that are another under a second name. (`__yalibc_atan_k` also defines `__yalibc_atan_big`, which
 // shares its table.)
@@ -486,7 +500,11 @@ lib_archive_has_one_member_per_function()
         "tfind.s tdelete.s twalk.s insque.s remque.s fnmatch.s getopt.s optarg.s optind.s opterr.s optopt.s read.s write.s " +
         "close.s lseek.s isatty.s unlink.s open.s creat.s fileno.s fdopen.s __yalibc_clock.s clock_gettime.s clock_getres.s " +
         "__yalibc_wait_until.s clock_nanosleep.s nanosleep.s timespec_get.s sleep.s sysconf.s __yalibc_pathconf.s pathconf.s " +
-        "fpathconf.s confstr.s __yalibc_fstat.s fstat.s stat.s lstat.s gmtime_r.s " +
+        "fpathconf.s confstr.s __yalibc_fstat.s fstat.s stat.s lstat.s " +
+        "__yalibc_fd_open.s dup.s dup2.s dup3.s pipe.s pipe2.s pread.s pwrite.s ftruncate.s truncate.s fsync.s fdatasync.s sync.s " +
+        "posix_close.s lockf.s fcntl.s openat.s posix_fadvise.s posix_fallocate.s __yalibc_umask.s umask.s readv.s writev.s " +
+        "vdprintf.s dprintf.s fseeko.s ftello.s " +
+        "gmtime_r.s " +
         "localtime_r.s timegm.s strptime.s regcomp.s regexec.s regerror.s regfree.s __yalibc_re_vm.s __yalibc_re_bt.s " +
         "thrd_create.s thrd_current.s thrd_detach.s thrd_equal.s thrd_exit.s thrd_join.s thrd_sleep.s thrd_yield.s " +
         "call_once.s mtx_init.s mtx_destroy.s mtx_lock.s mtx_timedlock.s mtx_trylock.s mtx_unlock.s cnd_init.s " +
@@ -522,7 +540,7 @@ lib_archive_has_one_member_per_function()
         "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +
         "log10l.s log1pl.s powl.s cbrtl.s hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s " +
         "coshl.s tanhl.s asinhl.s acoshl.s atanhl.s erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 635)
+    assert_eq(m.len(), 662)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

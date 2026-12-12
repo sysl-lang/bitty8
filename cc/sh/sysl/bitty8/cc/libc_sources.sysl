@@ -114,7 +114,7 @@ private header_name(path: string) -> string = path[path.index_of("include/").unw
 // The library's public headers for a sysroot configured by `c`, by their names under `include/`: the
 // core's (`libc/include/`) and the port's (`libc/arch/bitty8/include/`: `errno.h`, `setjmp.h`,
 // `fcntl.h` and `sys/b8stubs.h`, whose values are Bitty8's; the core's `sys/stat.h` beside `fcntl.h`). `limits.h`, `stdint.h`, `inttypes.h`, `stddef.h`,
-// `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h`, `strings.h`, `search.h`, `unistd.h`, `regex.h`, `uchar.h`, `sys/types.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
+// `stdio.h`, `stdlib.h`, `string.h`, `time.h`, `wchar.h`, `strings.h`, `search.h`, `unistd.h`, `regex.h`, `uchar.h`, `sys/types.h`, `sys/uio.h` and `sys/b8stubs.h` are templates whose `@NAME@`s are written in from `c`
 // (`header_values`), and `b8config.h` is `c` itself (`config_header`); the rest are as they are in the
 // tree. The library is compiled over the same headers it is installed with (`libc_compiled`).
 libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
@@ -167,6 +167,7 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/netinet/tcp.h"))
     h.push(header("include/cpio.h"))
     h.push(header("include/tar.h"))
+    h.push(template("include/sys/uio.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -572,6 +573,14 @@ libc_posix_sources() -> Buf[CSource]
     for name in ["sysconf", "__yalibc_pathconf", "pathconf", "fpathconf", "confstr"] do b.push(core(s"src/unistd/${name}.c"))
 
     for name in ["__yalibc_fstat", "fstat", "stat", "lstat"] do b.push(core(s"src/sys/${name}.c"))
+
+    // The rest of the descriptor functions (docs/libc.md § Descriptors), each its own member.
+    for name in ["__yalibc_fd_open", "dup", "dup2", "dup3", "pipe", "pipe2", "pread", "pwrite", "ftruncate", "truncate",
+            "fsync", "fdatasync", "sync", "posix_close", "lockf"]
+        b.push(core(s"src/unistd/${name}.c"))
+    for name in ["fcntl", "openat", "posix_fadvise", "posix_fallocate"] do b.push(core(s"src/fcntl/${name}.c"))
+    for name in ["__yalibc_umask", "umask", "readv", "writev"] do b.push(core(s"src/sys/${name}.c"))
+    for name in ["vdprintf", "dprintf", "fseeko", "ftello"] do b.push(core(s"src/stdio/${name}.c"))
 
     for name in ["gmtime_r", "localtime_r", "timegm", "strptime"] do b.push(core(s"src/time/${name}.c"))
 
@@ -1024,8 +1033,8 @@ alias_member(name: string, target: string) -> AsmFile =
 // The internal headers a library source includes by their bare names, by their paths under `libc/`:
 // the core's `internal/__stdio.h`, `stdlib/__heap.h`, `internal/__fp.h`, `math/__math.h`,
 // `signal/__signal.h`, `time/__time.h`, `stdlib/__rand48.h`, `search/__search.h`, `regex/__regex.h` and
-// `threads/__tss.h`, and the port's `__port.h`.
-val LIBC_INTERNAL_HEADERS = ["src/internal/__stdio.h", "src/stdlib/__heap.h", "src/internal/__fp.h", "src/math/__math.h",
+// `threads/__tss.h`, `internal/__fd.h`, and the port's `__port.h`.
+val LIBC_INTERNAL_HEADERS = ["src/internal/__fd.h", "src/internal/__stdio.h", "src/stdlib/__heap.h", "src/internal/__fp.h", "src/math/__math.h",
     "src/signal/__signal.h", "src/time/__time.h", "src/stdlib/__rand48.h", "src/search/__search.h", "src/regex/__regex.h",
     "src/threads/__tss.h", "arch/bitty8/src/__port.h"]
 
