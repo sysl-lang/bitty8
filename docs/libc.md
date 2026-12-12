@@ -2581,7 +2581,7 @@ links — under its 2176, `printf` with floating conversions — those, `__yalib
 `vsscanf` and `__yalibc_scan` — under its 2496, `__yalibc_scan_float` under its 1088, the stream core — the
 members every program can reach through `putchar`, `getchar`, `exit` and `abort` — under its 1136, and the
 allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, POSIX's — `libc_posix_sources`,
-74 members besides `regex.h`'s — under its 13824, the memory streams — `__yalibc_mem_open`, `fmemopen` and `open_memstream` —
+79 members besides `regex.h`'s — under its 13824, the memory streams — `__yalibc_mem_open`, `fmemopen` and `open_memstream` —
 under 2048, `inet_pton` and `inet_ntop` under 1792, the 48-bit generator — `__yalibc_rand48` and the ten
 functions over it — under 960, `getdelim` under 320, `libgen.h`'s two under 320, `search.h`'s eleven under
 1152, `fnmatch` under 1152, `getopt` under 512 and `strptime` under 3072, `regex.h`'s six — `regcomp`,
@@ -2656,8 +2656,8 @@ yalibc's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 | | | | | `tmpfile` | 324 (358) |
 | **total** | **812 (988)** | **total** | **4172 (4755)** | **total** | **2334 (2731)** |
 
-POSIX.1-2024's functions that need no system (§ POSIX strings and the sections after it), 13289 bytes
-(15507) in all, 7591 (8862) in this table and 5698 (6645) in the next; `__yalibc_lseek`, `in6addr_any`,
+POSIX.1-2024's functions that need no system (§ POSIX strings and the sections after it), 13647 bytes
+(15931) in all, 7591 (8862) in this table, 5698 (6645) in the next and 358 (424) in `unistd.h`'s configuration (after `sys/stat.h`'s table); `__yalibc_lseek`, `in6addr_any`,
 `in6addr_loopback`, `optarg`, `optind`, `opterr` and `optopt` are data alone:
 
 | strings | bytes | `stdlib.h` | bytes | `stdio.h` | bytes | addresses | bytes |
@@ -2741,6 +2741,18 @@ runtime's helpers. A program calling `time` and `clock` links none of them (§ C
 
 `__yalibc_fstat` links `memset`. A program calling `isatty`, `lseek` and `close` links none of the four
 (§ File status).
+
+| `unistd.h`'s configuration | bytes |
+| --- | --- |
+| `sysconf` | 41 (48) |
+| `__yalibc_pathconf` | 35 (42) |
+| `pathconf` | 75 (79) |
+| `fpathconf` | 75 (79) |
+| `confstr` | 132 (176) |
+| **total** | **358 (424)** |
+
+`pathconf` links `stat` and `fpathconf` `fstat` (§ File status), both `__yalibc_pathconf`; `sysconf`
+is its table alone (§ Configuration).
 
 | `threads.h` | bytes | | bytes | | bytes |
 | --- | --- | --- | --- | --- | --- |

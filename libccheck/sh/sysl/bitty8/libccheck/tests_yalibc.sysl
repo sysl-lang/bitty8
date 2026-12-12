@@ -14,7 +14,7 @@ import cc.sh.sysl.bitty8.cc.test_files
 // `libc/tests/`, or an expectation that does, moves one of them.
 val YALIBC_PROGRAMS: usize = 688
 val YALIBC_PORT_PROGRAMS: usize = 58
-val YALIBC_RUNS: u64 = 3096
+val YALIBC_RUNS: u64 = 3164
 
 // How many of the programs are of each kind: with a `.files/` or an `.after/`, with an `.err`, with a
 // `.nocompile` (plain or a width's), with a `.ttys`, with a `.merged.out`, with a `.build` (over a

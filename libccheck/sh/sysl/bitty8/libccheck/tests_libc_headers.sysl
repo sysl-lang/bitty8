@@ -58,7 +58,7 @@ lib_headers_values_as_this_compiler_reads_them()
 // `mbrtowc` within 384, the wide input and output — the wide stream functions, the two wide families, the
 // wide builds of `__format`, `__yalibc_scan` and `__yalibc_scan_float`, the wide conversions and their hooks —
 // within 7808, `wcsftime` within `strftime`'s 3392, POSIX.1-2024's functions that need no system —
-// `libc_posix_sources`, their 74 members besides `regex.h`'s and the descriptor functions' — within 13824, of which the memory streams — `__yalibc_mem_open`,
+// `libc_posix_sources`, their 79 members besides `regex.h`'s and the descriptor functions' — within 13824, of which the memory streams — `__yalibc_mem_open`,
 // `fmemopen` and `open_memstream` — within 2048, `inet_pton` and `inet_ntop` within 1792, the 48-bit
 // generator — `__yalibc_rand48` and the ten functions over it — within 960, `getdelim` within 320,
 // `libgen.h` — `basename` and `dirname` — within 320, `search.h`'s eleven within 1152, `fnmatch`

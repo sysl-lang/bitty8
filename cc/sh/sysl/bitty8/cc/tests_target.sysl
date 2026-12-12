@@ -780,7 +780,7 @@ private fingerprint(b: Buf[u8]) -> u64
 @test
 target_the_default_library_is_unchanged()
     assert_eq(fingerprint(archive_bytes(libc_members(false))), 8920480674385050442)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 11820852414545563932)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 14438780297565040919)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain

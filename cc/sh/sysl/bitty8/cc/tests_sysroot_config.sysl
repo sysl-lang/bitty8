@@ -659,7 +659,7 @@ config_the_library_differs_where_it_reads_a_tunable()
 
         each.push(s"${setting}: ${names.join(" ")}")
 
-    assert_eq(each.join("\n"), "fopen_max=3: __yalibc_files.c exit.c fopen.c fflush.c tmpfile.c __yalibc_mem_open.c fdopen.c\nbufsiz=16: setbuf.c\n" +
+    assert_eq(each.join("\n"), "fopen_max=3: __yalibc_files.c exit.c fopen.c fflush.c tmpfile.c __yalibc_mem_open.c fdopen.c sysconf.c\nbufsiz=16: setbuf.c\n" +
         "filename_max=64: \nstream_buffer=8: __yalibc_files.c fopen.c fdopen.c\nsink_buffer=4: __format.c vfprintf.c\nsbrk_margin=0: \nheap_top=0: ")
 end config_the_library_differs_where_it_reads_a_tunable
 
