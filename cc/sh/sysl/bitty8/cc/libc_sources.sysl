@@ -162,6 +162,7 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(template("include/uchar.h"))
     h.push(header("include/threads.h"))
     h.push(header("include/fenv.h"))
+    h.push(header("include/tgmath.h"))
     h.push(template("include/sys/types.h"))
     h.push(header("include/sys/un.h"))
     h.push(header("include/netinet/tcp.h"))

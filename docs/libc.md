@@ -61,6 +61,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `uchar.h` | C11's `char16_t`, `char32_t`, `size_t`, `mbstate_t`, `mbrtoc16`, `c16rtomb`, `mbrtoc32`, `c32rtomb` (§ Unicode characters) |
 | `threads.h` | C11's threads over the one thread a program has: `thrd_`, `mtx_`, `cnd_`, `tss_` and `call_once`, `thread_local`, `ONCE_FLAG_INIT`, `TSS_DTOR_ITERATIONS` (§ Threads) |
 | `fenv.h` | C17 §7.6 over one rounding direction and no exception flag: `fenv_t`, `fexcept_t`, `FE_TONEAREST`, `FE_ALL_EXCEPT` (0), `FE_DFL_ENV` and the 11 functions (§ The floating-point environment) |
+| `tgmath.h` | C17 §7.25: `math.h` and the 55 type-generic macros with a real function (`acos` … `trunc`), each a generic selection choosing the `f`, the double or the `l` function by its generic arguments' types, an integer counting as `double`, each argument evaluated once. b8cc defines `__STDC_NO_COMPLEX__`, so `complex.h` is not included and the complex choices and `carg`, `cimag`, `conj`, `cproj` and `creal` are left out (yalibc's README § tgmath.h). A header alone: no member of `libc.b8a`. yalibc's `tests/tgmath/` runs here at both widths of `int` and of `double`; the complex side on the host (`tests/tgmathhost/`) |
 | `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically, as `signal.h` declares it; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int`, as `wchar.h` and `wctype.h` declare it), `INT8_C` … `UINTMAX_C` |
 | `inttypes.h` | `stdint.h`, the `PRI` and `SCN` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax`, `wcstoimax`, `wcstoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
@@ -238,8 +239,9 @@ its root starts with and ends with (`<name>.files/`, `<name>.after/`), a refusal
 plain `char` (`.signed-char.out`) where it is run that way too, and the calendar time it runs at
 (`.time`); the headers at the top of `tests/` (`test.h`, the `*_prelude.h` files) are the programs'
 helpers. An area with a `host-links` file (`complex/` and `stdatomic/`, which need what b8cc lacks, `stdinthost/`, `mathhost/`, the
-float members at an LP64 host's 64-bit `long`, its `.out` files what Bitty8 prints, and `fenvhost/`,
-`fenv/`'s programs over host clang) is yalibc's **host
+float members at an LP64 host's 64-bit `long`, its `.out` files what Bitty8 prints, `fenvhost/`,
+`fenv/`'s programs over host clang, and `tgmathhost/`, `tgmath/`'s programs with and without
+`complex.h` and `tgmath.h`'s complex choices) is yalibc's **host
 runner**'s alone (`libc/tests/README.md` § The host runner): host clang compiles it over yalibc's own
 headers and members and runs it natively; Bitty8's runner skips it, and `tests_yalibc.sysl`'s
 `yalibc_the_host_runner_passes_every_program` runs the host runner and pins its count of programs
