@@ -89,7 +89,11 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `search.h` | POSIX's `ENTRY`, `ACTION`, `VISIT`, `posix_tnode`, `size_t`, `hcreate`, `hsearch`, `hdestroy`, `lfind`, `lsearch`, `tsearch`, `tfind`, `tdelete`, `twalk`, `insque`, `remque` (§ Search tables) |
 | `fnmatch.h` | POSIX's `FNM_NOMATCH`, `FNM_PATHNAME`, `FNM_PERIOD`, `FNM_NOESCAPE`, `FNM_CASEFOLD`, `FNM_IGNORECASE`, `fnmatch` (§ Pattern matching) |
 | `regex.h` | POSIX's `size_t`, `regoff_t`, `regex_t`, `regmatch_t`, `REG_EXTENDED`, `REG_ICASE`, `REG_NEWLINE`, `REG_NOSUB`, `REG_MINIMAL`, `REG_NOTBOL`, `REG_NOTEOL`, the thirteen error codes `REG_NOMATCH` … `REG_BADRPT`, `regcomp`, `regexec`, `regerror`, `regfree` (§ Regular expressions) |
-| `unistd.h` | POSIX's `size_t`, `ssize_t`, `off_t`, `NULL`, `STDIN_FILENO`, `STDOUT_FILENO`, `STDERR_FILENO`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` (§ Descriptors), `sleep` (§ Clocks and sleeping), `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options) |
+| `unistd.h` | POSIX's `size_t`, `ssize_t`, `off_t`, `NULL`, `STDIN_FILENO`, `STDOUT_FILENO`, `STDERR_FILENO`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` (§ Descriptors), `sleep` (§ Clocks and sleeping), `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options), `pid_t`, `uid_t`, `gid_t`, `intptr_t`, `_POSIX_VERSION`, `_POSIX2_VERSION`, the `_POSIX_` options, `F_OK`, `R_OK`, `W_OK`, `X_OK`, the `_SC_`, `_PC_` and `_CS_` names, `sysconf`, `pathconf`, `fpathconf`, `confstr` (§ Configuration) |
+| `sys/types.h` | POSIX's types (`blkcnt_t` … `useconds_t`), each under the `__YALIBC_<TYPE>` guard every other header declaring it uses (§ Configuration) |
+| `sys/un.h` | POSIX's `sa_family_t`, `struct sockaddr_un` (108 bytes of `sun_path`) |
+| `netinet/tcp.h` | POSIX's `TCP_NODELAY` |
+| `cpio.h`, `tar.h` | POSIX's archive constants: `C_IRUSR` … `MAGIC`; `TMAGIC` … `TOEXEC` |
 | `fcntl.h` | POSIX's `mode_t`, `off_t`, `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_ACCMODE`, `O_CREAT`, `O_TRUNC`, `O_APPEND`, `O_EXCL`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, the permission bits `S_IRWXU` … `S_IXOTH`, `open`, `creat` (§ Descriptors; the port's header, its values the stubs') |
 | `sys/stat.h` | POSIX's `struct stat`, `st_atime`, `st_mtime`, `st_ctime`, `dev_t`, `ino_t`, `mode_t`, `nlink_t`, `uid_t`, `gid_t`, `off_t`, `blksize_t`, `blkcnt_t`, `S_IFMT` and the seven `S_IF` file types, `S_ISBLK` … `S_ISSOCK`, `S_TYPEISMQ`, `S_TYPEISSEM`, `S_TYPEISSHM`, the permission bits `S_IRWXU` … `S_IXOTH`, `S_ISUID`, `S_ISGID`, `S_ISVTX`, `fstat`, `stat`, `lstat`, and `time.h`'s names (§ File status) |
 
@@ -2054,7 +2058,7 @@ stubs, not these, so they work beneath such a program. **`unistd.h`** has `read`
 `lseek`, `isatty` and `unlink`, `STDIN_FILENO`, `STDOUT_FILENO` and `STDERR_FILENO`, `SEEK_SET`,
 `SEEK_CUR` and `SEEK_END` (stdio.h's values), `ssize_t` (`size_t`'s signed type, as `stdio.h` has
 it), `off_t` and `_exit`. `off_t` is `long`, the offset `_lseek` takes and `fseek` and `ftell` use;
-yalibc has no `sys/types.h`, so `unistd.h`, `fcntl.h` and `sys/stat.h` define it, each behind the same guard.
+`sys/types.h`, `unistd.h`, `fcntl.h` and `sys/stat.h` each define it, behind the same guard.
 **`fcntl.h`** is the port's header, as `errno.h` is (§ Porting), since its values are the stubs': `open`
 (its `mode`, a `mode_t` — `unsigned int` — read only with `O_CREAT`), `creat` (`_open` with
 `O_WRONLY | O_CREAT | O_TRUNC`), `mode_t`, `off_t`, the `SEEK_` values, the nine permission bits with
@@ -2531,6 +2535,25 @@ the file and the options, the headers' text for the default and another configur
 each tunable reaches, programs under a small configuration (`fopen_max` 3, `bufsiz` 16, an 8-byte
 stream buffer, a one-byte sink), a large one, the least and the greatest held to host clang's
 outcome, captured once, for the default target, `-mint32` and `-fsigned-char`, and `sysroot.conf` rebuilding its sysroot.
+
+### What POSIX asks of a program: `sysconf`, `pathconf`, `fpathconf`, `confstr`
+
+`unistd.h` claims POSIX.1-2024 (`_POSIX_VERSION`, `_POSIX2_VERSION` 202405L) but not XSI: XSI's least
+`PATH_MAX` is 1024, yalibc's 256, so `_XOPEN_VERSION` and the `_XOPEN_` options are absent and
+`sysconf` answers -1 for them. A mandatory option is 202405L (or above zero where its page asks only
+that); an optional one is 202405L where its functions work — `_POSIX_ADVISORY_INFO`, `_POSIX_CPUTIME`,
+`_POSIX_FSYNC`, `_POSIX_SYNCHRONIZED_IO` — and `_POSIX_ASYNC_IO` 1; one whose functions can only fail
+is 0 and `sysconf` answers -1 for it. `limits.h`: `PATH_MAX` 256, `NAME_MAX` 255, `NGROUPS_MAX` 8,
+`sysconf`'s `_SC_STREAM_MAX` = `FOPEN_MAX`; no `PTHREAD_THREADS_MAX` or `TIMER_MAX`, -1 from `sysconf`. `sysconf`
+(`libc/src/unistd/sysconf.c`, one table) answers `_SC_CLK_TCK` 100, `_SC_PAGESIZE` 256, `_SC_NSIG` 40,
+and -1 with `EINVAL` for a name of no variable. `pathconf` and `fpathconf` answer every file the same
+(`__yalibc_pathconf`'s table) once `stat` or `fstat` finds it — -1 with its errno where it does not, -1
+with `EINVAL` for a name of no variable. `confstr`'s `_CS_PATH` is `/bin:/usr/bin`; the threads flags,
+the environment and the width-restricted environments are empty, and a programming environment's flags
+have no value (0, `errno` unchanged: `int` is narrower than ILP32's). The types of `sys/types.h` are
+under `__YALIBC_<TYPE>` guards in every header that declares one too — `intptr_t` in `stdint.h` and
+`unistd.h`. Tested by `libc/tests/posix_conf/` (every name, the edges) and `libc/tests/posix_types/`
+(each header alone and together, the values).
 
 ## Size budget
 
