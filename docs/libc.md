@@ -57,6 +57,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `stdalign.h` | C11's `alignas`, `alignof`, `__alignas_is_defined`, `__alignof_is_defined` (§ C11's additions) |
 | `stdnoreturn.h` | C11's `noreturn` (§ C11's additions) |
 | `complex.h` | **not installed.** yalibc has it (C11 §7.3), but b8cc has no complex types and defines `__STDC_NO_COMPLEX__`, which lets an implementation leave the header out (§6.10.8.3); none of its functions is a member of `libc.b8a`. yalibc tests it with host clang (§ Testing) |
+| `stdatomic.h` | **not installed.** yalibc has it (C17 §7.17), but b8cc has no atomic types and defines `__STDC_NO_ATOMICS__`, which lets an implementation leave the header out (§6.10.8.3); none of its functions (the fences, the `atomic_flag` operations) is a member of `libc.b8a`. yalibc tests it with host clang (§ Testing) |
 | `uchar.h` | C11's `char16_t`, `char32_t`, `size_t`, `mbstate_t`, `mbrtoc16`, `c16rtomb`, `mbrtoc32`, `c32rtomb` (§ Unicode characters) |
 | `threads.h` | C11's threads over the one thread a program has: `thrd_`, `mtx_`, `cnd_`, `tss_` and `call_once`, `thread_local`, `ONCE_FLAG_INIT`, `TSS_DTOR_ITERATIONS` (§ Threads) |
 | `fenv.h` | C17 §7.6 over one rounding direction and no exception flag: `fenv_t`, `fexcept_t`, `FE_TONEAREST`, `FE_ALL_EXCEPT` (0), `FE_DFL_ENV` and the 11 functions (§ The floating-point environment) |
@@ -227,7 +228,7 @@ its root starts with and ends with (`<name>.files/`, `<name>.after/`), a refusal
 (`.nocompile`, or a width's own), its output with a binary32 `double` (`.double32.out`) or a signed
 plain `char` (`.signed-char.out`) where it is run that way too, and the calendar time it runs at
 (`.time`); the headers at the top of `tests/` (`test.h`, the `*_prelude.h` files) are the programs'
-helpers. An area with a `host-links` file (`complex/`, which needs what b8cc lacks, and `mathhost/`, the
+helpers. An area with a `host-links` file (`complex/` and `stdatomic/`, which need what b8cc lacks, `stdinthost/`, `mathhost/`, the
 float members at an LP64 host's 64-bit `long`, its `.out` files what Bitty8 prints, and `fenvhost/`,
 `fenv/`'s programs over host clang) is yalibc's **host
 runner**'s alone (`libc/tests/README.md` § The host runner): host clang compiles it over yalibc's own
