@@ -171,6 +171,12 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/sys/statvfs.h"))
     h.push(header("include/sys/time.h"))
     h.push(template("include/sys/uio.h"))
+    h.push(template("include/iconv.h"))
+    h.push(header("include/libintl.h"))
+    h.push(header("include/nl_types.h"))
+    h.push(template("include/monetary.h"))
+    h.push(header("include/fmtmsg.h"))
+    h.push(header("include/syslog.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -455,6 +461,8 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
 
     for s in libc_locale_sources() do all.push(s)
 
+    for s in libc_text_sources() do all.push(s)
+
     for s in libc_float_sources() do all.push(s)
 
     for s in libc_math_sources() do all.push(s)
@@ -496,6 +504,10 @@ libc_multibyte_sources() -> Buf[CSource]
             "wcstoll", "wcstoul", "wcstoull", "fgetwc", "fgetws", "fputwc", "fputws", "fwide", "getwc", "getwchar", "putwc",
             "putwchar", "ungetwc", "fwprintf", "wprintf", "swprintf", "vfwprintf", "vwprintf", "vswprintf", "fwscanf",
             "wscanf", "swscanf", "vfwscanf", "vwscanf", "vswscanf"]
+        b.push(core(s"src/wchar/${name}.c"))
+
+    for name in ["wcpcpy", "wcpncpy", "wcsdup", "wcslcat", "wcslcpy", "wcsnlen", "wcscasecmp", "wcsncasecmp", "wcwidth",
+            "wcswidth", "mbsnrtowcs", "wcsnrtombs"]
         b.push(core(s"src/wchar/${name}.c"))
 
     b.push(core("src/stdio/__yalibc_format_wide.c"))
@@ -679,6 +691,30 @@ libc_fenv_sources() -> Buf[CSource]
 
     b
 end libc_fenv_sources
+
+// POSIX.1-2024's text and message headers (docs/libc.md § Text and messages): `iconv.h`'s three
+// functions, `libintl.h`'s nine that take no `locale_t` with the list of bindings two of them share
+// (`__yalibc_bind`), `nl_types.h`'s three, `monetary.h`'s strfmon over its work (`__yalibc_vstrfmon`),
+// `fmtmsg`, and `syslog.h`'s four with the settings they share (`__yalibc_log`).
+libc_text_sources() -> Buf[CSource]
+    var b: Buf[CSource] = buf()
+
+    for name in ["iconv_open", "iconv", "iconv_close"] do b.push(core(s"src/iconv/${name}.c"))
+
+    for name in ["gettext", "dgettext", "dcgettext", "ngettext", "dngettext", "dcngettext", "textdomain", "__yalibc_bind",
+            "bindtextdomain", "bind_textdomain_codeset"]
+        b.push(core(s"src/libintl/${name}.c"))
+
+    for name in ["catopen", "catgets", "catclose"] do b.push(core(s"src/nl_types/${name}.c"))
+
+    for name in ["__yalibc_vstrfmon", "strfmon"] do b.push(core(s"src/monetary/${name}.c"))
+
+    b.push(core("src/fmtmsg/fmtmsg.c"))
+
+    for name in ["__yalibc_log", "openlog", "closelog", "setlogmask", "syslog"] do b.push(core(s"src/syslog/${name}.c"))
+
+    b
+end libc_text_sources
 
 // The floating conversions: printf's formatter, scanf's and wscanf's, the work area the formatter shares with
 // strtod, the unpacking and the rounding cores every exact computation starts and ends in,
@@ -1097,12 +1133,14 @@ alias_member(name: string, target: string) -> AsmFile =
 // The internal headers a library source includes by their bare names, by their paths under `libc/`:
 // the core's `internal/__stdio.h`, `stdlib/__heap.h`, `internal/__fp.h`, `math/__math.h`,
 // `signal/__signal.h`, `time/__time.h`, `stdlib/__rand48.h`, `search/__search.h`, `regex/__regex.h` and
-// `threads/__tss.h`, `internal/__fd.h`, and the port's `__port.h`; and the environment's `stdlib/__env.h` and random's
-// `stdlib/__random.h`.
+// `threads/__tss.h`, `internal/__fd.h`, and the port's `__port.h`; the environment's `stdlib/__env.h` and random's
+// `stdlib/__random.h`; and the core's `internal/__iconv.h`, `internal/__libintl.h`,
+// `internal/__monetary.h` and `internal/__syslog.h`.
 val LIBC_INTERNAL_HEADERS = ["src/internal/__fd.h", "src/internal/__stdio.h", "src/stdlib/__heap.h", "src/internal/__fp.h", "src/math/__math.h",
     "src/signal/__signal.h", "src/time/__time.h", "src/stdlib/__rand48.h", "src/search/__search.h", "src/regex/__regex.h",
     "src/threads/__tss.h", "arch/bitty8/src/__port.h",
-    "src/stdlib/__env.h", "src/stdlib/__random.h"]
+    "src/stdlib/__env.h", "src/stdlib/__random.h",
+    "src/internal/__iconv.h", "src/internal/__libintl.h", "src/internal/__monetary.h", "src/internal/__syslog.h"]
 
 // What the compiler makes of the library source `s`, with the library's headers as `<…>` and the
 // internal headers beside it (`LIBC_INTERNAL_HEADERS`), as a build of the tree finds them on its

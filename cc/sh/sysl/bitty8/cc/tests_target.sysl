@@ -721,6 +721,11 @@ private fingerprint(b: Buf[u8]) -> u64
 // `vdprintf`, `dprintf`, `fseeko`, `ftello` — and of the old ones `open` and `creat` alone changed:
 // `open` serves every flag of fcntl.h and both take off the file mode creation mask, 77 bytes between
 // them without the pass, the library's C without it growing by those and the new members' 2267.
+// POSIX.1-2024's text and message headers
+// (`docs/libc.md` § Text and messages) and `wchar.h`'s POSIX functions: 36 new members — the 24 of
+// `libc_text_sources` and `wcpcpy`, `wcpncpy`, `wcsdup`, `wcslcat`, `wcslcpy`, `wcsnlen`, `wcscasecmp`,
+// `wcsncasecmp`, `wcwidth`, `wcswidth`, `mbsnrtowcs` and `wcsnrtombs` — and no old one changed, the
+// library's C without the pass growing by exactly their 7095 bytes.
 // TRAINPIN-END
 // Before them, by POSIX's locale objects (`docs/libc.md` § Locale
 // objects): 50 new members (`libc_locale_sources`), and `setlocale` changed to take `LC_MESSAGES` and
@@ -844,12 +849,13 @@ target_the_library_differs_only_where_it_loads_plain_char()
     assert_eq(differ.join(" "), "__yalibc_put.c __yalibc_get.c strlen.c strcpy.c strncpy.c strcat.c strchr.c strrchr.c strstr.c strncat.c " +
         "strspn.c strcspn.c strpbrk.c strtok.c strxfrm.c atoi.c atol.c __yalibc_strto.c atoll.c __yalibc_strtoll.c getenv.c __format.c vsprintf.c " +
         "vsnprintf.c fgets.c fopen.c perror.c gets.c __yalibc_tmpname.c __yalibc_scan.c __yalibc_assert.c setlocale.c localeconv.c " +
-        "__yalibc_localeconv.c asctime.c strftime.c wcrtomb.c wcsrtombs.c __yalibc_scan_wide.c __yalibc_wformat.c __yalibc_wscan.c wcsftime.c " +
+        "__yalibc_localeconv.c asctime.c strftime.c wcrtomb.c wcsrtombs.c wcsnrtombs.c __yalibc_scan_wide.c __yalibc_wformat.c __yalibc_wscan.c wcsftime.c " +
         "stpcpy.c stpncpy.c strndup.c strlcpy.c strnlen.c strtok_r.c setenv.c unsetenv.c getdelim.c fmemopen.c inet_pton.c inet_ntop.c " +
         "basename.c dirname.c fnmatch.c getopt.c fdopen.c confstr.c openat.c strptime.c regcomp.c regerror.c " +
         "newlocale.c nl_langinfo.c " +
         "putenv.c a64l.c l64a.c getsubopt.c inet_addr.c inet_ntoa.c " +
         "__yalibc_atpath.c realpath.c mkostemp.c " +
+        "textdomain.c __yalibc_bind.c bindtextdomain.c __yalibc_vstrfmon.c fmtmsg.c syslog.c " +
         "__yalibc_format_float.c __yalibc_scan_float.c __yalibc_wscan_float.c __yalibc_strtod.c")
 end target_the_library_differs_only_where_it_loads_plain_char
 

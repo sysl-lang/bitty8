@@ -54,7 +54,7 @@ lib_headers_values_as_this_compiler_reads_them()
 // every program links — the console members, `raise` with `abort` — within its 1136, and the allocator — `malloc`, `free`,
 // `calloc` and `realloc` — within its 768, `time.h` — its eleven members — within its 9856, of which
 // `strftime` within 3392, the multibyte and wide characters — `libc_multibyte_sources` with `wcstod` and
-// `wcstof`, their 66 members, `uchar.h`'s four among them, the cores they share with strtol and strtod apart — within 4352, of which
+// `wcstof`, their 78 members, `uchar.h`'s four and POSIX.1-2024's twelve among them, the cores they share with strtol and strtod apart — within 4992, of which
 // `mbrtowc` within 384, the wide input and output — the wide stream functions, the two wide families, the
 // wide builds of `__format`, `__yalibc_scan` and `__yalibc_scan_float`, the wide conversions and their hooks —
 // within 7808, `wcsftime` within `strftime`'s 3392, POSIX.1-2024's functions that need no system —
@@ -73,7 +73,8 @@ lib_headers_values_as_this_compiler_reads_them()
 // POSIX's — within 1664, `threads.h`'s 25 functions
 // and `__yalibc_tss` (`libc_threads_sources`) within 768, `fenv.h`'s 11 functions and
 // `__yalibc_fe_dfl_env` (`libc_fenv_sources`) within 256, POSIX's locale objects — the 50 members of
-// `libc_locale_sources` — within 768, and of the transcendental functions' C, exp — `exp`,
+// `libc_locale_sources` — within 768, POSIX.1-2024's text and message headers —
+// `libc_text_sources`, their 24 members — within 5696, and of the transcendental functions' C, exp — `exp`,
 // `__yalibc_expk`, `__yalibc_poly`, `__yalibc_scaled` and `__yalibc_scale2` — within its 2752, sin — `sin`,
 // `__yalibc_rem_pio2`, the two kernels, `__yalibc_mul_dd`, `__yalibc_poly` and `__yalibc_tiny` — within its 7680, pow —
 // `pow`, `__yalibc_log_dd`, `__yalibc_logk`, `__yalibc_expk`, `__yalibc_mul_dd`, `__yalibc_poly`, `__yalibc_scaled` and `__yalibc_scale2`
@@ -176,6 +177,11 @@ lib_function_sizes_and_the_budgets()
 
     for s in libc_locale_sources() do locobj_set.push(s.name)
 
+    var text_total: i64 = 0
+    var text_set: Buf[string] = buf()
+
+    for s in libc_text_sources() do text_set.push(s.name)
+
     val regex_set = ["regcomp.c", "regexec.c", "regerror.c", "regfree.c", "__yalibc_re_vm.c", "__yalibc_re_bt.c"]
     val search_set = ["hcreate.c", "hsearch.c", "hdestroy.c", "lfind.c", "lsearch.c", "tsearch.c", "tfind.c", "tdelete.c", "twalk.c",
         "insque.c", "remque.c"]
@@ -254,6 +260,8 @@ lib_function_sizes_and_the_budgets()
 
         if locobj_set.contains(name) then locobj_total += n
 
+        if text_set.contains(name) then text_total += n
+
         if i < console.len() then core_total += n
 
         if name == "malloc.c" || name == "free.c" || name == "calloc.c" || name == "realloc.c" then heap_total += n
@@ -278,7 +286,7 @@ lib_function_sizes_and_the_budgets()
             math_total += n
         elif regex_set.contains(name) || desc_set.contains(name) || clock_set.contains(name) || stat_set.contains(name) ||
                 threads_set.contains(name) || fenv_set.contains(name) || locobj_set.contains(name) ||
-                path_set.contains(name) || fd_set.contains(name) then
+                path_set.contains(name) || fd_set.contains(name) || text_set.contains(name) then
             ()
         elif posix_names.contains(name) then
             posix_total += n
@@ -328,6 +336,7 @@ lib_function_sizes_and_the_budgets()
     println(s"libc size: POSIX's ${posix_total} bytes, the memory streams ${memstream_total} bytes, inet_pton and inet_ntop ${inet_total} bytes, the 48-bit generator ${rand48_total} bytes, getdelim ${getdelim_total} bytes")
     println(s"libc size: libgen.h ${libgen_total} bytes, search.h ${search_total} bytes, fnmatch ${fnmatch_total} bytes, getopt ${getopt_total} bytes, strptime ${strptime_total} bytes, regex.h ${regex_total} bytes, the descriptor functions ${desc_total} bytes, the clocks and sleeps ${clock_total} bytes, the file status functions ${stat_total} bytes, the configuration functions ${conf_total} bytes, threads.h ${threads_total} bytes, fenv.h ${fenv_total} bytes")
     println(s"libc size: the locale objects ${locobj_total} bytes")
+    println(s"libc size: the text and message headers ${text_total} bytes")
     println(s"libc size: math.h ${math_total} bytes, printf with floating conversions ${float_printf} bytes, strtod ${float_strtod} bytes")
     println(s"libc size: the transcendental functions ${trans_total} bytes, exp ${exp_total} bytes, sin ${sin_total} bytes, pow ${pow_total} bytes")
     println(s"libc size: the float members ${floats_total} bytes, expf ${expf_total} bytes, sinf ${sinf_total} bytes, powf ${powf_total} bytes")
@@ -349,7 +358,8 @@ lib_function_sizes_and_the_budgets()
     assert(heap_total < 768)
     assert(time_total < 9856)
     assert(strftime_total < 3392)
-    assert(wide_total < 4352)
+    // 4992 from 4352 when `wchar.h` took POSIX.1-2024's 12 functions (924 bytes; 4514 in all).
+    assert(wide_total < 4992)
     assert(mbrtowc_total < 384)
     assert(wio_total < 7808)
     assert(wcsftime_total < 3392)
@@ -378,6 +388,7 @@ lib_function_sizes_and_the_budgets()
     println(s"libc size: the rest of the descriptor functions ${fd_total} bytes")
     // 2022 bytes when they were added, of which posix_fallocate 443, readv and writev 185 each.
     assert(fd_total < 2240)
+    assert(text_total < 5696)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
@@ -431,6 +442,9 @@ lib_the_peephole_pass_shrinks_the_library()
     // (`docs/libc.md` § Descriptors: 27 new members, 2267 bytes without the pass and 2022 with) and
     // `open` and `creat` came to take every flag of fcntl.h and the file mode creation mask (77 bytes
     // without the pass between them).
+    // POSIX.1-2024's text and message headers
+    // (`libc_text_sources`, 24 members: 5830 bytes without the pass, 5143 with) and `wchar.h`'s 12 POSIX
+    // functions (1265 bytes without the pass, 924 with).
     // TRAINPIN-END
     // 195858 and 80171 from 194997 and 79310 when yalibc took POSIX.1-2024's locale objects
     // (`libc_locale_sources`' 50 members, and `setlocale` taking `LC_MESSAGES` and "POSIX": 861 bytes
@@ -525,6 +539,8 @@ lib_archive_has_one_member_per_function()
         "wcsstr.s wcstok.s wmemchr.s wcslen.s wmemset.s wcstol.s wcstoll.s wcstoul.s wcstoull.s fgetwc.s fgetws.s " +
         "fputwc.s fputws.s fwide.s getwc.s getwchar.s putwc.s putwchar.s ungetwc.s fwprintf.s wprintf.s swprintf.s " +
         "vfwprintf.s vwprintf.s vswprintf.s fwscanf.s wscanf.s swscanf.s vfwscanf.s vwscanf.s vswscanf.s " +
+        "wcpcpy.s wcpncpy.s wcsdup.s wcslcat.s wcslcpy.s wcsnlen.s wcscasecmp.s wcsncasecmp.s wcwidth.s wcswidth.s " +
+        "mbsnrtowcs.s wcsnrtombs.s " +
         "__yalibc_format_wide.s __yalibc_scan_wide.s __yalibc_wformat.s __yalibc_wscan.s wcsftime.s wcstoimax.s wcstoumax.s " +
         "iswalnum.s iswalpha.s iswblank.s iswcntrl.s iswdigit.s iswgraph.s iswlower.s iswprint.s iswpunct.s " +
         "iswspace.s iswupper.s iswxdigit.s iswctype.s wctype.s towlower.s towupper.s towctrans.s wctrans.s " +
@@ -563,6 +579,9 @@ lib_archive_has_one_member_per_function()
         "iswdigit_l.s iswgraph_l.s iswlower_l.s iswprint_l.s iswpunct_l.s iswspace_l.s iswupper_l.s iswxdigit_l.s " +
         "iswctype_l.s wctype_l.s towlower_l.s towupper_l.s towctrans_l.s wctrans_l.s strcoll_l.s strxfrm_l.s strerror_l.s " +
         "strcasecmp_l.s strncasecmp_l.s wcscasecmp_l.s wcsncasecmp_l.s wcscoll_l.s wcsxfrm_l.s strftime_l.s " +
+        "iconv_open.s iconv.s iconv_close.s gettext.s dgettext.s dcgettext.s ngettext.s dngettext.s dcngettext.s " +
+        "textdomain.s __yalibc_bind.s bindtextdomain.s bind_textdomain_codeset.s catopen.s catgets.s catclose.s " +
+        "__yalibc_vstrfmon.s strfmon.s fmtmsg.s __yalibc_log.s openlog.s closelog.s setlogmask.s syslog.s " +
         "__yalibc_format_float.s __yalibc_scan_float.s __yalibc_wscan_float.s __yalibc_fpwork.s __yalibc_unpack.s __yalibc_pack.s " +
         "__yalibc_strtod.s strtod.s strtof.s atof.s wcstod.s wcstof.s __yalibc_integral.s __yalibc_remainder.s __yalibc_fma.s " +
         "__yalibc_fpclassify.s __yalibc_fpclassifyf.s __yalibc_signbit.s __yalibc_signbitf.s __yalibc_islessgreater.s " +
