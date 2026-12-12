@@ -57,8 +57,10 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `stdalign.h` | C11's `alignas`, `alignof`, `__alignas_is_defined`, `__alignof_is_defined` (§ C11's additions) |
 | `stdnoreturn.h` | C11's `noreturn` (§ C11's additions) |
 | `complex.h` | **not installed.** yalibc has it whole (C11 §7.3: all 22 functions × `f` and `l`, 66 in all), but b8cc has no complex types and defines `__STDC_NO_COMPLEX__`, which lets an implementation leave the header out (§6.10.8.3); none of its functions is a member of `libc.b8a`. yalibc tests it with host clang (§ Testing) |
+| `stdatomic.h` | **not installed.** yalibc has it (C17 §7.17), but b8cc has no atomic types and defines `__STDC_NO_ATOMICS__`, which lets an implementation leave the header out (§6.10.8.3); none of its functions (the fences, the `atomic_flag` operations) is a member of `libc.b8a`. yalibc tests it with host clang (§ Testing) |
 | `uchar.h` | C11's `char16_t`, `char32_t`, `size_t`, `mbstate_t`, `mbrtoc16`, `c16rtomb`, `mbrtoc32`, `c32rtomb` (§ Unicode characters) |
 | `threads.h` | C11's threads over the one thread a program has: `thrd_`, `mtx_`, `cnd_`, `tss_` and `call_once`, `thread_local`, `ONCE_FLAG_INIT`, `TSS_DTOR_ITERATIONS` (§ Threads) |
+| `fenv.h` | C17 §7.6 over one rounding direction and no exception flag: `fenv_t`, `fexcept_t`, `FE_TONEAREST`, `FE_ALL_EXCEPT` (0), `FE_DFL_ENV` and the 11 functions (§ The floating-point environment) |
 | `stdint.h` | `int8_t` … `uint64_t`, the least and fast types, `intmax_t`, `uintmax_t`, `intptr_t`, limits (`SIG_ATOMIC_MIN` (-127 - 1) and `SIG_ATOMIC_MAX` 127 among them: `sig_atomic_t` is `signed char`, the one width the CPU accesses atomically, as `signal.h` declares it; `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN` and `WINT_MAX`, `wint_t` being `unsigned int`, as `wchar.h` and `wctype.h` declare it), `INT8_C` … `UINTMAX_C` |
 | `inttypes.h` | `stdint.h`, the `PRI` and `SCN` macros, `imaxdiv_t`, `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax`, `wcstoimax`, `wcstoumax` |
 | `stdbool.h` | `bool`, `true`, `false` |
@@ -89,13 +91,18 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `search.h` | POSIX's `ENTRY`, `ACTION`, `VISIT`, `posix_tnode`, `size_t`, `hcreate`, `hsearch`, `hdestroy`, `lfind`, `lsearch`, `tsearch`, `tfind`, `tdelete`, `twalk`, `insque`, `remque` (§ Search tables) |
 | `fnmatch.h` | POSIX's `FNM_NOMATCH`, `FNM_PATHNAME`, `FNM_PERIOD`, `FNM_NOESCAPE`, `FNM_CASEFOLD`, `FNM_IGNORECASE`, `fnmatch` (§ Pattern matching) |
 | `regex.h` | POSIX's `size_t`, `regoff_t`, `regex_t`, `regmatch_t`, `REG_EXTENDED`, `REG_ICASE`, `REG_NEWLINE`, `REG_NOSUB`, `REG_MINIMAL`, `REG_NOTBOL`, `REG_NOTEOL`, the thirteen error codes `REG_NOMATCH` … `REG_BADRPT`, `regcomp`, `regexec`, `regerror`, `regfree` (§ Regular expressions) |
-| `unistd.h` | POSIX's `size_t`, `ssize_t`, `off_t`, `NULL`, `STDIN_FILENO`, `STDOUT_FILENO`, `STDERR_FILENO`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` (§ Descriptors), `sleep` (§ Clocks and sleeping), `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options) |
+| `unistd.h` | POSIX's `size_t`, `ssize_t`, `off_t`, `NULL`, `STDIN_FILENO`, `STDOUT_FILENO`, `STDERR_FILENO`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` (§ Descriptors), `sleep` (§ Clocks and sleeping), `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options), `pid_t`, `uid_t`, `gid_t`, `intptr_t`, `_POSIX_VERSION`, `_POSIX2_VERSION`, the `_POSIX_` options, `F_OK`, `R_OK`, `W_OK`, `X_OK`, the `_SC_`, `_PC_` and `_CS_` names, `sysconf`, `pathconf`, `fpathconf`, `confstr` (§ Configuration) |
+| `sys/types.h` | POSIX's types (`blkcnt_t` … `useconds_t`), each under the `__YALIBC_<TYPE>` guard every other header declaring it uses (§ Configuration) |
+| `sys/un.h` | POSIX's `sa_family_t`, `struct sockaddr_un` (108 bytes of `sun_path`) |
+| `netinet/tcp.h` | POSIX's `TCP_NODELAY` |
+| `cpio.h`, `tar.h` | POSIX's archive constants: `C_IRUSR` … `MAGIC`; `TMAGIC` … `TOEXEC` |
 | `fcntl.h` | POSIX's `mode_t`, `off_t`, `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_ACCMODE`, `O_CREAT`, `O_TRUNC`, `O_APPEND`, `O_EXCL`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, the permission bits `S_IRWXU` … `S_IXOTH`, `open`, `creat` (§ Descriptors; the port's header, its values the stubs') |
 | `sys/stat.h` | POSIX's `struct stat`, `st_atime`, `st_mtime`, `st_ctime`, `dev_t`, `ino_t`, `mode_t`, `nlink_t`, `uid_t`, `gid_t`, `off_t`, `blksize_t`, `blkcnt_t`, `S_IFMT` and the seven `S_IF` file types, `S_ISBLK` … `S_ISSOCK`, `S_TYPEISMQ`, `S_TYPEISSEM`, `S_TYPEISSHM`, the permission bits `S_IRWXU` … `S_IXOTH`, `S_ISUID`, `S_ISGID`, `S_ISVTX`, `fstat`, `stat`, `lstat`, and `time.h`'s names (§ File status) |
 
 `int16_t` and `uint16_t` are `int` and
 `unsigned int` (clang's msp430 headers make them `short`; the widths are the same), `int32_t`
-and `uint32_t` are `long` and `unsigned long`, and `int64_t`, `uint64_t`, `intmax_t` and `uintmax_t`
+and `uint32_t` are `long` and `unsigned long` at either width of `int` (written in, as yalibc's
+templates leave the type to the port; its LP64 host runner makes them `int`), and `int64_t`, `uint64_t`, `intmax_t` and `uintmax_t`
 are `long long` and `unsigned long long`, as clang's are; each least and fast type is the exact type
 of its width. `limits.h` has `LONG_MIN`, `LONG_MAX`, `ULONG_MAX`, `LLONG_MIN`, `LLONG_MAX` and
 `ULLONG_MAX`, and `stdint.h` the limits of every one of its types and the `INTn_C` and `UINTn_C`
@@ -103,7 +110,7 @@ macros, each making a constant of its type's promotion (`UINT16_C(c)` is `c ## U
 `int` and `c` beside a 32-bit one, the one value written in for the width). `inttypes.h` gives the
 `PRI` macros for every type of `stdint.h` (`PRId64` is `"lld"`, `PRIdMAX` `"jd"`; a type narrower than
 `int` takes `hh` or `h`, which its promoted argument reads the same); the `SCN` macros name each type's own
-type, which scanf stores exactly (`SCNd32` is `"ld"`; `SCNd16` and `SCNdPTR` are `"d"` beside a 16-bit
+type, which scanf stores exactly (`SCNd32` is `"ld"`, as `PRId32` is; `SCNd16` and `SCNdPTR` are `"d"` beside a 16-bit
 `int`, where `int16_t` and `intptr_t` are `int`, and `"hd"` beside a 32-bit one, where they are
 `short` — written in for the width, as `UINT16_C` is); `wcstoimax` and `wcstoumax` are declared with
 `wchar_t`'s own type, written in, so that `inttypes.h` names no `wchar_t` (C99 §7.8.2.4 has a program
@@ -125,7 +132,8 @@ values are clang's for MSP430 and the header depends on no configuration.
 | `MIN` | `1.17549435e-38F` | `2.2250738585072014e-308` |
 
 `FLT_RADIX` is 2, `DECIMAL_DIG` 17, `FLT_EVAL_METHOD` 0 (each operation in its operands' type) and
-`FLT_ROUNDS` 1, to nearest, the one rounding mode there is: there is no `fenv.h`. The library's
+`FLT_ROUNDS` 1, to nearest, the one rounding mode there is, and `fenv.h` says so (§ The
+floating-point environment). The library's
 floating code — `printf`'s conversions, `strtod` and `math.h` — is § Floating point.
 
 **With a 32-bit `int`** (`b8cc -mint32`, `abi.md` § The 32-bit int) the headers are written in for
@@ -203,7 +211,8 @@ declares them always, as glibc's does by default. Each is its own member, so a p
 of them links what it linked before them, but for the memory streams' door into the stream core
 (§ Memory streams), one byte of `.text` in each of `__yalibc_flush` and `__yalibc_get`.
 
-Not provided: `fenv.h` and any locale but "C"; of POSIX, everything that needs a system no stub
+Not provided: any locale but "C", and of `fenv.h` any rounding direction but to nearest and any
+exception flag (§ The floating-point environment); of POSIX, everything that needs a system no stub
 serves (sockets, processes, and of `unistd.h` and `fcntl.h` all but § Descriptors' functions and
 `sleep`: § Descriptors lists them; of the clocks, timers — `timer_create` and the rest —,
 `clock_settime`, `clock_getcpuclockid` and the thread CPU-time clock; of `sys/stat.h`, all but
@@ -223,8 +232,9 @@ its root starts with and ends with (`<name>.files/`, `<name>.after/`), a refusal
 (`.nocompile`, or a width's own), its output with a binary32 `double` (`.double32.out`) or a signed
 plain `char` (`.signed-char.out`) where it is run that way too, and the calendar time it runs at
 (`.time`); the headers at the top of `tests/` (`test.h`, the `*_prelude.h` files) are the programs'
-helpers. An area with a `host-links` file (`complex/`, which needs what b8cc lacks, and `mathhost/`, the
-float members at an LP64 host's 64-bit `long`, its `.out` files what Bitty8 prints) is yalibc's **host
+helpers. An area with a `host-links` file (`complex/` and `stdatomic/`, which need what b8cc lacks, `stdinthost/`, `mathhost/`, the
+float members at an LP64 host's 64-bit `long`, its `.out` files what Bitty8 prints, and `fenvhost/`,
+`fenv/`'s programs over host clang) is yalibc's **host
 runner**'s alone (`libc/tests/README.md` § The host runner): host clang compiles it over yalibc's own
 headers and members and runs it natively; Bitty8's runner skips it, and `tests_yalibc.sysl`'s
 `yalibc_the_host_runner_passes_every_program` runs the host runner and pins its count of programs
@@ -1458,7 +1468,8 @@ exact tier's (46 895).
 
 ### Range errors
 
-`math_errhandling` is `MATH_ERRNO`: with no `fenv.h`, errors are reported in errno alone, Annex F's
+`math_errhandling` is `MATH_ERRNO`: `fenv.h` supports no exception flag (§ The floating-point
+environment), so errors are reported in errno alone, Annex F's
 exceptions mapped as C99 §7.12.1 does. **EDOM** for an invalid operation: `sqrt` of a negative value
 (not −0), `fmod`, `remainder` and `remquo` of an infinite x or a zero y, `fma` of an infinity times
 zero or of infinities cancelling, `ilogb` of zero, an infinity or a NaN, and an integer rounding of a
@@ -2053,7 +2064,7 @@ stubs, not these, so they work beneath such a program. **`unistd.h`** has `read`
 `lseek`, `isatty` and `unlink`, `STDIN_FILENO`, `STDOUT_FILENO` and `STDERR_FILENO`, `SEEK_SET`,
 `SEEK_CUR` and `SEEK_END` (stdio.h's values), `ssize_t` (`size_t`'s signed type, as `stdio.h` has
 it), `off_t` and `_exit`. `off_t` is `long`, the offset `_lseek` takes and `fseek` and `ftell` use;
-yalibc has no `sys/types.h`, so `unistd.h`, `fcntl.h` and `sys/stat.h` define it, each behind the same guard.
+`sys/types.h`, `unistd.h`, `fcntl.h` and `sys/stat.h` each define it, behind the same guard.
 **`fcntl.h`** is the port's header, as `errno.h` is (§ Porting), since its values are the stubs': `open`
 (its `mode`, a `mode_t` — `unsigned int` — read only with `O_CREAT`), `creat` (`_open` with
 `O_WRONLY | O_CREAT | O_TRUNC`), `mode_t`, `off_t`, the `SEEK_` values, the nine permission bits with
@@ -2452,6 +2463,33 @@ it).
 They are tested in yalibc's `tests/threads/` (9 programs). `thread_local` there is tested by its
 spelling; an object declared with it was compiled and run with host clang against this header.
 
+## The floating-point environment
+
+`fenv.h` (C17 §7.6) describes the arithmetic Bitty8 has: the runtime's soft float (`runtime.md`
+§ Soft float) rounds to nearest, ties to even, always, and records no exception. So the header
+defines `FE_TONEAREST` (0) and none of `FE_DOWNWARD`, `FE_UPWARD` and `FE_TOWARDZERO`, and no
+exception macro at all — §7.6p6 defines `FE_DIVBYZERO`, `FE_INEXACT`, `FE_INVALID`, `FE_OVERFLOW`
+and `FE_UNDERFLOW` each only where these functions support it — so `FE_ALL_EXCEPT` is 0, and `#if
+defined(FE_INEXACT)` is how a program asks. `fenv_t` and `fexcept_t` are a byte each; `FE_DFL_ENV`
+points at `__yalibc_fe_dfl_env`, the one environment, which a program starts in.
+
+- **Exceptions.** `feclearexcept`, `feraiseexcept` and `fesetexceptflag` answer 0 for an argument of
+  0 (`FE_ALL_EXCEPT`): nothing to clear, raise or set. Any other argument names no supported
+  exception and is refused (1). `fegetexceptflag` stores the empty state for 0 and leaves `*flagp`
+  alone when it refuses; `fetestexcept` answers 0 for every argument.
+- **Rounding.** `fegetround` answers `FE_TONEAREST`; `fesetround(FE_TONEAREST)` answers 0 and any
+  other value 1, the direction unchanged. `FLT_ROUNDS` stays 1 (§5.2.4.2.2p8).
+- **The environment.** `fegetenv`, `feholdexcept` (non-stop mode is the only mode, so it is always
+  installed), `fesetenv` and `feupdateenv` answer 0, for an environment either of the first two
+  stored and for `FE_DFL_ENV`.
+- **`#pragma STDC FENV_ACCESS`** is accepted and, b8cc dropping every pragma (`cc.md`), changes
+  nothing: with no other mode and no flag there is nothing for a fold to disturb.
+
+`math_errhandling` stays `MATH_ERRNO` (§ Range errors). A rounding mode and the five flags in the
+soft float itself, with b8cc honouring `FENV_ACCESS`, would make this header full; that is not done.
+The members are one portable C file each, and tested in yalibc's `tests/fenv/` (4 programs) and, the
+same programs over host clang, in `tests/fenvhost/` (§ Testing).
+
 ## Configuration
 
 A sysroot is built for one **configuration** (`cc.md` § The sysroot): the target's `int`, `double`
@@ -2531,6 +2569,25 @@ each tunable reaches, programs under a small configuration (`fopen_max` 3, `bufs
 stream buffer, a one-byte sink), a large one, the least and the greatest held to host clang's
 outcome, captured once, for the default target, `-mint32` and `-fsigned-char`, and `sysroot.conf` rebuilding its sysroot.
 
+### What POSIX asks of a program: `sysconf`, `pathconf`, `fpathconf`, `confstr`
+
+`unistd.h` claims POSIX.1-2024 (`_POSIX_VERSION`, `_POSIX2_VERSION` 202405L) but not XSI: XSI's least
+`PATH_MAX` is 1024, yalibc's 256, so `_XOPEN_VERSION` and the `_XOPEN_` options are absent and
+`sysconf` answers -1 for them. A mandatory option is 202405L (or above zero where its page asks only
+that); an optional one is 202405L where its functions work — `_POSIX_ADVISORY_INFO`, `_POSIX_CPUTIME`,
+`_POSIX_FSYNC`, `_POSIX_SYNCHRONIZED_IO` — and `_POSIX_ASYNC_IO` 1; one whose functions can only fail
+is 0 and `sysconf` answers -1 for it. `limits.h`: `PATH_MAX` 256, `NAME_MAX` 255, `NGROUPS_MAX` 8,
+`sysconf`'s `_SC_STREAM_MAX` = `FOPEN_MAX`; no `PTHREAD_THREADS_MAX` or `TIMER_MAX`, -1 from `sysconf`. `sysconf`
+(`libc/src/unistd/sysconf.c`, one table) answers `_SC_CLK_TCK` 100, `_SC_PAGESIZE` 256, `_SC_NSIG` 40,
+and -1 with `EINVAL` for a name of no variable. `pathconf` and `fpathconf` answer every file the same
+(`__yalibc_pathconf`'s table) once `stat` or `fstat` finds it — -1 with its errno where it does not, -1
+with `EINVAL` for a name of no variable. `confstr`'s `_CS_PATH` is `/bin:/usr/bin`; the threads flags,
+the environment and the width-restricted environments are empty, and a programming environment's flags
+have no value (0, `errno` unchanged: `int` is narrower than ILP32's). The types of `sys/types.h` are
+under `__YALIBC_<TYPE>` guards in every header that declares one too — `intptr_t` in `stdint.h` and
+`unistd.h`. Tested by `libc/tests/posix_conf/` (every name, the edges) and `libc/tests/posix_types/`
+(each header alone and together, the values).
+
 ## Size budget
 
 Target sizes: `crt0` under 64 bytes, `string.h` complete under 1324 bytes, `printf` under 2176
@@ -2557,7 +2614,7 @@ links — under its 2176, `printf` with floating conversions — those, `__yalib
 `vsscanf` and `__yalibc_scan` — under its 2496, `__yalibc_scan_float` under its 1088, the stream core — the
 members every program can reach through `putchar`, `getchar`, `exit` and `abort` — under its 1136, and the
 allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, POSIX's — `libc_posix_sources`,
-74 members besides `regex.h`'s — under its 13824, the memory streams — `__yalibc_mem_open`, `fmemopen` and `open_memstream` —
+79 members besides `regex.h`'s — under its 13824, the memory streams — `__yalibc_mem_open`, `fmemopen` and `open_memstream` —
 under 2048, `inet_pton` and `inet_ntop` under 1792, the 48-bit generator — `__yalibc_rand48` and the ten
 functions over it — under 960, `getdelim` under 320, `libgen.h`'s two under 320, `search.h`'s eleven under
 1152, `fnmatch` under 1152, `getopt` under 512 and `strptime` under 3072, `regex.h`'s six — `regcomp`,
@@ -2632,8 +2689,8 @@ yalibc's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 | | | | | `tmpfile` | 324 (358) |
 | **total** | **812 (988)** | **total** | **4172 (4755)** | **total** | **2334 (2731)** |
 
-POSIX.1-2024's functions that need no system (§ POSIX strings and the sections after it), 13289 bytes
-(15507) in all, 7591 (8862) in this table and 5698 (6645) in the next; `__yalibc_lseek`, `in6addr_any`,
+POSIX.1-2024's functions that need no system (§ POSIX strings and the sections after it), 13647 bytes
+(15931) in all, 7591 (8862) in this table, 5698 (6645) in the next and 358 (424) in `unistd.h`'s configuration (after `sys/stat.h`'s table); `__yalibc_lseek`, `in6addr_any`,
 `in6addr_loopback`, `optarg`, `optind`, `opterr` and `optopt` are data alone:
 
 | strings | bytes | `stdlib.h` | bytes | `stdio.h` | bytes | addresses | bytes |
@@ -2718,6 +2775,18 @@ runtime's helpers. A program calling `time` and `clock` links none of them (§ C
 `__yalibc_fstat` links `memset`. A program calling `isatty`, `lseek` and `close` links none of the four
 (§ File status).
 
+| `unistd.h`'s configuration | bytes |
+| --- | --- |
+| `sysconf` | 41 (48) |
+| `__yalibc_pathconf` | 35 (42) |
+| `pathconf` | 75 (79) |
+| `fpathconf` | 75 (79) |
+| `confstr` | 132 (176) |
+| **total** | **358 (424)** |
+
+`pathconf` links `stat` and `fpathconf` `fstat` (§ File status), both `__yalibc_pathconf`; `sysconf`
+is its table alone (§ Configuration).
+
 | `threads.h` | bytes | | bytes | | bytes |
 | --- | --- | --- | --- | --- | --- |
 | `thrd_create`, `thrd_detach`, `thrd_join` | 4 each | `mtx_init` | 28 | `cnd_init` | 8 |
@@ -2732,6 +2801,16 @@ runtime's helpers. A program calling `time` and `clock` links none of them (§ C
 `__yalibc_tss` is 33 bytes of `.bss`, linked by a program that makes a key. `thrd_sleep`,
 `mtx_timedlock` and `cnd_timedwait` link `clock_nanosleep` (§ Clocks and sleeping); `thrd_exit` links
 `exit`.
+
+| `fenv.h` | bytes | | bytes | | bytes |
+| --- | --- | --- | --- | --- | --- |
+| `feclearexcept` | 10 | `fetestexcept` | 2 | `feholdexcept` | 8 |
+| `fegetexceptflag` | 16 | `fegetround` | 2 | `fesetenv` | 2 |
+| `feraiseexcept` | 10 | `fesetround` | 10 | `feupdateenv` | 2 |
+| `fesetexceptflag` | 10 | `fegetenv` | 8 | `__yalibc_fe_dfl_env` (`.rodata`) | 0 |
+| **total** | **80** | | | | |
+
+`__yalibc_fe_dfl_env` is one byte of `.rodata`, linked by a program naming `FE_DFL_ENV`.
 
 `tmpfile`'s table of each stream's name is `FOPEN_MAX` shorts of `.bss`, and the hook through which
 `fclose` and `exit` remove one two bytes beside `exit`.
