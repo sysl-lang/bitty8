@@ -2638,7 +2638,7 @@ bytes, `printf` with its floating conversions under 8128, strtod under 8064, `ss
 scanf's floating conversions under 1088 more, the stream core under
 1136 bytes, the allocator under 768, `time.h` under 9856 and its `strftime` under 3392, the multibyte and wide characters under 4352 and
 their `mbrtowc` under 384, the wide input and output under 7808 and `wcsftime` under 3392, POSIX.1-2024's functions that need
-no system under 13824, of which the memory streams under 2048, `inet_pton` and `inet_ntop` under 1792,
+no system under 22016, of which the memory streams under 2048, `inet_pton` and `inet_ntop` under 1792,
 the 48-bit generator under 960, `getdelim` under 320, `libgen.h` under 320, `search.h` under 1152, `fnmatch`
 under 1152, `getopt` under 512 and `strptime` under 3072, and `regex.h` apart from them under 20096, and
 the functions over the stubs (§ Descriptors) apart from them under 768, and the clocks and sleeps
@@ -2657,7 +2657,7 @@ links — under its 2176, `printf` with floating conversions — those, `__yalib
 `vsscanf` and `__yalibc_scan` — under its 2496, `__yalibc_scan_float` under its 1088, the stream core — the
 members every program can reach through `putchar`, `getchar`, `exit` and `abort` — under its 1136, and the
 allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, POSIX's — `libc_posix_sources`,
-79 members besides `regex.h`'s — under its 13824, the memory streams — `__yalibc_mem_open`, `fmemopen` and `open_memstream` —
+111 members besides `regex.h`'s, the 32 of the signals among them — under its 22016, the memory streams — `__yalibc_mem_open`, `fmemopen` and `open_memstream` —
 under 2048, `inet_pton` and `inet_ntop` under 1792, the 48-bit generator — `__yalibc_rand48` and the ten
 functions over it — under 960, `getdelim` under 320, `libgen.h`'s two under 320, `search.h`'s eleven under
 1152, `fnmatch` under 1152, `getopt` under 512 and `strptime` under 3072, `regex.h`'s six — `regcomp`,
@@ -2732,8 +2732,9 @@ yalibc's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 | | | | | `tmpfile` | 324 (358) |
 | **total** | **812 (988)** | **total** | **4172 (4755)** | **total** | **2334 (2731)** |
 
-POSIX.1-2024's functions that need no system (§ POSIX strings and the sections after it), 13647 bytes
-(15931) in all, 7591 (8862) in this table, 5698 (6645) in the next and 358 (424) in `unistd.h`'s configuration (after `sys/stat.h`'s table); `__yalibc_lseek`, `in6addr_any`,
+POSIX.1-2024's functions that need no system (§ POSIX strings and the sections after it), 19943 bytes
+(22791) in all, 7591 (8862) in this table, 5698 (6645) in the next, 358 (424) in `unistd.h`'s configuration (after `sys/stat.h`'s table)
+and 6296 (6860) in the signals' (after that); `__yalibc_lseek`, `in6addr_any`,
 `in6addr_loopback`, `optarg`, `optind`, `opterr` and `optopt` are data alone:
 
 | strings | bytes | `stdlib.h` | bytes | `stdio.h` | bytes | addresses | bytes |
@@ -2829,6 +2830,29 @@ runtime's helpers. A program calling `time` and `clock` links none of them (§ C
 
 `pathconf` links `stat` and `fpathconf` `fstat` (§ File status), both `__yalibc_pathconf`; `sysconf`
 is its table alone (§ Configuration).
+
+POSIX's signals (§ Signals), 32 members; `__yalibc_sig_names`, the names `sig2str` and `str2sig` share,
+is data alone, and `sigsetjmp`, the port's assembly, is 15 bytes outside POSIX's budget:
+
+| the sets and the state | bytes | the mask and the waits | bytes | sending, names and the rest | bytes |
+| --- | --- | --- | --- | --- | --- |
+| `__yalibc_sig_send` | 1606 (1708) | `pthread_sigmask` | 507 (525) | `kill` | 149 (171) |
+| `sigemptyset` | 57 (60) | `sigprocmask` | 31 (39) | `killpg` | 40 (45) |
+| `sigfillset` | 53 (59) | `sigpending` | 54 (58) | `sigqueue` | 537 (619) |
+| `sigaddset` | 170 (186) | `__yalibc_sig_wait` | 202 (225) | `pthread_kill` | 107 (123) |
+| `sigdelset` | 194 (211) | `sigsuspend` | 97 (103) | `sigaltstack` | 10 (16) |
+| `sigismember` | 155 (170) | `__yalibc_sig_timedwait` | 661 (682) | `sig2str` | 181 (212) |
+| `sigaction` | 204 (227) | `sigtimedwait`, `sigwaitinfo` | 48 (53) each | `str2sig` | 440 (514) |
+| | | `sigwait` | 38 (41) | `psignal` | 63 (68) |
+| | | `alarm` | 420 (431) | `psiginfo` | 12 (13) |
+| | | `pause` | 32 (41) | `strsignal` | 61 (76) |
+| | | | | `__yalibc_sigsetjmp` | 81 (86) |
+| | | | | `siglongjmp` | 34 (39) |
+| | | | | `getpid` | 4 (6) |
+| **total** | **2439 (2621)** | **total** | **2138 (2251)** | **total** | **1719 (1988)** |
+
+`raise` (226 (267)) and `signal` (209 (237)), C99's, hold the table of handlings and are counted with
+`signal.h`'s; a program of those two links none of the 32 (§ Signals).
 
 | `threads.h` | bytes | | bytes | | bytes |
 | --- | --- | --- | --- | --- | --- |

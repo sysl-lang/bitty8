@@ -448,8 +448,8 @@ private val locale_sources = ["setlocale.c", "localeconv.c", "__yalibc_localecon
 private val time_sources = ["clock.c", "difftime.c", "mktime.c", "time.c", "asctime.c", "ctime.c", "gmtime.c", "localtime.c",
     "strftime.c", "__yalibc_tm.c", "__yalibc_time_names.c"]
 
-// Each function is its own member, named after it: the 525 C sources, then the 77 assembly members —
-// setjmp and longjmp, the float, scan and wide hooks, the six inner loops of the decimal conversions, and the 64
+// Each function is its own member, named after it: the 590 C sources, then the 78 assembly members —
+// setjmp, longjmp and sigsetjmp, the float, scan and wide hooks, the six inner loops of the decimal conversions, and the 64
 // functions that are another under a second name. (`__yalibc_atan_k` also defines `__yalibc_atan_big`, which
 // shares its table.)
 @test
