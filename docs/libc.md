@@ -69,12 +69,12 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `float.h` | every characteristic of C99 §5.2.4.2.2: `FLT_RADIX`, `FLT_ROUNDS`, `FLT_EVAL_METHOD`, `DECIMAL_DIG`, and `FLT_`, `DBL_` and `LDBL_` `MANT_DIG`, `DIG`, `MIN_EXP`, `MIN_10_EXP`, `MAX_EXP`, `MAX_10_EXP`, `MAX`, `EPSILON`, `MIN` (§ float.h); C11's `DECIMAL_DIG`, `HAS_SUBNORM` and `TRUE_MIN` of each (§ C11's additions) |
 | `stdarg.h` | `va_list` (a `char *`), `va_start`, `va_arg`, `va_end`, `va_copy` |
 | `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strcmp`, `strncmp`, `strcoll`, `strxfrm`, `strchr`, `strrchr`, `strstr`, `strspn`, `strcspn`, `strpbrk`, `strtok`, `strerror`; POSIX's `memccpy`, `memmem`, `stpcpy`, `stpncpy`, `strdup`, `strndup`, `strnlen`, `strlcpy`, `strlcat`, `strtok_r`, `strerror_r` (§ POSIX strings) |
-| `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isblank`, `iscntrl`, `isgraph`, `isprint`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower` |
+| `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isblank`, `iscntrl`, `isgraph`, `isprint`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower`; POSIX's `locale_t` and the fourteen with a locale object, `isalnum_l` … `toupper_l` (§ Locale objects) |
 | `stdlib.h` | `size_t`, `wchar_t`, `div_t`, `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`, `abort`, `getenv`, `system`, `MB_CUR_MAX`, `mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs` (§ Multibyte and wide characters); C11's `aligned_alloc`, `at_quick_exit`, `quick_exit` (§ C11's additions); POSIX's `setenv`, `unsetenv` (§ The environment), `rand_r`, `drand48`, `erand48`, `lrand48`, `nrand48`, `mrand48`, `jrand48`, `srand48`, `seed48`, `lcong48` (§ Pseudo-random numbers), `posix_memalign`, `reallocarray` (§ Memory allocation), `qsort_r` |
 | `wchar.h` | `wchar_t`, `size_t`, `mbstate_t`, `wint_t`, `NULL`, `WCHAR_MIN`, `WCHAR_MAX`, `WEOF`; `wcstod`, `wcstof`, `wcstold`, `wcstol`, `wcstoll`, `wcstoul`, `wcstoull`; `wcscpy`, `wcsncpy`, `wmemcpy`, `wmemmove`, `wcscat`, `wcsncat`, `wcscmp`, `wcscoll`, `wcsncmp`, `wcsxfrm`, `wmemcmp`, `wcschr`, `wcscspn`, `wcspbrk`, `wcsrchr`, `wcsspn`, `wcsstr`, `wcstok`, `wmemchr`, `wcslen`, `wmemset`; `btowc`, `wctob`, `mbsinit`, `mbrlen`, `mbrtowc`, `wcrtomb`, `mbsrtowcs`, `wcsrtombs`; `struct tm`, `wcsftime`; `fwprintf`, `wprintf`, `swprintf`, `vfwprintf`, `vwprintf`, `vswprintf`, `fwscanf`, `wscanf`, `swscanf`, `vfwscanf`, `vwscanf`, `vswscanf`; `fgetwc`, `getwc`, `getwchar`, `fgetws`, `fputwc`, `putwc`, `putwchar`, `fputws`, `ungetwc`, `fwide` (§ Multibyte and wide characters, § Streams) — all of C99 §7.24 |
-| `wctype.h` | `wint_t`, `wctrans_t`, `wctype_t`, `WEOF`, `iswalnum` … `iswxdigit`, `iswctype`, `wctype`, `towlower`, `towupper`, `towctrans`, `wctrans` — ASCII alone classified and mapped, the "C" locale's (§ Multibyte and wide characters) — all of C99 §7.25 |
+| `wctype.h` | `wint_t`, `wctrans_t`, `wctype_t`, `WEOF`, `iswalnum` … `iswxdigit`, `iswctype`, `wctype`, `towlower`, `towupper`, `towctrans`, `wctrans` — ASCII alone classified and mapped, the "C" locale's (§ Multibyte and wide characters) — all of C99 §7.25; POSIX's `locale_t` and the eighteen with a locale object, `iswalnum_l` … `wctrans_l` (§ Locale objects) |
 | `signal.h` | `sig_atomic_t`, `SIG_DFL`, `SIG_ERR`, `SIG_IGN`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGINT`, `SIGSEGV`, `SIGTERM`, `signal`, `raise` (§ Signals) |
-| `locale.h` | `struct lconv`, `NULL`, the `LC_` macros, `setlocale`, `localeconv` — the "C" locale alone (§ Locales) |
+| `locale.h` | `struct lconv`, `NULL`, the `LC_` macros, `setlocale`, `localeconv` — the "C" locale alone (§ Locales); POSIX's `LC_MESSAGES`, the `LC_*_MASK` macros, `locale_t`, `LC_GLOBAL_LOCALE`, `newlocale`, `duplocale`, `freelocale`, `uselocale`, `getlocalename_l` (§ Locale objects) |
 | `time.h` | `NULL`, `CLOCKS_PER_SEC`, `size_t`, `clock_t`, `time_t`, `struct tm`, `clock`, `difftime`, `mktime`, `time`, `asctime`, `ctime`, `gmtime`, `localtime`, `strftime` — UTC, the one time zone (§ Time) — all of C99 §7.23; POSIX's `gmtime_r`, `localtime_r`, `strptime` and C23's `timegm` (§ Time); POSIX's `struct timespec`, `clockid_t`, `CLOCK_REALTIME`, `CLOCK_MONOTONIC`, `CLOCK_PROCESS_CPUTIME_ID`, `TIMER_ABSTIME`, `clock_gettime`, `clock_getres`, `clock_nanosleep`, `nanosleep`, and C17's `timespec_get` with `TIME_UTC` (§ Clocks and sleeping) |
 | `math.h` | the functions whose results are exact or correctly rounded by definition, and the transcendental functions within 1 ulp (§ Transcendental functions), in double, `f` and `l` forms; the classification and comparison macros; `HUGE_VAL`, `INFINITY`, `NAN`, `FP_` and `MATH_` macros, `float_t`, `double_t` (§ math.h) |
 | `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `freopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `gets` (declared under `-std=c99` alone), `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `tmpfile`, `tmpnam`, `L_tmpnam`, `TMP_MAX`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf`, `fscanf`, `scanf`, `sscanf`, `vfscanf`, `vscanf`, `vsscanf` (§ Streams) — all of C99 §7.19; POSIX's `ssize_t`, `getline`, `getdelim`, `asprintf`, `vasprintf` (§ POSIX input and output), `fmemopen`, `open_memstream` (§ Memory streams), `fileno`, `fdopen` (§ Descriptors) |
@@ -82,7 +82,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `sys/b8stubs.h` | the system stubs of `abi.md` § Stubs and `_open`'s `O_` flags (Bitty8's own header) |
 | `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address; § Non-local jumps) |
 | `assert.h` | `assert` (writes the expression, file, line and function on `stderr`, then `abort`; § Diagnostics); C11's `static_assert` |
-| `strings.h` | POSIX's `size_t`, `ffs`, `ffsl`, `ffsll`, `strcasecmp`, `strncasecmp` (§ POSIX strings) |
+| `strings.h` | POSIX's `size_t`, `ffs`, `ffsl`, `ffsll`, `strcasecmp`, `strncasecmp` (§ POSIX strings), `locale_t`, `strcasecmp_l`, `strncasecmp_l` (§ Locale objects; `string.h` has `strcoll_l`, `strxfrm_l` and `strerror_l`, `wchar.h` `wcscasecmp_l`, `wcsncasecmp_l`, `wcscoll_l` and `wcsxfrm_l`, `time.h` `strftime_l`) |
 | `endian.h` | POSIX's `BYTE_ORDER`, `LITTLE_ENDIAN`, `BIG_ENDIAN`, `uint16_t`, `uint32_t`, `uint64_t`, `htobe16` … `le64toh` (§ Byte order) |
 | `sys/socket.h` | of POSIX's, what needs no system: `sa_family_t`, `socklen_t`, `struct sockaddr`, `struct sockaddr_storage`, `AF_UNSPEC`, `AF_UNIX`, `AF_INET`, `AF_INET6` (§ Internet addresses) |
 | `netinet/in.h` | POSIX's `in_port_t`, `in_addr_t`, `struct in_addr`, `struct sockaddr_in`, `struct in6_addr`, `struct sockaddr_in6`, `in6addr_any`, `in6addr_loopback`, `IN6ADDR_ANY_INIT`, `IN6ADDR_LOOPBACK_INIT`, the `IPPROTO_` numbers, `INADDR_ANY`, `INADDR_BROADCAST`, `INET_ADDRSTRLEN`, `INET6_ADDRSTRLEN`, the `IN6_IS_ADDR_` tests, `htonl`, `htons`, `ntohl`, `ntohs` (§ Internet addresses) |
@@ -97,6 +97,7 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `netinet/tcp.h` | POSIX's `TCP_NODELAY` |
 | `cpio.h`, `tar.h` | POSIX's archive constants: `C_IRUSR` … `MAGIC`; `TMAGIC` … `TOEXEC` |
 | `fcntl.h` | POSIX's `mode_t`, `off_t`, `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_ACCMODE`, `O_CREAT`, `O_TRUNC`, `O_APPEND`, `O_EXCL`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, the permission bits `S_IRWXU` … `S_IXOTH`, `open`, `creat` (§ Descriptors; the port's header, its values the stubs') |
+| `langinfo.h` | POSIX's `nl_item`, `locale_t`, the 79 items `CODESET` … `CRNCYSTR`, `nl_langinfo`, `nl_langinfo_l` (§ Locale objects) |
 | `sys/stat.h` | POSIX's `struct stat`, `st_atime`, `st_mtime`, `st_ctime`, `dev_t`, `ino_t`, `mode_t`, `nlink_t`, `uid_t`, `gid_t`, `off_t`, `blksize_t`, `blkcnt_t`, `S_IFMT` and the seven `S_IF` file types, `S_ISBLK` … `S_ISSOCK`, `S_TYPEISMQ`, `S_TYPEISSEM`, `S_TYPEISSHM`, the permission bits `S_IRWXU` … `S_IXOTH`, `S_ISUID`, `S_ISGID`, `S_ISVTX`, `fstat`, `stat`, `lstat`, and `time.h`'s names (§ File status) |
 
 `int16_t` and `uint16_t` are `int` and
@@ -216,8 +217,7 @@ exception flag (§ The floating-point environment); of POSIX, everything that ne
 serves (sockets, processes, and of `unistd.h` and `fcntl.h` all but § Descriptors' functions and
 `sleep`: § Descriptors lists them; of the clocks, timers — `timer_create` and the rest —,
 `clock_settime`, `clock_getcpuclockid` and the thread CPU-time clock; of `sys/stat.h`, all but
-`fstat`, `stat` and `lstat`: § File status lists them), the `_l` forms (`strcasecmp_l`, `strncasecmp_l`: there is no
-`locale_t`), the obsolescent `inet_addr` and `inet_ntoa`, `netinet/in.h`'s `IPV6_` socket options,
+`fstat`, `stat` and `lstat`: § File status lists them), the obsolescent `inet_addr` and `inet_ntoa`, `netinet/in.h`'s `IPV6_` socket options,
 and `struct tm`'s `tm_gmtoff` and `tm_zone`; `asctime_r` and `ctime_r`, which POSIX.1-2024 removed,
 are absent too.
 
@@ -1568,9 +1568,9 @@ the one call of `_abort` (§ Size budget). PDCLib's `abort`, which this follows,
 ## Locales
 
 `locale.h` (C99 §7.11) knows the "C" locale alone. Its `LC_` macros are `LC_ALL` 0, `LC_COLLATE` 1,
-`LC_CTYPE` 2, `LC_MONETARY` 3, `LC_NUMERIC` 4 and `LC_TIME` 5. **`setlocale(category, locale)`**
-answers `"C"` for a `locale` of `"C"`, of `""` (the native environment, which here is "C") or of
-`NULL` (a query), and `NULL` for any other name (`"fr"`, `"POSIX"`, `"C.UTF-8"`) or a category that is
+`LC_CTYPE` 2, `LC_MONETARY` 3, `LC_NUMERIC` 4, `LC_TIME` 5 and POSIX's `LC_MESSAGES` 6. **`setlocale(category, locale)`**
+answers `"C"` for a `locale` of `"C"`, of `"POSIX"` (POSIX.1-2024's name for the same locale), of `""` (the native environment, which here is "C") or of
+`NULL` (a query), and `NULL` for any other name (`"fr"`, `"posix"`, `"C.UTF-8"`) or a category that is
 no `LC_` macro; nothing changes either way, there being nothing to change. The library's `ctype.h`,
 `printf`, `strtod`, `strcoll` and `strxfrm` are the "C" locale's whatever is asked, as are the
 multibyte encoding, UTF-8, and `wctype.h` (§ Multibyte and wide characters).
@@ -1584,6 +1584,50 @@ unsigned and 127 where it is signed, and a unit may be compiled either way over 
 `__yalibc_localeconv`, which writes it into the fourteen members on each call; the function itself, as
 `(localeconv)()` or through a pointer, gives the library's, which a unit of the other `char` reads as
 −1 or 127 against its own 127 or 255.
+
+## Locale objects
+
+POSIX.1-2024's locale objects, over the one locale: "C" is the POSIX locale, so there is one locale
+object, `__yalibc_c_locale`, which holds nothing. **`locale_t`** is a pointer to its opaque structure,
+defined under one guard in each header POSIX has define it — `ctype.h`, `langinfo.h`, `locale.h`,
+`string.h`, `strings.h`, `time.h`, `wchar.h` and `wctype.h` — and **`LC_GLOBAL_LOCALE`** is
+`(locale_t)-1`. A category's mask is its number's bit: `LC_COLLATE_MASK` 2, `LC_CTYPE_MASK` 4,
+`LC_MONETARY_MASK` 8, `LC_NUMERIC_MASK` 16, `LC_TIME_MASK` 32, `LC_MESSAGES_MASK` 64, `LC_ALL_MASK` 126.
+
+- **`newlocale(mask, locale, base)`** answers the object for `"C"`, `"POSIX"` or `""`, whatever the
+  mask chooses and with or without a base (a base that is a locale object is that locale already). A
+  mask with a bit outside `LC_ALL_MASK`, or a null name, is `(locale_t)0` and `EINVAL`; any other name,
+  where the mask chooses a category, is `(locale_t)0` and `ENOENT` (its locale data is not available) —
+  with a mask of 0 no category takes the name, so it is not looked at.
+- **`duplocale`** answers the object again, for an object or for `LC_GLOBAL_LOCALE` (the global locale
+  is "C" too); no memory is needed, so it cannot fail. **`freelocale`** does nothing, and the object
+  stays usable.
+- **`uselocale(newloc)`** keeps the program's current locale — `LC_GLOBAL_LOCALE` at first, or the
+  object — and answers the one it was; a null `newloc` only asks; a `newloc` that is neither is
+  `(locale_t)0` and `EINVAL`, nothing changed. No other function reads the choice, both being "C".
+- **`getlocalename_l(category, locobj)`** answers `"C"` for each `LC_` category, `LC_ALL` among them,
+  of the object or of the global locale, and a null pointer for a number that is no category.
+- **`nl_langinfo(item)`** and **`nl_langinfo_l(item, locale)`** (`langinfo.h`; `nl_item` is `int`)
+  answer the POSIX locale's string (XBD 7.3): `CODESET` `"UTF-8"` (§ Multibyte and wide characters),
+  `D_T_FMT` `"%a %b %e %H:%M:%S %Y"`, `D_FMT` `"%m/%d/%y"`, `T_FMT` `"%H:%M:%S"`, `T_FMT_AMPM`
+  `"%I:%M:%S %p"` — what strftime's `%c`, `%x`, `%X` and `%r` stand for — `AM_STR` `"AM"`, `PM_STR`
+  `"PM"`, `DAY_1` … `DAY_7` `"Sunday"` … and `MON_1` … `MON_12` `"January"` … (the strings of
+  `__yalibc_time_names`, § Time), `ABDAY_` and `ABMON_` their first three letters, `ALTMON_` and
+  `ABALTMON_` the same as `MON_` and `ABMON_`, `RADIXCHAR` `"."`, `YESEXPR` `"^[yY]"`, `NOEXPR`
+  `"^[nN]"`, and `""` for `ERA`, `ERA_D_FMT`, `ERA_D_T_FMT`, `ERA_T_FMT`, `ALT_DIGITS`, `THOUSEP` and
+  `CRNCYSTR` (the locale has no currency symbol, where the page allows the empty string) and for a
+  number that is no item. The items are numbered 0 to 78 in the order the function reads them. An
+  abbreviation is written into one static array of four bytes, which the next call for an
+  abbreviation overwrites, as the page allows; every other answer is a string constant.
+- The functions that take a locale object are the functions without it, the object not read:
+  `ctype.h`'s fourteen (`isalnum_l` … `toupper_l`), `wctype.h`'s eighteen (`iswalnum_l` … `wctrans_l`;
+  `wctype_l`'s and `wctrans_l`'s numbers are `wctype`'s and `wctrans`'s), `strcoll_l`, `strxfrm_l`,
+  `strerror_l` (strerror's message, a string no call overwrites), `strcasecmp_l`, `strncasecmp_l`,
+  `wcscoll_l`, `wcsxfrm_l` and `strftime_l`. **`wcscasecmp_l`** and **`wcsncasecmp_l`** compare what
+  `towlower` maps each character to, as unsigned values, so the ASCII letters alone lose their case.
+
+Each of the 50 is its own member, and no member that existed calls one, so a program that names
+none links what it did. `setlocale` is the one member that changed, for `LC_MESSAGES` and `"POSIX"`.
 
 ## Multibyte and wide characters
 
@@ -2817,10 +2861,20 @@ is its table alone (§ Configuration).
 
 | `assert.h` | bytes | `setjmp.h` (assembly) | bytes | `signal.h` | bytes | `locale.h` | bytes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `__yalibc_assert` | 230 (238) | `setjmp` | 14 | `raise` | 86 (115) | `setlocale` | 40 (56) |
+| `__yalibc_assert` | 230 (238) | `setjmp` | 14 | `raise` | 86 (115) | `setlocale` | 52 (61) |
 | | | `longjmp` | 17 | `signal` | 66 (87) | `localeconv` | 9 (11) |
 | | | | | | | `__yalibc_localeconv` | 43 (56) |
-| | | | | **total** | **152 (202)** | **total** | **92 (123)** |
+| | | | | **total** | **152 (202)** | **total** | **104 (128)** |
+
+`setlocale` was 40 (56) before it took `LC_MESSAGES` and "POSIX" (it calls `strcmp` now). The locale
+objects (§ Locale objects) are 50 members of 690 bytes together (856 without the pass), within a
+budget of 768: `nl_langinfo` 133 (165) and ten pointers and its strings in `.rodata`, four bytes of
+`.bss` for an abbreviation; `wcsncasecmp_l` 77 (102); `newlocale` 68 (78); `uselocale` 46 (57) and
+its pointer; `wcscasecmp_l` 17 (19); `strftime_l` 15 (17); `getlocalename_l` 10 (12); `duplocale`
+4 (6); `freelocale` 1; `__yalibc_c_locale` one byte of `.bss`; and each of the others, a call of the
+function it is named for, 7 (9) with one argument before the locale and up to 13 (15) with more.
+The library's `.text` under `-mdouble=32` passed its 114688 with them (115130), so that budget is
+126976.
 
 `signal.h`'s table is 32 bytes of `.bss` beside `raise`; `atexit`'s 64 bytes and a count beside it, and
 `exit`'s hook two; `localeconv`'s structure 34 bytes of `.data`.
