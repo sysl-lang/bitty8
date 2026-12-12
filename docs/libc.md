@@ -96,6 +96,11 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `sys/un.h` | POSIX's `sa_family_t`, `struct sockaddr_un` (108 bytes of `sun_path`) |
 | `netinet/tcp.h` | POSIX's `TCP_NODELAY` |
 | `cpio.h`, `tar.h` | POSIX's archive constants: `C_IRUSR` … `MAGIC`; `TMAGIC` … `TOEXEC` |
+| `dlfcn.h` | POSIX's `Dl_info_t`, `RTLD_LAZY`, `RTLD_NOW`, `RTLD_GLOBAL`, `RTLD_LOCAL`, `dlopen`, `dlsym`, `dlclose`, `dlerror`, `dladdr` (§ Databases and loading) |
+| `ndbm.h` | POSIX's `datum`, `DBM`, `size_t`, `mode_t`, `DBM_INSERT`, `DBM_REPLACE`, `dbm_open`, `dbm_close`, `dbm_error`, `dbm_clearerr`, `dbm_delete`, `dbm_store`, `dbm_fetch`, `dbm_firstkey`, `dbm_nextkey` (§ Databases and loading) |
+| `utmpx.h` | POSIX's `struct utmpx`, `struct timeval`, `pid_t`, `EMPTY` … `DEAD_PROCESS`, `getutxent`, `getutxid`, `getutxline`, `pututxline`, `setutxent`, `endutxent` (§ Databases and loading) |
+| `pwd.h` | POSIX's `struct passwd`, `uid_t`, `gid_t`, `size_t`, `getpwnam`, `getpwuid`, `getpwnam_r`, `getpwuid_r`, `getpwent`, `setpwent`, `endpwent` (§ Databases and loading) |
+| `grp.h` | POSIX's `struct group`, `gid_t`, `size_t`, `getgrnam`, `getgrgid`, `getgrnam_r`, `getgrgid_r`, `getgrent`, `setgrent`, `endgrent` (§ Databases and loading) |
 | `fcntl.h` | POSIX's `mode_t`, `off_t`, `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_ACCMODE`, `O_CREAT`, `O_TRUNC`, `O_APPEND`, `O_EXCL`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, the permission bits `S_IRWXU` … `S_IXOTH`, `open`, `creat` (§ Descriptors; the port's header, its values the stubs') |
 | `sys/stat.h` | POSIX's `struct stat`, `st_atime`, `st_mtime`, `st_ctime`, `dev_t`, `ino_t`, `mode_t`, `nlink_t`, `uid_t`, `gid_t`, `off_t`, `blksize_t`, `blkcnt_t`, `S_IFMT` and the seven `S_IF` file types, `S_ISBLK` … `S_ISSOCK`, `S_TYPEISMQ`, `S_TYPEISSEM`, `S_TYPEISSHM`, the permission bits `S_IRWXU` … `S_IXOTH`, `S_ISUID`, `S_ISGID`, `S_ISVTX`, `fstat`, `stat`, `lstat`, and `time.h`'s names (§ File status) |
 
@@ -2587,6 +2592,54 @@ have no value (0, `errno` unchanged: `int` is narrower than ILP32's). The types 
 under `__YALIBC_<TYPE>` guards in every header that declares one too — `intptr_t` in `stdint.h` and
 `unistd.h`. Tested by `libc/tests/posix_conf/` (every name, the edges) and `libc/tests/posix_types/`
 (each header alone and together, the values).
+
+## Databases and loading
+
+POSIX.1-2024's `dlfcn.h`, `ndbm.h` [XSI], `utmpx.h` [XSI], `pwd.h` and `grp.h`: 34 functions, each
+declared and each its own member under `libc/src/dlfcn/`, `ndbm/`, `utmpx/`, `pwd/` and `grp/`, with
+no stub behind any of them — Bitty8 loads no object and keeps no database, so each answers what a
+system of one program image, one user and no database files answers, in a way its page allows. A
+program that names none links none.
+
+- **`dlfcn.h`.** The image is linked whole and keeps no symbol table. `dlopen` of a null file answers
+  the image's handle — the one there is, the address of `__yalibc_dlerr` — at any mode; of any file,
+  the empty string too, a null pointer. `dlsym` answers a null pointer, and `dlclose` 0 for the
+  image's handle (it stays good) and -1 for any other. Each failure leaves a message — `object not
+  found`, `symbol not found`, `invalid handle` — in `__yalibc_dlerr`, the member the four share;
+  `dlerror` gives the last one once and a null pointer after. `dladdr` answers 0, leaving its
+  `Dl_info_t` and the message alone. `RTLD_LAZY` is 1, `RTLD_NOW` 2, `RTLD_GLOBAL` 0x100, `RTLD_LOCAL`
+  0. None changes `errno`.
+- **`ndbm.h`.** `dbm_open` answers a null pointer with `ENOSYS`, so no `DBM` (an incomplete
+  structure) ever exists. The other eight may only be given a `DBM` that `dbm_open` gave; each is
+  defined all the same: `dbm_error` and `dbm_clearerr` 0, `dbm_store` and `dbm_delete` -1 (nothing is
+  stored or deleted), `dbm_fetch`, `dbm_firstkey` and `dbm_nextkey` a `datum` of a null `dptr` and a
+  `dsize` of 0, `dbm_close` nothing, `errno` left alone. `DBM_INSERT` is 0, `DBM_REPLACE` 1.
+- **`utmpx.h`.** The user accounting database has no entry: `getutxent`, `getutxid` and `getutxline`
+  answer a null pointer, `errno` as it was; `setutxent` and `endutxent` do nothing; `pututxline`
+  answers a null pointer with `ENOSYS`. `struct utmpx` holds `ut_user[32]`, `ut_id[4]`, `ut_line[32]`,
+  `ut_pid`, `ut_type` and `ut_tv`, a `struct timeval` (`time_t tv_sec`, `suseconds_t tv_usec`, under
+  the guard `__YALIBC_TIMEVAL`); `EMPTY` is 0 and the other seven types of entry have Linux's values.
+- **`pwd.h`, `grp.h`.** The user and group databases are empty: `getpwnam`, `getpwuid`, `getgrnam`,
+  `getgrgid` answer a null pointer with `errno` unchanged, as POSIX asks for an entry not found;
+  `getpwnam_r`, `getpwuid_r`, `getgrnam_r`, `getgrgid_r` answer 0 with `*result` null, the structure
+  and buffer untouched, whatever the buffer's size (never `ERANGE`); `getpwent` and `getgrent` answer
+  a null pointer; `setpwent`, `endpwent`, `setgrent`, `endgrent` do nothing.
+
+Tested by `libc/tests/posix_db/`, a program for each header: every function's answer and `errno`,
+then the edges (a handle `dlopen` never gave, a message given once, two failures and one `dlerror`,
+the empty name, the largest id, a buffer of no bytes, the readers before and after the set and end
+functions). The 35 members take 251 bytes (412 without the peephole pass), held within 320 apart from
+the rest of POSIX's by `lib_function_sizes_and_the_budgets`:
+
+| `dlfcn.h` | bytes | `ndbm.h` | bytes | `utmpx.h` | bytes | `pwd.h`, `grp.h` (each) | bytes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `dlopen` | 16 (22) | `dbm_open` | 8 (16) | `getutxent` | 2 (4) | `getpwnam`, `getpwuid` | 2 (6) |
+| `dlsym` | 24 (28) | `dbm_close` | 1 (3) | `getutxid`, `getutxline` | 2 (6) | `getpwnam_r`, `getpwuid_r` | 8 (19) |
+| `dlclose` | 23 (26) | `dbm_error`, `dbm_clearerr` | 2 (6) | `pututxline` | 8 (12) | `getpwent` | 2 (4) |
+| `dlerror` | 14 (20) | `dbm_delete`, `dbm_store` | 4 (11), 4 (16) | `setutxent`, `endutxent` | 1 (1) | `setpwent`, `endpwent` | 1 (1) |
+| `dladdr` | 2 (8) | `dbm_fetch`, `dbm_firstkey`, `dbm_nextkey` | 29 (38), 29 (35), 29 (35) | | | | |
+| `__yalibc_dlerr` | 0 (0) | | | | | | |
+| **total** | **79 (104)** | | **108 (166)** | | **16 (30)** | | **24 (56)** |
 
 ## Size budget
 

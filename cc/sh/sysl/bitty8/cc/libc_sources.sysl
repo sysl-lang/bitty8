@@ -167,6 +167,11 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/netinet/tcp.h"))
     h.push(header("include/cpio.h"))
     h.push(header("include/tar.h"))
+    h.push(header("include/dlfcn.h"))
+    h.push(template("include/ndbm.h"))
+    h.push(header("include/utmpx.h"))
+    h.push(template("include/pwd.h"))
+    h.push(template("include/grp.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -577,6 +582,20 @@ libc_posix_sources() -> Buf[CSource]
 
     for name in ["regcomp", "regexec", "regerror", "regfree", "__yalibc_re_vm", "__yalibc_re_bt"]
         b.push(core(s"src/regex/${name}.c"))
+
+    // The databases no port keeps and the loading of objects (§ Databases and loading): `dlfcn.h`'s five
+    // over the message they share (`__yalibc_dlerr`), `ndbm.h`'s nine, `utmpx.h`'s six, `pwd.h`'s seven
+    // and `grp.h`'s seven.
+    for name in ["__yalibc_dlerr", "dlopen", "dlsym", "dlclose", "dlerror", "dladdr"] do b.push(core(s"src/dlfcn/${name}.c"))
+    for name in ["dbm_open", "dbm_close", "dbm_error", "dbm_clearerr", "dbm_delete", "dbm_store", "dbm_fetch", "dbm_firstkey",
+            "dbm_nextkey"]
+        b.push(core(s"src/ndbm/${name}.c"))
+    for name in ["getutxent", "getutxid", "getutxline", "pututxline", "setutxent", "endutxent"]
+        b.push(core(s"src/utmpx/${name}.c"))
+    for name in ["getpwnam", "getpwuid", "getpwnam_r", "getpwuid_r", "getpwent", "setpwent", "endpwent"]
+        b.push(core(s"src/pwd/${name}.c"))
+    for name in ["getgrnam", "getgrgid", "getgrnam_r", "getgrgid_r", "getgrent", "setgrent", "endgrent"]
+        b.push(core(s"src/grp/${name}.c"))
 
     b
 end libc_posix_sources

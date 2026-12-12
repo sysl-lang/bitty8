@@ -70,7 +70,9 @@ lib_headers_values_as_this_compiler_reads_them()
 // and `sleep`, apart from the rest of POSIX's — within 2432, the file status functions — `__yalibc_fstat`,
 // `fstat`, `stat` and `lstat`, apart from the rest of POSIX's — within 576, `threads.h`'s 25 functions
 // and `__yalibc_tss` (`libc_threads_sources`) within 768, `fenv.h`'s 11 functions and
-// `__yalibc_fe_dfl_env` (`libc_fenv_sources`) within 256, and of the transcendental functions' C, exp — `exp`,
+// `__yalibc_fe_dfl_env` (`libc_fenv_sources`) within 256, the databases and loading — `dlfcn.h`'s,
+// `ndbm.h`'s, `utmpx.h`'s, `pwd.h`'s and `grp.h`'s 34 functions and `__yalibc_dlerr`, apart from the
+// rest of POSIX's — within 320, and of the transcendental functions' C, exp — `exp`,
 // `__yalibc_expk`, `__yalibc_poly`, `__yalibc_scaled` and `__yalibc_scale2` — within its 2752, sin — `sin`,
 // `__yalibc_rem_pio2`, the two kernels, `__yalibc_mul_dd`, `__yalibc_poly` and `__yalibc_tiny` — within its 7680, pow —
 // `pow`, `__yalibc_log_dd`, `__yalibc_logk`, `__yalibc_expk`, `__yalibc_mul_dd`, `__yalibc_poly`, `__yalibc_scaled` and `__yalibc_scale2`
@@ -157,6 +159,15 @@ lib_function_sizes_and_the_budgets()
 
     for s in libc_fenv_sources() do fenv_set.push(s.name)
 
+    // `dlfcn.h`'s, `ndbm.h`'s, `utmpx.h`'s, `pwd.h`'s and `grp.h`'s 34 functions and `__yalibc_dlerr`
+    // (`docs/libc.md` § Databases and loading), apart from the rest of POSIX's: within 320.
+    var db_total: i64 = 0
+    val db_set = ["__yalibc_dlerr.c", "dlopen.c", "dlsym.c", "dlclose.c", "dlerror.c", "dladdr.c", "dbm_open.c", "dbm_close.c",
+        "dbm_error.c", "dbm_clearerr.c", "dbm_delete.c", "dbm_store.c", "dbm_fetch.c", "dbm_firstkey.c", "dbm_nextkey.c",
+        "getutxent.c", "getutxid.c", "getutxline.c", "pututxline.c", "setutxent.c", "endutxent.c", "getpwnam.c", "getpwuid.c",
+        "getpwnam_r.c", "getpwuid_r.c", "getpwent.c", "setpwent.c", "endpwent.c", "getgrnam.c", "getgrgid.c", "getgrnam_r.c",
+        "getgrgid_r.c", "getgrent.c", "setgrent.c", "endgrent.c"]
+
     val regex_set = ["regcomp.c", "regexec.c", "regerror.c", "regfree.c", "__yalibc_re_vm.c", "__yalibc_re_bt.c"]
     val search_set = ["hcreate.c", "hsearch.c", "hdestroy.c", "lfind.c", "lsearch.c", "tsearch.c", "tfind.c", "tdelete.c", "twalk.c",
         "insque.c", "remque.c"]
@@ -229,6 +240,8 @@ lib_function_sizes_and_the_budgets()
 
         if fenv_set.contains(name) then fenv_total += n
 
+        if db_set.contains(name) then db_total += n
+
         if i < console.len() then core_total += n
 
         if name == "malloc.c" || name == "free.c" || name == "calloc.c" || name == "realloc.c" then heap_total += n
@@ -253,6 +266,8 @@ lib_function_sizes_and_the_budgets()
             math_total += n
         elif regex_set.contains(name) || desc_set.contains(name) || clock_set.contains(name) || stat_set.contains(name) ||
                 threads_set.contains(name) || fenv_set.contains(name) then
+            ()
+        elif db_set.contains(name) then
             ()
         elif posix_names.contains(name) then
             posix_total += n
@@ -343,6 +358,8 @@ lib_function_sizes_and_the_budgets()
     assert(threads_total < 768)
     assert(conf_total < 384)
     assert(fenv_total < 256)
+    println(s"libc size: the databases and loading ${db_total} bytes")
+    assert(db_total < 320)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
@@ -383,6 +400,8 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do println(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     println(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
+    // 195409 and 79722 from 194997 and 79310 when yalibc took `dlfcn.h`, `ndbm.h`, `utmpx.h`, `pwd.h` and
+    // `grp.h` (their 34 functions and `__yalibc_dlerr`: 412 bytes without the pass, 251 with).
     // 194997 and 79310 from 194573 and 78886 when yalibc took `unistd.h`'s configuration (`sysconf`,
     // `__yalibc_pathconf`, `pathconf`, `fpathconf`, `confstr`: 424 bytes without the pass, 358 with).
     // 194573 and 78886 from 194444 and 78757 when yalibc took `fenv.h` (its 11 functions and
@@ -421,8 +440,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 194997)
-    assert_eq(off_int, 79310)
+    assert_eq(off, 195409)
+    assert_eq(off_int, 79722)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
@@ -488,6 +507,10 @@ lib_archive_has_one_member_per_function()
         "__yalibc_wait_until.s clock_nanosleep.s nanosleep.s timespec_get.s sleep.s sysconf.s __yalibc_pathconf.s pathconf.s " +
         "fpathconf.s confstr.s __yalibc_fstat.s fstat.s stat.s lstat.s gmtime_r.s " +
         "localtime_r.s timegm.s strptime.s regcomp.s regexec.s regerror.s regfree.s __yalibc_re_vm.s __yalibc_re_bt.s " +
+        "__yalibc_dlerr.s dlopen.s dlsym.s dlclose.s dlerror.s dladdr.s dbm_open.s dbm_close.s dbm_error.s dbm_clearerr.s " +
+        "dbm_delete.s dbm_store.s dbm_fetch.s dbm_firstkey.s dbm_nextkey.s getutxent.s getutxid.s getutxline.s pututxline.s " +
+        "setutxent.s endutxent.s getpwnam.s getpwuid.s getpwnam_r.s getpwuid_r.s getpwent.s setpwent.s endpwent.s " +
+        "getgrnam.s getgrgid.s getgrnam_r.s getgrgid_r.s getgrent.s setgrent.s endgrent.s " +
         "thrd_create.s thrd_current.s thrd_detach.s thrd_equal.s thrd_exit.s thrd_join.s thrd_sleep.s thrd_yield.s " +
         "call_once.s mtx_init.s mtx_destroy.s mtx_lock.s mtx_timedlock.s mtx_trylock.s mtx_unlock.s cnd_init.s " +
         "cnd_destroy.s cnd_signal.s cnd_broadcast.s cnd_wait.s cnd_timedwait.s __yalibc_tss.s tss_create.s tss_delete.s " +
@@ -522,7 +545,7 @@ lib_archive_has_one_member_per_function()
         "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +
         "log10l.s log1pl.s powl.s cbrtl.s hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s " +
         "coshl.s tanhl.s asinhl.s acoshl.s atanhl.s erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 635)
+    assert_eq(m.len(), 670)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

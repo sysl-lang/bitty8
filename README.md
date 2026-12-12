@@ -222,7 +222,7 @@ address types, `libgen.h`, `search.h`, `fnmatch.h`, `regex.h` (basic and extende
 expressions, POSIX's leftmost-longest matching), `unistd.h`'s `getopt`, `getline`, `asprintf`,
 `fmemopen`, `open_memstream`, `setenv`, `drand48`, `posix_memalign`, `strdup`, `strlcpy`, `gmtime_r`,
 `strptime` and their fellows, C23's `timegm`, `sys/types.h`, `sys/un.h`, `netinet/tcp.h`, `cpio.h`,
-`tar.h`, and `unistd.h`'s `sysconf` and `confstr` — and those over the system stubs: `unistd.h`'s
+`tar.h`, `dlfcn.h`, `ndbm.h`, `utmpx.h`, `pwd.h`, `grp.h` (no object to load, empty databases), and `unistd.h`'s `sysconf` and `confstr` — and those over the system stubs: `unistd.h`'s
 `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` and `sleep`, `fcntl.h`'s `open` and
 `creat`, `fileno` and `fdopen`, and `time.h`'s `clock_gettime`, `clock_getres`, `clock_nanosleep`,
 `nanosleep` and `timespec_get`, `sys/stat.h`'s `fstat`, `stat` and `lstat`, and `unistd.h`'s
