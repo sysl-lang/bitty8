@@ -1068,8 +1068,9 @@ pass off, over a C library compiled with it off, and held to the same output and
 are not compatible). Arithmetic is IEEE's, in round to nearest, ties to even, with subnormals,
 signed zeros and infinities, done by the runtime's helpers (`runtime.md` § Soft float) in the type of
 the operands: `FLT_EVAL_METHOD` is 0, so `float` arithmetic is `float` arithmetic, rounded after
-every operation. There is no other rounding mode and there are no exception flags, so `fenv.h` is
-absent and `FLT_ROUNDS` is 1. Every NaN an operation makes is the canonical quiet NaN (`0x7FC00000`,
+every operation. There is no other rounding mode and there are no exception flags, so the library's
+`fenv.h` names `FE_TONEAREST` alone and no exception (`libc.md` § The floating-point environment),
+`FLT_ROUNDS` is 1, and `#pragma STDC FENV_ACCESS`, dropped as every pragma is, changes nothing. Every NaN an operation makes is the canonical quiet NaN (`0x7FC00000`,
 `0x7FF8000000000000`); negation, a sign flip, is the one operation that keeps a NaN's bits.
 
 - **Constants.** A floating constant (C99 §6.4.4.2), decimal or hexadecimal (`0x1.8p3`, whose binary

@@ -161,6 +161,7 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/stdnoreturn.h"))
     h.push(template("include/uchar.h"))
     h.push(header("include/threads.h"))
+    h.push(header("include/fenv.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -421,6 +422,8 @@ libc_c_sources(transcendental: bool = true, overrides: bool = true, target: Targ
 
     for s in libc_threads_sources() do all.push(s)
 
+    for s in libc_fenv_sources() do all.push(s)
+
     for s in libc_float_sources() do all.push(s)
 
     for s in libc_math_sources() do all.push(s)
@@ -562,6 +565,18 @@ libc_threads_sources() -> Buf[CSource]
 
     b
 end libc_threads_sources
+
+// `fenv.h`'s eleven functions over the one environment, rounding to nearest with no exception
+// supported (docs/libc.md § The floating-point environment), and the environment `FE_DFL_ENV` points at.
+libc_fenv_sources() -> Buf[CSource]
+    var b: Buf[CSource] = buf()
+
+    for name in ["feclearexcept", "fegetexceptflag", "feraiseexcept", "fesetexceptflag", "fetestexcept", "fegetround",
+            "fesetround", "fegetenv", "feholdexcept", "fesetenv", "feupdateenv", "__yalibc_fe_dfl_env"]
+        b.push(core(s"src/fenv/${name}.c"))
+
+    b
+end libc_fenv_sources
 
 // The floating conversions: printf's formatter, scanf's and wscanf's, the work area the formatter shares with
 // strtod, the unpacking and the rounding cores every exact computation starts and ends in,

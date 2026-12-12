@@ -69,7 +69,8 @@ lib_headers_values_as_this_compiler_reads_them()
 // `clock_gettime`, `clock_getres`, `__yalibc_wait_until`, `clock_nanosleep`, `nanosleep`, `timespec_get`
 // and `sleep`, apart from the rest of POSIX's — within 2432, the file status functions — `__yalibc_fstat`,
 // `fstat`, `stat` and `lstat`, apart from the rest of POSIX's — within 576, `threads.h`'s 25 functions
-// and `__yalibc_tss` (`libc_threads_sources`) within 768, and of the transcendental functions' C, exp — `exp`,
+// and `__yalibc_tss` (`libc_threads_sources`) within 768, `fenv.h`'s 11 functions and
+// `__yalibc_fe_dfl_env` (`libc_fenv_sources`) within 256, and of the transcendental functions' C, exp — `exp`,
 // `__yalibc_expk`, `__yalibc_poly`, `__yalibc_scaled` and `__yalibc_scale2` — within its 2752, sin — `sin`,
 // `__yalibc_rem_pio2`, the two kernels, `__yalibc_mul_dd`, `__yalibc_poly` and `__yalibc_tiny` — within its 7680, pow —
 // `pow`, `__yalibc_log_dd`, `__yalibc_logk`, `__yalibc_expk`, `__yalibc_mul_dd`, `__yalibc_poly`, `__yalibc_scaled` and `__yalibc_scale2`
@@ -149,6 +150,11 @@ lib_function_sizes_and_the_budgets()
 
     for s in libc_threads_sources() do threads_set.push(s.name)
 
+    var fenv_total: i64 = 0
+    var fenv_set: Buf[string] = buf()
+
+    for s in libc_fenv_sources() do fenv_set.push(s.name)
+
     val regex_set = ["regcomp.c", "regexec.c", "regerror.c", "regfree.c", "__yalibc_re_vm.c", "__yalibc_re_bt.c"]
     val search_set = ["hcreate.c", "hsearch.c", "hdestroy.c", "lfind.c", "lsearch.c", "tsearch.c", "tfind.c", "tdelete.c", "twalk.c",
         "insque.c", "remque.c"]
@@ -217,6 +223,8 @@ lib_function_sizes_and_the_budgets()
 
         if threads_set.contains(name) then threads_total += n
 
+        if fenv_set.contains(name) then fenv_total += n
+
         if i < console.len() then core_total += n
 
         if name == "malloc.c" || name == "free.c" || name == "calloc.c" || name == "realloc.c" then heap_total += n
@@ -240,7 +248,7 @@ lib_function_sizes_and_the_budgets()
         elif i >= sources.len() - trans_count - math_count then
             math_total += n
         elif regex_set.contains(name) || desc_set.contains(name) || clock_set.contains(name) || stat_set.contains(name) ||
-                threads_set.contains(name) then
+                threads_set.contains(name) || fenv_set.contains(name) then
             ()
         elif posix_names.contains(name) then
             posix_total += n
@@ -288,7 +296,7 @@ lib_function_sizes_and_the_budgets()
     println(s"libc size: the multibyte and wide characters ${wide_total} bytes, mbrtowc ${mbrtowc_total} bytes")
     println(s"libc size: the wide input and output ${wio_total} bytes, wcsftime ${wcsftime_total} bytes")
     println(s"libc size: POSIX's ${posix_total} bytes, the memory streams ${memstream_total} bytes, inet_pton and inet_ntop ${inet_total} bytes, the 48-bit generator ${rand48_total} bytes, getdelim ${getdelim_total} bytes")
-    println(s"libc size: libgen.h ${libgen_total} bytes, search.h ${search_total} bytes, fnmatch ${fnmatch_total} bytes, getopt ${getopt_total} bytes, strptime ${strptime_total} bytes, regex.h ${regex_total} bytes, the descriptor functions ${desc_total} bytes, the clocks and sleeps ${clock_total} bytes, the file status functions ${stat_total} bytes, threads.h ${threads_total} bytes")
+    println(s"libc size: libgen.h ${libgen_total} bytes, search.h ${search_total} bytes, fnmatch ${fnmatch_total} bytes, getopt ${getopt_total} bytes, strptime ${strptime_total} bytes, regex.h ${regex_total} bytes, the descriptor functions ${desc_total} bytes, the clocks and sleeps ${clock_total} bytes, the file status functions ${stat_total} bytes, threads.h ${threads_total} bytes, fenv.h ${fenv_total} bytes")
     println(s"libc size: math.h ${math_total} bytes, printf with floating conversions ${float_printf} bytes, strtod ${float_strtod} bytes")
     println(s"libc size: the transcendental functions ${trans_total} bytes, exp ${exp_total} bytes, sin ${sin_total} bytes, pow ${pow_total} bytes")
     println(s"libc size: the float members ${floats_total} bytes, expf ${expf_total} bytes, sinf ${sinf_total} bytes, powf ${powf_total} bytes")
@@ -329,6 +337,7 @@ lib_function_sizes_and_the_budgets()
     assert(clock_total < 2432)
     assert(stat_total < 576)
     assert(threads_total < 768)
+    assert(fenv_total < 256)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
