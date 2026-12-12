@@ -854,6 +854,18 @@ libc_transcendental_sources() -> Buf[CSource]
     b.push(core("src/math/erfcf.c"))
     b.push(core("src/math/lgammaf.c"))
     b.push(core("src/math/tgammaf.c"))
+    b.push(core("src/math/signgam.c"))
+    // The Bessel functions (`docs/libc.md` § Bessel functions): the exact tier's in pairs, the float
+    // ones in float arithmetic, and the small tier's, which are the float ones' sources compiled for
+    // `double` (`__YALIBC_BESSEL_DOUBLE`) under the double functions' names.
+    b.push(exact("src/math/__yalibc_bessel.c"))
+    b.push(exact("src/math/__yalibc_bessel_step.c"))
+    for f in ["j0", "j1", "jn", "y0", "y1", "yn"] do b.push(exact(s"src/math/${f}.c"))
+    b.push(core("src/math/__yalibc_besself.c"))
+    b.push(CSource("__yalibc_small_bessel.c", yalibc_text("src/math/__yalibc_besself.c"), true, "src/math/__yalibc_besself.c", MathTier.Small, "#define __YALIBC_BESSEL_DOUBLE 1\n"))
+    for f in ["j0", "j1", "jn", "y0", "y1", "yn"]
+        b.push(core(s"src/math/${f}f.c"))
+        b.push(CSource(s"${f}.c", yalibc_text(s"src/math/${f}f.c"), true, s"src/math/${f}f.c", MathTier.Small, "#define __YALIBC_BESSEL_DOUBLE 1\n"))
     b
 end libc_transcendental_sources
 
