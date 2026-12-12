@@ -783,7 +783,8 @@ private fingerprint(b: Buf[u8]) -> u64
 // the float functions' 47 is the same, in the same order; `__yalibc_narrow` went and 25 float cores came.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(s"${fingerprint(archive_bytes(libc_members(false)))} ${fingerprint(archive_bytes(libc_members(true)))}", "PROBE")
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 18445950708127915329)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 17750857385877514479)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain

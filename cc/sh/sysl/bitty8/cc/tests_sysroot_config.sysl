@@ -380,8 +380,12 @@ config_the_default_headers_pinned()
            POSIX allows. */
         #define RE_DUP_MAX 255
 
-        /* POSIX's widths of long and int. */
+        /* POSIX's widths of long and int; long's follows LONG_MAX, the one the target writes in. */
+        #if LONG_MAX > 2147483647L
+        #define LONG_BIT 64
+        #else
         #define LONG_BIT 32
+        #endif
         #define WORD_BIT 16
 
         /* POSIX's minimum values: the least any conforming system gives each limit. */
