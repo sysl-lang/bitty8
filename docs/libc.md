@@ -96,7 +96,8 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 
 `int16_t` and `uint16_t` are `int` and
 `unsigned int` (clang's msp430 headers make them `short`; the widths are the same), `int32_t`
-and `uint32_t` are `long` and `unsigned long`, and `int64_t`, `uint64_t`, `intmax_t` and `uintmax_t`
+and `uint32_t` are `long` and `unsigned long` at either width of `int` (written in, as yalibc's
+templates leave the type to the port; its LP64 host runner makes them `int`), and `int64_t`, `uint64_t`, `intmax_t` and `uintmax_t`
 are `long long` and `unsigned long long`, as clang's are; each least and fast type is the exact type
 of its width. `limits.h` has `LONG_MIN`, `LONG_MAX`, `ULONG_MAX`, `LLONG_MIN`, `LLONG_MAX` and
 `ULLONG_MAX`, and `stdint.h` the limits of every one of its types and the `INTn_C` and `UINTn_C`
@@ -104,7 +105,7 @@ macros, each making a constant of its type's promotion (`UINT16_C(c)` is `c ## U
 `int` and `c` beside a 32-bit one, the one value written in for the width). `inttypes.h` gives the
 `PRI` macros for every type of `stdint.h` (`PRId64` is `"lld"`, `PRIdMAX` `"jd"`; a type narrower than
 `int` takes `hh` or `h`, which its promoted argument reads the same); the `SCN` macros name each type's own
-type, which scanf stores exactly (`SCNd32` is `"ld"`; `SCNd16` and `SCNdPTR` are `"d"` beside a 16-bit
+type, which scanf stores exactly (`SCNd32` is `"ld"`, as `PRId32` is; `SCNd16` and `SCNdPTR` are `"d"` beside a 16-bit
 `int`, where `int16_t` and `intptr_t` are `int`, and `"hd"` beside a 32-bit one, where they are
 `short` — written in for the width, as `UINT16_C` is); `wcstoimax` and `wcstoumax` are declared with
 `wchar_t`'s own type, written in, so that `inttypes.h` names no `wchar_t` (C99 §7.8.2.4 has a program
