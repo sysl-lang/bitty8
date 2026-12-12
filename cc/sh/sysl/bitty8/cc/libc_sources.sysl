@@ -578,6 +578,22 @@ libc_posix_sources() -> Buf[CSource]
     for name in ["regcomp", "regexec", "regerror", "regfree", "__yalibc_re_vm", "__yalibc_re_bt"]
         b.push(core(s"src/regex/${name}.c"))
 
+    // The rest of `stdlib.h` and `stdio.h` (§ The environment, § Pseudo-random numbers, § POSIX utilities,
+    // § Stream locks, § Internet addresses): `environ`, putenv and what it shares with setenv and unsetenv
+    // (`__yalibc_env_put`, `__yalibc_env_drop`), secure_getenv, a64l and l64a, random's family over
+    // `__yalibc_random`, getsubopt, the stream locks and the `_unlocked` functions, inet_addr and inet_ntoa.
+    b.push(core("src/unistd/environ.c"))
+
+    for name in ["__yalibc_env_put", "__yalibc_env_drop", "putenv", "secure_getenv", "a64l", "l64a", "__yalibc_random",
+            "random", "srandom", "initstate", "setstate", "getsubopt"]
+        b.push(core(s"src/stdlib/${name}.c"))
+
+    for name in ["flockfile", "ftrylockfile", "funlockfile", "getc_unlocked", "getchar_unlocked", "putc_unlocked",
+            "putchar_unlocked"]
+        b.push(core(s"src/stdio/${name}.c"))
+
+    for name in ["inet_addr", "inet_ntoa"] do b.push(core(s"src/arpa/${name}.c"))
+
     b
 end libc_posix_sources
 
@@ -1024,10 +1040,12 @@ alias_member(name: string, target: string) -> AsmFile =
 // The internal headers a library source includes by their bare names, by their paths under `libc/`:
 // the core's `internal/__stdio.h`, `stdlib/__heap.h`, `internal/__fp.h`, `math/__math.h`,
 // `signal/__signal.h`, `time/__time.h`, `stdlib/__rand48.h`, `search/__search.h`, `regex/__regex.h` and
-// `threads/__tss.h`, and the port's `__port.h`.
+// `threads/__tss.h`, and the port's `__port.h`; and the environment's `stdlib/__env.h` and random's
+// `stdlib/__random.h`.
 val LIBC_INTERNAL_HEADERS = ["src/internal/__stdio.h", "src/stdlib/__heap.h", "src/internal/__fp.h", "src/math/__math.h",
     "src/signal/__signal.h", "src/time/__time.h", "src/stdlib/__rand48.h", "src/search/__search.h", "src/regex/__regex.h",
-    "src/threads/__tss.h", "arch/bitty8/src/__port.h"]
+    "src/threads/__tss.h", "arch/bitty8/src/__port.h",
+    "src/stdlib/__env.h", "src/stdlib/__random.h"]
 
 // What the compiler makes of the library source `s`, with the library's headers as `<…>` and the
 // internal headers beside it (`LIBC_INTERNAL_HEADERS`), as a build of the tree finds them on its

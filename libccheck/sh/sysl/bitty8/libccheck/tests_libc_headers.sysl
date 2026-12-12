@@ -58,7 +58,7 @@ lib_headers_values_as_this_compiler_reads_them()
 // `mbrtowc` within 384, the wide input and output — the wide stream functions, the two wide families, the
 // wide builds of `__format`, `__yalibc_scan` and `__yalibc_scan_float`, the wide conversions and their hooks —
 // within 7808, `wcsftime` within `strftime`'s 3392, POSIX.1-2024's functions that need no system —
-// `libc_posix_sources`, their 79 members besides `regex.h`'s and the descriptor functions' — within 13824, of which the memory streams — `__yalibc_mem_open`,
+// `libc_posix_sources`, their 101 members besides `regex.h`'s and the descriptor functions' — within 18368, of which the memory streams — `__yalibc_mem_open`,
 // `fmemopen` and `open_memstream` — within 2048, `inet_pton` and `inet_ntop` within 1792, the 48-bit
 // generator — `__yalibc_rand48` and the ten functions over it — within 960, `getdelim` within 320,
 // `libgen.h` — `basename` and `dirname` — within 320, `search.h`'s eleven within 1152, `fnmatch`
@@ -326,7 +326,9 @@ lib_function_sizes_and_the_budgets()
     assert(mbrtowc_total < 384)
     assert(wio_total < 7808)
     assert(wcsftime_total < 3392)
-    assert(posix_total < 13824)
+    // 18368 from 13824 when the rest of `stdlib.h` and `stdio.h` came (16682 bytes from 13647: their 22
+    // members' 3114, less the 79 `setenv` gave to `__yalibc_env_put`).
+    assert(posix_total < 18368)
     assert(memstream_total < 2048)
     assert(inet_total < 1792)
     assert(rand48_total < 960)
@@ -383,6 +385,12 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do println(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     println(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
+    // 198411 and 82724 from 194997 and 79310 when yalibc took the rest of `stdlib.h` and `stdio.h`
+    // (`environ`, `putenv` with `__yalibc_env_put` and `__yalibc_env_drop`, `secure_getenv`, `a64l`,
+    // `l64a`, `random`'s four over `__yalibc_random`, `getsubopt`, the three stream locks, the four
+    // `_unlocked` functions, `inet_addr`, `inet_ntoa`: 22 members, 3511 bytes without the pass, 3114
+    // with) and `setenv` came to share `__yalibc_env_put` (198 from 295 without the pass, 167 from 246
+    // with; `getenv` and `unsetenv` are the size they were).
     // 194997 and 79310 from 194573 and 78886 when yalibc took `unistd.h`'s configuration (`sysconf`,
     // `__yalibc_pathconf`, `pathconf`, `fpathconf`, `confstr`: 424 bytes without the pass, 358 with).
     // 194573 and 78886 from 194444 and 78757 when yalibc took `fenv.h` (its 11 functions and
@@ -421,8 +429,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 194997)
-    assert_eq(off_int, 79310)
+    assert_eq(off, 198411)
+    assert_eq(off_int, 82724)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
@@ -488,6 +496,9 @@ lib_archive_has_one_member_per_function()
         "__yalibc_wait_until.s clock_nanosleep.s nanosleep.s timespec_get.s sleep.s sysconf.s __yalibc_pathconf.s pathconf.s " +
         "fpathconf.s confstr.s __yalibc_fstat.s fstat.s stat.s lstat.s gmtime_r.s " +
         "localtime_r.s timegm.s strptime.s regcomp.s regexec.s regerror.s regfree.s __yalibc_re_vm.s __yalibc_re_bt.s " +
+        "environ.s __yalibc_env_put.s __yalibc_env_drop.s putenv.s secure_getenv.s a64l.s l64a.s __yalibc_random.s random.s " +
+        "srandom.s initstate.s setstate.s getsubopt.s flockfile.s ftrylockfile.s funlockfile.s getc_unlocked.s " +
+        "getchar_unlocked.s putc_unlocked.s putchar_unlocked.s inet_addr.s inet_ntoa.s " +
         "thrd_create.s thrd_current.s thrd_detach.s thrd_equal.s thrd_exit.s thrd_join.s thrd_sleep.s thrd_yield.s " +
         "call_once.s mtx_init.s mtx_destroy.s mtx_lock.s mtx_timedlock.s mtx_trylock.s mtx_unlock.s cnd_init.s " +
         "cnd_destroy.s cnd_signal.s cnd_broadcast.s cnd_wait.s cnd_timedwait.s __yalibc_tss.s tss_create.s tss_delete.s " +
@@ -522,7 +533,7 @@ lib_archive_has_one_member_per_function()
         "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +
         "log10l.s log1pl.s powl.s cbrtl.s hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s " +
         "coshl.s tanhl.s asinhl.s acoshl.s atanhl.s erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 635)
+    assert_eq(m.len(), 657)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]
