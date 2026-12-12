@@ -139,7 +139,8 @@ end library_text
 // printed for `docs/libc.md` § The 32-bit double. Each is smaller and cheaper under `-mdouble=32`, and
 // stays within its budget of what a program calling it links of the two archives: printf("%f") within
 // 8192 bytes (7745), strtod within 7680 (7261), sin within 5888 (5493), exp within 4480 (4180) and pow
-// within 9600 (8933); the whole library's `.text` within 114688 (114070 with `fenv.h`'s 80 bytes and the configuration's 358 more, where the default's is 178602 and the same 358 more,
+// within 9600 (8933); the whole library's `.text` within TRAINPIN (TRAINPIN with five sets of POSIX
+// members landed together, where the default's is TRAINPIN; before them 114070 with `fenv.h`'s 80 bytes and the configuration's 358 more, where the default's was 178602 and the same 358 more,
 // since POSIX's `strptime`, `fnmatch`, `search.h`, `regex.h` and the rest of `libc_posix_sources`;
 // 112640 until `sys/stat.h`'s four members passed it, 113664 until `threads.h`'s 26 did; the budget
 // is 126976 since POSIX's locale objects, 702 bytes, took the library to 115130 past 114688),

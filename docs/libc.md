@@ -70,14 +70,14 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `stdarg.h` | `va_list` (a `char *`), `va_start`, `va_arg`, `va_end`, `va_copy` |
 | `string.h` | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strcmp`, `strncmp`, `strcoll`, `strxfrm`, `strchr`, `strrchr`, `strstr`, `strspn`, `strcspn`, `strpbrk`, `strtok`, `strerror`; POSIX's `memccpy`, `memmem`, `stpcpy`, `stpncpy`, `strdup`, `strndup`, `strnlen`, `strlcpy`, `strlcat`, `strtok_r`, `strerror_r` (§ POSIX strings) |
 | `ctype.h` | `isalpha`, `isdigit`, `isalnum`, `isspace`, `isblank`, `iscntrl`, `isgraph`, `isprint`, `isupper`, `islower`, `isxdigit`, `ispunct`, `toupper`, `tolower`; POSIX's `locale_t` and the fourteen with a locale object, `isalnum_l` … `toupper_l` (§ Locale objects) |
-| `stdlib.h` | `size_t`, `wchar_t`, `div_t`, `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`, `abort`, `getenv`, `system`, `MB_CUR_MAX`, `mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs` (§ Multibyte and wide characters); C11's `aligned_alloc`, `at_quick_exit`, `quick_exit` (§ C11's additions); POSIX's `setenv`, `unsetenv` (§ The environment), `rand_r`, `drand48`, `erand48`, `lrand48`, `nrand48`, `mrand48`, `jrand48`, `srand48`, `seed48`, `lcong48` (§ Pseudo-random numbers), `posix_memalign`, `reallocarray` (§ Memory allocation), `qsort_r` |
+| `stdlib.h` | `size_t`, `wchar_t`, `div_t`, `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`, `abort`, `getenv`, `system`, `MB_CUR_MAX`, `mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs` (§ Multibyte and wide characters); C11's `aligned_alloc`, `at_quick_exit`, `quick_exit` (§ C11's additions); POSIX's `setenv`, `unsetenv` (§ The environment), `rand_r`, `drand48`, `erand48`, `lrand48`, `nrand48`, `mrand48`, `jrand48`, `srand48`, `seed48`, `lcong48` (§ Pseudo-random numbers), | `stdlib.h` | `size_t`, `wchar_t`, `div_t`, `abs`, `labs`, `llabs`, `div`, `ldiv`, `lldiv`, `atoi`, `atol`, `atoll`, `strtol`, `strtoul`, `strtoll`, `strtoull`, `atof`, `strtod`, `strtof`, `strtold` (§ strtod), `rand`, `srand`, `malloc`, `free`, `calloc`, `realloc`, `qsort`, `bsearch`, `atexit`, `exit`, `_Exit`, `abort`, `getenv`, `system`, `MB_CUR_MAX`, `mblen`, `mbtowc`, `wctomb`, `mbstowcs`, `wcstombs` (§ Multibyte and wide characters); C11's `aligned_alloc`, `at_quick_exit`, `quick_exit` (§ C11's additions); POSIX's `setenv`, `unsetenv` (§ The environment), `rand_r`, `drand48`, `erand48`, `lrand48`, `nrand48`, `mrand48`, `jrand48`, `srand48`, `seed48`, `lcong48` (§ Pseudo-random numbers), `posix_memalign`, `reallocarray` (§ Memory allocation), `qsort_r`, `putenv`, `secure_getenv` (§ The environment), `random`, `srandom`, `initstate`, `setstate` (§ Pseudo-random numbers), `a64l`, `l64a`, `getsubopt` (§ POSIX utilities) |
 | `wchar.h` | `wchar_t`, `size_t`, `mbstate_t`, `wint_t`, `NULL`, `WCHAR_MIN`, `WCHAR_MAX`, `WEOF`; `wcstod`, `wcstof`, `wcstold`, `wcstol`, `wcstoll`, `wcstoul`, `wcstoull`; `wcscpy`, `wcsncpy`, `wmemcpy`, `wmemmove`, `wcscat`, `wcsncat`, `wcscmp`, `wcscoll`, `wcsncmp`, `wcsxfrm`, `wmemcmp`, `wcschr`, `wcscspn`, `wcspbrk`, `wcsrchr`, `wcsspn`, `wcsstr`, `wcstok`, `wmemchr`, `wcslen`, `wmemset`; `btowc`, `wctob`, `mbsinit`, `mbrlen`, `mbrtowc`, `wcrtomb`, `mbsrtowcs`, `wcsrtombs`; `struct tm`, `wcsftime`; `fwprintf`, `wprintf`, `swprintf`, `vfwprintf`, `vwprintf`, `vswprintf`, `fwscanf`, `wscanf`, `swscanf`, `vfwscanf`, `vwscanf`, `vswscanf`; `fgetwc`, `getwc`, `getwchar`, `fgetws`, `fputwc`, `putwc`, `putwchar`, `fputws`, `ungetwc`, `fwide` (§ Multibyte and wide characters, § Streams) — all of C99 §7.24 |
 | `wctype.h` | `wint_t`, `wctrans_t`, `wctype_t`, `WEOF`, `iswalnum` … `iswxdigit`, `iswctype`, `wctype`, `towlower`, `towupper`, `towctrans`, `wctrans` — ASCII alone classified and mapped, the "C" locale's (§ Multibyte and wide characters) — all of C99 §7.25; POSIX's `locale_t` and the eighteen with a locale object, `iswalnum_l` … `wctrans_l` (§ Locale objects) |
 | `signal.h` | `sig_atomic_t`, `SIG_DFL`, `SIG_ERR`, `SIG_IGN`, `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGINT`, `SIGSEGV`, `SIGTERM`, `signal`, `raise` (§ Signals) |
 | `locale.h` | `struct lconv`, `NULL`, the `LC_` macros, `setlocale`, `localeconv` — the "C" locale alone (§ Locales); POSIX's `LC_MESSAGES`, the `LC_*_MASK` macros, `locale_t`, `LC_GLOBAL_LOCALE`, `newlocale`, `duplocale`, `freelocale`, `uselocale`, `getlocalename_l` (§ Locale objects) |
 | `time.h` | `NULL`, `CLOCKS_PER_SEC`, `size_t`, `clock_t`, `time_t`, `struct tm`, `clock`, `difftime`, `mktime`, `time`, `asctime`, `ctime`, `gmtime`, `localtime`, `strftime` — UTC, the one time zone (§ Time) — all of C99 §7.23; POSIX's `gmtime_r`, `localtime_r`, `strptime` and C23's `timegm` (§ Time); POSIX's `struct timespec`, `clockid_t`, `CLOCK_REALTIME`, `CLOCK_MONOTONIC`, `CLOCK_PROCESS_CPUTIME_ID`, `TIMER_ABSTIME`, `clock_gettime`, `clock_getres`, `clock_nanosleep`, `nanosleep`, and C17's `timespec_get` with `TIME_UTC` (§ Clocks and sleeping) |
 | `math.h` | the functions whose results are exact or correctly rounded by definition, and the transcendental functions within 1 ulp (§ Transcendental functions), in double, `f` and `l` forms; the classification and comparison macros; `HUGE_VAL`, `INFINITY`, `NAN`, `FP_` and `MATH_` macros, `float_t`, `double_t` (§ math.h) |
-| `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `freopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `gets` (declared under `-std=c99` alone), `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `tmpfile`, `tmpnam`, `L_tmpnam`, `TMP_MAX`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf`, `fscanf`, `scanf`, `sscanf`, `vfscanf`, `vscanf`, `vsscanf` (§ Streams) — all of C99 §7.19; POSIX's `ssize_t`, `getline`, `getdelim`, `asprintf`, `vasprintf` (§ POSIX input and output), `fmemopen`, `open_memstream` (§ Memory streams), `fileno`, `fdopen` (§ Descriptors) |
+| `stdio.h` | `FILE`, `stdin`, `stdout`, `stderr`, `fopen`, `freopen`, `fclose`, `fflush`, `setvbuf`, `setbuf`, `fgetc`, `getc`, `getchar`, `fgets`, `gets` (declared under `-std=c99` alone), `ungetc`, `fputc`, `putc`, `putchar`, `fputs`, `puts`, `fread`, `fwrite`, `fpos_t`, `fseek`, `ftell`, `rewind`, `fgetpos`, `fsetpos`, `feof`, `ferror`, `clearerr`, `remove`, `rename`, `tmpfile`, `tmpnam`, `L_tmpnam`, `TMP_MAX`, `perror`, `fprintf`, `printf`, `sprintf`, `snprintf`, `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf`, `fscanf`, `scanf`, `sscanf`, `vfscanf`, `vscanf`, `vsscanf` (§ Streams) — all of C99 §7.19; POSIX's `ssize_t`, `getline`, `getdelim`, `asprintf`, `vasprintf` (§ POSIX input and output), `fmemopen`, `open_memstream` (§ Memory streams), `fileno`, `fdopen` (§ Descriptors), `flockfile`, `ftrylockfile`, `funlockfile`, `getc_unlocked`, `getchar_unlocked`, `putc_unlocked`, `putchar_unlocked` (§ Stream locks) |
 | `errno.h` | `errno`, and the `E` numbers of `abi.md` § System calls |
 | `sys/b8stubs.h` | the system stubs of `abi.md` § Stubs and `_open`'s `O_` flags (Bitty8's own header) |
 | `setjmp.h` | `jmp_buf`, `setjmp`, `longjmp` (assembly: saves SP, Y and the return address; § Non-local jumps) |
@@ -86,12 +86,12 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `endian.h` | POSIX's `BYTE_ORDER`, `LITTLE_ENDIAN`, `BIG_ENDIAN`, `uint16_t`, `uint32_t`, `uint64_t`, `htobe16` … `le64toh` (§ Byte order) |
 | `sys/socket.h` | of POSIX's, what needs no system: `sa_family_t`, `socklen_t`, `struct sockaddr`, `struct sockaddr_storage`, `AF_UNSPEC`, `AF_UNIX`, `AF_INET`, `AF_INET6` (§ Internet addresses) |
 | `netinet/in.h` | POSIX's `in_port_t`, `in_addr_t`, `struct in_addr`, `struct sockaddr_in`, `struct in6_addr`, `struct sockaddr_in6`, `in6addr_any`, `in6addr_loopback`, `IN6ADDR_ANY_INIT`, `IN6ADDR_LOOPBACK_INIT`, the `IPPROTO_` numbers, `INADDR_ANY`, `INADDR_BROADCAST`, `INET_ADDRSTRLEN`, `INET6_ADDRSTRLEN`, the `IN6_IS_ADDR_` tests, `htonl`, `htons`, `ntohl`, `ntohs` (§ Internet addresses) |
-| `arpa/inet.h` | `netinet/in.h`, `inet_pton`, `inet_ntop` (§ Internet addresses) |
+| `arpa/inet.h` | `netinet/in.h`, `inet_pton`, `inet_ntop`, `inet_addr`, `inet_ntoa` (§ Internet addresses) |
 | `libgen.h` | POSIX's `basename`, `dirname` (§ Path names) |
 | `search.h` | POSIX's `ENTRY`, `ACTION`, `VISIT`, `posix_tnode`, `size_t`, `hcreate`, `hsearch`, `hdestroy`, `lfind`, `lsearch`, `tsearch`, `tfind`, `tdelete`, `twalk`, `insque`, `remque` (§ Search tables) |
 | `fnmatch.h` | POSIX's `FNM_NOMATCH`, `FNM_PATHNAME`, `FNM_PERIOD`, `FNM_NOESCAPE`, `FNM_CASEFOLD`, `FNM_IGNORECASE`, `fnmatch` (§ Pattern matching) |
 | `regex.h` | POSIX's `size_t`, `regoff_t`, `regex_t`, `regmatch_t`, `REG_EXTENDED`, `REG_ICASE`, `REG_NEWLINE`, `REG_NOSUB`, `REG_MINIMAL`, `REG_NOTBOL`, `REG_NOTEOL`, the thirteen error codes `REG_NOMATCH` … `REG_BADRPT`, `regcomp`, `regexec`, `regerror`, `regfree` (§ Regular expressions) |
-| `unistd.h` | POSIX's `size_t`, `ssize_t`, `off_t`, `NULL`, `STDIN_FILENO`, `STDOUT_FILENO`, `STDERR_FILENO`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` (§ Descriptors), `sleep` (§ Clocks and sleeping), `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options), `pid_t`, `uid_t`, `gid_t`, `intptr_t`, `_POSIX_VERSION`, `_POSIX2_VERSION`, the `_POSIX_` options, `F_OK`, `R_OK`, `W_OK`, `X_OK`, the `_SC_`, `_PC_` and `_CS_` names, `sysconf`, `pathconf`, `fpathconf`, `confstr` (§ Configuration) |
+| `unistd.h` | POSIX's `size_t`, `ssize_t`, `off_t`, `NULL`, `STDIN_FILENO`, `STDOUT_FILENO`, `STDERR_FILENO`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, `read`, `write`, `close`, `lseek`, `isatty`, `unlink`, `_exit` (§ Descriptors), `sleep` (§ Clocks and sleeping), `getopt`, `optarg`, `optind`, `opterr`, `optopt` (§ Command options), `pid_t`, `uid_t`, `gid_t`, `intptr_t`, `_POSIX_VERSION`, `_POSIX2_VERSION`, the `_POSIX_` options, `F_OK`, `R_OK`, `W_OK`, `X_OK`, the `_SC_`, `_PC_` and `_CS_` names, `sysconf`, `pathconf`, `fpathconf`, `confstr` (§ Configuration), `environ` (§ The environment) |
 | `sys/types.h` | POSIX's types (`blkcnt_t` … `useconds_t`), each under the `__YALIBC_<TYPE>` guard every other header declaring it uses (§ Configuration) |
 | `sys/un.h` | POSIX's `sa_family_t`, `struct sockaddr_un` (108 bytes of `sun_path`) |
 | `netinet/tcp.h` | POSIX's `TCP_NODELAY` |
@@ -1840,6 +1840,23 @@ answers the previous ones in a static array, and `lcong48` sets X, a and c, whic
 `seed48` put back. Before any of them X is 0x1234ABCD330E, the traditional value. The tests compute the
 sequences in 128-bit sysl arithmetic and hold the family to them.
 
+POSIX's **`random`** answers numbers from 0 to 2³¹ − 1 from an additive feedback generator over a
+state array of 32-bit words, yalibc's own code for the arrangement published for BSD's `random`
+(`__yalibc_random`, the member the four functions share; from seed 1 the default array starts
+1804289383, 846930886, as other systems' do, though the layout of a state array is yalibc's): a
+table of d words stepped as x[n] = x[n − d] + x[n − s] modulo 2³², each number the new word without
+its lowest bit. **`initstate(seed, state, size)`** chooses d by the array's size — 32 to 63 bytes
+d = 7, 64 to 127 d = 15, 128 to 255 d = 31, 256 or more d = 63 (s is 3 for 7 and 31, 1 for 15 and 63:
+primitive trinomials, so the lowest bits alone run 2^d − 1 steps) — and 8 to 31 bytes the congruential
+generator x = 1103515245 x + 12345 modulo 2³², a number its low 31 bits; fewer than 8 answers NULL.
+The array is read as 32-bit words, its first the degree and the position in the table, so
+**`setstate`** resumes an array exactly where it was left, and answers NULL for an array whose first
+word no state could hold; both answer the array used before. **`srandom(seed)`** fills the table of
+the array in use — the seed, then 16807 times the word before modulo 2³¹ − 1 — and steps it 10 d
+times. Before any call the array is the library's own of 128 bytes, seeded with 1, as POSIX says,
+made on the first call, so a program that never calls the family holds none of it. The sequence is
+not POSIX's to fix; the tests compute it in sysl from this description (`tests/gen/rand.sysl`).
+
 ## Memory allocation
 
 `malloc`, `free`, `calloc` and `realloc` (C99 §7.20.3) are C over the `_sbrk` stub, four members
@@ -1923,16 +1940,31 @@ char`, the "C" locale's.
 
 ## The environment
 
-A Bitty8 program starts with no environment; it holds what **`setenv`** puts in it, and **`getenv`**
-reads that. The environment is `__yalibc_env`, null until the first `setenv`: an array from `malloc` of
-"name=value" strings, each from `malloc`, ended by a null pointer — `getenv`'s member, so a program
-calling `getenv` alone links it, `strncmp` and `strcspn`, and no allocator. **`setenv(name, value, overwrite)`** copies
-both strings into one; a variable already there keeps its value when overwrite is 0 and otherwise gets
-the new string, the old one freed, so a pointer `getenv` answered for it is no longer good, which
-POSIX allows; a new one is added at the end, the array grown with `realloc`. A null or empty name or
-one holding '=' is EINVAL, and no memory ENOMEM, the environment left as it was. **`unsetenv(name)`**
-frees the variable's string and moves the entries after it up; a missing name is no error. There is
-no `environ` and no `putenv`, whose caller-owned strings the allocation design does not fit.
+A Bitty8 program starts with an empty environment; it holds what **`setenv`** and **`putenv`** put
+in it, and **`getenv`** reads that. The environment is the array **`environ`** points at (`unistd.h`
+declares it; a member of its own): "name=value" strings ended by a null pointer, at first an empty
+array of the library's. A program may read it, and may point it at an array of its own, or at
+nothing, which is an empty one too. A program calling `getenv` alone links `getenv`, `environ`,
+`strncmp` and `strcspn`, and no allocator. `environ` is a name the C standard leaves to the program:
+one that defines an `environ` of its own and calls `getenv` gets its own object read as the
+environment.
+
+**`setenv(name, value, overwrite)`** copies both strings into one from `malloc`; a variable already
+there keeps its value when overwrite is 0 and otherwise gets the new string; a new one is added at the
+end. A null or empty name or one holding '=' is EINVAL, and no memory ENOMEM, the environment left as
+it was. **`putenv(string)`** makes the caller's string itself the entry, in place of the variable of
+its name or at the end, so writing to the string changes the environment; a string with no '=' is a
+name, whose variable is removed (an empty one is EINVAL, as `unsetenv`'s). **`unsetenv(name)`** takes
+every entry of the name out and moves the entries after it up; a missing name is no error.
+**`secure_getenv`** is `getenv`, no process having ids that differ.
+
+Two things are shared by `setenv` and `putenv` (`__yalibc_env_put`) and by them and `unsetenv`
+(`__yalibc_env_drop`). The array: one the library made last is grown with `realloc`; any other — the
+first empty one, or one the program pointed `environ` at — is copied into a new one and left alone.
+The strings: only those `setenv` made are freed when they are replaced or removed (a pointer `getenv`
+answered for one is then no longer good, which POSIX allows), so they are kept in a list, one pointer
+each; `putenv`'s and the program's own are never freed. `setenv` takes its place in the list before
+it changes anything, so a failure leaves the environment whole.
 
 ## Memory streams
 
@@ -2017,6 +2049,39 @@ lowercase, no leading zeros, the longest run of two or more zero groups — the 
 as "::", a single zero group as 0, and an IPv4-mapped address (::ffff:0:0/96) in its mixed form. It
 answers dst, or NULL with ENOSPC when the text and its NUL do not fit in size (nothing written), and
 EAFNOSUPPORT for another family. `INET_ADDRSTRLEN` (16) and `INET6_ADDRSTRLEN` (46) always fit.
+
+The obsolescent pair is there too. **`inet_addr(cp)`** takes the older notation, one to four numbers
+separated by '.', each as C writes an integer — hexadecimal after 0x or 0X, octal after another
+leading 0 (so 010 is 8 here), decimal otherwise: every number but the last is one byte and the last
+fills the bytes that remain (a.b.c.d, a.b.c with a 16-bit c, a.b with a 24-bit b, a alone all 32
+bits). It answers the address in network byte order, or `(in_addr_t)(-1)` when the whole of cp is not
+one — a number too great for its bytes, an empty or a fifth number, a digit its base has not, a sign,
+white space — which 255.255.255.255 answers as well. **`inet_ntoa(in)`** writes d.d.d.d in a buffer
+of its own, 16 bytes, written again by each call.
+
+## POSIX utilities
+
+**`a64l(s)`** reads a number in radix 64, the least significant digit first — '.' is 0, '/' 1, the
+digits 2 to 11, the capitals 12 to 37 and the small letters 38 to 63 — up to six digits or the first
+character that is none, and answers its 32 bits as a signed `long`; an empty string is 0.
+**`l64a(value)`** writes the low 32 bits of value that way in a buffer of its own, no digit after the
+last that is not zero, so 0 is the empty string; a negative value is written as its 32 bits, which
+`a64l` gives back.
+
+**`getsubopt(&options, keys, &value)`** takes the first suboption off a comma-separated list: its
+comma becomes a null byte and `options` moves past it (or to the list's end); `value` is left after
+the suboption's first '=', or null where it has none; and the answer is the index of the first of
+`keys` equal to the name before the '=', or −1 for a name that is none of them — `value` set all the
+same, and the '=' left in place, so the suboption's start still reads as the whole of it.
+
+## Stream locks
+
+POSIX's **`flockfile`**, **`ftrylockfile`** and **`funlockfile`** lock a stream for one thread
+against the others. There is one thread (§ Threads), which is never kept waiting and of which nothing
+can tell whether it holds a lock, so `flockfile` and `funlockfile` do nothing and `ftrylockfile`
+answers 0; no count is kept, and `FILE` is as it was. **`getc_unlocked`**, **`getchar_unlocked`**,
+**`putc_unlocked`** and **`putchar_unlocked`** are `getc`, `getchar`, `putc` and `putchar`, each a
+member that calls it.
 
 ## Path names
 
@@ -2639,7 +2704,7 @@ bytes, `printf` with its floating conversions under 8128, strtod under 8064, `ss
 scanf's floating conversions under 1088 more, the stream core under
 1136 bytes, the allocator under 768, `time.h` under 9856 and its `strftime` under 3392, the multibyte and wide characters under 4352 and
 their `mbrtowc` under 384, the wide input and output under 7808 and `wcsftime` under 3392, POSIX.1-2024's functions that need
-no system under 13824, of which the memory streams under 2048, `inet_pton` and `inet_ntop` under 1792,
+no system under 18368, of which the memory streams under 2048, `inet_pton` and `inet_ntop` under 1792,
 the 48-bit generator under 960, `getdelim` under 320, `libgen.h` under 320, `search.h` under 1152, `fnmatch`
 under 1152, `getopt` under 512 and `strptime` under 3072, and `regex.h` apart from them under 20096, and
 the functions over the stubs (§ Descriptors) apart from them under 768, and the clocks and sleeps
@@ -2658,7 +2723,7 @@ links — under its 2176, `printf` with floating conversions — those, `__yalib
 `vsscanf` and `__yalibc_scan` — under its 2496, `__yalibc_scan_float` under its 1088, the stream core — the
 members every program can reach through `putchar`, `getchar`, `exit` and `abort` — under its 1136, and the
 allocator — `malloc`, `free`, `calloc` and `realloc` — under its 768, POSIX's — `libc_posix_sources`,
-79 members besides `regex.h`'s — under its 13824, the memory streams — `__yalibc_mem_open`, `fmemopen` and `open_memstream` —
+101 members besides `regex.h`'s — under its 18368, the memory streams — `__yalibc_mem_open`, `fmemopen` and `open_memstream` —
 under 2048, `inet_pton` and `inet_ntop` under 1792, the 48-bit generator — `__yalibc_rand48` and the ten
 functions over it — under 960, `getdelim` under 320, `libgen.h`'s two under 320, `search.h`'s eleven under
 1152, `fnmatch` under 1152, `getopt` under 512 and `strptime` under 3072, `regex.h`'s six — `regcomp`,
@@ -2733,13 +2798,13 @@ yalibc's `.text` (3737 at a 32-bit `int`; `stdio_what_writing_an_int_costs`):
 | | | | | `tmpfile` | 324 (358) |
 | **total** | **812 (988)** | **total** | **4172 (4755)** | **total** | **2334 (2731)** |
 
-POSIX.1-2024's functions that need no system (§ POSIX strings and the sections after it), 13647 bytes
-(15931) in all, 7591 (8862) in this table, 5698 (6645) in the next and 358 (424) in `unistd.h`'s configuration (after `sys/stat.h`'s table); `__yalibc_lseek`, `in6addr_any`,
-`in6addr_loopback`, `optarg`, `optind`, `opterr` and `optopt` are data alone:
+POSIX.1-2024's functions that need no system (§ POSIX strings and the sections after it), 16682 bytes
+(19345) in all, 7512 (8765) in this table, 3114 (3511) in the one after it, 5698 (6645) in the third and 358 (424) in `unistd.h`'s configuration (after `sys/stat.h`'s table); `__yalibc_lseek`, `in6addr_any`,
+`in6addr_loopback`, `optarg`, `optind`, `opterr`, `optopt` and `environ` are data alone:
 
 | strings | bytes | `stdlib.h` | bytes | `stdio.h` | bytes | addresses | bytes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `memccpy` | 59 (72) | `setenv` | 246 (295) | `getdelim` | 248 (305) | `__yalibc_bswap16` | 17 (19) |
+| `memccpy` | 59 (72) | `setenv` | 167 (198) | `getdelim` | 248 (305) | `__yalibc_bswap16` | 17 (19) |
 | `memmem` | 69 (89) | `unsetenv` | 90 (115) | `getline` | 17 (19) | `__yalibc_bswap32` | 164 (170) |
 | `stpcpy` | 28 (38) | `rand_r` | 48 (58) | `asprintf` | 24 (30) | `__yalibc_bswap64` | 258 (268) |
 | `stpncpy` | 65 (96) | `__yalibc_rand48` | 455 (474) | `vasprintf` | 112 (122) | `htonl`, `ntohl` | 164 (170) each |
@@ -2755,7 +2820,22 @@ POSIX.1-2024's functions that need no system (§ POSIX strings and the sections 
 | `strncasecmp` | 74 (94) | `qsort_r` | 265 (356) | | | | |
 | | | C11's `aligned_alloc` | 49 (55) | | | | |
 | | | `at_quick_exit`, `quick_exit` | 74 (91), 16 (18) | | | | |
-| **total** | **1061 (1306)** | **total** | **1693 (1999)** | **total** | **2179 (2587)** | **total** | **2658 (2970)** |
+| **total** | **1061 (1306)** | **total** | **1614 (1902)** | **total** | **2179 (2587)** | **total** | **2658 (2970)** |
+
+The rest of `stdlib.h` and `stdio.h` (§ The environment, § Pseudo-random numbers, § POSIX utilities,
+§ Stream locks, § Internet addresses), 22 members; `setenv`, above, is 79 (97) bytes smaller for
+sharing `__yalibc_env_put`, and `getenv` and `unsetenv` are the size they were:
+
+| the environment | bytes | `random` | bytes | utilities | bytes | `stdio.h`, addresses | bytes |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `environ` | 0 (0) | `__yalibc_random` | 745 (840) | `a64l` | 352 (362) | `flockfile`, `funlockfile` | 1 (3) each |
+| `__yalibc_env_put` | 303 (346) | `random` | 4 (6) | `l64a` | 181 (199) | `ftrylockfile` | 2 (6) |
+| `__yalibc_env_drop` | 66 (74) | `srandom` | 10 (10) | `getsubopt` | 148 (199) | `getc_unlocked`, `putchar_unlocked` | 7 (9) each |
+| `putenv` | 44 (56) | `initstate` | 100 (111) | | | `getchar_unlocked` | 4 (6) |
+| `secure_getenv` | 7 (9) | `setstate` | 132 (146) | | | `putc_unlocked` | 10 (12) |
+| | | | | | | `inet_addr` | 672 (751) |
+| | | | | | | `inet_ntoa` | 318 (354) |
+| **total** | **420 (485)** | **total** | **991 (1113)** | **total** | **681 (760)** | **total** | **1022 (1153)** |
 
 | `libgen.h`, `fnmatch.h`, `unistd.h` | bytes | `search.h` | bytes | `time.h` | bytes |
 | --- | --- | --- | --- | --- | --- |

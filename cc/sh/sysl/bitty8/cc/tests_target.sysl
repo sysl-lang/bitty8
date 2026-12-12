@@ -702,7 +702,17 @@ private fingerprint(b: Buf[u8]) -> u64
     h
 
 // The default target's library, pinned: a change to the default's code is a change to these two
-// numbers, made on purpose. Each was last moved by POSIX's locale objects (`docs/libc.md` § Locale
+// numbers, made on purpose. Each was last moved by five sets of POSIX members that landed together
+// (before them, 1929931350116459835 and 7782340107505016527). The rest of `stdlib.h` and `stdio.h` (`docs/libc.md`
+// § The environment, § Pseudo-random numbers, § POSIX utilities, § Stream locks): 22 new members —
+// `environ`, `__yalibc_env_put`, `__yalibc_env_drop`, `putenv`, `secure_getenv`, `a64l`, `l64a`,
+// `__yalibc_random`, `random`, `srandom`, `initstate`, `setstate`, `getsubopt`, `flockfile`,
+// `ftrylockfile`, `funlockfile`, the four `_unlocked` functions, `inet_addr` and `inet_ntoa` — and of
+// the old ones the three of the environment changed, as `putenv` needs: `getenv` reads `environ`,
+// `setenv` adds through `__yalibc_env_put` and `unsetenv` frees through `__yalibc_env_drop` (the
+// library's C without the pass 3511 bytes more for the new members and 97 fewer for `setenv`).
+// TRAINPIN-END
+// Before them, by POSIX's locale objects (`docs/libc.md` § Locale
 // objects): 50 new members (`libc_locale_sources`), and `setlocale` changed to take `LC_MESSAGES` and
 // the name "POSIX" — the one old member that did; the library's C without the pass grew by 861 bytes,
 // 702 with (before it, 18445950708127915329 and 17750857385877514479). Before that, by `unistd.h`'s configuration (`docs/libc.md`
@@ -809,7 +819,9 @@ end target_the_default_library_is_unchanged
 // compares with ASCII and orders a digit against '0'–'9'; `regcomp` compares a pattern's characters
 // with ASCII, orders a digit against '0'–'9' and orders a range's ends as `unsigned char`, and
 // `regerror` copies its message; `confstr` tests its string's bytes against zero and copies them; `newlocale` tests its name's first
-// byte against zero (as `setlocale` does), and `nl_langinfo` copies a name's first three letters. The programs above and below run the signed library and are held to host clang's output.
+// byte against zero (as `setlocale` does), and `nl_langinfo` copies a name's first three letters;
+// `putenv` and `getsubopt` test a byte against zero, `a64l` reads its digits as `unsigned char`, `l64a`
+// and `inet_ntoa` store ASCII, and `inet_addr` orders a digit against ASCII ranges. The programs above and below run the signed library and are held to host clang's output.
 @test
 target_the_library_differs_only_where_it_loads_plain_char()
     val sources = libc_c_sources()
@@ -825,6 +837,7 @@ target_the_library_differs_only_where_it_loads_plain_char()
         "stpcpy.c stpncpy.c strndup.c strlcpy.c strnlen.c strtok_r.c setenv.c unsetenv.c getdelim.c fmemopen.c inet_pton.c inet_ntop.c " +
         "basename.c dirname.c fnmatch.c getopt.c fdopen.c confstr.c strptime.c regcomp.c regerror.c " +
         "newlocale.c nl_langinfo.c " +
+        "putenv.c a64l.c l64a.c getsubopt.c inet_addr.c inet_ntoa.c " +
         "__yalibc_format_float.c __yalibc_scan_float.c __yalibc_wscan_float.c __yalibc_strtod.c")
 end target_the_library_differs_only_where_it_loads_plain_char
 
