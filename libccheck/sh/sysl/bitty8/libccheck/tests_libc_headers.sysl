@@ -68,7 +68,9 @@ lib_headers_values_as_this_compiler_reads_them()
 // `fdopen`, apart from the rest of POSIX's — within 768, the clocks and sleeps — `__yalibc_clock`,
 // `clock_gettime`, `clock_getres`, `__yalibc_wait_until`, `clock_nanosleep`, `nanosleep`, `timespec_get`
 // and `sleep`, apart from the rest of POSIX's — within 2432, the file status functions — `__yalibc_fstat`,
-// `fstat`, `stat` and `lstat`, apart from the rest of POSIX's — within 576, `threads.h`'s 25 functions
+// `fstat`, `stat` and `lstat`, apart from the rest of POSIX's — within 576, the path functions —
+// `__yalibc_atpath` and the 37 of docs/libc.md § Paths (`access` … `mkdtemp`), apart from the rest of
+// POSIX's — within 1664, `threads.h`'s 25 functions
 // and `__yalibc_tss` (`libc_threads_sources`) within 768, `fenv.h`'s 11 functions and
 // `__yalibc_fe_dfl_env` (`libc_fenv_sources`) within 256, POSIX's locale objects — the 50 members of
 // `libc_locale_sources` — within 768, and of the transcendental functions' C, exp — `exp`,
@@ -148,6 +150,12 @@ lib_function_sizes_and_the_budgets()
     val stat_set = ["__yalibc_fstat.c", "fstat.c", "stat.c", "lstat.c"]
     var conf_total: i64 = 0
     val conf_set = ["sysconf.c", "__yalibc_pathconf.c", "pathconf.c", "fpathconf.c", "confstr.c"]
+    var path_total: i64 = 0
+    val path_set = ["__yalibc_atpath.c", "access.c", "faccessat.c", "readlink.c", "readlinkat.c", "unlinkat.c", "chdir.c",
+        "fchdir.c", "getcwd.c", "link.c", "linkat.c", "symlink.c", "symlinkat.c", "rmdir.c", "chown.c", "fchown.c", "lchown.c",
+        "fchownat.c", "fstatat.c", "chmod.c", "fchmod.c", "fchmodat.c", "mkdir.c", "mkdirat.c", "mkfifo.c", "mkfifoat.c",
+        "mknod.c", "mknodat.c", "utimensat.c", "futimens.c", "utimes.c", "statvfs.c", "fstatvfs.c", "renameat.c", "realpath.c",
+        "mkostemp.c", "mkstemp.c", "mkdtemp.c"]
     var threads_total: i64 = 0
     var threads_set: Buf[string] = buf()
 
@@ -231,6 +239,8 @@ lib_function_sizes_and_the_budgets()
 
         if conf_set.contains(name) then conf_total += n
 
+        if path_set.contains(name) then path_total += n
+
         if threads_set.contains(name) then threads_total += n
 
         if fenv_set.contains(name) then fenv_total += n
@@ -260,7 +270,8 @@ lib_function_sizes_and_the_budgets()
         elif i >= sources.len() - trans_count - math_count then
             math_total += n
         elif regex_set.contains(name) || desc_set.contains(name) || clock_set.contains(name) || stat_set.contains(name) ||
-                threads_set.contains(name) || fenv_set.contains(name) || locobj_set.contains(name) then
+                threads_set.contains(name) || fenv_set.contains(name) || locobj_set.contains(name) ||
+                path_set.contains(name) then
             ()
         elif posix_names.contains(name) then
             posix_total += n
@@ -355,6 +366,8 @@ lib_function_sizes_and_the_budgets()
     assert(conf_total < 384)
     assert(fenv_total < 256)
     assert(locobj_total < 768)
+    println(s"libc size: the path functions ${path_total} bytes")
+    assert(path_total < 1664)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
@@ -402,6 +415,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // `_unlocked` functions, `inet_addr`, `inet_ntoa`: 22 members, 3511 bytes without the pass, 3114
     // with) and `setenv` came to share `__yalibc_env_put` (198 from 295 without the pass, 167 from 246
     // with; `getenv` and `unsetenv` are the size they were).
+    // The path functions (docs/libc.md § Paths:
+    // `__yalibc_atpath` and the 37 from `access` to `mkdtemp`: 1722 bytes without the pass).
     // TRAINPIN-END
     // 195858 and 80171 from 194997 and 79310 when yalibc took POSIX.1-2024's locale objects
     // (`libc_locale_sources`' 50 members, and `setlocale` taking `LC_MESSAGES` and "POSIX": 861 bytes
@@ -514,6 +529,10 @@ lib_archive_has_one_member_per_function()
         "environ.s __yalibc_env_put.s __yalibc_env_drop.s putenv.s secure_getenv.s a64l.s l64a.s __yalibc_random.s random.s " +
         "srandom.s initstate.s setstate.s getsubopt.s flockfile.s ftrylockfile.s funlockfile.s getc_unlocked.s " +
         "getchar_unlocked.s putc_unlocked.s putchar_unlocked.s inet_addr.s inet_ntoa.s " +
+        "__yalibc_atpath.s access.s faccessat.s readlink.s readlinkat.s unlinkat.s chdir.s fchdir.s getcwd.s link.s linkat.s " +
+        "symlink.s symlinkat.s rmdir.s chown.s fchown.s lchown.s fchownat.s fstatat.s chmod.s fchmod.s fchmodat.s mkdir.s " +
+        "mkdirat.s mkfifo.s mkfifoat.s mknod.s mknodat.s utimensat.s futimens.s utimes.s statvfs.s fstatvfs.s renameat.s " +
+        "realpath.s mkostemp.s mkstemp.s mkdtemp.s " +
         "thrd_create.s thrd_current.s thrd_detach.s thrd_equal.s thrd_exit.s thrd_join.s thrd_sleep.s thrd_yield.s " +
         "call_once.s mtx_init.s mtx_destroy.s mtx_lock.s mtx_timedlock.s mtx_trylock.s mtx_unlock.s cnd_init.s " +
         "cnd_destroy.s cnd_signal.s cnd_broadcast.s cnd_wait.s cnd_timedwait.s __yalibc_tss.s tss_create.s tss_delete.s " +

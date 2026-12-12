@@ -98,7 +98,9 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `cpio.h`, `tar.h` | POSIX's archive constants: `C_IRUSR` … `MAGIC`; `TMAGIC` … `TOEXEC` |
 | `fcntl.h` | POSIX's `mode_t`, `off_t`, `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_ACCMODE`, `O_CREAT`, `O_TRUNC`, `O_APPEND`, `O_EXCL`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, the permission bits `S_IRWXU` … `S_IXOTH`, `open`, `creat` (§ Descriptors; the port's header, its values the stubs') |
 | `langinfo.h` | POSIX's `nl_item`, `locale_t`, the 79 items `CODESET` … `CRNCYSTR`, `nl_langinfo`, `nl_langinfo_l` (§ Locale objects) |
-| `sys/stat.h` | POSIX's `struct stat`, `st_atime`, `st_mtime`, `st_ctime`, `dev_t`, `ino_t`, `mode_t`, `nlink_t`, `uid_t`, `gid_t`, `off_t`, `blksize_t`, `blkcnt_t`, `S_IFMT` and the seven `S_IF` file types, `S_ISBLK` … `S_ISSOCK`, `S_TYPEISMQ`, `S_TYPEISSEM`, `S_TYPEISSHM`, the permission bits `S_IRWXU` … `S_IXOTH`, `S_ISUID`, `S_ISGID`, `S_ISVTX`, `fstat`, `stat`, `lstat`, and `time.h`'s names (§ File status) |
+| `sys/stat.h` | POSIX's `struct stat`, `st_atime`, `st_mtime`, `st_ctime`, `dev_t`, `ino_t`, `mode_t`, `nlink_t`, `uid_t`, `gid_t`, `off_t`, `blksize_t`, `blkcnt_t`, `S_IFMT` and the seven `S_IF` file types, `S_ISBLK` … `S_ISSOCK`, `S_TYPEISMQ`, `S_TYPEISSEM`, `S_TYPEISSHM`, the permission bits `S_IRWXU` … `S_IXOTH`, `S_ISUID`, `S_ISGID`, `S_ISVTX`, `fstat`, `stat`, `lstat`, and `time.h`'s names (§ File status); `fstatat`, `chmod`, `fchmod`, `fchmodat`, `mkdir`, `mkdirat`, `mkfifo`, `mkfifoat`, `mknod`, `mknodat`, `utimensat`, `futimens` (§ Paths) |
+| `sys/statvfs.h` | POSIX's `struct statvfs`, `fsblkcnt_t`, `fsfilcnt_t`, `ST_RDONLY`, `ST_NOSUID`, `statvfs`, `fstatvfs` (§ Paths) |
+| `sys/time.h` | POSIX's `struct timeval`, `time_t`, `suseconds_t`, `utimes` (§ Paths); `select` and `fd_set` are not here |
 
 `int16_t` and `uint16_t` are `int` and
 `unsigned int` (clang's msp430 headers make them `short`; the widths are the same), `int32_t`
@@ -2343,13 +2345,54 @@ restores on success and sets to the error number on failure. A port whose system
 status supplies its own member of the name, which takes the core's place, and `fstat`, `stat` and
 `lstat` all reach it; a program may define its own too.
 
-Not provided, since no stub serves them: `chmod`, `fchmod`, `fchmodat`, `mkdir`, `mkdirat`,
-`mkfifo`, `mkfifoat`, `mknod`, `mknodat`, `umask`, `futimens`, `utimensat`, `fstatat` and the
-`UTIME_NOW` and `UTIME_OMIT` they take; no ENOSYS stand-in is defined. yalibc's `tests/posix_stat/`
+`chmod`, `fchmod`, `fchmodat`, `mkdir`, `mkdirat`, `mkfifo`, `mkfifoat`, `mknod`, `mknodat`,
+`futimens`, `utimensat` and `fstatat` are § Paths'. yalibc's `tests/posix_stat/`
 tests them (the headers together at both widths, each `S_IS` macro on each type, a terminal, files
 open for reading, writing and appending, a stream's fd, bad fds, `stat` and `lstat`, a program's
 own hook), and the port's `arch/bitty8/tests/posix_stat/` what is the emulator's own (the console a
 pipe, the sandbox's refusals and directories) and the hook over a program's own failing stubs.
+
+## Paths
+
+POSIX.1-2024's functions on paths and on what a file's status holds, each its own member, so a
+program naming none links none and a port (or a program) supplies its own of any (yalibc's
+`README.md` § Porting lists the families that go together). The 13 stubs open, close, remove and
+rename files and nothing more, so:
+
+| | functions | here |
+| --- | --- | --- |
+| over the stubs | `access`, `faccessat` | the file opened through `_open` — `O_WRONLY` or `O_RDWR` where `W_OK` is asked, never `O_CREAT` or `O_TRUNC` — and closed. `X_OK` of a file is EACCES: none is executable. A directory (`_open`'s EISDIR) is there and can be read and searched; `W_OK` of one stays EISDIR. Other `amode` bits are EINVAL |
+| | `readlink`, `readlinkat` | always -1: EINVAL for a file or directory that is there (none is a symbolic link), else `lstat`'s error |
+| | `fstatat`, `unlinkat`, `renameat` (`stdio.h`) | `stat` or `lstat` (`AT_SYMLINK_NOFOLLOW`), `unlink` or `rmdir` (`AT_REMOVEDIR`), `rename` |
+| | `mkstemp`, `mkostemp` (`stdlib.h`) | a count in six decimal digits, 000000 on and kept across calls, over the template's `XXXXXX`; `_open` with `O_RDWR | O_CREAT | O_EXCL`, mode 0600; a name taken is passed over, `TMP_MAX` names a call. `mkostemp` takes `O_APPEND` (which reaches the stub), `O_CLOEXEC`, `O_SYNC`, `O_DSYNC`, `O_RSYNC` (which ask what is already so); another flag, or a template not ending in `XXXXXX`, is EINVAL |
+| | `realpath` (`stdlib.h`) | the path made plain from the name alone — `.` and empty components dropped, `..` taking the component before it, which must be a directory — then asked of `stat`; a relative name starts at `getcwd`'s answer. In `resolved_name`, or `PATH_MAX` bytes from `malloc`. ENAMETOOLONG past `PATH_MAX - 1` characters |
+| ENOSYS | `chdir`, `fchdir`, `getcwd` | no working directory is kept or told |
+| | `link`, `linkat`, `symlink`, `symlinkat` | no stub makes a link |
+| | `rmdir`, `mkdir`, `mkdirat`, `mkdtemp`, `mkfifo`, `mkfifoat`, `mknod`, `mknodat` | no stub makes or removes a directory, a FIFO or a special file |
+| | `chown`, `fchown`, `lchown`, `fchownat`, `chmod`, `fchmod`, `fchmodat` | no stub sets an owner, a group or a mode |
+| | `utimensat`, `futimens`, `utimes` (`sys/time.h`, with `struct timeval`) | no stub sets a time |
+| | `statvfs`, `fstatvfs` (`sys/statvfs.h`, with `struct statvfs`, `ST_RDONLY`, `ST_NOSUID`) | no stub tells of a file system |
+
+The failing ones answer -1 (`getcwd` and `mkdtemp` a null pointer) with errno ENOSYS — XSH 2.3's
+"Functionality not supported", no error of their own pages being true here — and write nothing.
+
+**The `*at` rule** (`__yalibc_atpath`, shared by `faccessat`, `fstatat`, `readlinkat`, `renameat` and
+`unlinkat`): with `AT_FDCWD`, or an absolute path whatever the descriptor, the function is the one
+without a descriptor; a relative path at any other descriptor would start at its directory, and none
+here is one — EBADF for a descriptor that is not open (`fstat`'s answer), ENOTDIR for one that is. A
+flag the function does not define is EINVAL, told first. `AT_EACCESS` changes nothing, the effective
+IDs being the real ones.
+
+**On Bitty8** the sandbox refuses an absolute path with EACCES and `getcwd` fails, so `realpath`
+answers no path: EACCES for an absolute name, ENOSYS for a relative one. Its own work is tested over
+a program's `stat` and `getcwd` (`tests/posix_path/ppath_realpath.c`), as a port's would serve it.
+
+yalibc's `tests/posix_path/` tests them: every failing function's answer, errno and untouched buffer;
+`access` and `faccessat` over files, a directory, missing names and every `amode`; `readlink` and the
+`*at` forms with `AT_FDCWD`, open and unopened descriptors and bad flags, the files left as they
+should be; `mkstemp` and `mkostemp` (names, a name taken, bad templates and flags, appending, the
+files made); `realpath`. The port's `arch/bitty8/tests/posix_path/` holds the sandbox's absolute
+paths.
 
 ## Regular expressions
 
@@ -2910,6 +2953,14 @@ runtime's helpers. A program calling `time` and `clock` links none of them (§ C
 
 `pathconf` links `stat` and `fpathconf` `fstat` (§ File status), both `__yalibc_pathconf`; `sysconf`
 is its table alone (§ Configuration).
+
+| the path functions (§ Paths) | bytes |
+| --- | --- |
+| `__yalibc_atpath` and the 37 functions, `access` to `mkdtemp` | 1510 (1722 without the peephole pass) |
+
+Budgeted apart from the rest of POSIX's, within 1664. Each of the 27 that fail is a store to `errno`
+and a return; `realpath`, `mkostemp`, `access` and `__yalibc_atpath` are most of the rest. A program
+naming none of them links none.
 
 | `threads.h` | bytes | | bytes | | bytes |
 | --- | --- | --- | --- | --- | --- |

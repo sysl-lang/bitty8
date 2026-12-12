@@ -711,6 +711,9 @@ private fingerprint(b: Buf[u8]) -> u64
 // the old ones the three of the environment changed, as `putenv` needs: `getenv` reads `environ`,
 // `setenv` adds through `__yalibc_env_put` and `unsetenv` frees through `__yalibc_env_drop` (the
 // library's C without the pass 3511 bytes more for the new members and 97 fewer for `setenv`).
+// The path functions (`docs/libc.md` § Paths): 38
+// new members — `__yalibc_atpath` and the 37 from `access` to `mkdtemp` — and no old one changed, the
+// library's C without the pass growing by exactly their 1722 bytes.
 // TRAINPIN-END
 // Before them, by POSIX's locale objects (`docs/libc.md` § Locale
 // objects): 50 new members (`libc_locale_sources`), and `setlocale` changed to take `LC_MESSAGES` and
@@ -821,7 +824,8 @@ end target_the_default_library_is_unchanged
 // `regerror` copies its message; `confstr` tests its string's bytes against zero and copies them; `newlocale` tests its name's first
 // byte against zero (as `setlocale` does), and `nl_langinfo` copies a name's first three letters;
 // `putenv` and `getsubopt` test a byte against zero, `a64l` reads its digits as `unsigned char`, `l64a`
-// and `inet_ntoa` store ASCII, and `inet_addr` orders a digit against ASCII ranges. The programs above and below run the signed library and are held to host clang's output.
+// and `inet_ntoa` store ASCII, and `inet_addr` orders a digit against ASCII ranges; `__yalibc_atpath` and `realpath`
+// compare a path's characters with '/' and '.', and `mkostemp` stores the digits of its count. The programs above and below run the signed library and are held to host clang's output.
 @test
 target_the_library_differs_only_where_it_loads_plain_char()
     val sources = libc_c_sources()
@@ -838,6 +842,7 @@ target_the_library_differs_only_where_it_loads_plain_char()
         "basename.c dirname.c fnmatch.c getopt.c fdopen.c confstr.c strptime.c regcomp.c regerror.c " +
         "newlocale.c nl_langinfo.c " +
         "putenv.c a64l.c l64a.c getsubopt.c inet_addr.c inet_ntoa.c " +
+        "__yalibc_atpath.c realpath.c mkostemp.c " +
         "__yalibc_format_float.c __yalibc_scan_float.c __yalibc_wscan_float.c __yalibc_strtod.c")
 end target_the_library_differs_only_where_it_loads_plain_char
 

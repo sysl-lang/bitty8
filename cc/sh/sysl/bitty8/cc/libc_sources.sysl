@@ -168,6 +168,8 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/cpio.h"))
     h.push(header("include/tar.h"))
     h.push(header("include/langinfo.h"))
+    h.push(header("include/sys/statvfs.h"))
+    h.push(header("include/sys/time.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -596,6 +598,18 @@ libc_posix_sources() -> Buf[CSource]
         b.push(core(s"src/stdio/${name}.c"))
 
     for name in ["inet_addr", "inet_ntoa"] do b.push(core(s"src/arpa/${name}.c"))
+
+    // Paths and file status (§ Paths): the *at rule the five real *at functions share
+    // (`__yalibc_atpath`), access, readlink and unlinkat over the stubs, and the working directory,
+    // links, ownership, modes, directories, times and file-system status that fail with ENOSYS.
+    for name in ["__yalibc_atpath", "access", "faccessat", "readlink", "readlinkat", "unlinkat", "chdir", "fchdir", "getcwd",
+            "link", "linkat", "symlink", "symlinkat", "rmdir", "chown", "fchown", "lchown", "fchownat"]
+        b.push(core(s"src/unistd/${name}.c"))
+    for name in ["fstatat", "chmod", "fchmod", "fchmodat", "mkdir", "mkdirat", "mkfifo", "mkfifoat", "mknod", "mknodat",
+            "utimensat", "futimens", "utimes", "statvfs", "fstatvfs"]
+        b.push(core(s"src/sys/${name}.c"))
+    b.push(core("src/stdio/renameat.c"))
+    for name in ["realpath", "mkostemp", "mkstemp", "mkdtemp"] do b.push(core(s"src/stdlib/${name}.c"))
 
     b
 end libc_posix_sources
