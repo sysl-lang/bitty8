@@ -2667,8 +2667,8 @@ the 48-bit generator under 960, `getdelim` under 320, `libgen.h` under 320, `sea
 under 1152, `getopt` under 512 and `strptime` under 3072, and `regex.h` apart from them under 20096, and
 the functions over the stubs (§ Descriptors) apart from them under 768, and the clocks and sleeps
 (§ Clocks and sleeping) apart from them under 2432, and the networking functions (§ Sockets: 47
-members, 3863 bytes without the peephole pass, `getaddrinfo` and `getnameinfo` nearly all of it)
-apart from them under 4288; of the transcendental functions' C, exp under 2752, sin under
+members, 3664 bytes, 3863 without the peephole pass, most of it `getaddrinfo` and `getnameinfo`)
+apart from them under 4096; of the transcendental functions' C, exp under 2752, sin under
 7680, pow under 11008, and the double ones together under 73728; of the float functions' own C
 (§ The float forms), expf under 2304, sinf under 3328, powf under 6272, and every float member of
 `math.h` together under 45952. Each budget is the measurement below with about a tenth more, room for

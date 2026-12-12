@@ -72,7 +72,7 @@ lib_headers_values_as_this_compiler_reads_them()
 // and `__yalibc_tss` (`libc_threads_sources`) within 768, `fenv.h`'s 11 functions and
 // `__yalibc_fe_dfl_env` (`libc_fenv_sources`) within 256, the networking functions — `sys/socket.h`'s 19 with
 // `__yalibc_notsock` and `__yalibc_cmsg_nxthdr`, `net/if.h`'s four and `netdb.h`'s 22, apart from the rest of
-// POSIX's — within 4288, and of the transcendental functions' C, exp — `exp`,
+// POSIX's — within 4096, and of the transcendental functions' C, exp — `exp`,
 // `__yalibc_expk`, `__yalibc_poly`, `__yalibc_scaled` and `__yalibc_scale2` — within its 2752, sin — `sin`,
 // `__yalibc_rem_pio2`, the two kernels, `__yalibc_mul_dd`, `__yalibc_poly` and `__yalibc_tiny` — within its 7680, pow —
 // `pow`, `__yalibc_log_dd`, `__yalibc_logk`, `__yalibc_expk`, `__yalibc_mul_dd`, `__yalibc_poly`, `__yalibc_scaled` and `__yalibc_scale2`
@@ -358,7 +358,7 @@ lib_function_sizes_and_the_budgets()
     assert(conf_total < 384)
     assert(fenv_total < 256)
     println(s"libc size: the networking functions ${net_total} bytes")
-    assert(net_total < 4288)
+    assert(net_total < 4096)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
