@@ -44,8 +44,8 @@ port_a_port_member_takes_the_place_of_the_cores()
     for s in libc_replaceable_sources() do assert(names_of(libc_port_overrides()).contains(asm_name_of(s.name)))
 
     // The port's own members are there either way; only the ones in the core's place go.
-    assert_eq(names_of(libc_port_required()), "setjmp.s longjmp.s")
-    assert_eq(names_of(libc_port_required(int32_target())), "setjmp.s longjmp.s __b8_int32.s")
+    assert_eq(names_of(libc_port_required()), "setjmp.s longjmp.s sigsetjmp.s")
+    assert_eq(names_of(libc_port_required(int32_target())), "setjmp.s longjmp.s sigsetjmp.s __b8_int32.s")
     assert_eq(libc_asm_members().len(), libc_asm_members(overrides = false).len() + 11)
 
     // Without the transcendental functions the two libraries hold the same members by name.

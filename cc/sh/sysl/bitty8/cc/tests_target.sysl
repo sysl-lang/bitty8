@@ -781,10 +781,13 @@ private fingerprint(b: Buf[u8]) -> u64
 // (`docs/libc.md` § The float forms): every member of the eight sysroots (`-O0` and `-O1`, `-mint16` and
 // `-mint32`, either `char`) was compared with the previous compiler's, byte for byte, and every one but
 // the float functions' 47 is the same, in the same order; `__yalibc_narrow` went and 25 float cores came.
+// Latest of all, by POSIX's signals (`docs/libc.md` § Signals): 33 new members — `__yalibc_sig_send` to
+// `getpid`, and the port's `sigsetjmp` — and two old ones changed, `raise` and `signal`, which keep
+// each handling in the `struct sigaction` they share with `sigaction` and know the 35 signals.
 @test
 target_the_default_library_is_unchanged()
-    assert_eq(fingerprint(archive_bytes(libc_members(false))), 18445950708127915329)
-    assert_eq(fingerprint(archive_bytes(libc_members(true))), 17750857385877514479)
+    assert_eq(fingerprint(archive_bytes(libc_members(false))), 9615333893401757091)
+    assert_eq(fingerprint(archive_bytes(libc_members(true))), 16854165607569600645)
 end target_the_default_library_is_unchanged
 
 // The members of the library whose code differs with plain `char` signed: those that load a plain
@@ -819,7 +822,8 @@ target_the_library_differs_only_where_it_loads_plain_char()
         "vsnprintf.c fgets.c fopen.c perror.c gets.c __yalibc_tmpname.c __yalibc_scan.c __yalibc_assert.c setlocale.c localeconv.c " +
         "__yalibc_localeconv.c asctime.c strftime.c wcrtomb.c wcsrtombs.c __yalibc_scan_wide.c __yalibc_wformat.c __yalibc_wscan.c wcsftime.c " +
         "stpcpy.c stpncpy.c strndup.c strlcpy.c strnlen.c strtok_r.c setenv.c unsetenv.c getdelim.c fmemopen.c inet_pton.c inet_ntop.c " +
-        "basename.c dirname.c fnmatch.c getopt.c fdopen.c confstr.c strptime.c regcomp.c regerror.c __yalibc_format_float.c __yalibc_scan_float.c __yalibc_wscan_float.c __yalibc_strtod.c")
+        "basename.c dirname.c fnmatch.c getopt.c fdopen.c confstr.c strptime.c regcomp.c regerror.c " +
+        "sig2str.c str2sig.c psignal.c strsignal.c __yalibc_format_float.c __yalibc_scan_float.c __yalibc_wscan_float.c __yalibc_strtod.c")
 end target_the_library_differs_only_where_it_loads_plain_char
 
 // The floating members that differ, with bytes from 0x80 up where they read a plain `char`: strtod and

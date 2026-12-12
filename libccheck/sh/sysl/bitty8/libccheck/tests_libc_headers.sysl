@@ -326,7 +326,9 @@ lib_function_sizes_and_the_budgets()
     assert(mbrtowc_total < 384)
     assert(wio_total < 7808)
     assert(wcsftime_total < 3392)
-    assert(posix_total < 13824)
+    // 22016 from 13824 when yalibc took POSIX's signals (`__yalibc_sig_send` to `getpid`, 32 members:
+    // 6296 bytes, POSIX's 19943 in all).
+    assert(posix_total < 22016)
     assert(memstream_total < 2048)
     assert(inet_total < 1792)
     assert(rand48_total < 960)
@@ -383,6 +385,9 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do println(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     println(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
+    // 202159 and 86472 from 194997 and 79310 when yalibc took POSIX's signals (32 C members from
+    // `__yalibc_sig_send` to `getpid`, and `raise` and `signal` over the table of `struct sigaction`
+    // they share with them: 7162 bytes without the pass).
     // 194997 and 79310 from 194573 and 78886 when yalibc took `unistd.h`'s configuration (`sysconf`,
     // `__yalibc_pathconf`, `pathconf`, `fpathconf`, `confstr`: 424 bytes without the pass, 358 with).
     // 194573 and 78886 from 194444 and 78757 when yalibc took `fenv.h` (its 11 functions and
@@ -421,8 +426,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 194997)
-    assert_eq(off_int, 79310)
+    assert_eq(off, 202159)
+    assert_eq(off_int, 86472)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
@@ -488,6 +493,10 @@ lib_archive_has_one_member_per_function()
         "__yalibc_wait_until.s clock_nanosleep.s nanosleep.s timespec_get.s sleep.s sysconf.s __yalibc_pathconf.s pathconf.s " +
         "fpathconf.s confstr.s __yalibc_fstat.s fstat.s stat.s lstat.s gmtime_r.s " +
         "localtime_r.s timegm.s strptime.s regcomp.s regexec.s regerror.s regfree.s __yalibc_re_vm.s __yalibc_re_bt.s " +
+        "__yalibc_sig_send.s sigemptyset.s sigfillset.s sigaddset.s sigdelset.s sigismember.s sigaction.s pthread_sigmask.s sigprocmask.s " +
+        "sigpending.s __yalibc_sig_wait.s sigsuspend.s __yalibc_sig_timedwait.s sigtimedwait.s sigwaitinfo.s sigwait.s " +
+        "kill.s killpg.s sigqueue.s pthread_kill.s sigaltstack.s __yalibc_sig_names.s sig2str.s str2sig.s psignal.s " +
+        "psiginfo.s __yalibc_sigsetjmp.s siglongjmp.s strsignal.s alarm.s pause.s getpid.s " +
         "thrd_create.s thrd_current.s thrd_detach.s thrd_equal.s thrd_exit.s thrd_join.s thrd_sleep.s thrd_yield.s " +
         "call_once.s mtx_init.s mtx_destroy.s mtx_lock.s mtx_timedlock.s mtx_trylock.s mtx_unlock.s cnd_init.s " +
         "cnd_destroy.s cnd_signal.s cnd_broadcast.s cnd_wait.s cnd_timedwait.s __yalibc_tss.s tss_create.s tss_delete.s " +
@@ -514,6 +523,7 @@ lib_archive_has_one_member_per_function()
         "__yalibc_gammaf_small.s __yalibc_lgammaf_big.s __yalibc_lgammaf_neg.s expf.s exp2f.s expm1f.s logf.s log2f.s " +
         "log10f.s log1pf.s powf.s cbrtf.s hypotf.s sinf.s cosf.s tanf.s asinf.s acosf.s atanf.s atan2f.s sinhf.s " +
         "coshf.s tanhf.s asinhf.s acoshf.s atanhf.s erff.s erfcf.s lgammaf.s tgammaf.s setjmp.s longjmp.s " +
+        "sigsetjmp.s " +
         "__yalibc_float_hook.s __yalibc_scan_hook.s __yalibc_wide_hook.s __yalibc_scan_wide_hook.s __yalibc_wscan_hook.s " +
         "__yalibc_halve12.s __yalibc_quadruple.s __yalibc_big_mul10.s __yalibc_big_mul125.s __yalibc_big_sub.s " +
         "__yalibc_big_half.s fabsl.s floorl.s ceill.s truncl.s roundl.s lroundl.s llroundl.s rintl.s lrintl.s llrintl.s " +
@@ -522,7 +532,7 @@ lib_archive_has_one_member_per_function()
         "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +
         "log10l.s log1pl.s powl.s cbrtl.s hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s " +
         "coshl.s tanhl.s asinhl.s acoshl.s atanhl.s erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 635)
+    assert_eq(m.len(), 668)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

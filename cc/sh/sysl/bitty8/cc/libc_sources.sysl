@@ -578,6 +578,19 @@ libc_posix_sources() -> Buf[CSource]
     for name in ["regcomp", "regexec", "regerror", "regfree", "__yalibc_re_vm", "__yalibc_re_bt"]
         b.push(core(s"src/regex/${name}.c"))
 
+    // POSIX's signals (docs/libc.md § Signals): the sending and the state it keeps, which raise reaches
+    // through a pointer and so does not link, the sets, the handling, the mask, the waits and alarm,
+    // the names, and sigsetjmp's C half.
+    for name in ["__yalibc_sig_send", "sigemptyset", "sigfillset", "sigaddset", "sigdelset", "sigismember", "sigaction", "pthread_sigmask",
+            "sigprocmask", "sigpending", "__yalibc_sig_wait", "sigsuspend", "__yalibc_sig_timedwait", "sigtimedwait",
+            "sigwaitinfo", "sigwait", "kill", "killpg", "sigqueue", "pthread_kill", "sigaltstack", "__yalibc_sig_names",
+            "sig2str", "str2sig", "psignal", "psiginfo", "__yalibc_sigsetjmp", "siglongjmp"]
+        b.push(core(s"src/signal/${name}.c"))
+
+    b.push(core("src/string/strsignal.c"))
+
+    for name in ["alarm", "pause", "getpid"] do b.push(core(s"src/unistd/${name}.c"))
+
     b
 end libc_posix_sources
 
@@ -909,6 +922,9 @@ libc_port_required_paths(target: Target = default_target()) -> Buf[string]
     else
         p.push("arch/bitty8/src/setjmp.s")
         p.push("arch/bitty8/src/longjmp.s")
+
+    // sigsetjmp, one member at either width: it ends in a jump to the C that answers (`sigsetjmp.s`).
+    p.push("arch/bitty8/src/sigsetjmp.s")
 
     for m in mark_paths(target) do p.push(m)
 

@@ -29,7 +29,9 @@ private libc_files_read() -> Buf[string]
     for h in LIBC_INTERNAL_HEADERS do p.push(h)
 
     for t in [default_target(), variant_target(4, false, 4)]
-        for a in libc_port_required_paths(t) do p.push(a)
+        // `sigsetjmp.s` is the one member both widths of `int` take.
+        for a in libc_port_required_paths(t)
+            if !p.contains(a) then p.push(a)
 
     for a in libc_port_required_paths(small_math_target())
         if a.contains("/mathsmall/") then p.push(a)
@@ -135,14 +137,17 @@ files_a_source_is_named_by_its_file_and_read_from_its_path()
     assert_eq(stubs, "arch/bitty8/include/sys/b8stubs.h")
     assert_eq(config, "")
     assert_eq(libc_port_required_paths(variant_target(4, false, 4)).join(" "),
-        "arch/bitty8/src/int32/setjmp.s arch/bitty8/src/int32/longjmp.s arch/bitty8/src/int32/__b8_int32.s " +
-        "arch/bitty8/src/double32/__b8_double32.s")
+        "arch/bitty8/src/int32/setjmp.s arch/bitty8/src/int32/longjmp.s arch/bitty8/src/sigsetjmp.s " +
+        "arch/bitty8/src/int32/__b8_int32.s arch/bitty8/src/double32/__b8_double32.s")
     assert_eq(libc_port_required_paths(double32_target()).join(" "),
-        "arch/bitty8/src/setjmp.s arch/bitty8/src/longjmp.s arch/bitty8/src/double32/__b8_double32.s")
+        "arch/bitty8/src/setjmp.s arch/bitty8/src/longjmp.s arch/bitty8/src/sigsetjmp.s " +
+        "arch/bitty8/src/double32/__b8_double32.s")
     assert_eq(libc_port_required_paths(small_math_target()).join(" "),
-        "arch/bitty8/src/setjmp.s arch/bitty8/src/longjmp.s arch/bitty8/src/mathsmall/__b8_math_small.s")
+        "arch/bitty8/src/setjmp.s arch/bitty8/src/longjmp.s arch/bitty8/src/sigsetjmp.s " +
+        "arch/bitty8/src/mathsmall/__b8_math_small.s")
     assert_eq(libc_port_required_paths(small_math_target(double32_target())).join(" "),
-        "arch/bitty8/src/setjmp.s arch/bitty8/src/longjmp.s arch/bitty8/src/double32/__b8_double32.s")
+        "arch/bitty8/src/setjmp.s arch/bitty8/src/longjmp.s arch/bitty8/src/sigsetjmp.s " +
+        "arch/bitty8/src/double32/__b8_double32.s")
 
     var paths = ""
 

@@ -1534,22 +1534,65 @@ tests hold the status and the exact line, which is worded unlike a host's, to th
 
 ## Signals
 
-`signal.h` (C99 §7.14) has the six signals C99 names, numbered as Linux numbers them — `SIGINT` 2,
-`SIGILL` 4, `SIGABRT` 6, `SIGFPE` 8, `SIGSEGV` 11, `SIGTERM` 15 — and `SIG_DFL`, `SIG_ERR` and
-`SIG_IGN`, the pointers 0, −1 and 1, which no function has. `sig_atomic_t` is `signed char`, the one
-width the CPU reads and writes in a single access, so −128 to 127, as `stdint.h`'s `SIG_ATOMIC_MIN`
-and `SIG_ATOMIC_MAX` say. **No signal arrives but by `raise`**: the CPU's TRAP and IRQ are the
+`signal.h` (C99 §7.14, POSIX.1-2024) has the 27 signals POSIX names, numbered as Linux numbers them
+— `SIGHUP` 1 to `SIGSYS` 31, the six of C99 among them (`SIGINT` 2, `SIGILL` 4, `SIGABRT` 6, `SIGFPE`
+8, `SIGSEGV` 11, `SIGTERM` 15); 16, 27, 29 and 30 are no signal — and eight realtime signals,
+`SIGRTMIN` 32 to `SIGRTMAX` 39; `SIG_DFL`, `SIG_ERR` and `SIG_IGN`, the pointers 0, −1 and 1, which no
+function has. `sig_atomic_t` is `signed char`, the one width the CPU reads and writes in a single
+access, so −128 to 127, as `stdint.h`'s `SIG_ATOMIC_MIN` and `SIG_ATOMIC_MAX` say. `sigset_t` is
+`unsigned long long`, bit n for signal n. The `SA_` flags are seven bits within a 16-bit `int`.
+**No signal arrives but by the program's own sending** — `raise`, `kill`, `killpg`, `sigqueue`,
+`pthread_kill` — **and by `alarm` where the library waits**: the CPU's TRAP and IRQ are the
 runtime's (§ Startup), and nothing in the library or the emulator generates one, which §7.14p4
 allows.
 
-The handlings are one table of sixteen pointers, indexed by the number and zero (`SIG_DFL`) until
-set, defined by `raise`'s member; `signal` and `raise` share it through `src/signal/__signal.h`.
+The handlings are one table of forty `struct sigaction`, indexed by the number and zero (`SIG_DFL`,
+no mask, no flag) until set, defined by `raise`'s member; `signal`, `raise` and `sigaction` share it
+through `src/signal/__signal.h`.
+
+**POSIX's signals** are 32 members beside those two, and one of the port's:
+
+- **The state** — the mask of blocked signals, the pending set, the delivery — is
+  `__yalibc_sig_send`'s member. `raise` and `signal` do not name it, so a program of those two links
+  none of it: `raise` reaches it through the pointer `__yalibc_sig_hook`, null until `sigaction`,
+  `pthread_sigmask` or a delivery there sets it. A blocked signal sent stays pending, once; unblocked
+  it is delivered before the call that unblocked it returns, the lowest number first. A handler runs
+  with `sa_mask` and the signal itself blocked (`SA_NODEFER` leaves it), the mask put back after;
+  `SA_RESETHAND` resets to `SIG_DFL` first; `SA_SIGINFO` passes a `siginfo_t` (`si_code` `SI_USER` or
+  `SI_QUEUE`, `si_pid` 1, `si_uid` 0) and a `ucontext_t` holding the interrupted mask. `signal`'s
+  handler is `SA_RESETHAND | SA_NODEFER`. `SIGKILL` and `SIGSTOP` are never blocked, caught or ignored.
+  `SA_RESTART`, `SA_ONSTACK`, `SA_NOCLDSTOP` and `SA_NOCLDWAIT` are kept and change nothing.
+- **Default actions**: `SIGCHLD`, `SIGURG`, `SIGWINCH` ignored; `SIGCONT` nothing; `SIGTSTP`, `SIGTTIN`,
+  `SIGTTOU` discarded (the one process has no parent, so its group is orphaned, XSH 2.4.3); `SIGSTOP`
+  stops the process for ever, nothing being there to continue it; every other ends the program with
+  128 + its number.
+- **`sigemptyset`, `sigfillset`, `sigaddset`, `sigdelset`, `sigismember`, `sigaction`, `sigprocmask`,
+  `pthread_sigmask`, `sigpending`** as POSIX says, `EINVAL` for a number that is no signal.
+- **`kill`** to `getpid()` (1), 0, −1 or minus the id sends as `raise` does; signal 0 checks; any
+  other process `ESRCH`. **`killpg`**, **`pthread_kill`** (thread 1) likewise. **`sigqueue`** sends with
+  a value: delivered at once with `SI_QUEUE`, or queued while blocked, `SIGQUEUE_MAX` (32) in all,
+  one more `EAGAIN`, delivered oldest first. **`sigaltstack`** fails with `ENOSYS`.
+- **The waits and `alarm`** (D5): nothing interrupts a program that computes, so `alarm`'s `SIGALRM`
+  is sent only where the library waits — `pause`, `sigsuspend`, `sigwait`, `sigwaitinfo`,
+  `sigtimedwait` — on `CLOCK_MONOTONIC`; `sleep` and `nanosleep` do not look at it. With no alarm set
+  a wait that nothing pending satisfies has no end (`sigtimedwait` ends at its timeout, `EAGAIN`).
+  `pause` and `sigsuspend` answer −1 `EINTR` once a handler has run.
+- **`sig2str`, `str2sig`** (`RTMIN`, `RTMIN+n`, `RTMAX-n`, `RTMAX`; `SIG2STR_MAX` 8), **`strsignal`**,
+  **`psignal`, `psiginfo`** ("prefix: message" on stderr).
+- **`sigsetjmp`, `siglongjmp`**: a `sigjmp_buf` is a `jmp_buf`, a flag and the mask. `sigsetjmp` is the
+  port's assembly (`arch/bitty8/src/sigsetjmp.s`, one member at either width of `int`): it saves as
+  `setjmp` does and jumps to `__yalibc_sigsetjmp`, C, which keeps the mask and returns the 0.
+  `siglongjmp` is C: it restores the mask where one was saved, then calls `longjmp`.
+- **`getpid`** answers 1.
+
+Sizes (bytes, peephole on): `raise` 226, `signal` 209, `__yalibc_sig_send` 1606, the 32 new C members
+6296 in all, `sigsetjmp` 15.
 
 - **`signal(sig, func)`** makes `func` — a function, `SIG_DFL` or `SIG_IGN` — the handling of `sig`
-  and answers the one it replaces, `SIG_DFL` for a signal never set. A number that is no signal (0, 1,
-  3, 16, a negative one, …) or `func` `SIG_ERR` answers `SIG_ERR`, sets `errno` to `EINVAL` and changes
+  and answers the one it replaces, `SIG_DFL` for a signal never set. A number that is no signal (0,
+  16, 27, 40, a negative one, …), `SIGKILL`, `SIGSTOP` or `func` `SIG_ERR` answers `SIG_ERR`, sets `errno` to `EINVAL` and changes
   nothing (§7.14.1.1p8).
-- **`raise(sig)`** of a number that is no signal answers −1. At `SIG_IGN` it answers 0 and does
+- **`raise(sig)`** of a number that is no signal answers −1 with `errno` `EINVAL`. At `SIG_IGN` it answers 0 and does
   nothing. At a function it first sets the handling back to `SIG_DFL` and then calls the function with
   `sig` — §7.14.1.1p3 lets the implementation reset or block, and yalibc resets, for `SIGILL` too — and
   answers 0 when it returns; a handler that should stay calls `signal` again.
