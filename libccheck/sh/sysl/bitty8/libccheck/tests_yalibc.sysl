@@ -12,14 +12,14 @@ import cc.sh.sysl.bitty8.cc.test_files
 
 // How many programs yalibc's suite holds and how many runs they make: a program that disappears from
 // `libc/tests/`, or an expectation that does, moves one of them.
-val YALIBC_PROGRAMS: usize = 692
+val YALIBC_PROGRAMS: usize = 707
 val YALIBC_PORT_PROGRAMS: usize = 58
-val YALIBC_RUNS: u64 = 3180
+val YALIBC_RUNS: u64 = 3240
 
 // How many of the programs are of each kind: with a `.files/` or an `.after/`, with an `.err`, with a
 // `.nocompile` (plain or a width's), with a `.ttys`, with a `.merged.out`, with a `.build` (over a
 // build but the default alone), and with a `.double32.out` alone.
-val YALIBC_KINDS = "files 65, err 16, nocompile 6, ttys 10, merged 12, build 46, narrow 4"
+val YALIBC_KINDS = "files 65, err 19, nocompile 6, ttys 10, merged 12, build 46, narrow 4"
 
 @test
 yalibc_every_program_prints_what_its_files_say()
