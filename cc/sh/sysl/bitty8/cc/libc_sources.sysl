@@ -173,7 +173,10 @@ struct HeaderValue
 // What the header templates' `@NAME@`s are for the sysroot `c`: the configuration header the
 // templates include, its `int`'s width, the types of `int16_t`, `intptr_t`, `size_t`, `wchar_t` and
 // the rest, the length modifier scanf takes for `int16_t` and for `intptr_t` (none for an `int`, `h`
-// for a `short`), the limits whose type and spelling go with the `int` (`limit_text`; `WCHAR_MIN` and
+// for a `short`), `long`'s limits, 32-bit at either `int`, `intptr_t`'s and `ptrdiff_t`'s limits
+// (`ptrdiff_t`'s maximum is `ssize_t`'s `SSIZE_MAX` too), a 16-bit type's at either `int`, and its
+// printf length modifier (`PRIPTR`, none: it travels as an `int`), the limits whose type and spelling
+// go with the `int` (`limit_text`; `WCHAR_MIN` and
 // `WINT_MIN` 0 likewise), `int32_t`, which is `long` at either `int` (docs/abi.md), with its limits,
 // constants and printf/scanf length modifier (`LEN32`, `l`), and the tunables `stdio.h` defines.
 header_values(c: SysrootConfig) -> Buf[HeaderValue]
@@ -205,6 +208,14 @@ header_values(c: SysrootConfig) -> Buf[HeaderValue]
     v.push(HeaderValue("INT32_C", "c ## L"))
     v.push(HeaderValue("UINT32_C", "c ## UL"))
     v.push(HeaderValue("LEN32", "l"))
+    v.push(HeaderValue("LONG_MIN", "(-2147483647L - 1)"))
+    v.push(HeaderValue("LONG_MAX", "2147483647L"))
+    v.push(HeaderValue("ULONG_MAX", "0xFFFFFFFFuL"))
+    v.push(HeaderValue("INTPTR_MIN", s"(-${t.max(t.ptrdiff_type)} - 1)"))
+    v.push(HeaderValue("INTPTR_MAX", s"${t.max(t.ptrdiff_type)}"))
+    v.push(HeaderValue("PTRDIFF_MIN", s"(-${t.max(t.ptrdiff_type)} - 1)"))
+    v.push(HeaderValue("PTRDIFF_MAX", s"${t.max(t.ptrdiff_type)}"))
+    v.push(HeaderValue("PRIPTR", ""))
     v.push(HeaderValue("UINTPTR_MAX", limit_text(t, t.size_type)))
     v.push(HeaderValue("SIZE_MAX", limit_text(t, t.size_type)))
     v.push(HeaderValue("WCHAR_TYPE", int_name(t.wchar_type)))
