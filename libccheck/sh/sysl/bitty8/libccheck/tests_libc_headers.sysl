@@ -378,6 +378,8 @@ lib_the_peephole_pass_shrinks_the_library()
     for r in 0..<RULES.len do println(s"libc peephole: ${RULES[r]} fired ${p.fired[r]} saved ${p.saved[r]}")
 
     println(s"libc peephole: ${on} bytes, ${off} without, ${on_int} and ${off_int} without the floating members")
+    // 194573 and 78886 from 194444 and 78757 when yalibc took `fenv.h` (its 11 functions and
+    // `__yalibc_fe_dfl_env`: 80 bytes with the pass, 129 without).
     // 194444 and 78757 from 194360 and 78757 when `hypot` and `hypotf` came to answer +0 for two zeros
     // of either sign (one test of the larger magnitude against 0 each: 84 bytes without the pass).
     // 194360 and 78757 from 193118 and 77515 when yalibc took `uchar.h` (`mbrtoc16`, `c16rtomb`,
@@ -412,8 +414,8 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 194444)
-    assert_eq(off_int, 78757)
+    assert_eq(off, 194573)
+    assert_eq(off_int, 78886)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
@@ -434,7 +436,7 @@ private val locale_sources = ["setlocale.c", "localeconv.c", "__yalibc_localecon
 private val time_sources = ["clock.c", "difftime.c", "mktime.c", "time.c", "asctime.c", "ctime.c", "gmtime.c", "localtime.c",
     "strftime.c", "__yalibc_tm.c", "__yalibc_time_names.c"]
 
-// Each function is its own member, named after it: the 508 C sources, then the 77 assembly members —
+// Each function is its own member, named after it: the 520 C sources, then the 77 assembly members —
 // setjmp and longjmp, the float, scan and wide hooks, the six inner loops of the decimal conversions, and the 64
 // functions that are another under a second name. (`__yalibc_atan_k` also defines `__yalibc_atan_big`, which
 // shares its table.)
@@ -482,6 +484,8 @@ lib_archive_has_one_member_per_function()
         "call_once.s mtx_init.s mtx_destroy.s mtx_lock.s mtx_timedlock.s mtx_trylock.s mtx_unlock.s cnd_init.s " +
         "cnd_destroy.s cnd_signal.s cnd_broadcast.s cnd_wait.s cnd_timedwait.s __yalibc_tss.s tss_create.s tss_delete.s " +
         "tss_get.s tss_set.s " +
+        "feclearexcept.s fegetexceptflag.s feraiseexcept.s fesetexceptflag.s fetestexcept.s fegetround.s fesetround.s " +
+        "fegetenv.s feholdexcept.s fesetenv.s feupdateenv.s __yalibc_fe_dfl_env.s " +
         "__yalibc_format_float.s __yalibc_scan_float.s __yalibc_wscan_float.s __yalibc_fpwork.s __yalibc_unpack.s __yalibc_pack.s " +
         "__yalibc_strtod.s strtod.s strtof.s atof.s wcstod.s wcstof.s __yalibc_integral.s __yalibc_remainder.s __yalibc_fma.s " +
         "__yalibc_fpclassify.s __yalibc_fpclassifyf.s __yalibc_signbit.s __yalibc_signbitf.s __yalibc_islessgreater.s " +
@@ -510,7 +514,7 @@ lib_archive_has_one_member_per_function()
         "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +
         "log10l.s log1pl.s powl.s cbrtl.s hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s " +
         "coshl.s tanhl.s asinhl.s acoshl.s atanhl.s erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 618)
+    assert_eq(m.len(), 630)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]
