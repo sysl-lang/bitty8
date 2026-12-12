@@ -70,7 +70,9 @@ lib_headers_values_as_this_compiler_reads_them()
 // and `sleep`, apart from the rest of POSIX's — within 2432, the file status functions — `__yalibc_fstat`,
 // `fstat`, `stat` and `lstat`, apart from the rest of POSIX's — within 576, `threads.h`'s 25 functions
 // and `__yalibc_tss` (`libc_threads_sources`) within 768, `fenv.h`'s 11 functions and
-// `__yalibc_fe_dfl_env` (`libc_fenv_sources`) within 256, and of the transcendental functions' C, exp — `exp`,
+// `__yalibc_fe_dfl_env` (`libc_fenv_sources`) within 256, the networking functions — `sys/socket.h`'s 19 with
+// `__yalibc_notsock` and `__yalibc_cmsg_nxthdr`, `net/if.h`'s four and `netdb.h`'s 22, apart from the rest of
+// POSIX's — within 4288, and of the transcendental functions' C, exp — `exp`,
 // `__yalibc_expk`, `__yalibc_poly`, `__yalibc_scaled` and `__yalibc_scale2` — within its 2752, sin — `sin`,
 // `__yalibc_rem_pio2`, the two kernels, `__yalibc_mul_dd`, `__yalibc_poly` and `__yalibc_tiny` — within its 7680, pow —
 // `pow`, `__yalibc_log_dd`, `__yalibc_logk`, `__yalibc_expk`, `__yalibc_mul_dd`, `__yalibc_poly`, `__yalibc_scaled` and `__yalibc_scale2`
@@ -147,6 +149,16 @@ lib_function_sizes_and_the_budgets()
     val stat_set = ["__yalibc_fstat.c", "fstat.c", "stat.c", "lstat.c"]
     var conf_total: i64 = 0
     val conf_set = ["sysconf.c", "__yalibc_pathconf.c", "pathconf.c", "fpathconf.c", "confstr.c"]
+    var net_total: i64 = 0
+    val net_set = ["__yalibc_notsock.c", "__yalibc_cmsg_nxthdr.c", "accept.c", "accept4.c", "bind.c", "connect.c",
+        "getpeername.c", "getsockname.c", "getsockopt.c", "listen.c", "recv.c", "recvfrom.c", "recvmsg.c", "send.c",
+        "sendmsg.c", "sendto.c", "setsockopt.c", "shutdown.c", "sockatmark.c", "socket.c", "socketpair.c",
+        "if_nameindex.c", "if_freenameindex.c", "if_nametoindex.c", "if_indextoname.c", "getaddrinfo.c", "freeaddrinfo.c",
+        "getnameinfo.c", "gai_strerror.c", "gethostent.c", "sethostent.c", "endhostent.c", "getnetent.c", "getnetbyaddr.c",
+        "getnetbyname.c", "setnetent.c", "endnetent.c", "getprotoent.c", "getprotobyname.c", "getprotobynumber.c",
+        "setprotoent.c", "endprotoent.c", "getservent.c", "getservbyname.c", "getservbyport.c", "setservent.c",
+        "endservent.c"]
+
     var threads_total: i64 = 0
     var threads_set: Buf[string] = buf()
 
@@ -229,6 +241,8 @@ lib_function_sizes_and_the_budgets()
 
         if fenv_set.contains(name) then fenv_total += n
 
+        if net_set.contains(name) then net_total += n
+
         if i < console.len() then core_total += n
 
         if name == "malloc.c" || name == "free.c" || name == "calloc.c" || name == "realloc.c" then heap_total += n
@@ -252,7 +266,7 @@ lib_function_sizes_and_the_budgets()
         elif i >= sources.len() - trans_count - math_count then
             math_total += n
         elif regex_set.contains(name) || desc_set.contains(name) || clock_set.contains(name) || stat_set.contains(name) ||
-                threads_set.contains(name) || fenv_set.contains(name) then
+                threads_set.contains(name) || fenv_set.contains(name) || net_set.contains(name) then
             ()
         elif posix_names.contains(name) then
             posix_total += n
@@ -343,6 +357,8 @@ lib_function_sizes_and_the_budgets()
     assert(threads_total < 768)
     assert(conf_total < 384)
     assert(fenv_total < 256)
+    println(s"libc size: the networking functions ${net_total} bytes")
+    assert(net_total < 4288)
 end lib_function_sizes_and_the_budgets
 
 // The peephole pass on the whole library: no member grows, every rule fires somewhere, and the
@@ -421,8 +437,9 @@ lib_the_peephole_pass_shrinks_the_library()
     // instructions (the operations on D, `PUSH M`, `LEA`, `EXT X`, `INC`/`DEC [SP+o]`, `CLR D`;
     // `docs/cc.md` § Code generation); 185150 and 42823 from 184094 and 42371 at the revision itself: a
     // zero byte is `LD r, #0`, a byte longer than the first revision's `CLR r` (`docs/bitty8.md` §10).
-    assert_eq(off, 194997)
-    assert_eq(off_int, 79310)
+    // 198860 and 83173 from 194997 and 79310 with the networking functions' 47 members (3863 bytes).
+    assert_eq(off, 198860)
+    assert_eq(off_int, 83173)
     assert(on_int * 10 <= off_int * 9)
 
     // `clear` is the one rule the library cannot fire: the generator writes `CLR D` itself, and the
@@ -488,6 +505,12 @@ lib_archive_has_one_member_per_function()
         "__yalibc_wait_until.s clock_nanosleep.s nanosleep.s timespec_get.s sleep.s sysconf.s __yalibc_pathconf.s pathconf.s " +
         "fpathconf.s confstr.s __yalibc_fstat.s fstat.s stat.s lstat.s gmtime_r.s " +
         "localtime_r.s timegm.s strptime.s regcomp.s regexec.s regerror.s regfree.s __yalibc_re_vm.s __yalibc_re_bt.s " +
+        "__yalibc_notsock.s __yalibc_cmsg_nxthdr.s accept.s accept4.s bind.s connect.s getpeername.s getsockname.s " +
+        "getsockopt.s listen.s recv.s recvfrom.s recvmsg.s send.s sendmsg.s sendto.s setsockopt.s shutdown.s sockatmark.s " +
+        "socket.s socketpair.s if_nameindex.s if_freenameindex.s if_nametoindex.s if_indextoname.s getaddrinfo.s " +
+        "freeaddrinfo.s getnameinfo.s gai_strerror.s gethostent.s sethostent.s endhostent.s getnetent.s getnetbyaddr.s " +
+        "getnetbyname.s setnetent.s endnetent.s getprotoent.s getprotobyname.s getprotobynumber.s setprotoent.s " +
+        "endprotoent.s getservent.s getservbyname.s getservbyport.s setservent.s endservent.s " +
         "thrd_create.s thrd_current.s thrd_detach.s thrd_equal.s thrd_exit.s thrd_join.s thrd_sleep.s thrd_yield.s " +
         "call_once.s mtx_init.s mtx_destroy.s mtx_lock.s mtx_timedlock.s mtx_trylock.s mtx_unlock.s cnd_init.s " +
         "cnd_destroy.s cnd_signal.s cnd_broadcast.s cnd_wait.s cnd_timedwait.s __yalibc_tss.s tss_create.s tss_delete.s " +
@@ -522,7 +545,7 @@ lib_archive_has_one_member_per_function()
         "nexttowardl.s fdiml.s fmaxl.s fminl.s fmal.s strtold.s wcstold.s expl.s exp2l.s expm1l.s logl.s log2l.s " +
         "log10l.s log1pl.s powl.s cbrtl.s hypotl.s sinl.s cosl.s tanl.s asinl.s acosl.s atanl.s atan2l.s sinhl.s " +
         "coshl.s tanhl.s asinhl.s acoshl.s atanhl.s erfl.s erfcl.s lgammal.s tgammal.s ")
-    assert_eq(m.len(), 635)
+    assert_eq(m.len(), 682)
 
     for i in 0..<m.len()
         val f = m[i].name[0..<m[i].name.len - 2]

@@ -84,8 +84,8 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `assert.h` | `assert` (writes the expression, file, line and function on `stderr`, then `abort`; § Diagnostics); C11's `static_assert` |
 | `strings.h` | POSIX's `size_t`, `ffs`, `ffsl`, `ffsll`, `strcasecmp`, `strncasecmp` (§ POSIX strings) |
 | `endian.h` | POSIX's `BYTE_ORDER`, `LITTLE_ENDIAN`, `BIG_ENDIAN`, `uint16_t`, `uint32_t`, `uint64_t`, `htobe16` … `le64toh` (§ Byte order) |
-| `sys/socket.h` | of POSIX's, what needs no system: `sa_family_t`, `socklen_t`, `struct sockaddr`, `struct sockaddr_storage`, `AF_UNSPEC`, `AF_UNIX`, `AF_INET`, `AF_INET6` (§ Internet addresses) |
-| `netinet/in.h` | POSIX's `in_port_t`, `in_addr_t`, `struct in_addr`, `struct sockaddr_in`, `struct in6_addr`, `struct sockaddr_in6`, `in6addr_any`, `in6addr_loopback`, `IN6ADDR_ANY_INIT`, `IN6ADDR_LOOPBACK_INIT`, the `IPPROTO_` numbers, `INADDR_ANY`, `INADDR_BROADCAST`, `INET_ADDRSTRLEN`, `INET6_ADDRSTRLEN`, the `IN6_IS_ADDR_` tests, `htonl`, `htons`, `ntohl`, `ntohs` (§ Internet addresses) |
+| `sys/socket.h` | POSIX's `sa_family_t`, `socklen_t`, `struct sockaddr`, `struct sockaddr_storage`, `AF_UNSPEC`, `AF_UNIX`, `AF_INET`, `AF_INET6` (§ Internet addresses), `size_t`, `ssize_t`, `struct iovec`, `struct msghdr`, `struct cmsghdr`, `struct linger`, `SCM_RIGHTS`, the `CMSG_` macros, the `SOCK_`, `SO_`, `MSG_` and `SHUT_` numbers, `SOL_SOCKET`, `SOMAXCONN`, and its 19 functions `accept` … `socketpair`, which find no socket (§ Sockets) |
+| `netinet/in.h` | POSIX's `in_port_t`, `in_addr_t`, `struct in_addr`, `struct sockaddr_in`, `struct in6_addr`, `struct sockaddr_in6`, `in6addr_any`, `in6addr_loopback`, `IN6ADDR_ANY_INIT`, `IN6ADDR_LOOPBACK_INIT`, the `IPPROTO_` numbers, `INADDR_ANY`, `INADDR_BROADCAST`, `INET_ADDRSTRLEN`, `INET6_ADDRSTRLEN`, the `IN6_IS_ADDR_` tests, `htonl`, `htons`, `ntohl`, `ntohs` (§ Internet addresses), `struct ipv6_mreq` and the seven `IPV6_` socket options (§ Sockets) |
 | `arpa/inet.h` | `netinet/in.h`, `inet_pton`, `inet_ntop` (§ Internet addresses) |
 | `libgen.h` | POSIX's `basename`, `dirname` (§ Path names) |
 | `search.h` | POSIX's `ENTRY`, `ACTION`, `VISIT`, `posix_tnode`, `size_t`, `hcreate`, `hsearch`, `hdestroy`, `lfind`, `lsearch`, `tsearch`, `tfind`, `tdelete`, `twalk`, `insque`, `remque` (§ Search tables) |
@@ -95,6 +95,8 @@ whose defaults in `libb8rt` halt. A program overrides any of the three by defini
 | `sys/types.h` | POSIX's types (`blkcnt_t` … `useconds_t`), each under the `__YALIBC_<TYPE>` guard every other header declaring it uses (§ Configuration) |
 | `sys/un.h` | POSIX's `sa_family_t`, `struct sockaddr_un` (108 bytes of `sun_path`) |
 | `netinet/tcp.h` | POSIX's `TCP_NODELAY` |
+| `netdb.h` | POSIX's `struct hostent`, `netent`, `protoent`, `servent` and `addrinfo`, `IPPORT_RESERVED`, the `AI_`, `NI_` and `EAI_` numbers, `getaddrinfo`, `freeaddrinfo`, `getnameinfo`, `gai_strerror`, and the 18 functions of the four databases, each empty (§ Sockets) |
+| `net/if.h` | POSIX's `struct if_nameindex`, `IF_NAMESIZE`, `if_nameindex`, `if_freenameindex`, `if_nametoindex`, `if_indextoname` (§ Sockets) |
 | `cpio.h`, `tar.h` | POSIX's archive constants: `C_IRUSR` … `MAGIC`; `TMAGIC` … `TOEXEC` |
 | `fcntl.h` | POSIX's `mode_t`, `off_t`, `O_RDONLY`, `O_WRONLY`, `O_RDWR`, `O_ACCMODE`, `O_CREAT`, `O_TRUNC`, `O_APPEND`, `O_EXCL`, `SEEK_SET`, `SEEK_CUR`, `SEEK_END`, the permission bits `S_IRWXU` … `S_IXOTH`, `open`, `creat` (§ Descriptors; the port's header, its values the stubs') |
 | `sys/stat.h` | POSIX's `struct stat`, `st_atime`, `st_mtime`, `st_ctime`, `dev_t`, `ino_t`, `mode_t`, `nlink_t`, `uid_t`, `gid_t`, `off_t`, `blksize_t`, `blkcnt_t`, `S_IFMT` and the seven `S_IF` file types, `S_ISBLK` … `S_ISSOCK`, `S_TYPEISMQ`, `S_TYPEISSEM`, `S_TYPEISSHM`, the permission bits `S_IRWXU` … `S_IXOTH`, `S_ISUID`, `S_ISGID`, `S_ISVTX`, `fstat`, `stat`, `lstat`, and `time.h`'s names (§ File status) |
@@ -213,11 +215,11 @@ of them links what it linked before them, but for the memory streams' door into 
 
 Not provided: any locale but "C", and of `fenv.h` any rounding direction but to nearest and any
 exception flag (§ The floating-point environment); of POSIX, everything that needs a system no stub
-serves (sockets, processes, and of `unistd.h` and `fcntl.h` all but § Descriptors' functions and
+serves (processes, and of `unistd.h` and `fcntl.h` all but § Descriptors' functions and
 `sleep`: § Descriptors lists them; of the clocks, timers — `timer_create` and the rest —,
 `clock_settime`, `clock_getcpuclockid` and the thread CPU-time clock; of `sys/stat.h`, all but
 `fstat`, `stat` and `lstat`: § File status lists them), the `_l` forms (`strcasecmp_l`, `strncasecmp_l`: there is no
-`locale_t`), the obsolescent `inet_addr` and `inet_ntoa`, `netinet/in.h`'s `IPV6_` socket options,
+`locale_t`), the obsolescent `inet_addr` and `inet_ntoa`,
 and `struct tm`'s `tm_gmtoff` and `tm_zone`; `asctime_r` and `ctime_r`, which POSIX.1-2024 removed,
 are absent too.
 
@@ -1974,6 +1976,71 @@ as "::", a single zero group as 0, and an IPv4-mapped address (::ffff:0:0/96) in
 answers dst, or NULL with ENOSPC when the text and its NUL do not fit in size (nothing written), and
 EAFNOSUPPORT for another family. `INET_ADDRSTRLEN` (16) and `INET6_ADDRSTRLEN` (46) always fit.
 
+## Sockets
+
+yalibc has every interface of POSIX.1-2024's `sys/socket.h`, `netdb.h` and `net/if.h`, and Bitty8 has
+no network: no stub serves one. So each function links and answers what a POSIX system with no
+network, no interface, no name service and empty databases answers (47 members: the 45 functions,
+`__yalibc_notsock` and `__yalibc_cmsg_nxthdr`). A port with a network replaces the socket functions
+by name, together (yalibc's README § Porting).
+
+**`sys/socket.h`.** `socket` and `socketpair` answer −1 with EAFNOSUPPORT ("the implementation does
+not support the specified address family"): none is supported. The sixteen functions that take a
+socket — `accept`, `accept4`, `bind`, `connect`, `getpeername`, `getsockname`, `getsockopt`, `listen`,
+`recv`, `recvfrom`, `recvmsg`, `send`, `sendmsg`, `sendto`, `setsockopt`, `shutdown` — answer −1
+through one member, `__yalibc_notsock`: EBADF for a descriptor that is not open (what `isatty` says
+of it) and ENOTSOCK for one that is, a file or a terminal being no socket; nothing an argument
+points at is touched, and no SIGPIPE is raised. `sockatmark` answers −1 with EBADF or, as its page
+says of a file that is not a socket, ENOTTY. The numbers are Linux's (`SOCK_STREAM` 1, `SOL_SOCKET`
+1, the `SO_` and `MSG_` values, `SOMAXCONN` 128) except those Linux puts past 16 bits, which an `int`
+argument here could not hold: `SOCK_NONBLOCK` 0x0800, `SOCK_CLOEXEC` 0x1000, `SOCK_CLOFORK` 0x2000,
+`MSG_CMSG_CLOEXEC` 0x1000, `MSG_CMSG_CLOFORK` 0x2000. Ancillary data objects start at multiples of
+`size_t`'s size; `CMSG_LEN` and `CMSG_SPACE` are constant expressions, `CMSG_FIRSTHDR` is null for a
+control length less than a header's, and `CMSG_NXTHDR` is a call of `__yalibc_cmsg_nxthdr`, so it
+reads its arguments once: the next object, null where less than a header is left after this one or
+this one's `cmsg_len` is less than a header's, and the first object for a null one. `struct iovec`
+is defined here under the guard `__YALIBC_IOVEC`. `netinet/in.h` gains the seven `IPV6_` options
+(Linux's numbers) beside `struct ipv6_mreq`.
+
+**`getaddrinfo`** translates the numeric forms alone. A nodename is an AF_INET address in
+`inet_addr`'s dot notation, as the page says — one to four parts, decimal, octal after a leading 0 or
+hexadecimal after 0x, the last filling the bytes left (so `127.1` is 127.0.0.1) — or an AF_INET6
+address as `inet_pton` reads it, which may end in `%` and a decimal scope identifier (at most
+2147483647), stored in `sin6_scope_id`. A null nodename is the loopback address, or with `AI_PASSIVE`
+the wildcard address, of each family the hints leave, AF_INET first. Any other name is `EAI_NONAME`,
+with `AI_NUMERICHOST` or without: nothing resolves names. A servname is a decimal port of at most
+65535; any other is `EAI_NONAME` under `AI_NUMERICSERV` and `EAI_SERVICE` without, and any servname
+for a raw socket is `EAI_SERVICE`. The hints' family is AF_UNSPEC, AF_INET or AF_INET6
+(`EAI_FAMILY`), the type 0 or one of the four (`EAI_SOCKTYPE`), the flags the seven `AI_` flags
+(`EAI_BADFLAGS`). An address of the family not asked for is `EAI_NONAME`, except an AF_INET one asked
+for as AF_INET6 with `AI_V4MAPPED`, answered IPv4-mapped. `AI_ADDRCONFIG` is `EAI_NONAME`: with no
+interface, no address of either family is configured. Each address is answered once per socket type
+the hints leave — `SOCK_STREAM` with `IPPROTO_TCP`, `SOCK_DGRAM` with `IPPROTO_UDP`, each where the
+protocol asked for is 0 or its own (a stream or datagram type with the other's protocol is
+`EAI_SOCKTYPE`); `SOCK_RAW` or `SOCK_SEQPACKET` with the protocol given; a protocol that is neither's
+with no type, `SOCK_RAW`. `AI_CANONNAME` with a nodename gives a copy of it on the first structure.
+Each structure is one `malloc` block with its address, so **`freeaddrinfo`** frees any sublist (and
+nothing for a null pointer) and leaves `errno`; `EAI_MEMORY` leaves nothing allocated.
+
+**`getnameinfo`** answers the numeric forms whatever the `NI_` flags say — the address as
+`inet_ntop` writes it, an AF_INET6 scope identifier that is not 0 after `%`, and the port in
+decimal — each only where its buffer is not null and its length not 0. `NI_NAMEREQD` with a node
+asked for is `EAI_NONAME`, as is asking for neither; a text that does not fit with its NUL is
+`EAI_OVERFLOW`; another family, or a `salen` shorter than the family's structure, `EAI_FAMILY`; a
+flag that is none, `EAI_BADFLAGS`. **`gai_strerror`** has a message for each `EAI_` value (Linux's
+numbers, all negative) and "Unknown error" for any other.
+
+**The databases.** `gethostent`, `getnetent`, `getnetbyaddr`, `getnetbyname`, `getprotoent`,
+`getprotobyname`, `getprotobynumber`, `getservent`, `getservbyname` and `getservbyport` answer a null
+pointer — the end of an empty database, or no entry found — and the eight `set…ent` and `end…ent`
+functions do nothing. **`net/if.h`**: `if_nameindex` answers an array from `malloc` holding its
+ending entry alone (ENOBUFS with no memory), `if_freenameindex` frees it, `if_nametoindex` answers 0
+and `if_indextoname` a null pointer with ENXIO. `IF_NAMESIZE` is 16.
+
+Tests: yalibc's `tests/posix_net/` (`pnet_sys_socket_h`, `pnet_socket_functions`,
+`pnet_socket_on_terminal_and_file`, `pnet_net_if_and_databases`, `pnet_getaddrinfo`,
+`pnet_getaddrinfo_edges`, `pnet_getnameinfo`, `pnet_gai_strerror`, `pnet_no_memory`).
+
 ## Path names
 
 `libgen.h` is yalibc's own, written from POSIX.1-2024 alone. Both functions take the path as text and
@@ -2599,7 +2666,9 @@ no system under 13824, of which the memory streams under 2048, `inet_pton` and `
 the 48-bit generator under 960, `getdelim` under 320, `libgen.h` under 320, `search.h` under 1152, `fnmatch`
 under 1152, `getopt` under 512 and `strptime` under 3072, and `regex.h` apart from them under 20096, and
 the functions over the stubs (§ Descriptors) apart from them under 768, and the clocks and sleeps
-(§ Clocks and sleeping) apart from them under 2432; of the transcendental functions' C, exp under 2752, sin under
+(§ Clocks and sleeping) apart from them under 2432, and the networking functions (§ Sockets: 47
+members, 3863 bytes without the peephole pass, `getaddrinfo` and `getnameinfo` nearly all of it)
+apart from them under 4288; of the transcendental functions' C, exp under 2752, sin under
 7680, pow under 11008, and the double ones together under 73728; of the float functions' own C
 (§ The float forms), expf under 2304, sinf under 3328, powf under 6272, and every float member of
 `math.h` together under 45952. Each budget is the measurement below with about a tenth more, room for

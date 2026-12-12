@@ -167,6 +167,8 @@ libc_include(c: SysrootConfig = default_config()) -> Buf[CSource]
     h.push(header("include/netinet/tcp.h"))
     h.push(header("include/cpio.h"))
     h.push(header("include/tar.h"))
+    h.push(header("include/netdb.h"))
+    h.push(header("include/net/if.h"))
     h.push(CSource("b8config.h", config_header(c)))
     h
 end libc_include
@@ -577,6 +579,20 @@ libc_posix_sources() -> Buf[CSource]
 
     for name in ["regcomp", "regexec", "regerror", "regfree", "__yalibc_re_vm", "__yalibc_re_bt"]
         b.push(core(s"src/regex/${name}.c"))
+
+    // Networking with no network (docs/libc.md § Sockets): sys/socket.h's functions, net/if.h's and
+    // netdb.h's.
+    for name in ["__yalibc_notsock", "__yalibc_cmsg_nxthdr", "accept", "accept4", "bind", "connect", "getpeername",
+            "getsockname", "getsockopt", "listen", "recv", "recvfrom", "recvmsg", "send", "sendmsg", "sendto",
+            "setsockopt", "shutdown", "sockatmark", "socket", "socketpair"]
+        b.push(core(s"src/sys/${name}.c"))
+    for name in ["if_nameindex", "if_freenameindex", "if_nametoindex", "if_indextoname"]
+        b.push(core(s"src/net/${name}.c"))
+    for name in ["getaddrinfo", "freeaddrinfo", "getnameinfo", "gai_strerror", "gethostent", "sethostent",
+            "endhostent", "getnetent", "getnetbyaddr", "getnetbyname", "setnetent", "endnetent", "getprotoent",
+            "getprotobyname", "getprotobynumber", "setprotoent", "endprotoent", "getservent", "getservbyname",
+            "getservbyport", "setservent", "endservent"]
+        b.push(core(s"src/netdb/${name}.c"))
 
     b
 end libc_posix_sources
